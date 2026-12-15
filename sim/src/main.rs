@@ -25,7 +25,7 @@ use std::io::{BufRead, Write};
 use hsbg_engine::actions::Action;
 use hsbg_engine::cards::{CardId, CardKind, db};
 use hsbg_engine::script::{Shown, script};
-use hsbg_engine::state::{DeityState, Minion};
+use hsbg_engine::state::{DeityState, HandCard, Item, Minion};
 use hsbg_engine::types::Kw;
 use hsbg_engine::{Game, RulesConfig};
 use serde::Deserialize;
@@ -77,6 +77,10 @@ struct SideIn {
     /// The side's Deity (card, attack, health), if it has one.
     #[serde(default)]
     deity: Option<(String, i32, i32)>,
+    /// Minions in hand: some act from there at the start of combat (Flighty Scout), others are
+    /// summoned from it (Expert Aviator, Diremuck Forager).
+    #[serde(default)]
+    hand: Vec<MinionIn>,
 }
 
 fn one() -> u8 {
@@ -154,6 +158,11 @@ fn attachment(ench: &str) -> Option<CardId> {
     let d = db().get(c);
     (d.kind == CardKind::DarkGift || (d.kind == CardKind::Minion && d.kw.has(Kw::MAGNETIC))).then_some(c)
 }
+
+/// Hero powers aimed at a friendly minion in the shop whose Start of Combat acts on it, with the
+/// enchantment that marks that minion in the log. The engine keeps the target's entity id in the
+/// power's counter (Teron Gorefiend: destroy it, then resummon a copy).
+const AIMED: [(&str, &str); 1] = [("BG25_HERO_103p", "BG25_HERO_103pe")];
 
 /// Search the counter that makes the card show the logged numbers (`data`). None: no counter
 /// does, or the card shows nothing that changes.
@@ -250,9 +259,38 @@ fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, unmat
     st.automatons_summoned = tag("AUTOMATONS");
     st.undead_atk = tag("UNDEAD_ATK");
     st.undead_hp = tag("UNDEAD_HP");
-    let board: Vec<Minion> =
-        s.minions.iter().filter_map(|m| build_minion(g, p, m, unknown, unmatched)).take(7).collect();
-    g.players[p].board = board;
+    let built: Vec<(&MinionIn, Minion)> = s
+        .minions
+        .iter()
+        .filter_map(|m| build_minion(g, p, m, unknown, unmatched).map(|x| (m, x)))
+        .take(7)
+        .collect();
+    for (power, mark) in AIMED {
+        let target = built.iter().find(|(m, _)| m.ench.iter().any(|e| e == mark)).map(|(_, x)| x.eid);
+        if let (Some(c), Some(eid)) = (db().find(power), target) {
+            if let Some(h) = g.players[p].power_of_mut(c) {
+                h.counter = eid as i32;
+            }
+        }
+    }
+    g.players[p].board = built.into_iter().map(|(_, x)| x).collect();
+    for m in s.hand.iter().take(10) {
+        if let Some(x) = build_minion(g, p, m, unknown, unmatched) {
+            g.players[p].hand.push(HandCard {
+                hid: x.eid,
+                item: Item::Minion(x),
+                locked: 0,
+                link: 0,
+                group: 0,
+                group_left: 0,
+                temporary: false,
+                src: 0,
+                combined: false,
+                held: false,
+                held_gold: 0,
+            });
+        }
+    }
     // The engine keeps a loaded minion as "owed" to the power's Start of Combat.
     for m in &s.loaded {
         if let (Some(power), Some(x)) = (find(&m.power, unknown), build_minion(g, p, m, unknown, unmatched)) {

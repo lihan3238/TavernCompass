@@ -113,7 +113,7 @@ def _boards(raw) -> dict:
 
 def seats_of(record: dict) -> list[Seat]:
     """The players of one solo game record: the uploader and the lobby around them. Empty when the
-    record is not plausible (two players on one place, more than 7 minions on a board)."""
+    record is not plausible (two players on one settled place, more than 7 minions on a board)."""
     if not isinstance(record, dict) or record.get("mode") != "solo":
         return []
     lobby, place, hero = record.get("lobby"), record.get("place"), record.get("hero")
@@ -135,7 +135,8 @@ def seats_of(record: dict) -> list[Seat]:
         dead = d if isinstance(d, int) else None
         seats.append(Seat(lobby, base_hero_id(h), p, dead, place == 1 or dead is not None, build, day,
                           _boards(o.get("boards"))))
-    if len({s.place for s in seats}) != len(seats) or len({s.hero for s in seats}) != len(seats):
+    settled = [s.place for s in seats if s.settled]  # a living player's place is the leaderboard's, maybe stale
+    if len(set(settled)) != len(settled) or len({s.hero for s in seats}) != len(seats):
         return []
     return seats
 

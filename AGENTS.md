@@ -33,10 +33,11 @@
 
 - **两条流**：`GameState.*` 是服务器状态，`PowerTaskList.*` 是客户端播放动画时的重复。HDT 和 Firestone 的状态全来自 PowerTaskList，天然与动画同步。我们用 GameState 拿状态（更快），另从 PowerTaskList 只读 GameEntity 的 `TURN` 和 `STEP` 当"画面时钟"。
 - **战斗**：服务器在战斗回合（`TURN` 偶数）开始时就算完，GameState 一秒内结束这场战斗，客户端还要演 12–45 秒。本方玩家实体上 `BACON_WON_LAST_COMBAT`=1 是赢；否则 `DAMAGE_DEALT_TO_HERO_LAST_TURN` 大于 0 是输，都没有是平。前期伤害上限是 GameEntity 的 `BACON_COMBAT_DAMAGE_CAP`（买牌阶段开始时更新：第 1–3 回合 5，4–7 回合 10，8 回合起 15，之后 `BACON_COMBAT_DAMAGE_CAP_ENABLED`=0 取消）。伤害 = 胜方酒馆等级 + 存活随从的酒馆等级，所以按开战阵容算的伤害是估计值。
-- **战斗布置**：GameEntity 的 tag 3533 从 1 变 0 时两边阵容就位，此刻 PLAY 区里不属于本方的随从就是对手阵容。对手由一个 `BACON_DUMMY_PLAYER` 玩家实体控制，游戏只写非零的加成，所以 `NEXT_OPPONENT_PLAYER_ID` 变化时要清掉它上面的 `TAVERN_SPELL_*_INCREASE` 和 `BACON_BLOODGEMBUFF*`（HDT 的做法）。对手的计数在每场附到它玩家实体上的最新一个 `Bacon_TagTransferPlayerE` 附魔上。
+- **战斗布置**：GameEntity 的 tag 3533 从 1 变 0 时两边阵容就位，此刻 PLAY 区里不属于本方的随从就是对手阵容。对手由一个 `BACON_DUMMY_PLAYER` 玩家实体控制，游戏只写非零的加成，所以 `NEXT_OPPONENT_PLAYER_ID` 变化时要清掉它上面的 `TAVERN_SPELL_*_INCREASE` 和 `BACON_BLOODGEMBUFF*`（HDT 的做法）。对手的计数在每场附到它玩家实体上的最新一个 `Bacon_TagTransferPlayerE` 附魔上。服务器布阵时也把对手战斗要用的手牌随从放进它的 HAND（夹具 `bg_hand_scout`：对手场上空着，只有手牌里的好斗的斥候，开战时召唤复制），所以双方手牌都要传给模拟，对手是哪一边按它在 PLAY 区的英雄认，不能靠它的随从。塔隆·血魔的技能指着的随从带附魔 `BG25_HERO_103pe`；技能的 `TAG_SCRIPT_DATA_ENT_1` 是一份放在一边的复制，不是装填的随从（`game.AIMED_POWERS`）。
 - **名次**：
   - 赢时 `PLAYSTATE=WON` 先到，`PLAYER_LEADERBOARD_PLACE=1` 后到。本方获胜时最后一个对手的名次标签停在 1，要改成 2。
   - 输时（`CONCEDED` 只做标记，等之后的 LOST）名次在 `STATE=COMPLETE` 时定（`Tracker._conclude`），两个候选：LOST 那一刻本方英雄（或另放到 SETASIDE 的本方英雄副本）的名次，和 LOST 之后写到本方英雄上的名次，取没有对手占着的那个。单独出局时后者是与别人重复的旧值（夹具 `bg_two_games`、`bg_reconnect`）；两人同一轮出局时前者是临时值（夹具 `bg_shared_round`）。
+  - 从菜单投降（夹具 `bg_concede`）：本方玩家实体上 tag 3479 变 1，紧接着本方英雄得到名次，然后客户端离开这局：没有 `PLAYSTATE`=LOST，也没有 `STATE=COMPLETE`，下一局的 CREATE_GAME 换了种子。所以这一局按那个名次马上结束（`Tracker._left`），不算中断。还活着的对手的名次停在离开那一刻，可能和本方重复。
   - 只剩两人、对方在买牌阶段离开（夹具 `bg_last_leaves`）：本方名次先变 1，之后还要和对方的旧阵容打一场，输了 `PLAYSTATE`=LOST，名次仍是 1。所以名次只认名次标签。对手全部出局后（`BgGame.won_already`）不再提醒、不再模拟。
 - **终局阵容**：`PLAYSTATE` 那一刻本方在 PLAY 区的随从，与 HDT 的 FinalBoard 逐个攻防一致。
 - **种族**：只带一个 `BACON_SUBSET_<X>` 标签的卡（英雄卡也算）确认种族 X；带两个的不算。其余是玩家点选的，再按卡池随从的 `CARDRACE` 计数补足 5 个；确认的和点选的超过 5 个时卡牌优先（`BgGame.wrong_clicks`）。标签拼写：`MECH`、`QUILLBOAR`、`ELEMENTALS`。完整的 5 个种族不在日志里（HDT 读内存），但选英雄界面和局内游戏都显示，所以只在选英雄时和要补全、纠正时让玩家点。
@@ -98,7 +99,7 @@
 1. **模拟输入还缺的**：饰品（`BACON_TRINKET`）、任务奖励、英雄技能的 `TAG_SCRIPT_DATA_NUM_*`、异常规则；对手阵容只取 `NUM_TURNS_IN_PLAY` ≤ 1 的随从（Firestone 的做法）。
 2. **计数**还缺要按卡认的：雏龙、体积扩大器、甲虫、永恒骑士、星元自动机的下一只多大、娜迦的法术计数（tag 3809）。
 3. **悬停卡补全**：对手的神明（`SecretDeityDnt` 的 `BACON_EVOLUTION_CARD_ID`）、投降或掉线（tag 3479）、饰品和任务奖励。
-4. **边界情形实测**：Duos（`GT_BATTLEGROUNDS_DUO*`，名次按队伍 1–4；排行榜位置 = 队伍名次 × 2 − `BACON_DUO_PLAYER_FIGHTS_FIRST_NEXT_COMBAT`）、投降、英雄重随（同一实体 `CHANGE_ENTITY` 换卡，`BACON_NUM_MULLIGAN_REFRESH_USED`）、观战。
+4. **边界情形实测**：Duos（`GT_BATTLEGROUNDS_DUO*`，名次按队伍 1–4；排行榜位置 = 队伍名次 × 2 − `BACON_DUO_PLAYER_FIGHTS_FIRST_NEXT_COMBAT`）、投降后 HDT 记的名次（第一次是 HDT 没开时）、英雄重随（同一实体 `CHANGE_ENTITY` 换卡，`BACON_NUM_MULLIGAN_REFRESH_USED`）、观战。
 5. **截图核对**：酒馆老板的按钮和金币位置；商店卡和英雄选项上的小标记、悬停卡的位置；游戏是不是一直显示异常规则（是的话就不再显示）。
 6. **攻略里的变体**：一篇攻略写几种成型方向（比如前期和后期的核心不同），节点分别统计。
 7. **对局可信度**：签名只防篡改不防编造。在同一大厅的多个上传者之间交叉核对（名次、英雄互不冲突），没人核对的大厅降权。

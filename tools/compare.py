@@ -78,7 +78,10 @@ for rec in games:
         check("hero vs hslog", g.hero_card, r["hero_card"])
         check("turn vs hslog", g.turn, r["turn"])
         check("tiers vs hslog", rec["tiers"], [tuple(x) for x in r["tiers"] if x[1] != 1])
-        check("tribes vs hslog-method", g.lobby_races, r["races_top5"])
+        if len(r["races_top5"]) < 5:  # a short game shows fewer tribes than the lobby has
+            check("tribes vs hslog-method", set(r["races_top5"]) <= set(g.lobby_races), True)
+        else:
+            check("tribes vs hslog-method", g.lobby_races, r["races_top5"])
         mine = [([c for c, _ in o.options], [c for c, _ in o.picked]) for o in rec["offers"]]
         theirs = [(c["options"], c.get("picked", [])) for c in r["choices"]]
         check("choices vs hslog", len(mine), len(theirs))

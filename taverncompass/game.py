@@ -47,10 +47,11 @@ def _play_minions(game: Game) -> list:
                   key=lambda e: int(e.tag("ZONE_POSITION", "0") or 0))
 
 
-def _side_input(game: Game, hero, minions, ctrl, tier, deity_ent=None, deity_dbf=None) -> dict:
+def _side_input(game: Game, hero, minions, ctrl, tier, deity_ent=None, deity_dbf=None, hand=()) -> dict:
     """One side of a combat as the simulator takes it (taverncompass.sim.side_input). `deity_ent`:
-    the side's hidden Deity entity (BG_OldGod), `deity_dbf`: the lobby's, when the side has none."""
-    ids = {str(e.id) for e in minions}
+    the side's hidden Deity entity (BG_OldGod), `deity_dbf`: the lobby's, when the side has none.
+    `hand`: its minions in hand (for the opponent, those the game puts there for the combat)."""
+    ids = {str(e.id) for e in list(minions) + list(hand)}
     enchants: dict = {}
     for e in game.in_play.values():
         if e.tag("CARDTYPE") == "ENCHANTMENT" and e.tag("ATTACHED") in ids:
@@ -75,7 +76,7 @@ def _side_input(game: Game, hero, minions, ctrl, tier, deity_ent=None, deity_dbf
     loaded = []
     for hp_ in held:
         ent = _num(hp_, "TAG_SCRIPT_DATA_ENT_1") if hp_.tag("CARDTYPE") == "HERO_POWER" else 0
-        m = game.entities.get(ent) if ent else None
+        m = game.entities.get(ent) if ent and hp_.card_id not in AIMED_POWERS else None
         if m is not None and m.tag("CARDTYPE") == "MINION":
             loaded.append(dict(minion(m), power=hp_.card_id))
     out = {"hero": hero.card_id if hero is not None else "", "tier": tier,
@@ -84,6 +85,8 @@ def _side_input(game: Game, hero, minions, ctrl, tier, deity_ent=None, deity_dbf
            "powers": sorted(e.card_id for e in held if e.tag("CARDTYPE") == "HERO_POWER"),
            "extras": sorted(e.card_id for e in held if e.tag("CARDTYPE") in EXTRA_TYPES),
            "player": player, "minions": [minion(e) for e in minions], "loaded": loaded}
+    if hand:
+        out["hand"] = [minion(e) for e in hand]
     deity = _deity(pe, deity_ent, deity_dbf)
     if deity:
         out["deity"] = deity
@@ -114,6 +117,10 @@ COUNTER_TAGS = ("NUM_SPELLS_PLAYED_THIS_GAME", "3088", "3873", "4639", "2878", "
 PLAYER_ENCHANTS = {"BG_TTN_401pe": ("AUTOMATONS", None), "BG25_011pe": ("UNDEAD_ATK", "UNDEAD_HP")}
 COUNTER_ENCHANTS = ("BG25_011pe",)  # read by Tracker._counters
 DEITY = "BG_OldGod"  # each player's hidden Deity: BACON_EVOLUTION_CARD_ID names it
+# Powers aimed at a minion on the board: TAG_SCRIPT_DATA_ENT_1 is a set-aside copy of it (Teron
+# Gorefiend's, to resummon), not a loaded minion. The target carries the power's enchantment.
+AIMED_POWERS = {"BG25_HERO_103p"}
+LEFT = "3479"  # 1 on a player who left (for us: conceded from the menu; the client then leaves the game)
 TAG_TRANSFER = "Bacon_TagTransferPlayerE"  # the opponent's counters, attached to its player entity each combat
 
 
@@ -166,6 +173,7 @@ class Tracker:
         # After PLAYSTATE=LOST the place is settled at STATE=COMPLETE (see _conclude): the place we
         # had at the loss, and one written to our hero after it.
         self._place_at_loss: int | None = None
+        self._left = False  # we left the game: the place the game gives us next is final (tests ConcedeTest)
         self._place_after_loss: int | None = None
         self.spectating = False  # between "Begin Spectating" and "End Spectator Mode"
         # GameState runs a combat in about a second; the client then animates it for 12-45 s.
@@ -176,6 +184,8 @@ class Tracker:
     # --- input ---------------------------------------------------------------------------
     def set_log_path(self, path) -> None:
         """A new client launch (path None until it writes Power.log), or its Power.log appeared."""
+        if self._left:
+            self._conclude()  # we had left the game: its place stands
         if self.game is not None and not self.game.finished and self.game.hero_card:
             self.game.interrupted = True  # the old client's log ended mid-game
         if path is None:
@@ -198,7 +208,7 @@ class Tracker:
 
     def close(self) -> list[ev.Event]:
         self.parser.close()
-        if self._place_at_loss is not None:
+        if self._place_at_loss is not None or self._left:
             self._conclude()
         return self._take()
 
@@ -302,8 +312,8 @@ class Tracker:
                     prev.interrupted = False
                     self._emit(ev.GameResumed)
                 return
-            if self._place_at_loss is not None:
-                self._conclude()  # the log ended between our loss and the game's end
+            if self._place_at_loss is not None or self._left:
+                self._conclude()  # the log ended between our loss (or leaving) and the game's end
             elif prev.hero_card:
                 self._finish(game_over=False)  # the log ended mid-game (client restart)
         if not value.startswith("GT_BATTLEGROUNDS"):
@@ -457,7 +467,14 @@ class Tracker:
                 bg.placement = int(new)
             else:
                 self._place_after_loss = int(new)
+            if self._left:
+                self._conclude()
+                return
         pe = game.player_entity(game.local_player_id)
+        if pe is not None and e.id == pe.id and tag == LEFT and new == "1" and not bg.finished:
+            # No PLAYSTATE or STATE=COMPLETE follows: our place comes right after, then the next game.
+            bg.conceded, self._left = True, True
+            bg.final_board = self._board(game)
         if pe is not None and e.id == pe.id and tag == "PLAYSTATE" and new == "CONCEDED":
             bg.conceded = True  # the final place is still to come, with the LOST that follows
         if pe is not None and e.id == pe.id and tag == "PLAYSTATE" and new in ("LOST", "WON") \
@@ -515,20 +532,27 @@ class Tracker:
         pid = str(game.local_player_id)
         minions = _play_minions(game)
         theirs = [e for e in minions if e.tag("CONTROLLER") != pid]
-        ctrl = theirs[0].tag("CONTROLLER") if theirs else None
         opp_hero = next((e for e in game.in_play.values() if e.tag("CARDTYPE") == "HERO" and e.tag("CONTROLLER") != pid),
                         None)
+        # The opponent's hero tells its side also when its board is empty (its minions may come from hand)
+        ctrl = opp_hero.tag("CONTROLLER") if opp_hero is not None else theirs[0].tag("CONTROLLER") if theirs else None
         o = bg.opponents.get(bg.next_opponent)
         return {"turn": bg.turn, "seat": bg.next_opponent, "ghost": bool(o and o.dead_turn is not None),
                 "cap": bg.damage_cap, "anomaly": bg.anomaly_dbf, "first": None,
                 "sides": [self._my_side(game), _side_input(game, opp_hero, theirs, ctrl, o.tier if o else 1,
-                                                           self._deity_of(ctrl), bg.deity_dbf)],
+                                                           self._deity_of(ctrl), bg.deity_dbf, self._hand(ctrl))],
                 "result": None, "taken": 0, "dealt": None}
 
     def _my_side(self, game: Game) -> dict:
         pid = str(game.local_player_id)
         return _side_input(game, self._local_hero(game), [e for e in _play_minions(game) if e.tag("CONTROLLER") == pid],
-                           pid, self.game.tier, self._deity_of(pid), self.game.deity_dbf)
+                           pid, self.game.tier, self._deity_of(pid), self.game.deity_dbf, self._hand(pid))
+
+    def _hand(self, ctrl) -> list:
+        """The minions `ctrl` holds in hand, left to right."""
+        return sorted((e for e in self._minions.values() if e.tag("ZONE") == "HAND" and e.tag("CARDTYPE") == "MINION"
+                       and ctrl is not None and e.tag("CONTROLLER") == ctrl),
+                      key=lambda e: int(e.tag("ZONE_POSITION", "0") or 0))
 
     def _damage_cap(self, ge):
         cap = ge.tag("BACON_COMBAT_DAMAGE_CAP", "")
@@ -744,6 +768,7 @@ class Tracker:
             late = self._place_after_loss
             bg.placement = late if self._place_at_loss in taken and late and late not in taken else self._place_at_loss
         self._place_at_loss = self._place_after_loss = None
+        self._left = False
         self._finish(game_over=True)
 
     def _finish(self, game_over: bool):

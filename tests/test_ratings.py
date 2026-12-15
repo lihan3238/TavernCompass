@@ -89,6 +89,10 @@ class RatingTest(unittest.TestCase):
         boards = [{6: ids(B, 3)}] + [{6: ids(FILL, 3)}] * 7
         twice = lobby(1, [1, 1, 3, 4, 5, 6, 7, 8], boards)
         self.assertEqual(ratings.seats_of(twice), [])  # two players on place 1
+        left = lobby(1, [8, 2, 3, 4, 5, 6, 7, 8], boards)  # we left at once; the 8 of a living player is stale
+        for o in left["lobby_heroes"]:
+            o["dead_turn"] = None
+        self.assertEqual(len(ratings.seats_of(left)), 8)
         crowded = lobby(1, list(range(1, 9)), [{6: ids(POOL, 8)}] + boards[1:])
         self.assertEqual(ratings.seats_of(crowded), [])  # 8 minions on the final board
         a = lobby(2, list(range(1, 9)), boards)

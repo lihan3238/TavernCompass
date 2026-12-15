@@ -50,5 +50,16 @@ def summarize(events):
 # Two games. In the second, two of the last three players die in the same round (turn 12): at our
 # PLAYSTATE=LOST we hold a provisional 2nd, and right after it the game moves us to 3rd and the
 # other one to 2nd. HDT: 5th, then 3rd.
+# We left from the menu in the shop phase of turn 3 (15:17:14): our player entity gets tag 3479 and
+# our hero place 8, and the client leaves the game: no PLAYSTATE=LOST, no STATE=COMPLETE. The next
+# game's CREATE_GAME follows. No HDT record (it was not running).
+CONCEDE = Path(__file__).parent / "fixtures" / "bg_concede.Power.log.gz"
+CONCEDE_FOLDER = "Hearthstone_2026_12_15_14_52_29"
+
+# The turn-4 fight (TURN 8): the opponent has no minion on its board and a golden Flighty Scout put
+# in its hand for the combat; at Start of Combat the scout summons a copy of itself. We lost (3).
+HAND_SCOUT = Path(__file__).parent / "fixtures" / "bg_hand_scout.Power.log.gz"
+HAND_SCOUT_FOLDER = "Hearthstone_2026_12_15_14_52_29"
+
 SHARED_ROUND = Path(__file__).parent / "fixtures" / "bg_shared_round.Power.log.gz"
 SHARED_ROUND_FOLDER = "Hearthstone_2026_12_14_23_05_21"

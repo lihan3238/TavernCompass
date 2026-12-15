@@ -9,6 +9,8 @@ from taverncompass.panels import ingame
 from taverncompass.sim import Odds, odds, side_input
 from taverncompass.store import Store
 
+from .helpers import HAND_SCOUT, HAND_SCOUT_FOLDER, replay
+
 US = {"hero": "TB_BaconShop_HERO_42_SKIN_B", "tier": 4, "health": 5, "armor": 2,
       "minions": [{"card": "BG32_891", "atk": 6, "hp": 4, "max_hp": 4, "golden": False, "kw": {"TAUNT": 1},
                    "ench": ["X"], "data": [1, 0, 0, 0]}]}
@@ -290,5 +292,33 @@ class BgsimTest(unittest.TestCase):
             self.assertLess(win, 0.1)
             self.assertGreater(loss, 0.3)
             self.assertGreater(rates(us, them, 6)[0], 0.3)  # before turn 7 Vanndar copies nothing
+        finally:
+            sim.close()
+
+    def test_hand_and_aimed_power(self):
+        """The opponent's only minion is a Flighty Scout in hand (it summons a copy of itself at
+        Start of Combat): a sure loss, not the sure win of an empty board. Teron's power destroys
+        the minion carrying its enchantment at Start of Combat (its Deathrattle fires), then brings
+        it back: a win, not the tie of two shields."""
+        from taverncompass.sim import Simulator
+        t, _ = replay(path=HAND_SCOUT, folder=HAND_SCOUT_FOLDER)
+        c = t.game.combats[4]
+        us, them = c["sides"]
+        self.assertEqual((them["minions"], [m["card"] for m in them["hand"]], them["powers"]),
+                         ([], ["BG32_330_G"], ["TB_BaconShop_HP_041c"]))
+        self.assertEqual(c["result"], "L")
+        teron = {"hero": "BG25_HERO_103", "tier": 1, "health": 30, "armor": 14, "powers": ["BG25_HERO_103p"],
+                 "minions": [{"card": "BG29_611", "atk": 1, "hp": 1, "max_hp": 1, "tier": 1,
+                              "kw": {"DIVINE_SHIELD": 1, "DEATHRATTLE": 1}, "ench": ["BG25_HERO_103pe"]}]}
+        golden_shield = {"hero": "TB_BaconShop_HERO_55", "tier": 2, "health": 30, "powers": ["TB_BaconShop_HP_056"],
+                         "minions": [{"card": "BG32_236", "atk": 2, "hp": 2, "max_hp": 2, "golden": True, "tier": 1,
+                                      "kw": {"DIVINE_SHIELD": 1}}]}
+        sim = Simulator(BGSIM)
+        try:
+            ans = sim.run(us, them, 300, 1, False, 4)
+            self.assertEqual(ans["loss"], ans["n"])
+            unaimed = dict(teron, minions=[dict(teron["minions"][0], ench=[])])
+            self.assertEqual(sim.run(unaimed, golden_shield, 300, 1, False, 2)["tie"], 300)
+            self.assertEqual(sim.run(teron, golden_shield, 300, 1, False, 2)["win"], 300)
         finally:
             sim.close()

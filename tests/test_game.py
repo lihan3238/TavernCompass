@@ -3,14 +3,15 @@
 Expected values were checked against HDT, which reads results and lobby tribes from game memory:
 game 1 Maiev finished 8th, game 2 Chef Nomi finished 1st with demon/pirate/mech/beast/quilboar.
 """
+import time
 import unittest
 
 from taverncompass import events as ev
 from taverncompass.game import Tracker
 from taverncompass.panels import between, ingame
 
-from .helpers import (LAST_LEAVES, LAST_LEAVES_FOLDER, RECONNECT, RECONNECT_FOLDER, SHARED_ROUND,
-                      SHARED_ROUND_FOLDER, fixture_bytes, replay, summarize)
+from .helpers import (CONCEDE, CONCEDE_FOLDER, LAST_LEAVES, LAST_LEAVES_FOLDER, RECONNECT, RECONNECT_FOLDER,
+                      SHARED_ROUND, SHARED_ROUND_FOLDER, fixture_bytes, replay, summarize)
 
 
 class TrackerTest(unittest.TestCase):
@@ -231,6 +232,23 @@ class RealReconnectTest(unittest.TestCase):
         o = self.g.opponents[1]
         self.assertEqual((o.hero_card, o.hero_name, o.dead_turn, o.board_turn), ("BG37_HERO_301", "伊特努丝", 5, 7))
         self.assertFalse(any("KelThuzad" in o.hero_card for o in self.g.opponents.values()))
+
+
+class ConcedeTest(unittest.TestCase):
+    """We leave from the menu: the game ends for us at once, on the place the game gives us, though
+    no PLAYSTATE=LOST or STATE=COMPLETE follows (the client has left)."""
+
+    def test_the_place_at_leaving(self):
+        _, events = replay(path=CONCEDE, folder=CONCEDE_FOLDER)
+        ended = [e for e in events if isinstance(e, ev.GameEnded)]
+        self.assertEqual(len(ended), 1)
+        g = ended[0].game
+        self.assertEqual((g.game_seed, g.placement, g.completed, g.conceded, g.interrupted),
+                         ("809639597", 8, True, True, False))
+        self.assertEqual((max(g.turns), g.hero_card), (3, "BG22_HERO_305"))
+        self.assertEqual(time.strftime("%H:%M:%S", time.localtime(g.ended_at)), "15:17:14")  # not at the next game
+        nxt = [e.game for e in events if isinstance(e, ev.GameStarted)][-1]
+        self.assertEqual((nxt.game_seed, nxt.finished), ("1608891807", False))
 
 
 class LastOpponentLeavesTest(unittest.TestCase):

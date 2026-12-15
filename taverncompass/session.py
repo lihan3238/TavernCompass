@@ -422,7 +422,7 @@ class Session:
             self.trace.flush()
 
     def _trace_panel(self, e, name: str = "Current"):
-        g = self.tracker.game
+        g = getattr(e, "game", None) or self.tracker.game  # an earlier game's end can come with the next one
         self._trace({"event": type(e).__name__ if e else name, "seed": g.game_seed if g else "",
                      "logged_at": getattr(getattr(e, "offer", None), "logged_at", "") or self.tracker.parser.clock,
                      "panel": self.panel.to_dict()})
