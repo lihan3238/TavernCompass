@@ -121,7 +121,7 @@ def main(argv=None):
 
     lower_priority()
     hs = find_hs_dir(args.hs_dir or cfg.get("hs_dir"))
-    problem = log_config_problem() or (None if hs else "找不到炉石安装目录：在 config.json 里设置 hs_dir")
+    problem = log_config_problem(hs) or (None if hs else "找不到炉石安装目录：在 config.json 里设置 hs_dir")
     from .sim import EXE, OddsWorker, Simulator
     sim_exe = Path(__file__).resolve().parent.parent / EXE  # deploy.sh puts it beside the package
     odds = OddsWorker(Simulator(sim_exe)) if cfg.get("simulate", True) and sim_exe.is_file() else None

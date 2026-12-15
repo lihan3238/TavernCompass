@@ -108,7 +108,10 @@ def run_window(session: Session, tail: Tail | None, cfg: dict):
     def rescale():
         """Text in proportion to the game (a 4K screen at 150% draws the game twice as high as the
         design's 1080 at 125%, our fonts only 1.2 times as large)."""
-        f = layout.text_scale(fg.hearthstone_rect(), root.winfo_fpixels("1i"))
+        rect = fg.hearthstone_rect()
+        if rect is None:  # not in front: the windows are hidden, keep their size
+            return
+        f = layout.text_scale(rect, root.winfo_fpixels("1i"))
         if f != scaled["by"]:
             scaled["by"] = f
             for w in (ov, lobby_win, tiers_win, hover_win, banner_win, guide_win, *markers):

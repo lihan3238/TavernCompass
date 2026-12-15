@@ -54,7 +54,7 @@
 - **意外中断**：客户端崩溃或退出时日志就停在那里；再启动会新建 `Logs\Hearthstone_<时间>` 目录，`Power.log` 要到进了对局才有。新目录一出现就算客户端重启了，没打完的对局标为 `interrupted`；重连回同一局就接着显示（`GameResumed`），进了别的对局，旧的那局不入库（`tests/test_tail.py`）。
 - **多局日志**：本方 PlayerID 每局都会变（按 CREATE_GAME 分段解析）。`GAME_SEED` 每局唯一，是数据库主键。
 - **观战**：`Begin Spectating`（不含"2nd"）到 `End Spectator` 之间开始的对局不入库。行的格式取自 Firestone 的 MIT 转换器，还没在真实日志里见过：第一次观战后核对并做夹具。
-- **日志文件**：只跟名字最大的 `Logs\Hearthstone_<时间>` 目录，否则会把旧对局当直播重放；客户端退出时 `Power.log` 改名为 `Power_old.log`。`log.config` 的 `[Power]` 需要 `LogLevel=1`、`FilePrinting=True`、`Verbose=True`。
+- **日志文件**：只跟名字最大的 `Logs\Hearthstone_<时间>` 目录，否则会把旧对局当直播重放；客户端退出时 `Power.log` 改名为 `Power_old.log`。`log.config` 的 `[Power]` 需要 `LogLevel=1`、`FilePrinting=True`、`Verbose=True`；安装目录的 `client.config` 还要有 `[Log]` `FileSizeLimit.Int=-1`（HDT 和 Firestone 都写），否则 `Power.log` 到约 10 MB 就不再写，浮窗停在那一刻（2026-12-15 在没装 HDT 的机器上，第二局中途停在 10,247,254 字节）。
 - **日志里没有的**：分数和本局的 5 个种族。试过把 EndOfGame、Net、Packets、Bob、Rachelle、Ben、Party、Zone 类日志全开（2026-12-15）：`Net.log` 只在登录和局末记 `OnNetCacheObjReceived SAVE --> NetCacheBaconRatingInfo`，不写数值。不必再试。
 - **译名**以卡牌文本为准，不要猜（ABERRATION 是"畸变怪"）；查不到官方译名的用中性说法（anomaly 写"规则"）。
 

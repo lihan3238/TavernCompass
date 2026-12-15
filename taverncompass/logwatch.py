@@ -103,29 +103,37 @@ class Tail:
         return [c.decode("utf-8", "replace") for c in complete], switched
 
 
-def log_config_problem() -> str | None:
-    """Hearthstone writes Power.log only if log.config enables it (HDT normally sets this up).
-
-    Returns a short Chinese message when the [Power] section is missing or incomplete.
-    """
-    base = os.environ.get("LOCALAPPDATA")
-    if not base:
-        return None
-    path = Path(base) / "Blizzard" / "Hearthstone" / "log.config"
+def _ini(path: Path) -> dict | None:
+    """{section: {key: value}} of an ini-style file, None if it cannot be read."""
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return f"缺少 {path}：炉石不会写 Power.log"
-    section, power = None, {}
+        return None
+    out, section = {}, None
     for raw in text.splitlines():
         line = raw.strip()
         if line.startswith("[") and line.endswith("]"):
-            section = line[1:-1]
-        elif section == "Power" and "=" in line:
+            section = out.setdefault(line[1:-1], {})
+        elif section is not None and "=" in line:
             k, v = line.split("=", 1)
-            power[k.strip()] = v.strip()
-    want = {"LogLevel": "1", "FilePrinting": "True", "Verbose": "True"}
-    bad = [k for k, v in want.items() if power.get(k, "").lower() != v.lower()]
-    if bad:
-        return "log.config 的 [Power] 需要 LogLevel=1、FilePrinting=True、Verbose=True（改完重启炉石）"
+            section[k.strip()] = v.strip()
+    return out
+
+
+def log_config_problem(hs_dir: Path | None = None) -> str | None:
+    """Hearthstone writes Power.log only if log.config enables it, and stops writing it at about
+    10 MB (often mid-game) unless client.config in the game's folder lifts the limit. HDT and
+    Firestone set both up. Returns a short Chinese message when one is missing."""
+    base = os.environ.get("LOCALAPPDATA")
+    if base:
+        path = Path(base) / "Blizzard" / "Hearthstone" / "log.config"
+        conf = _ini(path)
+        if conf is None:
+            return f"缺少 {path}：炉石不会写 Power.log"
+        power = conf.get("Power", {})
+        want = {"LogLevel": "1", "FilePrinting": "True", "Verbose": "True"}
+        if any(power.get(k, "").lower() != v.lower() for k, v in want.items()):
+            return "log.config 的 [Power] 需要 LogLevel=1、FilePrinting=True、Verbose=True（改完重启炉石）"
+    if hs_dir is not None and (_ini(Path(hs_dir) / "client.config") or {}).get("Log", {}).get("FileSizeLimit.Int") != "-1":
+        return f"炉石日志写到 10 MB 就停：在 {Path(hs_dir) / 'client.config'} 写 [Log] 和 FileSizeLimit.Int=-1（改完重启炉石）"
     return None

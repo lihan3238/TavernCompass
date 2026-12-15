@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from taverncompass.game import Tracker
-from taverncompass.logwatch import Tail
+from taverncompass.logwatch import Tail, log_config_problem
 
 from .helpers import FOLDER, fixture_bytes, replay, summarize
 
@@ -199,3 +199,32 @@ class InterruptedGameTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LogConfigTest(unittest.TestCase):
+    def test_power_log_enabled_and_unlimited(self):
+        with tempfile.TemporaryDirectory() as d:
+            local, hs = Path(d) / "local", Path(d) / "hs"
+            (local / "Blizzard" / "Hearthstone").mkdir(parents=True)
+            hs.mkdir()
+            old = os.environ.get("LOCALAPPDATA")
+            os.environ["LOCALAPPDATA"] = str(local)
+            try:
+                self.assertIn("缺少", log_config_problem(hs))
+                (local / "Blizzard" / "Hearthstone" / "log.config").write_text(
+                    "[Power]\r\nLogLevel=1\r\nFilePrinting=True\r\nVerbose=False\r\n")
+                self.assertIn("Verbose=True", log_config_problem(hs))
+                (local / "Blizzard" / "Hearthstone" / "log.config").write_text(
+                    "[Power]\r\nLogLevel=1\r\nFilePrinting=true\r\nVerbose=True\r\n")
+                # without client.config the game stops writing Power.log at about 10 MB, mid-game
+                self.assertIn("10 MB", log_config_problem(hs))
+                (hs / "client.config").write_text("[Log]\nFileSizeLimit.Int=20000")
+                self.assertIn("FileSizeLimit.Int=-1", log_config_problem(hs))
+                (hs / "client.config").write_text("[Log]\nFileSizeLimit.Int=-1")  # what HDT writes
+                self.assertIsNone(log_config_problem(hs))
+                self.assertIsNone(log_config_problem())  # the game folder unknown: that is reported apart
+            finally:
+                if old is None:
+                    del os.environ["LOCALAPPDATA"]
+                else:
+                    os.environ["LOCALAPPDATA"] = old

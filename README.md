@@ -29,7 +29,7 @@
 2. 下载本仓库并解压。要用战斗模拟，还要把 `bgsim.exe` 放进解压出的目录：从本仓库的 Releases（发布页）下载，或者用 `sim/` 自己编译。
 3. 双击 `TavernCompass.pyw` 启动。出了问题，看 `%APPDATA%\TavernCompass\error.log`。
 
-炉石要开着日志：在 `%LOCALAPPDATA%\Blizzard\Hearthstone\log.config` 的 `[Power]` 段里，写上 `LogLevel=1`、`FilePrinting=True`、`Verbose=True`。装过 HDT（Hearthstone Deck Tracker，炉石记牌器）的电脑已经配好；没配好时，浮窗会提示。
+炉石要开着日志：在 `%LOCALAPPDATA%\Blizzard\Hearthstone\log.config` 的 `[Power]` 段里，写上 `LogLevel=1`、`FilePrinting=True`、`Verbose=True`；再在炉石安装目录的 `client.config` 里写上 `[Log]` 和 `FileSizeLimit.Int=-1`，否则日志写到 10 MB 就停（常常在对局中间）。装过 HDT（Hearthstone Deck Tracker，炉石记牌器）的电脑已经配好；没配好时，浮窗会提示。
 
 ## 流派攻略
 
