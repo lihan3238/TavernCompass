@@ -1,0 +1,168 @@
+"""Combat odds from the bgsim helper (sim/: the HSBRSIM engine behind a JSON-lines pipe).
+
+A request is two sides as Tracker._snapshot_combat records them; the answer counts wins, ties
+and losses over n simulated fights and the damage of each. `Odds` turns that into what the
+overlay shows, with the early-game damage cap and both heroes' health applied.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .events import base_hero_id
+
+EXE = "bgsim.exe" if sys.platform == "win32" else "bgsim"
+
+
+@dataclass
+class Odds:
+    n: int
+    win: float
+    tie: float
+    loss: float
+    lethal_us: float  # we die in this fight
+    lethal_them: float  # they die
+    unknown: list  # card ids the engine lacks (their minions were left out)
+    unmatched: list = field(default_factory=list)  # cards whose grown numbers bgsim could not map (ran as printed)
+    dealt: tuple | None = None  # damage we deal when we win: 10th to 90th percentile (HDT's "AVG" range)
+    taken: tuple | None = None  # damage we take when we lose, the same way
+
+
+# What bgsim maps to the engine's player counters (see Tracker._player_counters and sim/src/main.rs).
+PLAYER_TAGS = ("NUM_SPELLS_PLAYED_THIS_GAME", "3088", "3873", "4639", "2878", "4799", "4768", "3670", "4468", "4469",
+               "TAVERN_SPELL_ATTACK_INCREASE", "TAVERN_SPELL_HEALTH_INCREASE",
+               "BACON_BLOODGEMBUFFATKVALUE", "BACON_BLOODGEMBUFFHEALTHVALUE", "AUTOMATONS", "UNDEAD_ATK", "UNDEAD_HP")
+
+
+def side_input(side: dict) -> dict:
+    hero = side.get("hero") or ""
+    return {"hero": base_hero_id(hero) if hero else "", "powers": side.get("powers", []), "tier": side.get("tier", 1),
+            "health": side.get("health"), "armor": side.get("armor", 0),
+            "player": {k: v for k, v in side.get("player", {}).items() if k in PLAYER_TAGS},
+            "minions": [{k: m[k] for k in MINION_KEYS if k in m} for m in side.get("minions", [])],
+            "loaded": [{k: m[k] for k in MINION_KEYS + ("power",) if k in m} for m in side.get("loaded", [])]}
+
+
+MINION_KEYS = ("card", "atk", "hp", "max_hp", "golden", "kw", "data", "ench")
+
+
+def spread(hist: list, cap: int | None) -> tuple | None:
+    """10th and 90th percentile of a damage histogram (count per damage), held to the cap."""
+    total = sum(hist)
+    if not total:
+        return None
+    out = []
+    for q in (0.1, 0.9):
+        seen = 0
+        for d, c in enumerate(hist):
+            seen += c
+            if seen >= q * total:
+                out.append(min(d, cap) if cap else d)
+                break
+    return tuple(out)
+
+
+def odds(answer: dict, us: dict, them: dict, cap: int | None, ghost: bool = False) -> Odds:
+    """Rates from a bgsim answer; lethal uses both sides' health + armor and the damage cap."""
+    n = max(1, answer["n"])
+
+    def deadly(hist, side):
+        hp = (side.get("health") or 0) + (side.get("armor") or 0)
+        if hp <= 0:
+            return 0.0
+        return sum(c for d, c in enumerate(hist) if (min(d, cap) if cap else d) >= hp) / n
+    return Odds(n, answer["win"] / n, answer["tie"] / n, answer["loss"] / n,
+                deadly(answer.get("dmg_loss", []), us), 0.0 if ghost else deadly(answer.get("dmg_win", []), them),
+                answer.get("unknown", []), answer.get("unmatched", []),
+                spread(answer.get("dmg_win", []), cap), spread(answer.get("dmg_loss", []), cap))
+
+
+class Simulator:
+    """One bgsim process, started on first use; requests are serialised."""
+
+    def __init__(self, exe: Path):
+        self.exe = Path(exe)
+        self.proc: subprocess.Popen | None = None
+        self.lock = threading.Lock()
+
+    def _start(self):
+        # below normal priority: the game comes first (BELOW_NORMAL_PRIORITY_CLASS)
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+        self.proc = subprocess.Popen([str(self.exe)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.DEVNULL, text=True, encoding="utf-8", bufsize=1,
+                                     creationflags=flags)
+
+    def run(self, us: dict, them: dict, n: int = 1000, seed: int = 1, ghost: bool = False) -> dict:
+        req = json.dumps({"n": n, "seed": seed, "a": side_input(us), "b": side_input(them), "ghost": ghost})
+        with self.lock:
+            for attempt in (0, 1):  # a crashed helper is restarted once
+                if self.proc is None or self.proc.poll() is not None:
+                    self._start()
+                try:
+                    self.proc.stdin.write(req + "\n")
+                    self.proc.stdin.flush()
+                    line = self.proc.stdout.readline()
+                    if line:
+                        return json.loads(line)
+                except (OSError, ValueError):
+                    pass
+                self.close()
+        raise RuntimeError("bgsim did not answer")
+
+    def combat(self, record: dict, n: int = 1000, seed: int = 1) -> Odds:
+        """Odds for a recorded combat (Tracker._snapshot_combat)."""
+        us, them = record["sides"]
+        ans = self.run(us, them, n, seed, record.get("ghost", False))
+        if "error" in ans:
+            raise RuntimeError(ans["error"])
+        return odds(ans, us, them, record.get("cap"), record.get("ghost", False))
+
+    def close(self):
+        if self.proc is not None:
+            try:
+                self.proc.kill()
+            except OSError:
+                pass
+            self.proc = None
+
+
+class OddsWorker:
+    """Runs simulations off the UI thread. Only the latest request matters: a board that changes
+    while a simulation runs replaces the waiting request."""
+
+    def __init__(self, sim: Simulator, n: int = 1000):
+        self.sim, self.n = sim, n
+        self._want = None  # (key, us, them, cap, ghost)
+        self._done: tuple | None = None  # (key, Odds or None)
+        self._cv = threading.Condition()
+        self.error = ""
+        threading.Thread(target=self._loop, daemon=True, name="bgsim").start()
+
+    def want(self, key, us: dict, them: dict, cap, ghost: bool):
+        with self._cv:
+            self._want = (key, us, them, cap, ghost)
+            self._cv.notify()
+
+    def result(self):
+        with self._cv:
+            return self._done
+
+    def _loop(self):
+        while True:
+            with self._cv:
+                while self._want is None:
+                    self._cv.wait()
+                key, us, them, cap, ghost = self._want
+                self._want = None
+            try:
+                ans = self.sim.run(us, them, self.n, seed=1, ghost=ghost)
+                o = odds(ans, us, them, cap, ghost) if "error" not in ans else None
+                self.error = ans.get("error", "")
+            except (RuntimeError, OSError) as e:
+                o, self.error = None, str(e)
+            with self._cv:
+                self._done = (key, o)

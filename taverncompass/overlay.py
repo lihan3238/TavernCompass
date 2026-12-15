@@ -1,0 +1,494 @@
+"""Always-on-top, non-activating tkinter window that draws a view.Panel over Hearthstone."""
+from __future__ import annotations
+
+import sys
+import tkinter as tk
+from tkinter import font as tkfont
+
+from .panels.base import Panel
+
+COLORS = {"": "#e8e6e3", "bold": "#e8e6e3", "dim": "#8b93a1", "gold": "#e0b252", "good": "#6fcf97", "bad": "#eb6f6f",
+          "hot": "#f2c45a", "alert": "#ff8a80", "win": "#7ee2a8"}
+# Styles drawn on a chip, and the brighter shade a new one blinks with: things to act on now.
+CHIP = {"hot": ("#3a3426", "#5c4d24"), "alert": ("#40252a", "#6b2e35"), "win": ("#1f3a2a", "#2b5a3d")}
+BLINKS = 6  # half-periods of the blink of a chip that was not on screen before
+FOLD = "__fold__"  # the action of a click on a window's title
+PAGE = "__page__"  # the action of a click on the row that turns a long window's page
+BG = "#161a21"
+HEADER_BG = "#1f242d"  # the title strip
+BORDER = "#343c4a"  # a 1-pixel frame that separates the window from the game behind it
+CHIP_BG = {"gold": "#3a3426", "": "#2a303a", "dim": "#1e232b"}  # tabs: chosen or known, likely, unlikely
+
+IS_WIN = sys.platform == "win32"
+if IS_WIN:
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    GWL_EXSTYLE = -20
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_NOACTIVATE = 0x80, 0x8, 0x08000000
+    SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
+    HWND_TOPMOST = -1
+    SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE = 0x1, 0x2, 0x10
+    user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+    user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+
+
+def enable_dpi_awareness():
+    """Call before creating Tk: without it Windows bitmap-stretches the window at 125%/150% scaling."""
+    if not IS_WIN:
+        return
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # per-monitor
+    except (AttributeError, OSError):
+        try:
+            user32.SetProcessDPIAware()
+        except (AttributeError, OSError):
+            pass
+
+
+class ForegroundWatch:
+    """Is Hearthstone the foreground window? Caches the answer per process id."""
+
+    def __init__(self):
+        self._pid_is_hs: dict[int, bool] = {}
+
+    def hearthstone_in_front(self, *own_hwnds) -> bool:
+        if not IS_WIN:
+            return True
+        hwnd = user32.GetForegroundWindow()
+        if hwnd and hwnd in own_hwnds:  # one of our windows, e.g. while dragging it
+            return True
+        return self._hearthstone_hwnd() is not None
+
+    def _hearthstone_hwnd(self):
+        """The foreground window if it belongs to Hearthstone, else None."""
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return None
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        known = self._pid_is_hs.get(pid.value)
+        if known is None:
+            known = self._pid_is_hs[pid.value] = self._is_hearthstone(pid.value)
+        return hwnd if known else None
+
+    def hearthstone_rect(self):
+        """(left, top, width, height) of Hearthstone's client area on screen while it is the
+        foreground window, else None."""
+        hwnd = self._hearthstone_hwnd() if IS_WIN else None
+        if hwnd is None:
+            return None
+        r, origin = wintypes.RECT(), wintypes.POINT(0, 0)
+        if not user32.GetClientRect(hwnd, ctypes.byref(r)) or not user32.ClientToScreen(hwnd, ctypes.byref(origin)):
+            return None
+        return origin.x, origin.y, r.right - r.left, r.bottom - r.top
+
+    @staticmethod
+    def cursor() -> tuple[int, int]:
+        if not IS_WIN:
+            return -1, -1
+        pt = wintypes.POINT()
+        user32.GetCursorPos(ctypes.byref(pt))
+        return pt.x, pt.y
+
+    @staticmethod
+    def _is_hearthstone(pid: int) -> bool:
+        h = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        try:
+            buf, n = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+            return bool(kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n))) and \
+                buf.value.lower().endswith("\\hearthstone.exe")
+        finally:
+            kernel32.CloseHandle(h)
+
+
+class Overlay:
+    """One panel window: the root Tk window, or a tk.Toplevel for further panels.
+
+    Its position is kept in config under `key` ("" for the main window: x, y, bottom).
+    A window in the lower half of its screen keeps its bottom edge as the panel grows.
+    """
+
+    def __init__(self, win, config: dict, key: str = "", on_move=None, menu=None, default_pos=None, on_action=None,
+                 buttons=None):
+        self.root = win
+        self.on_action = on_action  # called with Cell.action when a clickable cell is clicked
+        self.key = key
+        self.on_move = on_move
+        self.menu_items = menu  # () -> [(label, command)], shown first in the right-click menu
+        self.collapsed = False
+        self._seen: set = set()  # (style, text) of the chips on screen
+        self._now_seen: set = set()
+        self.hwnd = None
+        self._drag = None
+        self._press = None
+        self._shown = True
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.attributes("-alpha", config.get("alpha", 0.92))
+        win.configure(bg=BG, highlightthickness=1, highlightbackground=BORDER, highlightcolor=BORDER)
+        # Default: bottom-left, below HDT's left panel and above the player name. HDT's own
+        # panels take the top-right corner, the right edge and the top centre.
+        sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+        dx, dy = default_pos or (int(sw * 0.004), int(sh * 0.755))
+        x, y = config.get(key + "x", dx), config.get(key + "y", dy)
+        self.bottom = config.get(key + "bottom")  # anchored bottom edge, or None
+        self.pos = (x, y)  # where we put it: winfo_x() is 0 until the window is mapped
+        win.geometry(f"+{x}+{y}")
+        family = config.get("font", "Microsoft YaHei UI" if IS_WIN else "Noto Sans CJK SC")
+        size = config.get("font_size", 10)
+        self.font = tkfont.Font(family=family, size=size)
+        self.bold = tkfont.Font(family=family, size=size, weight="bold")
+        self.small = tkfont.Font(family=family, size=max(size - 2, 7))
+        self.small_bold = tkfont.Font(family=family, size=max(size - 2, 7), weight="bold")
+        # Title strip: the title (a click folds the window, a drag moves it) and, on the right,
+        # buttons that open and close the other windows (buttons() -> [(text, on, action)]).
+        self.buttons = buttons
+        self.titlebar = tk.Frame(win, bg=HEADER_BG)
+        self.titlebar.pack(fill="x")
+        self.header = tk.Label(self.titlebar, text="酒馆罗盘", bg=HEADER_BG, fg=COLORS["gold"], font=self.bold,
+                               anchor="w", padx=10, pady=4)
+        self.header.pack(side="left", fill="x", expand=True)
+        self.buttonbar = tk.Frame(self.titlebar, bg=HEADER_BG, padx=6)
+        self.buttonbar.pack(side="right")
+        self._bind(self.titlebar)
+        self._bind(self.header, FOLD)
+        self.draw_buttons()
+        self.tabbar = tk.Frame(win, bg=BG, padx=10, pady=4)  # packed only for a panel with tabs
+        self.body = tk.Frame(win, bg=BG, padx=10, pady=6)
+        self.max_height: int | None = None  # see set_max_height
+        self.target: tuple | None = None  # the spot window.place last put it at (before keeping it on screen)
+        self._panel: Panel | None = None
+        self._page, self._pages = 0, 1
+        win.bind("<MouseWheel>", self._wheel)
+        self.body.pack(fill="both")
+        for w in (win, self.header, self.tabbar, self.body):
+            self._bind(w)
+        win.after(50, self._apply_win_styles)
+
+    def position(self) -> dict:
+        """What to save in config after a move."""
+        x, y = self.pos
+        out = {self.key + "x": x, self.key + "y": y}
+        left, top, right, bottom = self._work_area()
+        if y + self.root.winfo_height() / 2 > (top + bottom) / 2:
+            self.bottom = y + self.root.winfo_height()
+        else:
+            self.bottom = None
+        out[self.key + "bottom"] = self.bottom
+        return out
+
+    def _work_area(self):
+        """(left, top, right, bottom) of the monitor the window is on, without the taskbar."""
+        if IS_WIN and self.hwnd:
+            class MONITORINFO(ctypes.Structure):
+                _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                            ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+            mon = user32.MonitorFromWindow(wintypes.HWND(self.hwnd), 2)  # MONITOR_DEFAULTTONEAREST
+            mi = MONITORINFO()
+            mi.cbSize = ctypes.sizeof(MONITORINFO)
+            if mon and user32.GetMonitorInfoW(mon, ctypes.byref(mi)):
+                r = mi.rcWork
+                return r.left, r.top, r.right, r.bottom
+        return 0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+
+    def move_to(self, x: int, y: int):
+        """Put the top-left corner here (kept on screen)."""
+        self.pos, self.bottom = (x, y), None
+        self.root.geometry(f"+{x}+{y}")
+        self._fit()
+
+    def _fit(self):
+        """After the content changed: keep the anchored edge, and the whole window on screen."""
+        self.root.update_idletasks()
+        w, h = self.root.winfo_reqwidth(), self.root.winfo_reqheight()
+        x, y = self.pos
+        if self.bottom is not None:
+            y = self.bottom - h
+        left, top, right, bottom = self._work_area()
+        x, y = max(left, min(x, right - w)), max(top, min(y, bottom - h))
+        if (x, y) != self.pos:
+            self.pos = (x, y)
+            self.root.geometry(f"+{x}+{y}")
+
+    # --- window behaviour -------------------------------------------------------------
+    def _bind(self, w, action: str = ""):
+        w.bind("<ButtonPress-1>", self._start_drag)
+        w.bind("<B1-Motion>", self._do_drag)
+        w.bind("<ButtonRelease-1>", lambda e: self._end_drag(e, action))
+        w.bind("<Button-3>", self._menu)
+
+    def _apply_win_styles(self):
+        if not IS_WIN:
+            return
+        self.root.update_idletasks()
+        hwnd = user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+        self.hwnd = hwnd
+        style = user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
+        user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST)
+
+    def _start_drag(self, e):
+        self._drag = (e.x_root - self.pos[0], e.y_root - self.pos[1])
+        self._press = (e.x_root, e.y_root)
+
+    def _do_drag(self, e):
+        if self._drag:
+            self.pos = (e.x_root - self._drag[0], e.y_root - self._drag[1])
+            self.root.geometry(f"+{self.pos[0]}+{self.pos[1]}")
+
+    def _end_drag(self, e, action: str = ""):
+        self._drag = None
+        moved = abs(e.x_root - self._press[0]) + abs(e.y_root - self._press[1]) > 4 if self._press else True
+        if action and not moved:  # a click, not a drag
+            if action == FOLD:
+                self._toggle()
+            elif action == PAGE:
+                self._turn_page(1, wrap=True)
+            elif self.on_action:
+                self.on_action(action)
+            return
+        if self.on_move and moved:
+            self.on_move(self.position())
+
+    def draw_buttons(self):
+        for w in self.buttonbar.winfo_children():
+            w.destroy()
+        for text, on, action in (self.buttons() if self.buttons else []):
+            lab = tk.Label(self.buttonbar, text=text, bg=CHIP_BG["gold" if on else "dim"],
+                           fg=COLORS["gold" if on else "dim"], font=self.small, padx=5, pady=0, cursor="hand2")
+            lab.pack(side="left", padx=(4, 0), pady=3)
+            self._bind(lab, action)
+
+    def _menu(self, e):
+        """Right-click menu: the window has no title bar, so this is the way to fold or quit."""
+        menu = tk.Menu(self.root, tearoff=0)
+        for label, command in (self.menu_items() if self.menu_items else []):
+            menu.add_command(label=label, command=command)
+        menu.add_command(label="展开" if self.collapsed else "折叠", command=self._toggle)
+        menu.add_separator()
+        menu.add_command(label="退出酒馆罗盘", command=self.root.quit)
+        try:
+            menu.tk_popup(e.x_root, e.y_root)
+        finally:
+            menu.grab_release()
+
+    def _toggle(self):
+        self.collapsed = not self.collapsed
+        if self.collapsed:
+            self.body.pack_forget()
+        else:
+            self.body.pack(fill="both")
+        self._fit()
+
+    def shown(self) -> bool:
+        return self._shown
+
+    @property
+    def dragging(self) -> bool:
+        return self._drag is not None
+
+    def set_visible(self, visible: bool) -> bool:
+        """Show or hide without taking focus; True if that changed anything (see restack)."""
+        if visible == self._shown:
+            return False
+        self._shown = visible
+        if IS_WIN and self.hwnd:
+            # Tk's deiconify can activate the window and take keyboard focus from the game.
+            if visible:
+                user32.ShowWindow(self.hwnd, SW_SHOWNOACTIVATE)
+                user32.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
+            else:
+                user32.ShowWindow(self.hwnd, SW_HIDE)
+        elif visible:
+            self.root.deiconify()
+        else:
+            self.root.withdraw()
+        return True
+
+    # --- content ------------------------------------------------------------------------
+    def _cell(self, text, style, row, col, font, columnspan=1, action=""):
+        chip = CHIP.get(style)
+        lab = tk.Label(self.body, text=text, bg=chip[0] if chip else BG, fg=COLORS.get(style, COLORS[""]), font=font,
+                       anchor="w", padx=4 if chip else 0, cursor="hand2" if action else "")
+        lab.grid(row=row, column=col, columnspan=columnspan, sticky="w", padx=(0, 10), pady=1 if chip else 0)
+        self._bind(lab, action)
+        if chip and (style, text) not in self._seen:  # new on the screen: blink to catch the eye
+            self._blink(lab, chip, BLINKS)
+        if chip:
+            self._now_seen.add((style, text))
+
+    def _blink(self, lab, chip, left):
+        if left <= 0:
+            return
+        try:
+            lab.configure(bg=chip[left % 2])
+        except tk.TclError:  # redrawn meanwhile
+            return
+        lab.after(220, lambda: self._blink(lab, chip, left - 1))
+
+    def _tabs(self, tabs, per_row: int, compact: bool = False):
+        for w in self.tabbar.winfo_children():
+            w.destroy()
+        if not tabs:
+            self.tabbar.pack_forget()
+            return
+        for i, cell in enumerate(tabs):
+            lab = tk.Label(self.tabbar, text=cell.text, bg=CHIP_BG.get(cell.style, CHIP_BG[""]),
+                           fg=COLORS.get(cell.style, COLORS[""]),
+                           font=(self.small_bold if cell.style == "gold" else self.small) if compact
+                           else (self.bold if cell.style == "gold" else self.font),
+                           padx=6, pady=1, cursor="hand2" if cell.action else "")
+            lab.grid(row=i // per_row, column=i % per_row, sticky="we", padx=(0, 4), pady=(0, 4))
+            self._bind(lab, cell.action)
+        self.tabbar.pack(fill="x", after=self.titlebar)
+
+    def set_max_height(self, h: int | None):
+        """The most this window may take (a stacked window: the room left in its strip). Rows past
+        it go on pages."""
+        if h == self.max_height:
+            return
+        self.max_height = h
+        if self._panel is not None and (self._pages > 1 or (h and self.root.winfo_reqheight() > h)):
+            self.render(self._panel)
+
+    def _turn_page(self, step: int, wrap: bool = False):
+        if self._pages < 2 or self._panel is None:
+            return
+        page = self._page + step
+        self._page = page % self._pages if wrap else max(0, min(self._pages - 1, page))
+        self.render(self._panel)
+
+    def _wheel(self, e):
+        self._turn_page(-1 if e.delta > 0 else 1)
+
+    def _paginate(self, rows, r: int, width: int):
+        """Past the height limit, show one page of the rows (rows: (grid row, is a gap, starts a
+        section)) and, under them, a row that turns the page."""
+        self._pages = 1
+        self.root.update_idletasks()
+        _, top, _, bottom = self._work_area()
+        limit = min(self.max_height or bottom - top, bottom - top)
+        if self.root.winfo_reqheight() <= limit or len(rows) < 2:
+            return
+        heights = [(self.body.grid_bbox(0, g, width - 1, g) or (0, 0, 0, 0))[3] for g, _, _ in rows]
+        room = limit - (self.root.winfo_reqheight() - sum(heights)) - self.small.metrics("linespace") - 4
+        pages, i, n = [], 0, len(rows)
+        while i < n:
+            while i < n and rows[i][1]:  # a page does not start with a gap
+                i += 1
+            cur, used, j = [], 0, i
+            while j < n and (not cur or used + heights[j] <= room):
+                cur.append(j)
+                used += heights[j]
+                j += 1
+            if j < n:  # full: end at the last section start (a gap, or a row with a label) if most stays
+                starts = [k for k in cur[1:] if rows[k][1] or rows[k][2]]
+                if starts and sum(heights[i:starts[-1]]) >= 0.6 * room:
+                    cur, j = [k for k in cur if k < starts[-1]], starts[-1]
+            if cur:
+                pages.append(cur)
+            i = j
+        if len(pages) < 2:
+            return
+        self._pages, self._page = len(pages), min(self._page, len(pages) - 1)
+        keep = set(pages[self._page])
+        for i, (g, _, _) in enumerate(rows):
+            if i not in keep:
+                for w in self.body.grid_slaves(row=g):
+                    w.grid_remove()
+        arrow = "▼" if self._page < self._pages - 1 else "▲"
+        self._cell(f"{arrow} 第 {self._page + 1}/{self._pages} 页 · 点击翻页", "dim", r, 0, self.small, width, PAGE)
+
+    def render(self, panel: Panel):
+        if self._panel is None or panel.title != self._panel.title:
+            self._page = 0  # another table: from its first page
+        self._panel = panel
+        self._now_seen = set()  # chips drawn this time; the ones not drawn last time blink
+        self.header.configure(text=panel.title)
+        self._tabs(panel.tabs, panel.tabs_per_row, panel.compact)
+        for w in self.body.winfo_children():
+            w.destroy()
+        width = max([len(panel.header)] + [len(r) for r in panel.rows] + [1])
+        r = 0
+        if panel.header:
+            for c, name in enumerate(panel.header):
+                self._cell(name, "dim", r, c, self.small)
+            r += 1
+        body_rows = []  # (grid row, is a gap, starts a section): what pages take
+        for row in panel.rows:
+            body_rows.append((r, not row, bool(row) and bool(row[0].text)))
+            if not row:  # a gap between two sections
+                tk.Frame(self.body, bg=BG, height=6).grid(row=r, column=0, columnspan=width)
+                r += 1
+                continue
+            for c, cell in enumerate(row):
+                if panel.compact:
+                    font = self.small_bold if cell.style == "bold" else self.small
+                else:
+                    font = self.bold if cell.style == "bold" else self.font
+                span = width - c if c == len(row) - 1 else 1  # last cell takes the remaining columns
+                self._cell(cell.text, cell.style, r, c, font, span, cell.action)
+            r += 1
+        for cell in panel.footer:
+            self._cell(cell.text, cell.style, r, 0, self.small, width)
+            r += 1
+        self._paginate(body_rows, r, width)
+        self._seen = self._now_seen
+        self._fit()
+
+
+class Marker:
+    """A small label put on a part of the game (a shop card, a hero offered): no title, not
+    draggable, never takes focus. Made at start and shown or hidden as needed."""
+
+    def __init__(self, win, config: dict):
+        self.root = win
+        self.hwnd = None
+        self._shown = True
+        self._where = None
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.attributes("-alpha", config.get("alpha", 0.92))
+        family = config.get("font", "Microsoft YaHei UI" if IS_WIN else "Noto Sans CJK SC")
+        self.font = tkfont.Font(family=family, size=max(config.get("font_size", 10) - 2, 7), weight="bold")
+        self.label = tk.Label(win, text="", font=self.font, padx=5, pady=1)
+        self.label.pack()
+        self.set_style("hot")
+        win.after(50, lambda: Overlay._apply_win_styles(self))
+
+    def set_style(self, style: str):
+        chip = CHIP.get(style, CHIP["hot"])
+        self.label.configure(bg=chip[1], fg=COLORS.get(style, COLORS["hot"]))
+        self.root.configure(bg=chip[1])
+
+    def show(self, text: str, cx: float, y_bottom: float) -> bool:
+        """Centred on cx, its bottom edge at y_bottom; True if it was hidden."""
+        if self.label.cget("text") != text:
+            self.label.configure(text=text)
+        self.root.update_idletasks()
+        w, h = self.root.winfo_reqwidth(), self.root.winfo_reqheight()
+        where = (int(cx - w / 2), int(y_bottom - h))
+        if where != self._where:
+            self._where = where
+            self.root.geometry(f"+{where[0]}+{where[1]}")
+        return self.set_visible(True)
+
+    def set_visible(self, visible: bool) -> bool:
+        return Overlay.set_visible(self, visible)
+
+    def shown(self) -> bool:
+        return self._shown
+
+
+def restack(windows) -> None:
+    """Our windows in one fixed order (bottom first), above the game: each is put on top in turn.
+    Without it the last one shown is on top, so overlapping windows swap places."""
+    shown = [w.hwnd for w in windows if w.shown() and w.hwnd]  # before the platform check: tests run it too
+    if not IS_WIN:
+        return
+    for hwnd in shown:
+        user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)

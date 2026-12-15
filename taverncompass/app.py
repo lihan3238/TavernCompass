@@ -1,0 +1,135 @@
+"""Entry point: follow Power.log, track the Battlegrounds game, show panels.
+
+python -m taverncompass                    overlay window
+python -m taverncompass --headless         print panels instead of drawing a window
+python -m taverncompass --replay PATH      replay a saved Power.log (nothing is recorded)
+python -m taverncompass --stats            your recorded results per hero
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+from .config import APP_DIR, COMMUNITY_STATS, load_config
+from .guides import GuideBook
+from .hdt import HdtResults
+from .logwatch import Tail, find_hs_dir, log_config_problem
+from .report import print_stats
+from .session import Session
+from .stats import ChainStats, JsonFileStats
+from .store import Store
+
+
+def run_headless(session: Session, tail: Tail | None, seconds: float):
+    def show():
+        if session.dirty:
+            print(session.panel.text(), flush=True)
+            session.dirty = False
+        if session.lobby_dirty:
+            print(session.lobby_panel.text() if session.lobby_panel else "[全体对手] —", flush=True)
+            session.lobby_dirty = False
+
+    end = time.time() + seconds if seconds else None
+    while tail is not None and (end is None or time.time() < end):
+        lines, switched = tail.poll()
+        if switched:
+            session.set_log_path(tail.path)
+        session.feed(lines)
+        if not tail.behind:
+            session.caught_up()
+            session.tick()
+            show()
+            time.sleep(0.25)
+
+
+def lower_priority():
+    """The game comes first: run below normal priority (Windows)."""
+    if sys.platform == "win32":
+        import ctypes
+        k = ctypes.windll.kernel32
+        k.SetPriorityClass(k.GetCurrentProcess(), 0x4000)  # BELOW_NORMAL_PRIORITY_CLASS
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="taverncompass")
+    ap.add_argument("--headless", action="store_true", help="print panels instead of drawing a window")
+    ap.add_argument("--replay", help="replay a saved Power.log (nothing is recorded)")
+    ap.add_argument("--hs-dir", help="Hearthstone install folder")
+    ap.add_argument("--seconds", type=float, default=0, help="headless: stop after N seconds")
+    ap.add_argument("--stats", action="store_true", help="print your recorded results per hero and exit")
+    ap.add_argument("--trace", help="append every panel change to this JSON-lines file")
+    ap.add_argument("--share-preview", action="store_true",
+                    help="print the anonymous records the community upload would send next, and exit")
+    args = ap.parse_args(argv)
+
+    APP_DIR.mkdir(parents=True, exist_ok=True)
+    cfg = load_config()
+    store = Store(APP_DIR / "games.sqlite")
+    if args.stats:
+        return print_stats(store)
+    if args.share_preview:
+        from .share import SETTLE, game_record
+        for stream in (sys.stdout, sys.stderr):  # a redirected Windows stream would escape the Chinese
+            stream.reconfigure(encoding="utf-8")
+        rows = store.unshared(time.time() - SETTLE)
+        print(json.dumps([game_record(r) for r in rows], ensure_ascii=False, indent=1))
+        print(f"共 {len(rows)} 局待上传" + ("" if cfg.get("share_enabled") else "（上传未开启：右键菜单打开）"),
+              file=sys.stderr)
+        return 0
+    stats = ChainStats([JsonFileStats(Path(cfg.get("stats_file", APP_DIR / "hero_stats.json"))),
+                        JsonFileStats(APP_DIR / COMMUNITY_STATS)])
+    guide_dir = Path(cfg.get("guides_dir", APP_DIR / "guides"))
+    guides = GuideBook(guide_dir, builtin=Path(__file__).resolve().parent.parent / "guides")  # beside the package
+    guides.write_howto()
+
+    if args.replay:
+        session = Session(store, stats, record=False, trace_path=args.trace, guides=guides)
+        session.live = True
+        session.set_log_path(args.replay)
+        with open(args.replay, encoding="utf-8", errors="replace") as f:
+            if args.headless:
+                for line in f:
+                    session.feed([line])
+                    if session.dirty:
+                        print(session.panel.text(), flush=True)
+                        session.dirty = False
+            else:
+                session.feed(f)
+        session.close()
+        if args.headless:
+            return 0
+        from .window import run_window
+        return run_window(session, None, cfg) or 0
+
+    lower_priority()
+    hs = find_hs_dir(args.hs_dir or cfg.get("hs_dir"))
+    problem = log_config_problem() or (None if hs else "找不到炉石安装目录：在 config.json 里设置 hs_dir")
+    from .sim import EXE, OddsWorker, Simulator
+    sim_exe = Path(__file__).resolve().parent.parent / EXE  # deploy.sh puts it beside the package
+    odds = OddsWorker(Simulator(sim_exe)) if cfg.get("simulate", True) and sim_exe.is_file() else None
+    session = Session(store, stats, trace_path=args.trace, problem=problem, hdt=HdtResults(cfg.get("hdt_results")),
+                      guides=guides, odds=odds)
+    tail = Tail(hs) if hs else None
+    if cfg.get("nodes"):
+        from .guides import COMMUNITY_DIR
+        from .share import Nodes, Sync
+        sync = Sync(APP_DIR / "games.sqlite", Nodes(cfg["nodes"], APP_DIR / "node_tokens.json"),
+                    APP_DIR / COMMUNITY_STATS, enabled=lambda: bool(cfg.get("share_enabled")),
+                    guides_dir=guide_dir / COMMUNITY_DIR, log=lambda m: print(m, file=sys.stderr))
+        sync.start()
+    if args.headless:
+        if tail is None:
+            print(problem, file=sys.stderr)
+            return 2
+        run_headless(session, tail, args.seconds)
+    else:
+        from .window import run_window
+        run_window(session, tail, cfg)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

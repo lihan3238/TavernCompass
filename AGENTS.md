@@ -1,0 +1,104 @@
+# 酒馆罗盘 TavernCompass：开发指引
+
+国服（网易）炉石传说酒馆战棋的浮窗助手：做到 HDT 和 Firestone 的酒馆战棋功能里只靠日志能合法做到的全部内容，全局统计和攻略交给去中心化的社区节点共建。界面、文档和回复用中文；代码、注释、提交信息用英文。不需要向前兼容：旧数据、旧配置、旧接口都可以直接改掉，兼容旧东西的代码直接删。功能说明在 README，节点协议在 `docs/protocol.md`，攻略格式在 `docs/guide-format.md`；这里只写从代码里看不出来的规则。维护者本机的部署和测试流程（如果有）在不进仓库的 `AGENTS.local.md`。
+
+## 硬约束
+
+- **只读日志和本机文件，不读游戏内存，不注入，不干预客户端的连接。** 对局状态只来自 `Power.log`；分数只来自 HDT 写的 `%APPDATA%\HearthstoneDeckTracker\BgsLastGames.xml`。
+- **不用未授权的统计**：HSReplay 和 Firestone 的数据（static.zerotoheroes.com）条款要求书面许可，炉石盒子没有接口。全局英雄、饰品、流派统计只来自玩家自己的 `hero_stats.json`（格式见 README）或社区节点；其余统计只用本机战绩。
+- **参考项目**（浅克隆到临时目录读，不放进本仓库，不运行里面的代码，不照抄无许可或 GPL 代码）：
+  - Firestone（Zero-to-Heroes/firestone）无许可证，只读思路；它的日志转事件层 hs-game-converter-csharp-port 是 MIT；模拟器 `@firestone-hs/simulate-bgs-battle` 保留所有权利。
+  - HDT 和 HSTracker 官方仓库已改为保留所有权利；参考 MIT 时期的分支：HDT 用 jbzdarkid/Hearthstone-Deck-Tracker（v1.60.7），HSTracker 用 Archer222arc/HSTracker（v3.7.1）和 BubbleCal/HSTracker。
+  - MIT：AutoTavern（MCG-NJU）、Gallo13th/HSBRSIM 的 `rust/`、kumatch/hsbg-kifu（日志字段 `docs/log-schema.md`）、python-hearthstone、hslog。
+  - GPL/AGPL：cinder-hs、bg-sim、tavern-ledger，只借鉴思路（本项目是 AGPL-3.0，但仍不照抄）。
+  - 卡牌数据来自 HearthstoneJSON，版权归暴雪。
+- **隐私**：
+  - 不截玩家的桌面。看浮窗用 `tools/preview.py` 在本机出图；要看游戏画面时让玩家自己截。
+  - 不读 HDT 的 `hsreplay_oauth`、`tier7_trial`、`upload_token_history.txt`。`BgsLastGames.xml` 的 `Player` 属性是账号编号，不打印、不入库、不上传。
+  - 日志里有玩家的 BattleTag：任何打印日志行的命令都先遮掉（`sed -E 's/[^ =\[]+#[0-9]+/<ME>/g'`），或者经我们的解析器只打印需要的字段。进仓库的夹具必须先过 `tools/make_fixture.py`。
+  - 上传给节点的只有 `share.game_record` 里的字段（README 列出）；加字段先想清楚能不能认出人，并同步改 README、`docs/protocol.md` 和节点的 `check_record`。
+- **攻略**：别人的攻略只供导入者自用；进社区节点或仓库的 `guides/` 要作者本人发布并声明许可（仓库里只收 CC0）。B 站专栏网页和接口都挡自动抓取，不要绕：让玩家把配图存到本机，读图后按攻防、星级和卡牌描述在卡牌表里核对卡名，再生成攻略文件。
+
+## 检查
+
+- `python3 -m unittest discover -s tests -t .` 和 `python3 -m pyflakes taverncompass tests node/compassnode node/nodetests tools/*.py tools/remote/*.py` 都要过；改了 `node/` 或 `share.py` 还要过 `PYTHONPATH=. node/.venv/bin/python -m unittest discover -s node/nodetests -t node`（虚拟环境按 `node/requirements-dev.txt` 用 uv 建）。
+- 动了解析或状态的改动，用改前改后的代码跑同一批日志比对输出（战斗输入、回合记录、名次、对手）。
+- Windows 上才有的代码路径（`IS_WIN` 分支、窗口句柄）Linux 测试跑不到：这类改动在 Linux 上至少要让同一段 Python 逻辑执行一遍（例如 `overlay.restack` 在平台判断前先读窗口状态），在 Windows 上跑起来后马上看 `%APPDATA%\TavernCompass\error.log`。Tk 回调里的异常不会让程序退出，但会让那个 `after` 循环停掉，所以循环体都包在 try 里再重新排程。
+- 新情形（Duos、投降、英雄重随、观战等）先用 `make_fixture.py` 把那局做成匿名夹具，再加测试。
+- 在另一台 Windows 上实测的脚本在 `tools/remote/`（见那里的 README）：`postgame.sh` 每局比较本程序、hslog 和 HDT 的名次、英雄、终局阵容、分数（hslog 的名次读的是同一个标签，不算独立；HDT 没开时没有真值，出局时排行榜 1–8 应互不冲突），`tools/review.py` 报按住了几场战斗、有没有超时，`tools/simeval.py` 报模拟准不准。只在不打对局时重启浮窗（会从头重读当前日志，画面会闪）。
+
+## 已验证的日志规律
+
+每条都有测试锁定（主要在 `tests/test_game.py`），改之前先读对应测试。
+
+- **两条流**：`GameState.*` 是服务器状态，`PowerTaskList.*` 是客户端播放动画时的重复。HDT 和 Firestone 的状态全来自 PowerTaskList，天然与动画同步。我们用 GameState 拿状态（更快），另从 PowerTaskList 只读 GameEntity 的 `TURN` 和 `STEP` 当"画面时钟"。
+- **战斗**：服务器在战斗回合（`TURN` 偶数）开始时就算完，GameState 一秒内结束这场战斗，客户端还要演 12–45 秒。本方玩家实体上 `BACON_WON_LAST_COMBAT`=1 是赢；否则 `DAMAGE_DEALT_TO_HERO_LAST_TURN` 大于 0 是输，都没有是平。前期伤害上限是 GameEntity 的 `BACON_COMBAT_DAMAGE_CAP`（买牌阶段开始时更新：第 1–3 回合 5，4–7 回合 10，8 回合起 15，之后 `BACON_COMBAT_DAMAGE_CAP_ENABLED`=0 取消）。伤害 = 胜方酒馆等级 + 存活随从的酒馆等级，所以按开战阵容算的伤害是估计值。
+- **战斗布置**：GameEntity 的 tag 3533 从 1 变 0 时两边阵容就位，此刻 PLAY 区里不属于本方的随从就是对手阵容。对手由一个 `BACON_DUMMY_PLAYER` 玩家实体控制，游戏只写非零的加成，所以 `NEXT_OPPONENT_PLAYER_ID` 变化时要清掉它上面的 `TAVERN_SPELL_*_INCREASE` 和 `BACON_BLOODGEMBUFF*`（HDT 的做法）。对手的计数在每场附到它玩家实体上的最新一个 `Bacon_TagTransferPlayerE` 附魔上。
+- **名次**：
+  - 赢时 `PLAYSTATE=WON` 先到，`PLAYER_LEADERBOARD_PLACE=1` 后到。本方获胜时最后一个对手的名次标签停在 1，要改成 2。
+  - 输时（`CONCEDED` 只做标记，等之后的 LOST）名次在 `STATE=COMPLETE` 时定（`Tracker._conclude`），两个候选：LOST 那一刻本方英雄（或另放到 SETASIDE 的本方英雄副本）的名次，和 LOST 之后写到本方英雄上的名次，取没有对手占着的那个。单独出局时后者是与别人重复的旧值（夹具 `bg_two_games`、`bg_reconnect`）；两人同一轮出局时前者是临时值（夹具 `bg_shared_round`）。
+  - 只剩两人、对方在买牌阶段离开（夹具 `bg_last_leaves`）：本方名次先变 1，之后还要和对方的旧阵容打一场，输了 `PLAYSTATE`=LOST，名次仍是 1。所以名次只认名次标签。对手全部出局后（`BgGame.won_already`）不再提醒、不再模拟。
+- **终局阵容**：`PLAYSTATE` 那一刻本方在 PLAY 区的随从，与 HDT 的 FinalBoard 逐个攻防一致。
+- **种族**：只带一个 `BACON_SUBSET_<X>` 标签的卡（英雄卡也算）确认种族 X；带两个的不算。其余是玩家点选的，再按卡池随从的 `CARDRACE` 计数补足 5 个；确认的和点选的超过 5 个时卡牌优先（`BgGame.wrong_clicks`）。标签拼写：`MECH`、`QUILLBOAR`、`ELEMENTALS`。完整的 5 个种族不在日志里（HDT 读内存），但选英雄界面和局内游戏都显示，所以只在选英雄时和要补全、纠正时让玩家点。
+- **对手**：
+  - 座位号是英雄实体上的 `PLAYER_ID`，不是对局里的 PlayerID。下一个对手看本地玩家实体的 `NEXT_OPPONENT_PLAYER_ID`；第一个对手的这个标签在 CREATE_GAME 的玩家块里，早于 GameType 行。
+  - 每个座位恰有一个常驻排行榜英雄：SETASIDE 且 CONTROLLER 不是本方，带名次、酒馆等级、三连。血量 = `HEALTH` + `ARMOR` − `DAMAGE`，护甲分开显示；降到 0 以下即出局。每场战斗另建的英雄副本战后移除，不能用来定座位英雄，但 PLAY 区那个带座位号，用来认这场的对手。
+  - 只剩奇数个玩家时会和已出局玩家的旧阵容打（幽灵，英雄 `TB_BaconShop_HERO_KelThuzad`，带那个座位的 `PLAYER_ID`）；幽灵不掉血。
+  - 名次在客户端重排排行榜时同一秒里来回跳几十次，所以全体对手面板每批输入只更新一次（`LobbyChanged`）。
+- **其他标签**：神明是 GameEntity 的 `BACON_GLOBAL_OLD_GOD_DBID`（大厅有畸变怪时才生效）；异常规则是 `BACON_GLOBAL_ANOMALY_DBID`。`TURN` 奇数是买牌阶段，偶数是战斗；商店是买牌阶段 PLAY 区里不归本方的随从和酒馆法术（法术占最后一格）。刷新、冻结、升本是本方的 `BLOCK_START BlockType=PLAY`，实体 `TB_BaconShop_8p_Reroll_Button`、`TB_BaconShopLockAll_Button`、`TB_BaconShopTechUp0N_Button`。铸币 = 本方玩家实体的 `RESOURCES` + `TEMP_RESOURCES` − `RESOURCES_USED`。
+- **时空扭曲**：每局两次（`BACON_TOTAL_TIMEWARPS_FOR_GAME`=2），目前都在第 6、9 回合的买牌阶段开头：GameEntity 的 `BACON_TURNS_UNTIL_ALT_TAVERN` 每回合减 2，到 0 那回合来，`BACON_ALT_TAVERN_IN_PROGRESS` 标出那 30–45 秒；来源 `BG34_BlackMarket`。选项归本方、在 SETASIDE，选中的进手牌。倒计时和时空币（本方的 `BACON_ALT_TAVERN_COIN`）游戏自己显示。
+- **选择分类**：`TB_BaconShop_Triples_01` 是三连奖励，来源为 HERO_POWER 的是英雄技能，其余是发现；饰品和任务按来源卡和选项类型判断。
+- **重连**（夹具 `bg_reconnect`）：同一 `GAME_SEED` 再来一个 CREATE_GAME，重发全部状态。HDT 把重连时刻记成这局的 StartTime，按开局时间找 HDT 记录时要把重连时刻也算上。
+- **意外中断**：客户端崩溃或退出时日志就停在那里；再启动会新建 `Logs\Hearthstone_<时间>` 目录，`Power.log` 要到进了对局才有。新目录一出现就算客户端重启了，没打完的对局标为 `interrupted`；重连回同一局就接着显示（`GameResumed`），进了别的对局，旧的那局不入库（`tests/test_tail.py`）。
+- **多局日志**：本方 PlayerID 每局都会变（按 CREATE_GAME 分段解析）。`GAME_SEED` 每局唯一，是数据库主键。
+- **观战**：`Begin Spectating`（不含"2nd"）到 `End Spectator` 之间开始的对局不入库。行的格式取自 Firestone 的 MIT 转换器，还没在真实日志里见过：第一次观战后核对并做夹具。
+- **日志文件**：只跟名字最大的 `Logs\Hearthstone_<时间>` 目录，否则会把旧对局当直播重放；客户端退出时 `Power.log` 改名为 `Power_old.log`。`log.config` 的 `[Power]` 需要 `LogLevel=1`、`FilePrinting=True`、`Verbose=True`。
+- **译名**以卡牌文本为准，不要猜（ABERRATION 是"畸变怪"）；查不到官方译名的用中性说法（anomaly 写"规则"）。
+
+## 代码约定
+
+- 分层：`logparse` → `game`/`events` → `store`、`stats`、`hdt`、`cards`、`guides`、`share`、`sim`、`pool` → `panels/`（纯数据面板）→ `session`（事件变面板、入库、模拟请求、动画对齐）→ `layout`、`overlay`、`window`（tkinter）→ `app`。新功能先在 `panels` 出面板数据并写测试，最后才动 tkinter。
+- 事件带的 `game` 是活对象，事件在整批输入解析完后才处理：要看事件那一刻的状态，用 `Event.state` 快照或事件自带的副本（`CombatStarted.at_start`）。
+- 按区域找实体用 `Game.in_play`（解析器在设 `ZONE` 时维护），不要遍历 `Game.entities`（局末上万个）。
+- **动画对齐**：战斗开始时 `Session` 拿那一刻的副本显示，并用真实阵容请求"本场"模拟；直到画面时钟到下一回合或 `STEP=FINAL_GAMEOVER` 才切回现状，结束面板也等最后一场演完；最多等 `SCREEN_WAIT`。没有 PowerTaskList 行时（夹具、回放）不等。
+- 数据库按 `PRAGMA user_version` 迁移：改表时改 `SCHEMA`、加大 `SCHEMA_VERSION`，在 `MIGRATIONS` 末尾加从上一版升级的 SQL。
+- 面板内容没变时不重绘。窗口不抢焦点，只在炉石在前台时显示，叠放顺序固定（`window` 里的 `stack`）。
+- 卡牌表 `taverncompass/data/bg_cards.json` 由 `tools/make_cards.py` 从 HearthstoneJSON 的 zhCN `cards.json` 生成，新补丁加卡后重新生成。
+
+## 界面原则
+
+- 定下的原则：游戏界面上一眼能看到或一想就知道的不做（回合、自己的等级和名次、对手的血量和等级、本局种族、商店里的三连和对子、上回合胜负、时空扭曲倒计时和时空币、操作说明）；只是过去对局的记录、对眼下决定没有直接帮助的（自己用某英雄、某种族、某张卡的战绩，上一场的模拟）不在对局中显示，放到两局之间和 `--stats`。浮窗只放游戏不显示、玩家不方便算、马上用得上的。
+- 布局：游戏画面是居中的 4:3 区域，两边是空的竖条（1920×1080 时各约 225–230 像素宽）。主窗口在左边竖条从排行榜顶往下，全体对手在它下面；攻略在右边竖条顶上，随从表在它下面；顶部横幅在酒馆老板上方；悬停卡在排行榜头像旁边；小标记贴在商店卡和英雄选项上。游戏各部分的几何（HDT 的）在 `layout.py` 和 `tools/preview.py`。改布局时加大 `window.LAYOUT`，玩家保存过的位置会被清掉。
+- 竖条窄：这些窗口用小一号字（`Panel.compact`），卡名按宽度装行，叠在别的窗口下面的最高到竖条底，放不下就分页。加内容后用 `tools/preview.py` 的整屏示意图确认没压到游戏。
+- 尺寸：按 1920×1080 全屏、桌面缩放 125% 设计；雅黑 10 号一个汉字约 17 像素、8 号约 14 像素。
+- 措辞要准：后果写成条件式（"输了 可能被打死"；模拟时"输了 X% 会被打死"是输的那些里死的比例），不写成预测。
+- 要马上处理的用带底色的样式（`overlay.CHIP`）：`hot` 攻略要的卡在商店里，`alert` 可能被打死，`win` 可能斩杀；新出现时闪几下，之后常亮。
+- 看界面：`tools/preview.py 输出目录 [--guides 目录]`。Tk 要带 Xft，否则中文会变成 `\u` 转义（anaconda 的 Tk 就没有）：Debian/Ubuntu 上用系统的 `python3-tk`。
+
+## 战斗模拟
+
+- 引擎是 HSBRSIM 的 `rust/`（AutoTavern 引擎的 MIT 分支，卡牌数据与国服 37.2.0.258741 一致），按 Cargo git 依赖固定在提交 `2bbe81d`，不拷进仓库；发布的 exe 旁边放 `NOTICE.txt`（MIT 要求）。`sim/` 是薄壳 `bgsim`（协议和输入映射写在 `sim/src/main.rs` 开头）；伤害上限、致命和伤害区间在 Python 端（`sim.odds`）。Windows 版 `cargo build --release --target x86_64-pc-windows-gnu`；拉依赖慢就设 `CARGO_NET_GIT_FETCH_WITH_CLI=true`。
+- 两种用法（`sim.OddsWorker`，后台线程，只算最新一次）：战斗动画中用当场真实阵容；买牌阶段用你现在的阵容对下个对手上次交手时的阵容，只在那阵容不超过 2 回合时（`SIM_MAX_AGE`：更旧的阵容 11 场里 5 场说必胜实际输了）。
+- 准确率看 `tools/simeval.py`（开战时真实阵容：最可能的结果约九成猜对）；没猜对的多是按印刷数值跑的卡（`simeval` 末尾列出）。
+
+## 社区节点与攻略
+
+- 运行时数据在 `%APPDATA%\TavernCompass\`：`games.sqlite`、`config.json`、`error.log`、`node_tokens.json`、`guides\`（`社区\` 子目录由同步程序维护，文件名是攻略编号）。
+- 攻略按内容寻址（`guides.comp_id`）：同一文本处处同号，`GuideBook` 按编号去重（玩家的、社区的、程序附带的 `guides/` 依次优先），被别的攻略 `基于` 的不再用。改 `comp_id` 的归一化会改掉所有编号，等于让全网攻略换名：不要改。
+- 节点（`node/`）：条目（对局、攻略、赞）都按内容算编号，按到达顺序进 `feed`；复制来的每个条目都重新过上传时的校验（`Db.add`），编号由本节点重算。管理只管本节点（`hide` 从本节点页面和 feed 去掉），不传播删除。点赞者是 `_h(节点盐, 令牌哈希)`，不同节点之间不可关联。攻略的实战排名用终局阵容含六成以上核心卡的对局（`MATCH_SHARE`），满 `MIN_RANKED` 局才排；同一 `基于` 链是一条线，浮窗只拿每条线最好的版本（`best_versions`）。
+- 浮窗端（`share.py`）只在 `config.json` 写了 `nodes` 时联网，按顺序用第一个能连上的节点（4xx 不换下一个）；上传默认关，`--share-preview` 打印将要上传的内容。
+- 仓库的 `guides/` 是种子攻略（CC0）：`匿名.txt` 是一位玩家自拟的 21 个流派，`Claude.txt` 是按卡牌文本设计、评级“待验证”的 6 个。
+
+## 待做（按价值排序）
+
+1. **刷新概率**：攻略缺的核心卡，刷一次出现的概率（约）。`pool.py` 已按 hearthstone.wiki.gg 的卡池份数（设计师 2024 年的推文：随从 1–7 级每种 15/15/13/11/9/7/5 份，金色占 3 份；商店 1 级 3 个随从，2、4、6 级各加 1）写好计算，减去看得到的（自己的场面和手牌、对手上次的阵容），还没接进攻略块。
+2. **悬停时其他窗口变暗**（HDT 降到 30%）。
+3. **模拟输入还缺的**：饰品（`BACON_TRINKET`）、任务奖励、英雄技能的 `TAG_SCRIPT_DATA_NUM_*`、异常规则；对手阵容只取 `NUM_TURNS_IN_PLAY` ≤ 1 的随从（Firestone 的做法）。
+4. **计数**还缺要按卡认的：雏龙、体积扩大器、甲虫、永恒骑士、星元自动机的下一只多大、娜迦的法术计数（tag 3809）。
+5. **悬停卡补全**：对手的神明（`SecretDeityDnt` 的 `BACON_EVOLUTION_CARD_ID`）、投降或掉线（tag 3479）、饰品和任务奖励。
+6. **边界情形实测**：Duos（`GT_BATTLEGROUNDS_DUO*`，名次按队伍 1–4；排行榜位置 = 队伍名次 × 2 − `BACON_DUO_PLAYER_FIGHTS_FIRST_NEXT_COMBAT`）、投降、英雄重随（同一实体 `CHANGE_ENTITY` 换卡，`BACON_NUM_MULLIGAN_REFRESH_USED`）、观战。
+7. **截图核对**：酒馆老板的按钮和金币位置；商店卡和英雄选项上的小标记、悬停卡的位置；游戏是不是一直显示异常规则（是的话就不再显示）。
+8. **攻略里的变体**：一篇攻略写几种成型方向（比如前期和后期的核心不同），节点分别统计。
+9. **节点数据可信度**：对局按节点签名，或在同一大厅的多个上传者之间交叉核对。
+
+不做：完整种族的自动获取、悬停是哪个头像（两者读内存；我们用点选和光标位置）、全局英雄/饰品/任务/流派统计、对手昵称和分数、Duos 队友阵容、跟随窗口缩放（按全屏 1080p 设计）、"断线重连"跳过动画（在干预连接）、时空扭曲倒计时和时空币（游戏自己显示）。

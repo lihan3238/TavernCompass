@@ -1,0 +1,54 @@
+"""Shared fixture loading for the tests."""
+import gzip
+from pathlib import Path
+
+from taverncompass import events as ev
+from taverncompass.game import Tracker
+
+FIXTURE = Path(__file__).parent / "fixtures" / "bg_two_games.Power.log.gz"
+FOLDER = "Hearthstone_2026_12_14_11_13_03"
+
+
+RECONNECT = Path(__file__).parent / "fixtures" / "bg_reconnect.Power.log.gz"
+RECONNECT_FOLDER = "Hearthstone_2026_12_14_15_01_35"
+
+# The last opponent left in the shop phase of turn 15; the game still played the fight against its
+# old board, which we lost (PLAYSTATE=LOST) while placed first. HDT: 1st, 4500 -> 4602.
+LAST_LEAVES = Path(__file__).parent / "fixtures" / "bg_last_leaves.Power.log.gz"
+LAST_LEAVES_FOLDER = "Hearthstone_2026_12_14_20_06_53"
+
+
+def fixture_bytes(path=FIXTURE) -> bytes:
+    with gzip.open(path, "rb") as f:
+        return f.read()
+
+
+def replay(lines=None, path=FIXTURE, folder=FOLDER):
+    """Feed the whole fixture as one batch; return (tracker, events)."""
+    t = Tracker()
+    t.set_log_path(folder)
+    if lines is None:
+        lines = fixture_bytes(path).decode("utf-8").splitlines(keepends=True)
+    events = t.feed_lines(lines) + t.close()
+    return t, events
+
+
+def summarize(events):
+    """Comparable form of an event list: kind and state snapshot. Repeated reports of the same
+    offer collapse to the last: a choice listing cut by a read boundary is reported once per batch.
+    Lobby and shop-phase board changes are left out: they are reported once per batch."""
+    out = []
+    for e in events:
+        if isinstance(e, (ev.LobbyChanged, ev.BoardChanged)):
+            continue
+        item = (type(e).__name__,) + e.state
+        if isinstance(e, ev.OfferEvent) and out and out[-1][0] == item[0] and out[-1][6] == item[6]:
+            out.pop()
+        out.append(item)
+    return out
+
+# Two games. In the second, two of the last three players die in the same round (turn 12): at our
+# PLAYSTATE=LOST we hold a provisional 2nd, and right after it the game moves us to 3rd and the
+# other one to 2nd. HDT: 5th, then 3rd.
+SHARED_ROUND = Path(__file__).parent / "fixtures" / "bg_shared_round.Power.log.gz"
+SHARED_ROUND_FOLDER = "Hearthstone_2026_12_14_23_05_21"

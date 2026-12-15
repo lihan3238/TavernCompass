@@ -1,0 +1,247 @@
+"""Imported comp guides: parsing, name matching, and what the panels show."""
+import tempfile
+import unittest
+from pathlib import Path
+
+from taverncompass import events as ev
+from taverncompass.panels import between, hero, ingame
+from taverncompass.guides import GuideBook, parse
+
+from .helpers import fixture_bytes
+
+# A made-up guide in the documented format (not advice): file-level author and source, two comps,
+# a continued line, shortened and unknown names.
+SAMPLE = """# 测试用，不是真实攻略
+作者：测试作者
+来源：自创
+流派：机械发射机
+种族：机械
+核心：拔线机、机器人发射机，偏折机器人 / 报废废铁回收机
+辅助：吵吵模组、坎格尔
+英雄：曲奇、玛维、没有这个英雄
+成型：6 本，第 9 回合前后
+要点：前期拿拔线机，
+  中期找发射机。
+评级：T1
+
+流派：海盗
+种族：海盗
+核心：顶尖大盗、不存在的卡
+"""
+
+
+class ParseTest(unittest.TestCase):
+    def test_fields_names_and_unknowns(self):
+        mech, pirate = parse(SAMPLE, "a.txt")
+        self.assertEqual((mech.name, mech.author, mech.source, mech.rating), ("机械发射机", "测试作者", "自创", "T1"))
+        self.assertEqual(mech.tribes, ["MECHANICAL"])
+        self.assertEqual(mech.core, ["拔线机", "机器人发射机", "偏折机器人", "报废废铁回收机"])
+        self.assertEqual(mech.extra, ["吵吵模组", "坎格尔的学徒"])  # a shortened name that is unique
+        self.assertEqual(mech.heroes, ["BG21_HERO_020", "TB_BaconShop_HERO_62"])
+        self.assertEqual(mech.unknown, ["没有这个英雄"])
+        self.assertEqual(mech.tips, "前期拿拔线机，\n中期找发射机。")
+        self.assertEqual(mech.timing, "6 本，第 9 回合前后")
+        self.assertEqual((pirate.author, pirate.core, pirate.unknown), ("测试作者", ["顶尖大盗"], ["不存在的卡"]))
+
+    def test_no_comp(self):
+        self.assertEqual(parse("作者：某人\n随便写点什么\n"), [])
+
+    def test_howto_is_written_once_and_not_read(self):
+        from taverncompass.guides import HOWTO, HOWTO_NAME
+        self.assertEqual(parse(HOWTO), [])
+        with tempfile.TemporaryDirectory() as d:
+            book = GuideBook(Path(d) / "guides")
+            book.write_howto()
+            self.assertTrue((Path(d) / "guides" / HOWTO_NAME).exists())
+            book.refresh()
+            self.assertEqual((book.comps, book.errors), ([], []))
+
+
+class BookTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.folder = Path(self.dir.name)
+        (self.folder / "机械.txt").write_bytes(b"\xef\xbb\xbf" + SAMPLE.encode("utf-8"))  # Notepad's BOM
+        self.book = GuideBook(self.folder)
+        self.assertTrue(self.book.refresh())
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_reload_and_errors(self):
+        self.assertFalse(self.book.refresh())
+        (self.folder / "坏.txt").write_bytes("流派：x".encode("gbk") + b"\xff")
+        (self.folder / "空.txt").write_text("没有段落", encoding="utf-8")
+        self.assertTrue(self.book.refresh())
+        self.assertEqual(len(self.book.comps), 2)
+        self.assertEqual(len(self.book.errors), 2)
+        status = " ".join(c.text for c in between.guide_status(self.book))
+        self.assertIn("攻略：2 个流派", status)
+        self.assertIn("坏.txt：无法读取", status)
+        self.assertIn("没认出 2 个名字：没有这个英雄（机械发射机）、不存在的卡（海盗）", status)
+
+    def test_matches_follow_lobby_and_board(self):
+        lobby = ["BEAST", "DEMON", "MECHANICAL", "PIRATE", "QUILBOAR"]
+        self.assertEqual([m.comp.name for m in self.book.matches(lobby, [])], ["机械发射机", "海盗"])
+        self.assertEqual([m.comp.name for m in self.book.matches(lobby, ["顶尖大盗"])], ["海盗", "机械发射机"])
+        no_pirates = ["BEAST", "DEMON", "MECHANICAL", "UNDEAD", "QUILBOAR"]
+        self.assertEqual([m.comp.name for m in self.book.matches(no_pirates, ["顶尖大盗"])], ["机械发射机"])
+        m = self.book.matches(lobby, ["拔线机", "拔线机", "偏折机器人"])[0]
+        self.assertEqual((m.have, m.missing), (["拔线机", "偏折机器人"], ["机器人发射机", "报废废铁回收机"]))
+
+    def test_panels(self):
+        g = ev.BgGame(hero_card="H", hero_name="我", turn=9, tier=5, owned=["拔线机"], shop=["报废废铁回收机", "小鬼"])
+        g.confirmed_races.update({"BEAST", "DEMON", "MECHANICAL", "PIRATE", "QUILBOAR"})
+        text = ingame.guide_block(g, self.book.matches(g.lobby_races, g.owned)).text()
+        self.assertIn("流派 机械发射机 · T1 · 核心 1/4 · 换", text)
+        self.assertIn("缺 ③机器人发射机 |  ③偏折机器人 |  ⑤报废废铁回收机", text)  # by tavern tier, two a line
+        self.assertIn("已有 ①拔线机", text)  # owned core cards too
+        self.assertIn("商店有 ⑤报废废铁回收机", text)
+        self.assertNotIn("辅助", text)  # the support cards only for a comp you picked
+        self.assertIn("备选 海盗 · 核心 0/1", text)
+        g.shop.append("顶尖大盗")  # the alternate's core card: not this comp's, so not lit up
+        self.assertNotIn("顶尖大盗", ingame.guide_block(g, self.book.matches(g.lobby_races, g.owned)).text())
+        offer = ev.Offer("hero", 1, [("BG21_HERO_020", "厨师曲奇"), ("TB_BaconShop_HERO_62_SKIN_A", "玛维·影歌")],
+                         locked={"TB_BaconShop_HERO_62_SKIN_A"})
+        p = hero.hero_offer(offer, {}, "src", guided=self.book.for_heroes({"BG21_HERO_020", "TB_BaconShop_HERO_62"}))
+        self.assertEqual([c.text for c in p.footer if "攻略" in c.text], ["攻略推荐 厨师曲奇：机械发射机"])  # not the locked one
+
+    def test_marks_on_the_game(self):
+        from taverncompass.panels import hero
+        lobby = ["BEAST", "DEMON", "MECHANICAL", "PIRATE", "QUILBOAR"]
+        g = ev.BgGame(hero_card="H", hero_name="我", turn=6, tier=4, owned=["拔线机"],
+                      shop_slots=["小鬼", "报废废铁回收机", "拼命发掘"])  # the last one: a Tavern spell
+        g.confirmed_races.update(lobby)
+        ms = self.book.matches(lobby, g.owned, limit=None)
+        self.assertEqual(ingame.shop_marks(g, ms), [(1, 3, "攻略")])  # on the card the comp still needs
+        g.owned = []
+        self.assertEqual(ingame.shop_marks(g, self.book.matches(lobby, [], limit=None)), [])  # no comp yet
+        offer = ev.Offer("hero", 1, [("BG21_HERO_020", "厨师曲奇"), ("TB_BaconShop_HERO_62_SKIN_A", "玛维·影歌"),
+                                     ("X", "某人")], locked={"TB_BaconShop_HERO_62_SKIN_A"})
+        guided = self.book.for_heroes({"BG21_HERO_020", "TB_BaconShop_HERO_62", "X"})
+        self.assertEqual(hero.hero_marks(offer, guided), [(0, 3, "攻略：机械发射机")])  # not the locked one
+
+    def test_pick_a_comp(self):
+        lobby = ["BEAST", "DEMON", "MECHANICAL", "PIRATE", "QUILBOAR"]
+        g = ev.BgGame(hero_card="H", hero_name="我", turn=5, tier=3, owned=["拔线机"])
+        g.confirmed_races.update(lobby)
+        auto = self.book.matches(lobby, g.owned, limit=None)
+        pirates = auto[1].comp.key
+        listed = ingame.guide_block(g, auto, guide=(None, True))
+        picks = [c.action for r in listed.rows for c in r if c.action.startswith("guide:")]
+        self.assertEqual(picks[-3:], [f"guide:pick:{auto[0].comp.key}", f"guide:pick:{pirates}", "guide:auto"])
+        self.assertIn("✓ 自动", listed.text())
+        empty = ev.BgGame(hero_card="H", hero_name="我", turn=2, tier=1)
+        empty.confirmed_races.update(lobby)
+        first = ingame.guide_block(empty, self.book.matches(lobby, [], limit=None))
+        self.assertIn("流派 本局能玩 2 个 · 点此挑选", first.text())  # nothing owned: no comp pushed yet
+        self.assertNotIn("缺", first.text())
+        mine = self.book.matches(lobby, [], limit=None, pinned=auto[0].comp.key)
+        self.assertIn("辅助 ②吵吵模组 |  ⑤坎格尔的学徒", ingame.guide_block(empty, mine, guide=(auto[0].comp.key, False)).text())
+        pinned = self.book.matches(lobby, g.owned, limit=None, pinned=pirates)
+        self.assertEqual(pinned[0].comp.name, "海盗")
+        text = ingame.guide_block(g, pinned, guide=(pirates, False)).text()
+        self.assertIn("流派 海盗 · 核心 0/1 · 已选", text)
+        self.assertNotIn("备选", text)
+        no_pirates = ["BEAST", "DEMON", "MECHANICAL", "UNDEAD", "QUILBOAR"]
+        self.assertEqual(self.book.matches(no_pirates, [], pinned=pirates)[0].comp.name, "海盗")  # picked: kept
+
+    def test_session_shows_guide_in_game(self):
+        from taverncompass.session import Session
+        from taverncompass.stats import JsonFileStats
+        from taverncompass.store import Store
+        store = Store(self.folder / "g.sqlite")
+        s = Session(store, JsonFileStats(self.folder / "none.json"), guides=self.book)
+        s.set_log_path("Hearthstone_2026_12_14_11_13_03")
+        lines = fixture_bytes().decode("utf-8").splitlines(keepends=True)
+        g2 = [i for i, line in enumerate(lines) if "CREATE_GAME" in line][1]
+        cut = next(i for i in range(g2, len(lines)) if "tag=TURN value=17" in lines[i])  # game 2 (mechs), turn 9 shop
+        s.feed(lines[:cut + 3000])
+        self.assertIn("流派 机械发射机", s.guide_panel.text())
+        self.assertIn("核心", s.guide_panel.text())
+        s.action("guide:list")
+        self.assertIn("自动（按手上的核心卡）", s.guide_panel.text())
+        pick = next(c.action for r in s.guide_panel.rows for c in r if "海盗" in c.text and c.action)
+        s.action(pick)
+        self.assertIn("流派 海盗 · 核心 0/1 · 已选", s.guide_panel.text())
+        s.feed(lines[cut + 3000:cut + 3200])
+        self.assertIn("流派 海盗", s.guide_panel.text())  # stays picked while the game goes on
+        s.action(pick)  # clicked again: back to automatic
+        self.assertIn("流派 机械发射机", s.guide_panel.text())
+        store.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class AbsentTribeTest(unittest.TestCase):
+    """Core cards of a tribe the lobby lacks cannot come: shown apart, not counted, not marked."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        folder = Path(self.dir.name)
+        # Made-up comps (not advice): a dragon comp leaning on two pirates, a neutral one on three
+        (folder / "a.txt").write_text(
+            "流派：龙\n种族：龙\n核心：火铸唤魔师、执念诗心龙、空军上将罗杰斯、骄傲的私掠者\n"
+            "流派：中立\n核心：布莱恩·铜须、空军上将罗杰斯、骄傲的私掠者、老迈的船长\n", encoding="utf-8")
+        self.book = GuideBook(folder)
+        self.book.refresh()
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_cards_of_absent_tribes(self):
+        from taverncompass import cards
+        self.assertTrue(cards.can_appear("布莱恩·铜须", {"PIRATE"}))  # neutral
+        self.assertFalse(cards.can_appear("空军上将罗杰斯", {"PIRATE"}))
+        self.assertTrue(cards.can_appear("时空船长钩尾", {"PIRATE"}))  # dragon and pirate: the dragons bring it
+        self.assertFalse(cards.can_appear("时空船长钩尾", {"PIRATE", "DRAGON"}))
+        lobby = ["BEAST", "DEMON", "DRAGON", "MECHANICAL", "UNDEAD"]
+        absent = set(cards.lobby_tribes()) - set(lobby)
+        ms = self.book.matches(lobby, ["火铸唤魔师"], limit=None, absent=absent)
+        self.assertEqual([m.comp.name for m in ms], ["龙"])  # three of four neutral core cards cannot come
+        m = ms[0]
+        self.assertEqual((m.have, m.missing, m.gone, m.core), (["火铸唤魔师"], ["执念诗心龙"],
+                                                               ["空军上将罗杰斯", "骄傲的私掠者"], 2))
+        g = ev.BgGame(hero_card="H", hero_name="我", turn=7, tier=4, owned=["火铸唤魔师"],
+                      shop=["空军上将罗杰斯"], shop_slots=["空军上将罗杰斯"])
+        g.confirmed_races.update(lobby[:3])
+        g.races.update({"MECHANICAL": 5, "UNDEAD": 4})  # two tribes only from shop counts
+        text = ingame.guide_block(g, ms).text()
+        self.assertIn("核心 1/2", text)
+        self.assertIn("可能没有 ⑤骄傲的私掠者 |  ⑥空军上将罗杰斯", text)
+        self.assertNotIn("缺 ⑤骄傲的私掠者", text)
+        g.declared_races.update(lobby[3:])  # the player clicked the other two in: now it is sure
+        self.assertIn("本局没有 ⑤骄傲的私掠者", ingame.guide_block(g, ms).text())
+        self.assertEqual(ingame.shop_marks(g, ms), [])
+        everything = self.book.matches(lobby, [], limit=None)  # tribes not known: nothing ruled out
+        self.assertEqual(len(everything), 2)
+
+
+class SourcesTest(unittest.TestCase):
+    """Guides from the player's folder, the community sync and the program's seeds: one text counts
+    once (the player's copy first), and a revision ("基于") hides what it revises."""
+
+    def test_seeds_and_merging(self):
+        root = Path(__file__).resolve().parent.parent
+        seeds = GuideBook(Path("/nonexistent"), builtin=root / "guides")
+        seeds.refresh()
+        self.assertEqual(seeds.errors, [])
+        self.assertGreaterEqual(len(seeds.comps), 27)
+        self.assertEqual([c for c in seeds.comps if c.unknown], [])  # every seed name matches the card table
+        self.assertTrue(all(c.license.startswith("CC0") and c.author for c in seeds.comps))
+        with tempfile.TemporaryDirectory() as d:
+            mine, community, builtin = Path(d) / "g", Path(d) / "g" / "社区", Path(d) / "seed"
+            for f in (community, builtin):
+                f.mkdir(parents=True)
+            base = "作者：甲\n许可：CC0 1.0\n" + SAMPLE.split("流派：海盗")[0].split("来源：自创\n")[1]
+            (builtin / "a.txt").write_text(base, encoding="utf-8")
+            (community / "x.txt").write_text(base.replace("：", "：  "), encoding="utf-8")  # spacing differs: same comp
+            book = GuideBook(mine, builtin=builtin)
+            book.refresh()
+            self.assertEqual([(c.name, c.file) for c in book.comps], [("机械发射机", "x.txt")])
+            first = book.comps[0].id
+            (mine / "mine.txt").write_text(base.replace("评级：T1", "评级：T2") + f"基于：{first}\n", encoding="utf-8")
+            book.refresh()
+            self.assertEqual([(c.rating, c.parent) for c in book.comps], [("T2", first)])  # the revision only

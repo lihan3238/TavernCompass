@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.venv-*/
+node/.venv/
+
+# Rust build output (the simulator)
+sim/target/
+
+# Runtime data: never commit games, tokens, traces or logs
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+trace*.jsonl
+error*.log
+node_tokens.json
+share_token*.txt
+community_stats.json
+hero_stats.json
+config.json
+
+# Hearthstone logs hold BattleTags: fixtures go through tools/make_fixture.py
+Power*.log
+Power*.log.gz
+!tests/fixtures/*.Power.log.gz
+*.xml
+
+# Personal agent and editor settings
+AGENTS.local.md
+CLAUDE.local.md
+.claude/settings.local.json
+.playwright-mcp/
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,37 @@
+{% extends "base.html" %}{% from "_macros.html" import cardname, cardlist, data_line %}
+{% block title %}{{ g.name }} · {{ site }}{% endblock %}
+{% block body %}
+<h1>{{ g.name }} {% for t in g.tribes %}<a class="tag" href="/guides?tribe={{ t }}">{{ race_zh(t) }}</a>{% else %}<span class="tag">中立</span>{% endfor %}
+{% if g.rating %}<span class="tag">{{ g.rating }}</span>{% endif %}{% if g.expired %}<span class="tag bad">过期</span>{% endif %}</h1>
+<p class="dim">{{ g.author }} · {{ g.day }}{% if g.season %} · 适用 {{ g.season }}{% endif %} · 许可 {{ g.license }} · 编号 <code>{{ g.id }}</code>
+{% if parent %} · 基于 <a href="/guides/{{ parent.id }}">{{ parent.name }}</a>（{{ parent.author }}）{% endif %}</p>
+{% if g.expired %}<p class="bad">这些核心卡已不在当前卡池：{{ g.gone|join("、") }}。可以“基于此修改”出一个新赛季的版本。</p>{% endif %}
+<div class="cols">
+<div>
+  <h3>核心卡（成型必需）</h3><div>{{ cardlist(c.core) }}</div>
+  {% if c.extra %}<h3>辅助卡（过渡或加分）</h3><div>{{ cardlist(c.extra) }}</div>{% endif %}
+  {% if c.trinkets %}<h3>饰品</h3><div>{{ c.trinkets|join("、") }}</div>{% endif %}
+  {% if c.heroes %}<h3>适合的英雄</h3><div>{% for h in c.heroes %}<span class="mc">{{ hero_name(h) }}</span>{% endfor %}</div>{% endif %}
+  {% if c.timing %}<h3>成型时机</h3><div>{{ c.timing }}</div>{% endif %}
+  {% if c.tips %}<h3>要点</h3><div class="tips">{{ c.tips }}</div>{% endif %}
+  {% if c.source %}<h3>来源</h3><div class="dim">{{ c.source }}</div>{% endif %}
+  <h3>原文（放进浮窗的 guides 文件夹即可使用）</h3><pre>{{ text }}</pre>
+</div>
+<div>
+  <div class="card">
+    <form method="post" action="/guides/{{ g.id }}/like" style="display:inline"><button {% if liked %}disabled{% endif %}>{{ "已赞" if liked else "赞" }} {{ g.likes }}</button></form>
+    <a class="button plain" href="/guides/new?base={{ g.id }}">基于此修改</a>
+    <a class="button plain" href="/guides/{{ g.id }}.txt">下载</a>
+  </div>
+  <div class="card">
+    <b>实战数据</b>
+    <p>{{ data_line(g) }}</p>
+    <p class="dim">“成型对局”：上传的对局里，终局阵容含这篇六成以上核心卡的那些。</p>
+    {% if g.suggest %}<p>前四的成型阵容里常见、这篇没写的卡：</p><div>{{ cardlist(g.suggest) }}</div>{% endif %}
+  </div>
+  {% if line|length > 1 %}<div class="card"><b>这个流派的 {{ line|length }} 个版本</b>
+    {% for v in line %}<div>{% if v.id == g.id %}▶ {% endif %}<a href="/guides/{{ v.id }}">{{ v.name }}</a> <span class="dim">{{ v.author }} · {{ v.day }} · {{ v.likes }} 赞 · {{ data_line(v) }}</span></div>{% endfor %}
+    <p class="dim">按实战数据和点赞排；浮窗只下载排第一的版本。</p></div>{% endif %}
+</div>
+</div>
+{% endblock %}

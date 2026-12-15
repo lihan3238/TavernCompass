@@ -1,0 +1,15 @@
+# The node image needs only taverncompass/ and node/ (see node/Dockerfile).
+**/__pycache__
+**/.venv
+.venv*
+.git
+.playwright-mcp
+sim
+tests
+tools
+guides
+*.sqlite
+*.log
+*.jsonl
+AGENTS.local.md
+CLAUDE.local.md

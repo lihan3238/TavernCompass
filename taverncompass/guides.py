@@ -1,0 +1,314 @@
+"""Comp guides: plain-text files (docs/guide-format.md).
+
+A file holds one or more comps. Each line is "key：value" (a full-width or ASCII colon);
+a line without a known key continues the previous value. "流派" starts a new comp; keys
+before the first comp (作者, 来源, 许可, 赛季) apply to every comp in the file. Card,
+trinket and hero names are matched to the card table; names that match nothing are kept
+in Comp.unknown so the player can fix them.
+
+A comp is named by a hash of its own text (`comp_id`), the same on every node and machine, so
+copies from anywhere merge; "基于：<id>" makes it a revision of another comp.
+"""
+from __future__ import annotations
+
+import hashlib
+import re
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+
+from . import cards
+from .events import RACE_ZH
+
+KEYS = {
+    "流派": "name", "名称": "name", "作者": "author", "来源": "source", "许可": "license",
+    "赛季": "season", "版本": "season", "种族": "tribes", "核心": "core", "核心卡": "core",
+    "辅助": "extra", "辅助卡": "extra", "过渡": "extra", "可选": "extra", "饰品": "trinkets",
+    "英雄": "heroes", "推荐英雄": "heroes", "成型": "timing", "时机": "timing",
+    "要点": "tips", "思路": "tips", "运营": "tips", "评级": "rating", "强度": "rating", "基于": "parent",
+}
+FILE_KEYS = ("author", "source", "license", "season")
+LIST_KEYS = ("tribes", "core", "extra", "trinkets", "heroes")
+TRIBES = {**{v: k for k, v in RACE_ZH.items() if k not in ("MIXED", "ALL")},
+          "龙族": "DRAGON", "野猪": "QUILBOAR", "畸变": "ABERRATION", "纳迦": "NAGA", "机甲": "MECHANICAL"}
+LINE_RE = re.compile(r"^\s*([^\s:：]{1,6})\s*[:：]\s*(.*)$")
+SPLIT_RE = re.compile(r"[、，,；;/／|]+|\s{2,}")
+IGNORED = re.compile(r"[\s·•・.。'\"“”‘’（）()]")
+HOWTO_NAME = "_格式说明.txt"  # files whose name starts with "_" are not read
+HOWTO = """# 酒馆罗盘的流派攻略文件（本文件以“_”开头，不会被读取）
+#
+# 在这个文件夹里放 .txt 或 .md 文件（UTF-8 编码），一个文件可以写多个流派。
+# 每行写“项目：内容”，冒号全角半角都行；没有项目名的行接在上一行后面。
+# 卡名、英雄名按游戏里的中文名写，可以只写名字的一部分（比如“罗杰斯”），
+# 只要能唯一对上一张卡；对不上的名字会在两局之间的浮窗里用红字列出来。
+# 多个名字用顿号、逗号、斜杠或两个空格隔开。
+#
+# 写在第一个“流派：”之前的作者、来源、许可、赛季，对本文件所有流派生效。
+#
+# 作者：
+# 来源：（链接，或“自创”）
+# 许可：（别人的攻略仅供自己使用；要分享请先征得作者同意）
+# 赛季：
+#
+# 流派：（名称，必填，每个流派以这一行开头）
+# 种族：（本局必须有的种族，如“机械”；中立流派不写）
+# 核心：（成型必需的卡）
+# 辅助：（过渡或加分的卡）
+# 饰品：
+# 英雄：（适合的英雄）
+# 成型：（比如“6 本，第 9 回合前后”）
+# 要点：（运营思路，可以写多行）
+# 评级：（比如 T1）
+# 基于：（改进别人的攻略时，写原攻略的编号，如 3f2a9c81d0e4）
+"""
+
+
+@dataclass
+class Comp:
+    name: str
+    author: str = ""
+    source: str = ""
+    license: str = ""
+    season: str = ""
+    tribes: list = field(default_factory=list)  # race keys, e.g. ["UNDEAD"]
+    core: list = field(default_factory=list)  # official card names
+    extra: list = field(default_factory=list)
+    trinkets: list = field(default_factory=list)
+    heroes: list = field(default_factory=list)  # base hero card ids
+    timing: str = ""
+    tips: str = ""
+    rating: str = ""
+    parent: str = ""  # comp_id of the comp this one revises
+    id: str = ""  # comp_id of its text
+    file: str = ""
+    unknown: list = field(default_factory=list)  # names in the file that match no card
+
+    @property
+    def key(self) -> str:
+        """Names the comp across re-reads of the files (a click picks it by this)."""
+        return f"{self.file}|{self.name}"
+
+
+def comp_id(block: str) -> str:
+    """A comp's name everywhere: a hash of its text (one comp with its file-level lines, as `split`
+    gives it), blind to blank and comment lines, spacing and the colon's width."""
+    lines = []
+    for line in block.splitlines():
+        line = " ".join(line.split())
+        if line and not line.startswith("#"):
+            lines.append(LINE_RE.sub(lambda m: f"{m.group(1)}：{m.group(2)}", line))
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest()[:12]
+
+
+def _key(name: str) -> str:
+    return IGNORED.sub("", name).lower()
+
+
+@lru_cache(maxsize=1)
+def _index():
+    """Normalized name -> official name, per kind: pool cards, trinkets; and hero name -> card ids."""
+    by_id, _ = cards._table()
+    pool, trinkets, heroes = {}, {}, {}
+    for cid, row in by_id.items():
+        name = row.get("name", "")
+        if not name:
+            continue
+        if row.get("pool"):
+            pool[_key(name)] = name
+        elif row.get("type") == "BATTLEGROUND_TRINKET":
+            trinkets[_key(name)] = name
+        elif row.get("type") == "HERO" and "_SKIN_" not in cid:
+            heroes.setdefault(_key(name), []).append(cid)
+    return pool, trinkets, heroes
+
+
+def _resolve(name: str, table: dict):
+    """Exact name, else the one name that contains it (players shorten long names)."""
+    k = _key(name)
+    if not k:
+        return None
+    if k in table:
+        return table[k]
+    hits = [v for n, v in table.items() if k in n]
+    return hits[0] if len(hits) == 1 else None
+
+
+def parse(text: str, file: str = "") -> list[Comp]:
+    defaults: dict = {}
+    comps: list[Comp] = []
+    raw: dict | None = None
+    last = None
+
+    def finish():
+        if raw is not None:
+            comps.append(_build(raw, defaults, file))
+
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        m = LINE_RE.match(line)
+        key = KEYS.get(m.group(1)) if m else None
+        if key is None:  # a continuation line
+            target = raw if raw is not None else defaults
+            if last and last in target:
+                sep = "、" if last in LIST_KEYS else "\n"
+                target[last] += sep + line.strip()
+            continue
+        value = m.group(2).strip()
+        if key == "name":
+            finish()
+            raw = {"name": value}
+        elif raw is None:
+            defaults[key] = value
+        else:
+            raw[key] = value
+        last = key
+    finish()
+    for c, block in zip(comps, split(text)):
+        c.id = comp_id(block)
+    return comps
+
+
+def split(text: str) -> list[str]:
+    """One text per comp of a file: the file-level lines (作者, 来源, 许可, 赛季) and then the comp's
+    own lines, so each stands alone (the community site takes one comp per guide)."""
+    header: list[str] = []
+    blocks: list[list[str]] = []
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        m = LINE_RE.match(line)
+        if m and KEYS.get(m.group(1)) == "name":
+            blocks.append([])
+        (blocks[-1] if blocks else header).append(line)
+    return ["\n".join(header + b) + "\n" for b in blocks]
+
+
+def _build(raw: dict, defaults: dict, file: str) -> Comp:
+    pool, trinkets, heroes = _index()
+    c = Comp(name=raw["name"], file=file)
+    for k in FILE_KEYS:
+        setattr(c, k, raw.get(k) or defaults.get(k, ""))
+    c.timing, c.tips, c.rating = raw.get("timing", ""), raw.get("tips", ""), raw.get("rating", "")
+    c.parent = raw.get("parent", "").strip().lower()
+
+    def names(key):
+        return [n.strip() for n in SPLIT_RE.split(raw.get(key, "")) if n.strip()]
+
+    for n in names("tribes"):
+        t = TRIBES.get(IGNORED.sub("", n))
+        (c.tribes.append(t) if t else c.unknown.append(n))
+    for key, table in (("core", pool), ("extra", pool), ("trinkets", trinkets)):
+        for n in names(key):
+            hit = _resolve(n, table)
+            (getattr(c, key).append(hit) if hit else c.unknown.append(n))
+    for n in names("heroes"):
+        hit = _resolve(n, heroes)
+        (c.heroes.extend(hit) if hit else c.unknown.append(n))
+    return c
+
+
+@dataclass
+class Match:
+    comp: Comp
+    have: list  # core cards owned (board or hand)
+    missing: list  # core cards not owned that this lobby can still offer
+    gone: list = field(default_factory=list)  # core cards not owned whose tribes are not in this lobby
+
+    @property
+    def core(self) -> int:
+        """Core cards this game can have."""
+        return len(self.have) + len(self.missing)
+
+
+COMMUNITY_DIR = "社区"  # subfolder the community sync fills (taverncompass.share); the player's files stay apart
+
+
+class GuideBook:
+    """The player's guide files, the community ones synced into its subfolder, and the guides
+    that ship with the program (`builtin`): re-read when any file changes. One comp text read
+    from several places counts once, the player's copy first; a comp another loaded comp revises
+    ("基于") steps aside for it."""
+
+    def __init__(self, folder: Path, builtin: Path | None = None):
+        self.folder = Path(folder)
+        self.builtin = Path(builtin) if builtin else None
+        self._stamp = None
+        self.comps: list[Comp] = []
+        self.errors: list[str] = []
+
+    def _files(self):
+        out = []
+        for folder in (self.folder, self.folder / COMMUNITY_DIR, self.builtin):
+            try:
+                out += sorted(p for p in folder.iterdir() if p.is_file()
+                              and p.suffix.lower() in (".txt", ".md") and not p.name.startswith("_"))
+            except (OSError, TypeError, AttributeError):
+                pass
+        return out
+
+    def write_howto(self) -> None:
+        """Put the format description in an empty or new folder."""
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            if not any(self.folder.iterdir()):
+                (self.folder / HOWTO_NAME).write_text(HOWTO, encoding="utf-8-sig")
+        except OSError:
+            pass
+
+    def refresh(self) -> bool:
+        files = self._files()
+        try:
+            stamp = tuple((str(p), p.stat().st_mtime, p.stat().st_size) for p in files)
+        except OSError:
+            return False
+        if stamp == self._stamp:
+            return False
+        self._stamp, self.errors = stamp, []
+        comps: dict[str, Comp] = {}
+        for p in files:
+            try:
+                text = p.read_text(encoding="utf-8-sig")
+            except (OSError, UnicodeDecodeError) as e:
+                self.errors.append(f"{p.name}：无法读取（{type(e).__name__}，请存成 UTF-8）")
+                continue
+            found = parse(text, p.name)
+            if not found:
+                self.errors.append(f"{p.name}：没有找到“流派：”开头的段落")
+            for c in found:
+                comps.setdefault(c.id, c)
+        revised = {c.parent for c in comps.values()}
+        self.comps = [c for c in comps.values() if c.id not in revised]
+        return True
+
+    def for_heroes(self, hero_ids) -> dict:
+        """Base hero card id -> names of comps that recommend it."""
+        out: dict = {}
+        for c in self.comps:
+            for h in c.heroes:
+                if h in hero_ids:
+                    out.setdefault(h, []).append(c.name)
+        return out
+
+    def matches(self, lobby_races, owned_names, limit: int | None = 2, pinned: str | None = None,
+                absent=()) -> list[Match]:
+        """Comps whose tribes are all in the lobby, by core cards owned. With nothing owned yet,
+        the order is the files' order. Core cards of the tribes `absent` (ruled out of the lobby)
+        cannot come unless owned already: a comp that lost more than half its core to them is left
+        out. The comp the player picked (`pinned`, a Comp.key) comes first whatever the lobby."""
+        lobby = set(lobby_races)
+        owned = set(owned_names)
+        out = []
+        for i, c in enumerate(self.comps):
+            first = c.key == pinned
+            if not first and len(lobby) >= 5 and not set(c.tribes) <= lobby:  # a partial lobby rules nothing out
+                continue
+            have = [n for n in c.core if n in owned]
+            lacking = [n for n in c.core if n not in owned]
+            gone = [n for n in lacking if not cards.can_appear(n, absent)]
+            if not first and len(gone) * 2 > len(c.core):
+                continue
+            m = Match(c, have, [n for n in lacking if n not in gone], gone)
+            out.append((not first, -len(have), -(len(have) / m.core) if m.core else 0, i, m))
+        out.sort(key=lambda r: r[:4])
+        return [r[4] for r in out[:limit]]

@@ -1,0 +1,28 @@
+"""Where the overlay keeps its files (%APPDATA%\\TavernCompass) and its settings (config.json)."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+APP_DIR = Path(os.environ.get("APPDATA", Path.home() / ".config")) / "TavernCompass"
+COMMUNITY_STATS = "community_stats.json"  # written by the community sync (share.Sync)
+
+
+def load_config() -> dict:
+    p = APP_DIR / "config.json"
+    if not p.exists():
+        return {}
+    try:
+        with open(p, encoding="utf-8-sig") as f:  # Notepad and PowerShell 5 write a BOM
+            cfg = json.load(f)
+        return cfg if isinstance(cfg, dict) else {}
+    except (OSError, ValueError) as e:
+        print(f"config.json 无法读取，使用默认设置：{e}", file=sys.stderr)
+        return {}
+
+
+def save_config(cfg: dict):
+    with open(APP_DIR / "config.json", "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)

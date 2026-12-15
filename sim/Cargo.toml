@@ -1,0 +1,19 @@
+[package]
+name = "bgsim"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "MIT"
+publish = false
+description = "Combat odds for the overlay: a JSON-lines front end to the HSBRSIM engine (MIT)"
+
+[dependencies]
+# HSBRSIM's fork of the AutoTavern engine (MIT), data for 37.2.0.258741. Pinned: the overlay's
+# recorded combats measure this exact version.
+hsbg-engine = { git = "https://github.com/Gallo13th/HSBRSIM", rev = "2bbe81df86f573d9e851f6f58f0e829ea6064518" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

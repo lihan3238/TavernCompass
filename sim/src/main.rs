@@ -1,0 +1,308 @@
+//! bgsim: combat odds for the overlay.
+//!
+//! Reads one JSON request per line on stdin, writes one JSON answer per line on stdout:
+//!   {"n": 1000, "seed": 7, "a": SIDE, "b": SIDE, "ghost": false}
+//!   SIDE = {"hero": "BG21_HERO_020", "powers": ["BG21_HERO_020p"], "tier": 6, "health": 30, "armor": 0,
+//!           "minions": [{"card": "BG37_180_G", "atk": 11, "hp": 7, "max_hp": 7, "golden": true,
+//!                        "kw": {"DIVINE_SHIELD": 1}, "data": [5, 5, 0, 0], "ench": ["BG32_172e"]}],
+//!           "player": {"BACON_BLOODGEMBUFFATKVALUE": 1}}
+//! `data` is the minion's TAG_SCRIPT_DATA_NUM_1..4: the numbers its text shows now. A card that
+//! improves keeps its state in the engine's `counter`; it is found by searching for the counter
+//! whose shown numbers are these. `ench` are the minion's enchantments: those of a Magnetic
+//! minion or a Dark Gift become attachments, whose effects (a Deathrattle...) the engine runs.
+//! Stats are not derived from either: `atk`/`hp` already contain everything.
+//! Answer: {"n", "win", "tie", "loss", "dmg_win": [count per damage], "dmg_loss": [...],
+//!          "truncated", "unknown": [card ids the engine does not have],
+//!          "unmatched": [cards whose shown numbers no counter reproduces]}. Damage is uncapped
+//! (tier + surviving minion tiers); the caller applies the early-game cap.
+//! Side a is "us": win means a won.
+
+use std::collections::BTreeMap;
+use std::io::{BufRead, Write};
+
+use hsbg_engine::actions::Action;
+use hsbg_engine::cards::{CardId, CardKind, db};
+use hsbg_engine::script::{Shown, script};
+use hsbg_engine::state::Minion;
+use hsbg_engine::types::Kw;
+use hsbg_engine::{Game, RulesConfig};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Deserialize)]
+struct MinionIn {
+    card: String,
+    atk: i32,
+    hp: i32,
+    #[serde(default)]
+    max_hp: Option<i32>,
+    #[serde(default)]
+    golden: bool,
+    #[serde(default)]
+    kw: BTreeMap<String, i32>,
+    #[serde(default)]
+    data: Vec<i32>,
+    #[serde(default)]
+    ench: Vec<String>,
+    /// For a minion loaded into a hero power: that power (Tavish's Lock and Load).
+    #[serde(default)]
+    power: String,
+}
+
+#[derive(Deserialize)]
+struct SideIn {
+    #[serde(default)]
+    hero: String,
+    #[serde(default)]
+    powers: Vec<String>,
+    #[serde(default = "one")]
+    tier: u8,
+    #[serde(default)]
+    health: Option<i32>,
+    #[serde(default)]
+    armor: i32,
+    #[serde(default)]
+    minions: Vec<MinionIn>,
+    #[serde(default)]
+    player: BTreeMap<String, i32>,
+    /// Minions loaded into a hero power, summoned and fired at the start of combat.
+    #[serde(default)]
+    loaded: Vec<MinionIn>,
+}
+
+fn one() -> u8 {
+    1
+}
+
+#[derive(Deserialize)]
+struct Request {
+    #[serde(default = "default_n")]
+    n: u32,
+    #[serde(default)]
+    seed: u64,
+    a: SideIn,
+    b: SideIn,
+    #[serde(default)]
+    ghost: bool,
+}
+
+fn default_n() -> u32 {
+    1000
+}
+
+/// Keywords the log shows as tags: the log's value replaces the card's printed one (a popped
+/// Divine Shield, a Reborn already used). Other engine keywords (Magnetic, Immune...) stay.
+const LOGGED: [(&str, Kw); 9] = [
+    ("TAUNT", Kw::TAUNT),
+    ("DIVINE_SHIELD", Kw::DIVINE_SHIELD),
+    ("WINDFURY", Kw::WINDFURY),
+    ("MEGA_WINDFURY", Kw::MEGA_WINDFURY),
+    ("REBORN", Kw::REBORN),
+    ("VENOMOUS", Kw::VENOMOUS),
+    ("POISONOUS", Kw::POISONOUS),
+    ("STEALTH", Kw::STEALTH),
+    ("RESILIENT", Kw::RESILIENT),
+];
+
+/// A game past hero selection whose seats 0 and 1 are blank (no hero effects, no board).
+fn blank_game(seed: u64) -> Game {
+    let mut g = Game::new(seed, RulesConfig::default());
+    for p in 0..g.players.len() {
+        let _ = g.apply(p, Action::Choose(0));
+    }
+    for p in 0..2 {
+        let pl = &mut g.players[p];
+        pl.pending.clear();
+        pl.hand.clear();
+        pl.stats = Default::default();
+        pl.effects.clear();
+        pl.quests.clear();
+        pl.counters.clear();
+        pl.board.clear();
+        pl.powers.clear();
+        pl.trinkets.clear();
+        pl.rewards.clear();
+    }
+    g.cfg.triple_copies = 99; // two copies of a card on a board must not merge
+    g
+}
+
+fn find(id: &str, unknown: &mut Vec<String>) -> Option<CardId> {
+    let c = db().find(id);
+    if c.is_none() && !unknown.iter().any(|u| u == id) {
+        unknown.push(id.to_string());
+    }
+    c
+}
+
+/// The card an enchantment comes from, if its effect should come along: "BG32_172e" is the
+/// Magnetic Automaton on a host, "BG34_Giant_677_Ge" a golden one, "..._000t7e2" a Dark Gift.
+fn attachment(ench: &str) -> Option<CardId> {
+    let base = ench.trim_end_matches(|c: char| c.is_ascii_digit()).strip_suffix('e')?;
+    let c = db().find(base)?;
+    let d = db().get(c);
+    (d.kind == CardKind::DarkGift || (d.kind == CardKind::Minion && d.kw.has(Kw::MAGNETIC))).then_some(c)
+}
+
+/// Search the counter that makes the card show the logged numbers (`data`). None: no counter
+/// does, or the card shows nothing that changes.
+fn counter_for(g: &mut Game, p: usize, x: &Minion, data: &[i32]) -> Option<i32> {
+    let f = script(x.card).and_then(|s| s.shown)?;
+    let mut m = x.clone();
+    g.with_recruit(p, |c| {
+        (0..=2000).find(|&k| {
+            m.counter = k;
+            let v = f(c, &Shown { side: 0, card: m.card, golden: m.golden, minion: Some(&m), data: 0 });
+            !v.is_empty() && v.iter().zip(data).all(|(a, b)| a == b) && v.len().min(data.len()) > 0
+        })
+    })
+}
+
+fn build_minion(g: &mut Game, p: usize, m: &MinionIn, unknown: &mut Vec<String>, unmatched: &mut Vec<String>) -> Option<Minion> {
+    let card = find(&m.card, unknown)?;
+    let mut x = g.with_recruit(p, |c| c.new_minion(0, card));
+    for e in &m.ench {
+        if let Some(a) = attachment(e) {
+            x.attach(a, 0);
+        }
+    }
+    if m.data.iter().any(|d| *d != 0) {
+        match counter_for(g, p, &x, &m.data) {
+            Some(k) => x.counter = k,
+            None if script(x.card).is_some_and(|s| s.shown.is_some()) && !unmatched.contains(&m.card) => {
+                unmatched.push(m.card.clone())
+            }
+            None => {}
+        }
+    }
+    x.atk = m.atk;
+    x.hp = m.hp;
+    x.max_hp = m.max_hp.unwrap_or(m.hp).max(m.hp);
+    x.golden = m.golden || x.golden;
+    let mut kw = x.kw;
+    for (name, flag) in LOGGED {
+        kw = Kw(kw.0 & !flag.0);
+        if m.kw.get(name).copied().unwrap_or(0) > 0 {
+            kw = Kw(kw.0 | flag.0);
+        }
+    }
+    if m.kw.get("WINDFURY").copied().unwrap_or(0) >= 3 {
+        kw = Kw((kw.0 & !Kw::WINDFURY.0) | Kw::MEGA_WINDFURY.0);
+    }
+    x.kw = kw;
+    x.shield_hits = if kw.0 & Kw::DIVINE_SHIELD.0 != 0 { x.shield_hits.max(1) } else { 0 };
+    Some(x)
+}
+
+fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, unmatched: &mut Vec<String>) {
+    if !s.hero.is_empty() {
+        if let Some(h) = find(&s.hero, unknown) {
+            g.players[p].hero = Some(h);
+        }
+    }
+    for (slot, hp) in s.powers.iter().enumerate() {
+        if let Some(c) = find(hp, unknown) {
+            g.players[p].set_hero_power(slot, c);
+        }
+    }
+    g.players[p].tier = s.tier.clamp(1, 7);
+    if let Some(h) = s.health {
+        g.players[p].health = h.max(1);
+    }
+    g.players[p].armor = s.armor.max(0);
+    // "This game" counters (taverncompass Tracker._player_counters): log tag -> engine field.
+    let tag = |k: &str| s.player.get(k).copied().unwrap_or(0).max(0);
+    let st = &mut g.players[p].stats;
+    // The extra a Blood Gem gives over its +1/+1 (it starts at 0 in the log and goes up by one).
+    st.gem_atk = tag("BACON_BLOODGEMBUFFATKVALUE");
+    st.gem_hp = tag("BACON_BLOODGEMBUFFHEALTHVALUE");
+    st.spells_cast = tag("NUM_SPELLS_PLAYED_THIS_GAME");
+    st.tavern_spells_cast = tag("3088");
+    st.battlecries_triggered = tag("3873");
+    st.deathrattles_triggered = tag("4639");
+    st.elementals_played = tag("2878");
+    st.golden_played = tag("4799");
+    st.cards_discarded = tag("4768");
+    st.magnetized = tag("3670");
+    st.volumizer_atk = tag("4468");
+    st.volumizer_hp = tag("4469");
+    st.spell_atk = tag("TAVERN_SPELL_ATTACK_INCREASE");
+    st.spell_hp = tag("TAVERN_SPELL_HEALTH_INCREASE");
+    st.automatons_summoned = tag("AUTOMATONS");
+    st.undead_atk = tag("UNDEAD_ATK");
+    st.undead_hp = tag("UNDEAD_HP");
+    let board: Vec<Minion> =
+        s.minions.iter().filter_map(|m| build_minion(g, p, m, unknown, unmatched)).take(7).collect();
+    g.players[p].board = board;
+    // The engine keeps a loaded minion as "owed" to the power's Start of Combat.
+    for m in &s.loaded {
+        if let (Some(power), Some(x)) = (find(&m.power, unknown), build_minion(g, p, m, unknown, unmatched)) {
+            g.players[p].owed.push((power, x, true));
+        }
+    }
+}
+
+fn answer(req: Request) -> Value {
+    let (mut unknown, mut unmatched) = (vec![], vec![]);
+    let mut g = blank_game(req.seed);
+    set_side(&mut g, 0, &req.a, &mut unknown, &mut unmatched);
+    set_side(&mut g, 1, &req.b, &mut unknown, &mut unmatched);
+    let n = req.n.clamp(1, 20000);
+    let (mut win, mut tie, mut loss, mut truncated) = (0u32, 0u32, 0u32, 0u32);
+    let mut dmg_win = vec![0u32; 64];
+    let mut dmg_loss = vec![0u32; 64];
+    for i in 0..n {
+        let mut c = g.clone();
+        c.rng = hsbg_engine::rng::Rng::new(req.seed ^ (0x9E37_79B9u64.wrapping_mul(i as u64 + 1)));
+        let out = if req.ghost {
+            c.ghost_player = Some(1);
+            let board = c.players[1].board.clone();
+            let tier = c.players[1].tier;
+            c.simulate_combat(0, None, Some((board, tier)))
+        } else {
+            c.simulate_combat(0, Some(1), None)
+        };
+        if out.truncated {
+            truncated += 1;
+        }
+        let d = (out.damage.max(0) as usize).min(63);
+        match out.winner {
+            0 => {
+                win += 1;
+                dmg_win[d] += 1;
+            }
+            1 => {
+                loss += 1;
+                dmg_loss[d] += 1;
+            }
+            _ => tie += 1,
+        }
+    }
+    let trim = |v: Vec<u32>| {
+        let end = v.iter().rposition(|x| *x > 0).map_or(0, |i| i + 1);
+        v[..end].to_vec()
+    };
+    json!({"n": n, "win": win, "tie": tie, "loss": loss, "dmg_win": trim(dmg_win), "dmg_loss": trim(dmg_loss),
+           "truncated": truncated, "unknown": unknown, "unmatched": unmatched})
+}
+
+fn main() {
+    let stdin = std::io::stdin();
+    let mut out = std::io::stdout().lock();
+    for line in stdin.lock().lines() {
+        let Ok(line) = line else { break };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let reply = match serde_json::from_str::<Request>(&line) {
+            Ok(req) => match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| answer(req))) {
+                Ok(v) => v,
+                Err(_) => json!({"error": "engine panic"}),
+            },
+            Err(e) => json!({"error": format!("bad request: {e}")}),
+        };
+        if writeln!(out, "{reply}").and_then(|_| out.flush()).is_err() {
+            break;
+        }
+    }
+}

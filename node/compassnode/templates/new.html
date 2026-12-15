@@ -1,0 +1,63 @@
+{% extends "base.html" %}{% from "_macros.html" import cardname %}
+{% block title %}发布攻略 · {{ site }}{% endblock %}
+{% block body %}
+<h1>发布流派攻略</h1>
+<p class="dim">一篇写一个流派，格式和浮窗的攻略文件一样（见输入框里的例子）。卡名要和游戏里的中文名一致，右边会实时核对。
+只发布你自己写的攻略；改进别人的攻略请从原攻略页点“基于此修改”，原作者会自动署在“基于”里。</p>
+{% if error %}<p class="bad">{{ error }}</p>{% endif %}
+<div class="cols">
+<form method="post" action="/guides" id="f">
+  <div class="row"><label style="flex:1">作者名（公开显示）<input type="text" name="author" value="{{ author }}" maxlength="40"></label>
+  <label style="flex:1">许可<select name="license">{% for l in licenses %}<option {{ 'selected' if l == license }}>{{ l }}</option>{% endfor %}</select></label></div>
+  <p class="row"><input type="text" id="pick" list="pool" placeholder="搜卡名，选中后加入" style="flex:1">
+    <button type="button" class="plain" onclick="addTo('核心')">加到核心</button><button type="button" class="plain" onclick="addTo('辅助')">加到辅助</button></p>
+  <datalist id="pool">{% for n in pool %}<option value="{{ n }}">{% endfor %}</datalist>
+  <p><textarea name="text" id="text" placeholder="流派：亡灵复生
+赛季：37.2
+种族：亡灵
+核心：……、……、……
+辅助：……
+英雄：……
+成型：7 回合 5 本
+要点：……">{{ text }}</textarea></p>
+  <p><label><input type="checkbox" name="agree" value="yes"> 这是我自己写的（或基于允许修改的攻略改进的），同意按所选许可公开</label></p>
+  <p><button>发布</button></p>
+</form>
+<div>
+  <div class="card"><b>预览</b><div id="preview" class="dim">开始输入后在这里核对。</div></div>
+  <div class="card"><b>完整度</b> <span id="score" class="dim">—</span><div class="bar"><i id="meter" style="width:0"></i></div>
+    <div id="hints" class="dim" style="font-size:13px"></div><p class="dim" style="font-size:13px">只给你自己看，不影响发布。</p></div>
+</div>
+</div>
+<script>
+const ta = document.getElementById('text');
+function addTo(key) {
+  const name = document.getElementById('pick').value.trim(); if (!name) return;
+  const lines = ta.value.split('\n'); const i = lines.findIndex(l => l.replace(/\s/g, '').startsWith(key + '：') || l.replace(/\s/g, '').startsWith(key + ':'));
+  if (i >= 0) lines[i] = lines[i].replace(/[、，,\s]*$/, '') + (lines[i].match(/[:：]\s*$/) ? '' : '、') + name;
+  else lines.push(key + '：' + name);
+  ta.value = lines.join('\n'); document.getElementById('pick').value = ''; check();
+}
+const esc = s => s.replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[c]));
+const chip = ([n, t]) => `<span class="mc"><span class="tier">${t || '·'}</span>${esc(n)}</span>`;
+let timer;
+async function check() {
+  const f = document.getElementById('f');
+  const r = await fetch('/api/v1/check', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({text: ta.value, author: f.author.value, license: f.license.value})});
+  const d = await r.json(); const p = document.getElementById('preview');
+  let h = d.error ? `<p class="bad">${esc(d.error)}</p>` : '<p class="good">可以发布</p>';
+  if (d.name) h += `<p><b>${esc(d.name)}</b> ${(d.tribes.length ? d.tribes : ['中立']).map(t => `<span class="tag">${esc(t)}</span>`).join('')}</p>`;
+  if (d.core && d.core.length) h += `<div class="dim">核心</div><div>${d.core.map(chip).join('')}</div>`;
+  if (d.extra && d.extra.length) h += `<div class="dim">辅助</div><div>${d.extra.map(chip).join('')}</div>`;
+  if (d.heroes && d.heroes.length) h += `<div class="dim">英雄</div><div>${d.heroes.map(esc).join('、')}</div>`;
+  if (d.unknown && d.unknown.length) h += `<p class="bad">对不上的名字：${d.unknown.map(esc).join('、')}</p>`;
+  p.className = ''; p.innerHTML = h;
+  document.getElementById('score').textContent = d.completeness + '%';
+  document.getElementById('meter').style.width = d.completeness + '%';
+  document.getElementById('hints').innerHTML = d.hints.map(x => '· ' + esc(x)).join('<br>');
+}
+ta.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(check, 400); });
+if (ta.value.trim()) check();
+</script>
+{% endblock %}

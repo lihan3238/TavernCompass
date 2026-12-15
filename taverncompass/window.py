@@ -1,0 +1,261 @@
+"""The overlay windows (tkinter): draw the session's panels, follow the game's foreground state,
+and watch the mouse over the game's leaderboard."""
+from __future__ import annotations
+
+from . import layout
+from .config import save_config
+from .logwatch import Tail
+from .panels.lobby import leaderboard_slot, slot_top
+from .session import Session
+
+
+# The windows' keys in config.json (position: key + "x", "y", "bottom"); "" is the main window.
+WINDOW_KEYS = ("", "lobby_", "tiers_", "banner_", "guide_", "hover_")
+LAYOUT = 2  # windows placed by layout.spot; positions saved before it belong to another design
+
+
+def run_window(session: Session, tail: Tail | None, cfg: dict):
+    import tkinter as tk
+
+    from .overlay import ForegroundWatch, Marker, Overlay, enable_dpi_awareness, restack
+
+    enable_dpi_awareness()
+    if cfg.get("layout") != LAYOUT:  # a new layout: windows go to their new places
+        for key in WINDOW_KEYS:
+            for k in ("x", "y", "bottom"):
+                cfg.pop(key + k, None)
+        cfg["layout"] = LAYOUT
+        save_config(cfg)
+    root = tk.Tk()
+
+    def on_move(pos: dict):
+        cfg.update(pos)
+        save_config(cfg)
+
+    def toggle_lobby():
+        cfg["show_lobby"] = not cfg.get("show_lobby", False)
+        save_config(cfg)
+
+    def toggle_tiers():
+        cfg["show_tiers"] = not cfg.get("show_tiers", False)
+        save_config(cfg)
+
+    def toggle_hover():
+        cfg["hover_boards"] = not cfg.get("hover_boards", True)
+        save_config(cfg)
+
+    def toggle_fight():
+        cfg["show_fight"] = not cfg.get("show_fight", True)
+        save_config(cfg)
+        session.odds_strip = cfg["show_fight"]
+        session.refresh()
+
+    def reset_positions():
+        """A window dragged by mistake: forget every saved position and put the windows back."""
+        for key in WINDOW_KEYS:
+            for k in ("x", "y", "bottom"):
+                cfg.pop(key + k, None)
+        save_config(cfg)
+        for w in (ov, lobby_win, tiers_win, banner_win, guide_win):
+            w.target = None
+        place_all()
+
+    def toggle_share():
+        cfg["share_enabled"] = not cfg.get("share_enabled", False)
+        save_config(cfg)
+
+    def menu():
+        items = [("局内隐藏全体对手" if cfg.get("show_lobby", False) else "局内显示全体对手", toggle_lobby),
+                 ("隐藏战斗模拟条" if cfg.get("show_fight", True) else "显示战斗模拟条", toggle_fight),
+                 ("隐藏随从表" if cfg.get("show_tiers", False) else "显示随从表", toggle_tiers),
+                 ("悬停排行榜头像时不显示阵容" if cfg.get("hover_boards", True) else "悬停排行榜头像时显示阵容",
+                  toggle_hover)]
+        if cfg.get("nodes"):
+            items.append(("停止上传对局到社区" if cfg.get("share_enabled") else "上传对局到社区（匿名）", toggle_share))
+        items.append(("复位所有浮窗位置", reset_positions))
+        return items
+
+    toggles = {"win:lobby": toggle_lobby, "win:tiers": toggle_tiers, "win:fight": toggle_fight}
+
+    def buttons():
+        """The main window's title strip: open and close the other windows with a click."""
+        return [("对手", cfg.get("show_lobby", False), "win:lobby"), ("随从", cfg.get("show_tiers", False), "win:tiers"),
+                ("模拟", cfg.get("show_fight", True), "win:fight")]
+
+    def on_action(name: str):
+        if name in toggles:
+            toggles[name]()
+            ov.draw_buttons()
+        else:
+            session.action(name)
+
+    session.odds_strip = cfg.get("show_fight", True)
+    ov = Overlay(root, cfg, on_move=on_move, menu=menu, on_action=on_action, buttons=buttons)
+    # Made now, not when a game starts: a new window could take focus from the game.
+    lobby_win = Overlay(tk.Toplevel(root), cfg, key="lobby_", on_move=on_move, menu=menu, on_action=session.action)
+    tiers_win = Overlay(tk.Toplevel(root), cfg, key="tiers_", on_move=on_move, menu=menu, on_action=session.action)
+    hover_win = Overlay(tk.Toplevel(root), cfg, key="hover_", menu=menu)  # placed by the hovered portrait
+    banner_win = Overlay(tk.Toplevel(root), cfg, key="banner_", on_move=on_move, menu=menu)  # top centre of the game
+    guide_win = Overlay(tk.Toplevel(root), cfg, key="guide_", on_move=on_move, menu=menu, on_action=session.action)
+    markers = [Marker(tk.Toplevel(root), cfg) for _ in range(7)]  # a shop row holds at most 7 cards
+    for m in markers:
+        m.set_visible(False)
+    hover_win.set_visible(False)
+    fg = ForegroundWatch()
+    hover_at = {"slot": None}
+
+    def tick():
+        delay = 250
+        try:
+            delay = step()
+        except Exception:  # keep the overlay alive on a bug; the error goes to error.log
+            import traceback
+            traceback.print_exc()
+        root.after(delay, tick)
+
+    def step() -> int:
+        """Read the log, redraw what changed; returns ms to the next step."""
+        delay = 250
+        if tail is not None:
+            lines, switched = tail.poll()
+            if switched:
+                session.set_log_path(tail.path)
+            session.feed(lines)
+            if tail.behind:
+                delay = 1  # catching up: keep reading, but let Tk breathe between chunks
+            else:
+                session.caught_up()
+                session.tick()
+        drawn = False
+        if session.live or tail is None:  # replaying the log at start: draw once caught up
+            for win, name in ((ov, ""), (lobby_win, "lobby_"), (tiers_win, "tiers_"), (banner_win, "banner_"),
+                              (guide_win, "guide_")):
+                if getattr(session, name + "dirty"):
+                    panel = getattr(session, name + "panel")
+                    if panel is not None:
+                        win.render(panel)
+                    setattr(session, name + "dirty", False)
+                    drawn = True
+        if drawn:
+            place_all()
+        if session.marks_dirty:
+            session.marks_dirty = False
+            show_marks(fg.hearthstone_rect() is not None)
+        return delay
+
+    def place(win, key: str, cfg_key: str, below=None):
+        """A window never dragged sits where the game draws nothing (layout.spot), following the
+        game's window."""
+        if cfg_key + "x" in cfg:
+            win.set_max_height(None)  # dragged: the player's place, at most a screen high
+            return
+        if win.dragging:  # being dragged right now: do not pull it back
+            return
+        rect = fg.hearthstone_rect()
+        if rect is None:
+            return
+        win.root.update_idletasks()
+        under = None
+        if below is not None and below.shown():
+            under = (*below.pos, below.root.winfo_reqwidth(), below.root.winfo_reqheight())
+        x, y = layout.spot(key, rect, (win.root.winfo_reqwidth(), win.root.winfo_reqheight()), under)
+        if below is not None:  # stacked under another window: only the room left in the strip
+            win.set_max_height(int(layout.strip_bottom(key, rect) - y))
+        if (x, y) != win.target:  # not win.pos: keeping it on screen can shift that, and it would bounce
+            win.target = (x, y)
+            win.move_to(x, y)
+
+    def show_marks(front: bool):
+        """Labels on the game: over shop cards the guide needs, over heroes a guide recommends."""
+        rect = fg.hearthstone_rect() if front else None
+        marks = session.marks if rect is not None and (session.live or tail is None) else []
+        changed = False
+        for m, mark in zip(markers, marks):
+            kind, i, n, text = mark
+            if kind == "shop":  # on the card's top edge: over the art, not its attack and health
+                cx, y = layout.shop_slot(rect, i, n)
+                y += 26 * rect[3] / 1080
+            else:  # just above the hero's portrait
+                cx, y = layout.hero_option(rect, i)
+                y -= 4
+            changed |= m.show(text, cx, y)
+        for m in markers[len(marks):]:
+            changed |= m.set_visible(False)
+        if changed:
+            stack()
+
+    def stack():
+        restack([lobby_win, tiers_win, guide_win, ov, banner_win, *markers, hover_win])
+
+    def place_all():
+        place(ov, "main", "")
+        place(guide_win, "guide", "guide_")
+        place(banner_win, "banner", "banner_")
+        place(lobby_win, "lobby", "lobby_", below=ov)
+        place(tiers_win, "tiers", "tiers_", below=guide_win)
+
+    shown_at = {"rect": None}
+
+    def visibility():
+        try:
+            show_windows()
+        except Exception:  # keep the loop alive; the error goes to error.log
+            import traceback
+            traceback.print_exc()
+        root.after(500, visibility)
+
+    def show_windows():
+        front = cfg.get("always_show", False) or fg.hearthstone_in_front(
+            ov.hwnd, lobby_win.hwnd, tiers_win.hwnd, banner_win.hwnd, guide_win.hwnd)
+        changed = ov.set_visible(front)
+        # In a game the window would cover the board (hovering a leaderboard portrait shows the same
+        # boards); the review after a game shows anyway.
+        changed |= lobby_win.set_visible(front and session.lobby_panel is not None
+                                         and (cfg.get("show_lobby", False) or session.lobby_panel.kind == "review"))
+        changed |= tiers_win.set_visible(front and session.tiers_panel is not None and cfg.get("show_tiers", False))
+        changed |= banner_win.set_visible(front and session.banner_panel is not None)
+        changed |= guide_win.set_visible(front and session.guide_panel is not None)
+        rect = fg.hearthstone_rect()
+        if changed or rect != shown_at["rect"]:  # the game window moved, or a window came or went
+            shown_at["rect"] = rect
+            place_all()
+            show_marks(front)
+            if changed:
+                stack()
+
+    def hover_poll():
+        """Which leaderboard portrait the mouse is on, ten times a second while the game is in front."""
+        try:
+            show_hover()
+        except Exception:  # keep polling; the error goes to error.log
+            import traceback
+            traceback.print_exc()
+        root.after(100 if fg.hearthstone_rect() is not None else 500, hover_poll)
+
+    def show_hover():
+        rect = fg.hearthstone_rect() if cfg.get("hover_boards", True) else None
+        slot = None
+        if rect is not None:
+            left, top, w, h = rect
+            cx, cy = fg.cursor()
+            slot = leaderboard_slot(w, h, cx - left, cy - top)
+        session.hover(slot)
+        if not session.hover_dirty and slot == hover_at["slot"]:
+            return
+        hover_at["slot"], session.hover_dirty = slot, False
+        if session.hover_panel is None or rect is None:
+            hover_win.set_visible(False)
+            return
+        shown = not hover_win.shown()
+        hover_win.render(session.hover_panel)
+        left, top, w, h = rect
+        game_left = left + w * (1 - (4 / 3) / (w / h)) / 2  # the game draws in a centred 4:3 area
+        hover_win.move_to(int(game_left + h * 0.69 / 8 * 1.15), int(top + slot_top(h, slot)))
+        hover_win.set_visible(True)
+        if shown:
+            stack()
+
+    tick()
+    visibility()
+    hover_poll()
+    root.mainloop()

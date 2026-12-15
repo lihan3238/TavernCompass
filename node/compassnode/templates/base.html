@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{{ site }}{% endblock %}</title>
+<style>
+  :root { --bg: #14171c; --panel: #1c2027; --line: #2a2f38; --fg: #e8e6e3; --dim: #8b93a1; --gold: #e0b252;
+          --good: #6fcf97; --bad: #eb6f6f; --link: #8ab4f8; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.6 "Microsoft YaHei", "PingFang SC", sans-serif; }
+  header { background: var(--panel); padding: 10px 20px; display: flex; flex-wrap: wrap; gap: 6px 20px; align-items: baseline; }
+  header a.brand { color: var(--gold); font-weight: bold; font-size: 17px; margin-right: 8px; }
+  header a.on { color: var(--fg); }
+  main { max-width: 1040px; margin: 0 auto; padding: 16px 20px 48px; }
+  a { color: var(--link); text-decoration: none; } a:hover { text-decoration: underline; }
+  h1 { font-size: 22px; margin: 8px 0; } h2 { font-size: 17px; margin: 20px 0 8px; } h3 { font-size: 15px; margin: 12px 0 4px; color: var(--dim); font-weight: normal; }
+  table { border-collapse: collapse; width: 100%; } th, td { padding: 4px 8px; text-align: left; border-bottom: 1px solid var(--line); }
+  th { color: var(--dim); font-weight: normal; } .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .dim { color: var(--dim); } .good { color: var(--good); } .bad { color: var(--bad); } .gold { color: var(--gold); }
+  .card { background: var(--panel); border-radius: 8px; padding: 12px 16px; margin: 12px 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+  .grid .card { margin: 0; }
+  .tag { display: inline-block; background: var(--line); border-radius: 4px; padding: 0 6px; margin: 0 4px 2px 0; font-size: 13px; color: var(--fg); }
+  a.tag:hover { text-decoration: none; background: #3a404b; } .tag.on { background: var(--gold); color: #14171c; }
+  .mc { display: inline-block; white-space: nowrap; margin: 0 10px 2px 0; }
+  .tier { display: inline-block; min-width: 18px; text-align: center; border-radius: 9px; font-size: 12px; margin-right: 3px;
+          background: #3a404b; color: var(--gold); font-weight: bold; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; }
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; } @media (max-width: 800px) { .cols { grid-template-columns: 1fr; } }
+  .stat b { font-size: 20px; } .stat { margin-right: 18px; }
+  textarea, input[type=text], select { width: 100%; background: #0f1216; color: var(--fg); border: 1px solid var(--line); border-radius: 4px; padding: 8px; font: inherit; }
+  textarea { min-height: 340px; font-family: Consolas, "Microsoft YaHei", monospace; }
+  button, .button { background: var(--gold); color: #14171c; border: 0; border-radius: 4px; padding: 6px 16px; font: inherit; cursor: pointer; display: inline-block; }
+  .button.plain, button.plain { background: var(--line); color: var(--fg); }
+  button:disabled { opacity: .6; cursor: default; }
+  pre { white-space: pre-wrap; background: #0f1216; padding: 12px; border-radius: 4px; }
+  .tips { white-space: pre-wrap; }
+  .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; } .bar i { display: block; height: 100%; background: var(--gold); }
+  footer { color: var(--dim); font-size: 13px; text-align: center; padding: 24px; }
+</style>
+</head>
+<body>
+{% set here = request.url.path %}
+<header><a class="brand" href="/">{{ site }}</a>
+<a href="/" class="{{ 'on' if here == '/' }}">英雄</a><a href="/guides" class="{{ 'on' if here.startswith('/guides') and here != '/guides/new' }}">流派攻略</a>
+<a href="/cards" class="{{ 'on' if here.startswith('/cards') }}">卡牌</a><a href="/guides/new" class="{{ 'on' if here == '/guides/new' }}">发布攻略</a>
+<a href="/nodes" class="{{ 'on' if here == '/nodes' }}">节点与数据</a></header>
+<main>{% block body %}{% endblock %}</main>
+<footer>酒馆罗盘 TavernCompass 社区节点 · 攻略版权归各自作者、按其所选许可公开 · 卡牌名称与数据 © Blizzard Entertainment，本站与暴雪、网易无关</footer>
+</body>
+</html>

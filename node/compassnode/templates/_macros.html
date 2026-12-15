@@ -1,0 +1,13 @@
+{% macro cardname(n) %}<span class="mc"><span class="tier">{{ tier(n) or "·" }}</span>{{ n }}</span>{% endmacro %}
+{% macro cardlist(names) %}{% for n in by_tier(names) %}{{ cardname(n) }}{% endfor %}{% endmacro %}
+{% macro data_line(g) %}{% if g.games >= 5 %}<span class="{{ 'good' if g.avg_place <= 4 else '' }}">成型对局 {{ g.games }} 局 · 平均第 {{ g.avg_place }} · 前四 {{ "%.0f"|format(g.top4 * 100) }}%</span>{% else %}成型对局 {{ g.games }} 局{% if g.games %}（满 5 局才排名）{% endif %}{% endif %}{% endmacro %}
+{% macro guide_tile(g) %}
+<div class="card">
+  <div><a href="/guides/{{ g.id }}"><b>{{ g.name }}</b></a>
+  {% for t in g.tribes %}<a class="tag" href="/guides?tribe={{ t }}">{{ race_zh(t) }}</a>{% else %}<span class="tag">中立</span>{% endfor %}
+  {% if g.rating %}<span class="tag">{{ g.rating }}</span>{% endif %}{% if g.expired %}<span class="tag bad">过期</span>{% endif %}</div>
+  <div class="dim">{{ g.author }} · {{ g.day }}{% if g.season %} · {{ g.season }}{% endif %} · {{ g.likes }} 赞{% if g.versions > 1 %} · {{ g.versions }} 个版本{% endif %}</div>
+  <div>{{ cardlist(g.core) }}</div>
+  <div class="dim">{{ data_line(g) }}</div>
+</div>
+{% endmacro %}

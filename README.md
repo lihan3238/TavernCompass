@@ -1,0 +1,75 @@
+# 酒馆罗盘 TavernCompass
+
+开源的炉石传说酒馆战棋浮窗助手，为国服（网易）客户端设计，界面是中文。它只读游戏自己写的日志，把游戏不显示、也不方便自己算的信息，放在游戏画面两边的空白处。流派攻略和全局统计由玩家在去中心化的社区节点上共建。
+
+> An open-source Hearthstone Battlegrounds overlay for Windows, built for the Chinese (NetEase) client. It reads only the game's own log: no memory reading, no injection. Comp guides and anonymous game results are shared through community nodes that replicate each other's data, so the community does not depend on any central server. UI and docs are in Chinese.
+
+## 功能
+
+对局中：
+
+- **致命提醒**：下一个对手上次的阵容全活就能打死你时，标红提醒；反过来能斩杀对方时，标绿提醒。
+- **战斗模拟**：开战时用双方的真实阵容模拟 1000 场，给出胜负比例和伤害区间。结果等战斗动画演完才更新，不会提前剧透。
+- **对手阵容**：下一个对手上次的阵容一直显示；鼠标停在排行榜的头像上，可以看任意一家的阵容。
+- **流派攻略**：按本局的种族挑出离你最近的流派，列出你已有的核心卡、还缺的、商店里现在就有的。
+- **选英雄**：给出统计数据和攻略推荐。
+- **时空扭曲**：标出每个选项和你场面的契合程度。
+
+两局之间：对局总结、逐回合复盘、本次会话的战绩；用 `python -m taverncompass --stats` 可以看你自己的长期统计。
+
+游戏界面上看得到的（回合、血量、等级、种族等）不重复显示。浮窗只在炉石处于前台时出现，可以拖动，按 1920×1080 全屏设计。
+
+## 安装
+
+1. 安装 [Python](https://www.python.org/downloads/windows/) 3.12 或更高版本（Windows 版安装包），不需要其他依赖。
+2. 下载本仓库并解压。要用战斗模拟，还要把 `bgsim.exe` 放进解压出的目录：从本仓库的 Releases（发布页）下载，或者用 `sim/` 自己编译。
+3. 双击 `TavernCompass.pyw` 启动。出了问题，看 `%APPDATA%\TavernCompass\error.log`。
+
+炉石要开着日志：在 `%LOCALAPPDATA%\Blizzard\Hearthstone\log.config` 的 `[Power]` 段里，写上 `LogLevel=1`、`FilePrinting=True`、`Verbose=True`。装过 HDT（Hearthstone Deck Tracker，炉石记牌器）的电脑已经配好；没配好时，浮窗会提示。
+
+## 流派攻略
+
+攻略是纯文本文件，格式见 [docs/guide-format.md](docs/guide-format.md)。浮窗从三个地方读攻略：
+
+- 你自己放进 `%APPDATA%\TavernCompass\guides\` 的；
+- 从社区节点同步来的；
+- 程序附带的种子攻略（`guides/`）。
+
+## 社区节点
+
+节点是一个小网站，任何人都能开，节点之间会互相复制数据。在节点上可以：
+
+- 发布攻略，也可以在别人的攻略基础上改进；
+- 看攻略按上传对局的实战成绩排的名；
+- 看英雄和卡牌的统计。
+
+要连上节点，在 `%APPDATA%\TavernCompass\config.json` 里写上节点地址。写几个都行，按顺序用第一个能连上的：
+
+```json
+{"nodes": ["https://节点地址"]}
+```
+
+连上后，浮窗会下载社区的统计和攻略。**上传默认关闭**，在右键菜单里打开。上传的是匿名记录，不带昵称、账号和具体时间；打开前，可以先用 `python -m taverncompass --share-preview` 看会传什么。
+
+- 节点协议和上传的字段：[docs/protocol.md](docs/protocol.md)
+- 自己开节点：[node/README.md](node/README.md)
+
+## 已知限制
+
+- 日志里没有本局完整的 5 个种族，选英雄时要你点一下补上。
+- 分数要靠 HDT 开着（它的酒馆战棋浮窗可以关掉）。
+- 模拟还没算饰品、任务奖励和异常规则。
+- 双人模式还没有实测。
+
+## 参与
+
+欢迎写攻略、开节点、写代码，见 [CONTRIBUTING.md](CONTRIBUTING.md)。报告问题时请附上 `error.log`，不要贴原始的 `Power.log`：里面有你的 BattleTag（暴雪账号昵称）。
+
+## 许可
+
+- 代码：[AGPL-3.0](LICENSE)（开源许可：修改后发布或拿来提供网络服务，都要公开源码）。
+- 战斗模拟引擎：[HSBRSIM](https://github.com/Gallo13th/HSBRSIM)（开源的酒馆战棋战斗模拟器），MIT 许可，见 `sim/NOTICE.txt`。
+- 攻略：版权归各自作者，按文件里写的许可使用；种子攻略是 CC0（放弃全部权利）。
+- 卡牌数据：来自 [HearthstoneJSON](https://hearthstonejson.com/)（社区维护的炉石卡牌数据），版权归暴雪娱乐。
+
+本项目与暴雪娱乐、网易无关。
