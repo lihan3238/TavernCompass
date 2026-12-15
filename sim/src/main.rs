@@ -77,6 +77,10 @@ struct SideIn {
     /// The side's Deity (card, attack, health), if it has one.
     #[serde(default)]
     deity: Option<(String, i32, i32)>,
+    /// Trinkets and Quest Rewards (other cards held are left out). Set as owned, without what
+    /// taking them does: their shop effects are already in the logged numbers.
+    #[serde(default)]
+    extras: Vec<String>,
     /// Minions in hand: some act from there at the start of combat (Flighty Scout), others are
     /// summoned from it (Expert Aviator, Diremuck Forager).
     #[serde(default)]
@@ -229,6 +233,15 @@ fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, unmat
         }
     }
     g.players[p].tier = s.tier.clamp(1, 7);
+    for x in &s.extras {
+        if let Some(c) = db().find(x) {
+            match db().get(c).kind {
+                CardKind::TrinketLesser | CardKind::TrinketGreater => g.players[p].trinkets.push(c),
+                CardKind::QuestReward => g.players[p].rewards.push(c),
+                _ => {}
+            }
+        }
+    }
     if let Some((card, atk, hp)) = &s.deity {
         if let Some(c) = find(card, unknown) {
             g.players[p].deity = Some(DeityState { card: c, atk: *atk, hp: *hp, golden: false, reborn: false });

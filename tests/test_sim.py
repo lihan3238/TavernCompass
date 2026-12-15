@@ -322,3 +322,18 @@ class BgsimTest(unittest.TestCase):
             self.assertEqual(sim.run(teron, golden_shield, 300, 1, False, 2)["win"], 300)
         finally:
             sim.close()
+
+    def test_trinkets(self):
+        """Eternal Portrait gives Eternal Knights Taunt and Reborn at Start of Combat: the knight
+        trades with the 1/6 twice and wins."""
+        from taverncompass.sim import Simulator
+        us = {"hero": "TB_BaconShop_HERO_56", "tier": 2, "health": 30,
+              "minions": [{"card": "BG25_008", "atk": 4, "hp": 1, "max_hp": 1, "tier": 2}]}
+        them = {"hero": "TB_BaconShop_HERO_55", "tier": 2, "health": 30,
+                "minions": [{"card": "BG32_330", "atk": 1, "hp": 6, "max_hp": 6, "tier": 1}]}
+        sim = Simulator(BGSIM)
+        try:
+            self.assertEqual(sim.run(us, them, 100, 1, False, 4)["loss"], 100)
+            self.assertEqual(sim.run(dict(us, extras=["BG30_MagicItem_301"]), them, 100, 1, False, 4)["win"], 100)
+        finally:
+            sim.close()

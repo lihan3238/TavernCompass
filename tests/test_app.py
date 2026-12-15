@@ -248,6 +248,14 @@ class ViewTest(unittest.TestCase):
         x0, x1 = layout.play_area((100, 50, 2560, 1080))  # ultrawide, not at the origin
         self.assertEqual((x0, x1), (100 + 560.0, 100 + 2000.0))
 
+    def test_text_keeps_its_size_beside_the_game(self):
+        from taverncompass import layout
+        self.assertEqual(layout.text_scale((0, 0, 1920, 1080), 120), 1.0)  # the design: 1080p at 125%
+        self.assertEqual(layout.text_scale((0, 0, 1920, 1080), 115), 1.0)  # near it: left alone
+        self.assertEqual(layout.text_scale((0, 0, 3840, 2160), 144), 1.67)  # 4K at 150%: 10 pt -> 17 pt
+        self.assertEqual(layout.text_scale((0, 0, 2560, 1440), 96), 1.67)  # 1440p at 100%
+        self.assertEqual(layout.text_scale(None, 144), 1.0)  # no game window: as configured
+
     def test_counters_only_when_they_matter(self):
         g = ev.BgGame(hero_card="H", hero_name="我", turn=8)
         g.counters = {"gem": (3, 3), "spell": (1, 1), "undead": (5, 0), "deity": (10, 10), "max_gold": 12}

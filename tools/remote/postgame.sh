@@ -7,12 +7,20 @@ HOST=${TC_HOST:?set TC_HOST to the ssh alias of the Windows machine (see tools/r
 OUT=${OUT:-$(mktemp -d)}
 VENV=${VENV:-.venv-oracle}  # uv venv .venv-oracle && uv pip install --python .venv-oracle/bin/python hslog==1.20.0 hearthstone==9.24.0
 q() { grep -av -i "post-quantum\|store now\|openssh.com/pq" || true; }
-scp -q -o BatchMode=yes tools/remote/extract.py "$HOST":TavernCompass/extract.py 2>&1 | q
-ssh -o BatchMode=yes "$HOST" 'cd /d %USERPROFILE%\TavernCompass && python -X utf8 extract.py %TEMP%\bgx.gz' 2>&1 | q
-scp -q -o BatchMode=yes "$HOST":AppData/Local/Temp/bgx.gz "$OUT/log.gz" 2>&1 | q
-scp -q -o BatchMode=yes "$HOST":AppData/Roaming/HearthstoneDeckTracker/BgsLastGames.xml "$OUT/hdt.xml" 2>&1 | q
-scp -q -o BatchMode=yes "$HOST":AppData/Roaming/TavernCompass/trace.jsonl "$OUT/trace.jsonl" 2>&1 | q || true
-scp -q -o BatchMode=yes "$HOST":AppData/Roaming/TavernCompass/error.log "$OUT/error.log" 2>&1 | q || true
+if [[ $HOST == local ]]; then  # the Windows this WSL runs on
+    . tools/remote/local.sh
+    python3 tools/remote/extract.py "$OUT/log.gz" "/mnt/c/Program Files (x86)/Hearthstone/Logs"
+    appdata=$(win_env APPDATA)
+    cp "$appdata/HearthstoneDeckTracker/BgsLastGames.xml" "$OUT/hdt.xml" 2>/dev/null || true
+    cp "$appdata/TavernCompass/trace.jsonl" "$appdata/TavernCompass/error.log" "$OUT/" 2>/dev/null || true
+else
+    scp -q -o BatchMode=yes tools/remote/extract.py "$HOST":TavernCompass/extract.py 2>&1 | q
+    ssh -o BatchMode=yes "$HOST" 'cd /d %USERPROFILE%\TavernCompass && python -X utf8 extract.py %TEMP%\bgx.gz' 2>&1 | q
+    scp -q -o BatchMode=yes "$HOST":AppData/Local/Temp/bgx.gz "$OUT/log.gz" 2>&1 | q
+    scp -q -o BatchMode=yes "$HOST":AppData/Roaming/HearthstoneDeckTracker/BgsLastGames.xml "$OUT/hdt.xml" 2>&1 | q
+    scp -q -o BatchMode=yes "$HOST":AppData/Roaming/TavernCompass/trace.jsonl "$OUT/trace.jsonl" 2>&1 | q || true
+    scp -q -o BatchMode=yes "$HOST":AppData/Roaming/TavernCompass/error.log "$OUT/error.log" 2>&1 | q || true
+fi
 zcat "$OUT/log.gz" | tail -n +2 > "$OUT/Power.log"
 "$VENV/bin/python" tools/oracle_hslog.py "$OUT/Power.log" > "$OUT/oracle.json" 2> "$OUT/oracle.err" || { echo "hslog failed:"; tail -3 "$OUT/oracle.err"; echo '[]' > "$OUT/oracle.json"; }
 rm -f "$OUT/Power.log"

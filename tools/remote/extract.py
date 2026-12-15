@@ -1,13 +1,13 @@
 """Run on the Windows machine: copy the GameState lines of the newest Power.log to a gzip file
 (Power_old.log once the client has quit).
 
-Usage: python extract.py OUT.gz
+Usage: python extract.py OUT.gz [LOGS_DIR]   (LOGS_DIR: the client's Logs folder, from WSL say)
 """
 import gzip
 import sys
 from pathlib import Path
 
-logs = Path(r"C:\Program Files (x86)\Hearthstone\Logs")
+logs = Path(sys.argv[2] if len(sys.argv) > 2 else r"C:\Program Files (x86)\Hearthstone\Logs")
 newest = max((p / name for p in logs.iterdir() for name in ("Power.log", "Power_old.log") if (p / name).exists()),
              key=lambda p: p.stat().st_mtime)
 n = 0

@@ -6,7 +6,11 @@ declare -A prev
 fails=0
 while true; do
     enc=$(iconv -f utf-8 -t utf-16le tools/remote/status.ps1 | base64 -w0)  # re-read: edits apply without a restart
-    line=$(timeout 40 ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST" "powershell -NoProfile -NonInteractive -EncodedCommand $enc" 2>/dev/null | grep -a "hdt_starts=" | tr -d '\r')
+    if [[ $HOST == local ]]; then
+        line=$(. tools/remote/local.sh; win_ps tools/remote/status.ps1 2>/dev/null | grep -a "hdt_starts=")
+    else
+        line=$(timeout 40 ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST" "powershell -NoProfile -NonInteractive -EncodedCommand $enc" 2>/dev/null | grep -a "hdt_starts=" | tr -d '\r')
+    fi
     if [[ -z "$line" ]]; then
         fails=$((fails + 1)); [[ $fails -eq 3 ]] && echo "$(date +%T) SSH_FAIL $HOST unreachable 3x"
         sleep 20; continue

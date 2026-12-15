@@ -103,6 +103,17 @@ def run_window(session: Session, tail: Tail | None, cfg: dict):
     hover_win.set_visible(False)
     fg = ForegroundWatch()
     hover_at = {"slot": None}
+    scaled = {"by": 1.0}
+
+    def rescale():
+        """Text in proportion to the game (a 4K screen at 150% draws the game twice as high as the
+        design's 1080 at 125%, our fonts only 1.2 times as large)."""
+        f = layout.text_scale(fg.hearthstone_rect(), root.winfo_fpixels("1i"))
+        if f != scaled["by"]:
+            scaled["by"] = f
+            for w in (ov, lobby_win, tiers_win, hover_win, banner_win, guide_win, *markers):
+                w.scale(f)
+            place_all()
 
     def tick():
         delay = 250
@@ -126,6 +137,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict):
             else:
                 session.caught_up()
                 session.tick()
+        rescale()
         drawn = False
         if session.live or tail is None:  # replaying the log at start: draw once caught up
             for win, name in ((ov, ""), (lobby_win, "lobby_"), (tiers_win, "tiers_"), (banner_win, "banner_"),

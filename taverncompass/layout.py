@@ -10,6 +10,18 @@ of 0.69 H / 8, the shop row is y 300-491 and our board y 508-678. Rectangles are
 from __future__ import annotations
 
 GAP = 6  # pixels between our window and what it sits beside
+DESIGN_HEIGHT, DESIGN_PPI = 1080, 120  # what the sizes are made for: a 1080-high game at 125% scaling
+
+
+def text_scale(rect, px_per_inch: float) -> float:
+    """How much larger our text must be to keep its size beside the game's: the game draws in
+    proportion to its window's height, our fonts are in points (Tk turns them into pixels by the
+    screen's scaling). 1 when within 5% of the design (1080 high at 125%); 1.6 for a 2160-high
+    game at 150%."""
+    if not rect or not rect[3] or not px_per_inch:
+        return 1.0
+    f = (rect[3] / DESIGN_HEIGHT) / (px_per_inch / DESIGN_PPI)
+    return 1.0 if abs(f - 1) < 0.05 else round(f, 2)
 
 
 def play_area(rect) -> tuple[float, float]:

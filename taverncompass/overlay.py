@@ -148,6 +148,8 @@ class Overlay:
         self.bold = tkfont.Font(family=family, size=size, weight="bold")
         self.small = tkfont.Font(family=family, size=max(size - 2, 7))
         self.small_bold = tkfont.Font(family=family, size=max(size - 2, 7), weight="bold")
+        self._sizes = [(f, f.cget("size")) for f in (self.font, self.bold, self.small, self.small_bold)]
+        self._scale = 1.0
         # Title strip: the title (a click folds the window, a drag moves it) and, on the right,
         # buttons that open and close the other windows (buttons() -> [(text, on, action)]).
         self.buttons = buttons
@@ -203,6 +205,16 @@ class Overlay:
         """Put the top-left corner here (kept on screen)."""
         self.pos, self.bottom = (x, y), None
         self.root.geometry(f"+{x}+{y}")
+        self._fit()
+
+    def scale(self, factor: float):
+        """Text `factor` times its configured size (layout.text_scale: the game's height and the
+        screen's scaling). Tk re-lays out every label that uses these fonts."""
+        if factor == self._scale:
+            return
+        self._scale = factor
+        for f, size in self._sizes:
+            f.configure(size=max(1, round(size * factor)))
         self._fit()
 
     def _fit(self):
@@ -468,10 +480,16 @@ class Marker:
         win.attributes("-alpha", self.alpha)
         family = config.get("font", "Microsoft YaHei UI" if IS_WIN else "Noto Sans CJK SC")
         self.font = tkfont.Font(family=family, size=max(config.get("font_size", 10) - 2, 7), weight="bold")
+        self._size, self._scale = self.font.cget("size"), 1.0
         self.label = tk.Label(win, text="", font=self.font, padx=5, pady=1)
         self.label.pack()
         self.set_style("hot")
         win.after(50, lambda: Overlay._apply_win_styles(self))
+
+    def scale(self, factor: float):
+        if factor != self._scale:
+            self._scale = factor
+            self.font.configure(size=max(1, round(self._size * factor)))
 
     def set_style(self, style: str):
         chip = CHIP.get(style, CHIP["hot"])

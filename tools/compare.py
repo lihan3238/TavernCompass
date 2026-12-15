@@ -38,7 +38,7 @@ for e in tracker.close():
 
 ref = {str(g["seed"]): g for g in json.load(open(oracle_path))}
 hdt = []
-for g in ET.parse(hdt_path).getroot().findall("Game"):
+for g in (ET.parse(hdt_path).getroot().findall("Game") if Path(hdt_path).exists() else []):  # no HDT there
     rec = {k: g.get(k) for k in ("StartTime", "EndTime", "Hero", "Placemenent", "Rating", "RatingAfter")}
     board = []
     for m in g.iter("Minion"):

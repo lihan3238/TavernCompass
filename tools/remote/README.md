@@ -6,6 +6,7 @@
 
 ```sh
 export TC_HOST=我的游戏电脑   # ssh 别名
+export TC_HOST=local          # 或者：就在运行这个 WSL 的 Windows 上打（不走 SSH）
 ```
 
 | 脚本 | 作用 |
