@@ -234,7 +234,9 @@ class Overlay:
     def _bind(self, w, action: str = ""):
         w.bind("<ButtonPress-1>", self._start_drag)
         w.bind("<B1-Motion>", self._do_drag)
-        w.bind("<ButtonRelease-1>", lambda e: self._end_drag(e, action))
+        # Tk 9.0 on Windows once called this with no event while the panel was being redrawn (no click):
+        # tkinter then passes no argument, and that release is simply dropped
+        w.bind("<ButtonRelease-1>", lambda e=None: self._end_drag(e, action))
         w.bind("<Button-3>", self._menu)
 
     def _apply_win_styles(self):
@@ -257,6 +259,8 @@ class Overlay:
 
     def _end_drag(self, e, action: str = ""):
         self._drag = None
+        if e is None:
+            return
         moved = abs(e.x_root - self._press[0]) + abs(e.y_root - self._press[1]) > 4 if self._press else True
         if action and not moved:  # a click, not a drag
             if action == FOLD:
