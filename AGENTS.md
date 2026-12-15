@@ -53,6 +53,7 @@
 - **多局日志**：本方 PlayerID 每局都会变（按 CREATE_GAME 分段解析）。`GAME_SEED` 每局唯一，是数据库主键。
 - **观战**：`Begin Spectating`（不含"2nd"）到 `End Spectator` 之间开始的对局不入库。行的格式取自 Firestone 的 MIT 转换器，还没在真实日志里见过：第一次观战后核对并做夹具。
 - **日志文件**：只跟名字最大的 `Logs\Hearthstone_<时间>` 目录，否则会把旧对局当直播重放；客户端退出时 `Power.log` 改名为 `Power_old.log`。`log.config` 的 `[Power]` 需要 `LogLevel=1`、`FilePrinting=True`、`Verbose=True`。
+- **日志里没有的**：分数和本局的 5 个种族。试过把 EndOfGame、Net、Packets、Bob、Rachelle、Ben、Party、Zone 类日志全开（2026-12-15）：`Net.log` 只在登录和局末记 `OnNetCacheObjReceived SAVE --> NetCacheBaconRatingInfo`，不写数值。不必再试。
 - **译名**以卡牌文本为准，不要猜（ABERRATION 是"畸变怪"）；查不到官方译名的用中性说法（anomaly 写"规则"）。
 
 ## 代码约定
@@ -79,26 +80,27 @@
 
 - 引擎是 HSBRSIM 的 `rust/`（AutoTavern 引擎的 MIT 分支，卡牌数据与国服 37.2.0.258741 一致），按 Cargo git 依赖固定在提交 `2bbe81d`，不拷进仓库；发布的 exe 旁边放 `NOTICE.txt`（MIT 要求）。`sim/` 是薄壳 `bgsim`（协议和输入映射写在 `sim/src/main.rs` 开头）；伤害上限、致命和伤害区间在 Python 端（`sim.odds`）。Windows 版 `cargo build --release --target x86_64-pc-windows-gnu`；拉依赖慢就设 `CARGO_NET_GIT_FETCH_WITH_CLI=true`。
 - 两种用法（`sim.OddsWorker`，后台线程，只算最新一次）：战斗动画中用当场真实阵容；买牌阶段用你现在的阵容对下个对手上次交手时的阵容，只在那阵容不超过 2 回合时（`SIM_MAX_AGE`：更旧的阵容 11 场里 5 场说必胜实际输了）。
+- 刷新概率（`pool.py`，攻略块的“刷一次”）：卡池份数按 hearthstone.wiki.gg（设计师 2024 年的推文：随从 1–7 级每种 15/15/13/11/9/7/5 份，金色占 3 份；商店 1 级 3 个随从，2、4、6 级各加 1），减去看得到的（自己的场面和手牌、对手上次的阵容），按不放回抽样算。看不到的被拿走的份数会让真实概率更低，所以写“约”。
 - 准确率看 `tools/simeval.py`（开战时真实阵容：最可能的结果约九成猜对）；没猜对的多是按印刷数值跑的卡（`simeval` 末尾列出）。
 
-## 社区节点与攻略
+## 社区数据与攻略
 
-- 运行时数据在 `%APPDATA%\TavernCompass\`：`games.sqlite`、`config.json`、`error.log`、`node_tokens.json`、`guides\`（`社区\` 子目录由同步程序维护，文件名是攻略编号）。
+- 运行时数据在 `%APPDATA%\TavernCompass\`：`games.sqlite`、`commons.sqlite`（社区集合）、`identity.json`（本机钥匙，不外传）、`community_stats.json`、`config.json`、`error.log`、`guides\`（`社区\` 子目录由同步程序维护，文件名是攻略编号）。
 - 攻略按内容寻址（`guides.comp_id`）：同一文本处处同号，`GuideBook` 按编号去重（玩家的、社区的、程序附带的 `guides/` 依次优先），被别的攻略 `基于` 的不再用。改 `comp_id` 的归一化会改掉所有编号，等于让全网攻略换名：不要改。
-- 节点（`node/`）：条目（对局、攻略、赞）都按内容算编号，按到达顺序进 `feed`；复制来的每个条目都重新过上传时的校验（`Db.add`），编号由本节点重算。管理只管本节点（`hide` 从本节点页面和 feed 去掉），不传播删除。点赞者是 `_h(节点盐, 令牌哈希)`，不同节点之间不可关联。攻略的实战排名用终局阵容含六成以上核心卡的对局（`MATCH_SHARE`），满 `MIN_RANKED` 局才排；同一 `基于` 链是一条线，浮窗只拿每条线最好的版本（`best_versions`）。
-- 浮窗端（`share.py`）只在 `config.json` 写了 `nodes` 时联网，按顺序用第一个能连上的节点（4xx 不换下一个）；上传默认关，`--share-preview` 打印将要上传的内容。
+- 社区数据是带签名的条目组成的集合（`taverncompass/commons/`，只用标准库，浮窗和节点共用；协议见 `docs/protocol.md`，设计取舍见 `docs/decentralization.md`）。各处的结果必须一致：凡是二选一都留编号小的，`check` 只看条目本身和收到的日期；判定有效性的代码（签名、正文规则、合并规则）一改，旧副本和新副本就会分叉，所以要改就提升条目版本 `v`。对局用每局推出的一次性钥匙签名（`Identity.for_game`），不要改成主钥匙：那会让一个玩家的所有对局可被关联。
+- 统计和攻略排名在 `ItemStore` 里算，浮窗用自己的副本算，不用节点算的数。攻略的实战排名用终局阵容含六成以上核心卡的对局（`MATCH_SHARE`），满 `MIN_RANKED` 局才排；同一 `基于` 链是一条线，浮窗只用每条线最好的版本（`best_versions`）。管理（`hide`、`block`）只管本机的副本，不传播删除。
+- 浮窗端（`share.py`）的同步线程总在跑（算统计、写社区攻略），只在 `config.json` 写了 `nodes` 时联网；上传默认关，`--share-preview` 打印将要上传的内容。测试里用 `items.DIFFICULTY` 降低工作量。
 - 仓库的 `guides/` 是种子攻略（CC0）：`匿名.txt` 是一位玩家自拟的 21 个流派，`Claude.txt` 是按卡牌文本设计、评级“待验证”的 6 个。
 
 ## 待做（按价值排序）
 
-1. **刷新概率**：攻略缺的核心卡，刷一次出现的概率（约）。`pool.py` 已按 hearthstone.wiki.gg 的卡池份数（设计师 2024 年的推文：随从 1–7 级每种 15/15/13/11/9/7/5 份，金色占 3 份；商店 1 级 3 个随从，2、4、6 级各加 1）写好计算，减去看得到的（自己的场面和手牌、对手上次的阵容），还没接进攻略块。
-2. **悬停时其他窗口变暗**（HDT 降到 30%）。
-3. **模拟输入还缺的**：饰品（`BACON_TRINKET`）、任务奖励、英雄技能的 `TAG_SCRIPT_DATA_NUM_*`、异常规则；对手阵容只取 `NUM_TURNS_IN_PLAY` ≤ 1 的随从（Firestone 的做法）。
-4. **计数**还缺要按卡认的：雏龙、体积扩大器、甲虫、永恒骑士、星元自动机的下一只多大、娜迦的法术计数（tag 3809）。
-5. **悬停卡补全**：对手的神明（`SecretDeityDnt` 的 `BACON_EVOLUTION_CARD_ID`）、投降或掉线（tag 3479）、饰品和任务奖励。
-6. **边界情形实测**：Duos（`GT_BATTLEGROUNDS_DUO*`，名次按队伍 1–4；排行榜位置 = 队伍名次 × 2 − `BACON_DUO_PLAYER_FIGHTS_FIRST_NEXT_COMBAT`）、投降、英雄重随（同一实体 `CHANGE_ENTITY` 换卡，`BACON_NUM_MULLIGAN_REFRESH_USED`）、观战。
-7. **截图核对**：酒馆老板的按钮和金币位置；商店卡和英雄选项上的小标记、悬停卡的位置；游戏是不是一直显示异常规则（是的话就不再显示）。
-8. **攻略里的变体**：一篇攻略写几种成型方向（比如前期和后期的核心不同），节点分别统计。
-9. **节点数据可信度**：对局按节点签名，或在同一大厅的多个上传者之间交叉核对。
+1. **模拟输入还缺的**：饰品（`BACON_TRINKET`）、任务奖励、英雄技能的 `TAG_SCRIPT_DATA_NUM_*`、异常规则；对手阵容只取 `NUM_TURNS_IN_PLAY` ≤ 1 的随从（Firestone 的做法）。
+2. **计数**还缺要按卡认的：雏龙、体积扩大器、甲虫、永恒骑士、星元自动机的下一只多大、娜迦的法术计数（tag 3809）。
+3. **悬停卡补全**：对手的神明（`SecretDeityDnt` 的 `BACON_EVOLUTION_CARD_ID`）、投降或掉线（tag 3479）、饰品和任务奖励。
+4. **边界情形实测**：Duos（`GT_BATTLEGROUNDS_DUO*`，名次按队伍 1–4；排行榜位置 = 队伍名次 × 2 − `BACON_DUO_PLAYER_FIGHTS_FIRST_NEXT_COMBAT`）、投降、英雄重随（同一实体 `CHANGE_ENTITY` 换卡，`BACON_NUM_MULLIGAN_REFRESH_USED`）、观战。
+5. **截图核对**：酒馆老板的按钮和金币位置；商店卡和英雄选项上的小标记、悬停卡的位置；游戏是不是一直显示异常规则（是的话就不再显示）。
+6. **攻略里的变体**：一篇攻略写几种成型方向（比如前期和后期的核心不同），节点分别统计。
+7. **对局可信度**：签名只防篡改不防编造。在同一大厅的多个上传者之间交叉核对（名次、英雄互不冲突），没人核对的大厅降权。
+8. **去中心化的下一步**（`docs/decentralization.md`）：浮窗的管理界面（下架、屏蔽钥匙）、DHT 节点发现、数据包分享码。
 
-不做：完整种族的自动获取、悬停是哪个头像（两者读内存；我们用点选和光标位置）、全局英雄/饰品/任务/流派统计、对手昵称和分数、Duos 队友阵容、跟随窗口缩放（按全屏 1080p 设计）、"断线重连"跳过动画（在干预连接）、时空扭曲倒计时和时空币（游戏自己显示）。
+不做：分数（HDT 开着时读它的记录）、完整种族的自动获取、悬停是哪个头像（三者都要读内存；我们用点选和光标位置）、全局英雄/饰品/任务/流派统计、对手昵称和分数、Duos 队友阵容、跟随窗口缩放（按全屏 1080p 设计）、"断线重连"跳过动画（在干预连接）、时空扭曲倒计时和时空币（游戏自己显示）。

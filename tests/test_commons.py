@@ -1,0 +1,283 @@
+"""The community commons: signatures, items, the store's merge rules, sync and bundles."""
+import os
+import tempfile
+import time
+import unittest
+from datetime import date, timedelta
+from pathlib import Path
+
+from taverncompass import events as ev
+from taverncompass.commons import ed25519
+from taverncompass.commons import items as it
+from taverncompass.commons import store as st
+from taverncompass.commons import sync
+from taverncompass.commons.store import ItemStore
+from taverncompass.share import SETTLE, Sync, game_item
+from taverncompass.store import Store
+
+from .helpers import replay
+
+GUIDE = "作者：测试\n许可：CC0 1.0\n流派：机械圣盾\n种族：机械\n核心：拔线机、偏折机器人、明光生成机\n"
+_saved = {}
+
+
+def setUpModule():  # cheap work: the rules are the same at any difficulty
+    _saved.update(it.DIFFICULTY)
+    it.DIFFICULTY.update(dict.fromkeys(it.KINDS, 4))
+
+
+def tearDownModule():
+    it.DIFFICULTY.update(_saved)
+
+
+def guide_text(n: int) -> str:
+    return GUIDE.replace("机械圣盾", f"机械圣盾{n}")
+
+
+def record(lobby="0123456789abcdef", hero="TB_BaconShop_HERO_35", place=3, day=None):
+    return {"v": 1, "build": "258741", "day": day or date.today().isoformat(), "mode": "solo", "lobby": lobby,
+            "rating_band": None, "hero": hero, "hero_options": [hero], "hero_locked": [], "place": place,
+            "final_board": [["BG_GVG_085", 3, 4]]}
+
+
+class Ed25519Test(unittest.TestCase):
+    VECTORS = [  # RFC 8032 section 7.1, tests 1 and 2
+        ("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+         "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", "",
+         "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"),
+        ("4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb",
+         "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", "72",
+         "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00"),
+    ]
+
+    def test_rfc_vectors(self):
+        for sk, pk, msg, sig in self.VECTORS:
+            sk, pk, msg, sig = map(bytes.fromhex, (sk, pk, msg, sig))
+            self.assertEqual(ed25519.public_key(sk), pk)
+            self.assertEqual(ed25519.sign(sk, msg), sig)
+            self.assertTrue(ed25519.verify(pk, msg, sig))
+            self.assertFalse(ed25519.verify(pk, msg + b"!", sig))
+            self.assertFalse(ed25519.verify(pk, msg, sig[:32] + (int.from_bytes(sig[32:], "little") + ed25519.L)
+                                            .to_bytes(32, "little")))  # S >= L: malleated
+
+    def test_same_as_cryptography(self):
+        try:
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+        except ImportError:
+            self.skipTest("cryptography not installed")
+        for i in range(10):
+            sk, msg = os.urandom(32), os.urandom(i * 13)
+            theirs = Ed25519PrivateKey.from_private_bytes(sk)
+            self.assertEqual(ed25519.sign(sk, msg), theirs.sign(msg))
+            Ed25519PublicKey.from_public_bytes(ed25519.public_key(sk)).verify(ed25519.sign(sk, msg), msg)
+
+
+class ItemTest(unittest.TestCase):
+    def setUp(self):
+        self.me = it.Identity.new()
+
+    def test_round_trip_and_tampering(self):
+        item = it.make(self.me, "guide", {"text": GUIDE})
+        c = it.check(item)
+        self.assertEqual((c.kind, c.author), ("guide", self.me.public))
+        self.assertGreaterEqual(it.zero_bits(c.id), it.DIFFICULTY["guide"])
+        cases = {
+            "body does not match its hash": dict(item, b={"text": GUIDE + "要点：改过\n"}),
+            "bad signature": dict(item, s=it.make(it.Identity.new(), "guide", {"text": GUIDE})["s"]),
+            "unknown item version": dict(item, h={**item["h"], "v": 1}),
+            "day out of range": dict(item, h={**item["h"], "day": "2099-01-01"}),
+        }
+        for message, bad in cases.items():
+            with self.assertRaisesRegex(it.Rejected, message):
+                it.check(bad)
+        it.DIFFICULTY["guide"] = 30
+        try:
+            with self.assertRaisesRegex(it.Rejected, "not enough work"):
+                it.check(item)
+        finally:
+            it.DIFFICULTY["guide"] = 4
+
+    def test_body_rules(self):
+        with self.assertRaisesRegex(it.Rejected, "请写作者名"):
+            it.make(self.me, "guide", {"text": GUIDE.replace("作者：测试\n", "")})
+        with self.assertRaisesRegex(it.Rejected, "unknown hero"):
+            it.make(self.me, "game", record(hero="BG_GVG_085"))
+        with self.assertRaisesRegex(it.Rejected, "record day"):
+            it.make(self.me, "game", record(day="2026-01-01"), day=date.today().isoformat())
+
+    def test_game_keys_are_per_lobby(self):
+        a, b = self.me.for_game("0123456789abcdef"), self.me.for_game("fedcba9876543210")
+        self.assertNotEqual(a.public, b.public)
+        self.assertNotEqual(a.public, self.me.public)
+        self.assertEqual(a.public, self.me.for_game("0123456789abcdef").public)
+
+    def test_identity_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "identity.json"
+            first = it.Identity.load(path)
+            self.assertEqual(it.Identity.load(path).public, first.public)
+
+
+class StoreTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.n = 0
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def store(self) -> ItemStore:
+        self.n += 1
+        return ItemStore(Path(self.dir.name) / f"s{self.n}.sqlite")
+
+    def test_merge_is_order_independent(self):
+        """Duplicates, caps and retractions settle the same way whatever order items arrive in."""
+        me, other = it.Identity.new(), it.Identity.new()
+        items = [it.make(me, "guide", {"text": GUIDE}) for _ in range(1)]
+        items += [it.make(other, "guide", {"text": GUIDE})]  # the same text from another key
+        items += [it.make(me, "like", {"guide": "c7493a3f771d"}), it.make(other, "like", {"guide": "c7493a3f771d"})]
+        g = me.for_game("0123456789abcdef")
+        items += [it.make(g, "game", record(place=3)), it.make(g, "game", record(place=4))]  # one lobby, twice
+        extra = it.make(me, "guide", {"text": guide_text(2)})
+        items += [extra, it.make(me, "retract", {"item": it.check(extra).id})]
+        a, b = self.store(), self.store()
+        a.add_many(items)
+        b.add_many(reversed(items))
+        self.assertEqual(a.buckets(), b.buckets())
+        self.assertEqual(a.totals(), b.totals())
+        self.assertEqual(a.totals()["games"], 1)
+        self.assertEqual(a.totals()["guides"], 1)
+        self.assertEqual(a.guides()[0]["likes"], 0)  # likes name the comp id, not this one
+        cid = a.guides()[0]["id"]
+        like = it.make(me, "like", {"guide": cid})
+        a.add(like)
+        self.assertEqual(a.guides()[0]["likes"], 1)
+        self.assertEqual(a.add(like)[1], "known")
+
+    def test_daily_cap_keeps_smallest_ids(self):
+        me = it.Identity.new()
+        s = self.store()
+        cap = st.CAPS["guide"]
+        made = [it.make(me, "guide", {"text": guide_text(i)}) for i in range(cap + 3)]
+        got = s.add_many(made)
+        self.assertEqual(got["new"] + got["refused"], cap + 3)
+        kept = sorted(r[0] for r in s.db.execute("SELECT id FROM items"))
+        self.assertEqual(kept, sorted(it.check(m).id for m in made)[:cap])
+
+    def test_block_hide_and_prune(self):
+        me, spammer = it.Identity.new(), it.Identity.new()
+        s = self.store()
+        s.add(it.make(me, "guide", {"text": GUIDE}))
+        s.add(it.make(spammer, "guide", {"text": guide_text(9)}))
+        self.assertEqual(s.block(spammer.public), 1)
+        self.assertEqual(s.add(it.make(spammer, "guide", {"text": guide_text(8)}))[1], "refused")
+        cid = s.guides()[0]["id"]
+        self.assertEqual(s.hide_guide(cid), 1)
+        self.assertEqual(s.guides(), [])
+        self.assertEqual(s.add(it.make(it.Identity.new(), "guide", {"text": GUIDE}))[1], "new")  # another copy
+        old = (date.today() - timedelta(days=st.GAME_DAYS + 5)).isoformat()
+        self.assertEqual(s.add(it.make(me.for_game("a" * 16), "game", record(lobby="a" * 16, day=old), day=old))[1],
+                         "refused")
+
+
+class FakePeer(sync.Peer):
+    """A node served straight from a store, counting what was fetched."""
+
+    def __init__(self, store: ItemStore, url="http://peer.test"):
+        super().__init__(url)
+        self.store, self.fetched, self.tamper = store, 0, False
+
+    def info(self):
+        return {"peers": ["http://other.test", "ftp://nope", self.url]}
+
+    def buckets(self):
+        return self.store.buckets()
+
+    def ids(self, keys):
+        return {k: self.store.bucket_ids(k) for k in keys}
+
+    def get(self, ids):
+        out = self.store.get(ids)
+        self.fetched += len(out)
+        if self.tamper:
+            out = [dict(i, b={**i["b"], "text": i["b"]["text"] + "要点：被改过\n"}) if "text" in i["b"] else i for i in out]
+        return out
+
+    def push(self, items):
+        return dict(self.store.add_many(items))
+
+
+class SyncTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.src = ItemStore(Path(self.dir.name) / "src.sqlite")
+        self.dst = ItemStore(Path(self.dir.name) / "dst.sqlite")
+        self.me = it.Identity.new()
+        self.src.add_many([it.make(self.me, "guide", {"text": guide_text(i)}) for i in range(3)])
+        self.src.add(it.make(self.me.for_game("b" * 16), "game", record(lobby="b" * 16)))
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_pull_fetches_only_what_is_missing(self):
+        peer = FakePeer(self.src)
+        self.assertEqual(sync.pull(self.dst, peer)["new"], 4)
+        self.assertEqual(self.dst.buckets(), self.src.buckets())
+        self.assertEqual(sync.pull(self.dst, peer), {})  # unchanged buckets are skipped
+        self.src.add(it.make(self.me, "guide", {"text": guide_text(7)}))
+        self.assertEqual(sync.pull(self.dst, peer)["new"], 1)
+        self.assertEqual(peer.fetched, 5)
+        self.assertEqual(sync.learn_peers(self.dst, peer), ["http://other.test"])
+
+    def test_altered_items_are_refused(self):
+        peer = FakePeer(self.src)
+        peer.tamper = True
+        got = sync.pull(self.dst, peer)
+        self.assertEqual((got["invalid"], self.dst.totals()["guides"]), (3, 0))
+
+    def test_bundle_round_trip(self):
+        path = Path(self.dir.name) / "all.jsonl.gz"
+        self.assertEqual(sync.export_bundle(self.src, path), 4)
+        self.assertEqual(sync.import_bundle(self.dst, path)["new"], 4)
+        self.assertEqual(self.dst.buckets(), self.src.buckets())
+
+
+class OverlaySyncTest(unittest.TestCase):
+    """The overlay signs its finished games, sends them, and writes the community outputs from its
+    own copy of the commons."""
+
+    def test_round(self):
+        _, events = replay()
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            games = Store(d / "games.sqlite")
+            for e in events:
+                if isinstance(e, ev.GameEnded):
+                    games.record(e.game)
+            row = games.unshared(time.time() + SETTLE + 10)[0]
+            node = ItemStore(d / "node.sqlite")
+            node.add(it.make(it.Identity.new(), "guide", {"text": GUIDE}))
+            commons, ident = ItemStore(d / "commons.sqlite"), it.Identity.load(d / "identity.json")
+            s = Sync(d, ["http://node.test"], d / "community_stats.json", enabled=lambda: True,
+                     guides_dir=d / "社区", log=lambda m: None)
+            peer = FakePeer(node, "http://node.test")
+            real = sync.Peer
+            sync.Peer = lambda url, timeout=20: peer
+            try:
+                s.round(games, commons, ident, now=time.time() + SETTLE + 10)
+            finally:
+                sync.Peer = real
+            self.assertEqual(node.totals()["games"], 2)  # both fixture games reached the node
+            self.assertEqual(commons.totals()["games"], 2)
+            self.assertEqual(games.unshared(time.time() + SETTLE + 10), [])
+            authors = {r[0] for r in node.db.execute("SELECT author FROM games")}
+            self.assertEqual(len(authors), 2)  # one key per game
+            self.assertNotIn(ident.public, authors)
+            self.assertEqual([p.name for p in (d / "社区").glob("*.txt")], [node.guides()[0]["id"] + ".txt"])
+            self.assertIn("社区统计 · 2 局", (d / "community_stats.json").read_text(encoding="utf-8"))
+            self.assertEqual(game_item(ident, row), game_item(ident, row))  # signing again gives the same item
+            games.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

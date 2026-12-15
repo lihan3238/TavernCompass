@@ -1,9 +1,11 @@
-"""Community nodes: anonymous game records sent to them, and the statistics and guides they give back.
+"""The overlay's part in the community commons (taverncompass.commons, docs/protocol.md).
 
-Nothing is sent unless config.json lists nodes and the player turned uploading on (right-click
-menu). A record holds no player name, account id or time of day: see `game_record`. Nodes copy
-each other's data (docs/protocol.md), so one answering node is enough: the first in the list
-that answers serves each call.
+The overlay keeps its own copy of the commons (commons.sqlite) and computes the community hero
+statistics and guide rankings from it, so it needs no particular server: any node that answers,
+or a bundle file, brings new items. It sends only when config.json lists nodes, and sends games
+only when the player turned uploading on (right-click menu). A game record holds no player name,
+account id or time of day (`game_record`), and each game is signed by a key of its own
+(`Identity.for_game`), so a player's games cannot be linked to each other.
 """
 from __future__ import annotations
 
@@ -13,18 +15,19 @@ import os
 import re
 import threading
 import time
-import urllib.error
-import urllib.request
 from datetime import datetime
 from pathlib import Path
 
+from .commons import items as it
+from .commons import sync
+from .commons.store import ItemStore
+
 RECORD_VERSION = 1
 LOBBY_SALT = "taverncompass-lobby-v1:"  # same for everyone: records of one lobby share an id
-USER_AGENT = "TavernCompass/1"
 GUIDE_FILE = re.compile(r"^[0-9a-f]{12}$")  # community guides are saved as <comp id>.txt
-SETTLE = 900  # seconds after a game ends before it is sent without a rating (HDT was not running)
-UPLOAD_EVERY = 60
-STATS_EVERY = 3600  # community stats and guides
+SETTLE = 900  # seconds after a game ends before it is signed without a rating (HDT was not running)
+ROUND_EVERY = 60
+PULL_EVERY = 1800  # seconds between pulls from the nodes
 
 
 def lobby_id(seed: str) -> str:
@@ -66,129 +69,101 @@ def game_record(row) -> dict:
     }
 
 
-class Client:
-    """Minimal JSON-over-HTTP(S) client for one node; its upload token is kept per node URL."""
-
-    def __init__(self, base_url: str, tokens_path: Path, timeout: float = 15):
-        self.base = base_url.rstrip("/")
-        self.tokens_path = Path(tokens_path)
-        self.timeout = timeout
-
-    def _call(self, method: str, path: str, body=None, token: str | None = None):
-        data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(self.base + path, data=data, method=method)
-        req.add_header("User-Agent", USER_AGENT)
-        if data is not None:
-            req.add_header("Content-Type", "application/json")
-        if token:
-            req.add_header("Authorization", f"Bearer {token}")
-        with urllib.request.urlopen(req, timeout=self.timeout) as r:
-            return json.loads(r.read() or b"null")
-
-    def token(self) -> str:
-        """This installation's upload token on this node: made by the node on first use."""
-        try:
-            tokens = json.loads(self.tokens_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            tokens = {}
-        if tokens.get(self.base):
-            return tokens[self.base]
-        tokens[self.base] = self._call("POST", "/api/v1/register", {})["token"]
-        tmp = self.tokens_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(tokens, indent=1), encoding="utf-8")
-        os.replace(tmp, self.tokens_path)
-        return tokens[self.base]
-
-    def upload(self, record: dict) -> dict:
-        return self._call("POST", "/api/v1/games", record, token=self.token())
-
-    def hero_stats(self) -> dict:
-        return self._call("GET", "/api/v1/stats/heroes")
-
-    def guides(self) -> list:
-        return self._call("GET", "/api/v1/guides")["guides"]
-
-
-class Nodes:
-    """Several nodes, in the player's order: each call goes to the first that answers. A node that
-    answers with a refusal (4xx) has answered: the next one is not asked."""
-
-    def __init__(self, urls, tokens_path: Path, timeout: float = 15):
-        self.clients = [Client(u, tokens_path, timeout) for u in urls]
-
-    def _first(self, call):
-        error = None
-        for c in self.clients:
-            try:
-                return call(c)
-            except urllib.error.HTTPError as e:
-                if e.code < 500:
-                    raise
-                error = e
-            except (OSError, ValueError) as e:  # unreachable, timed out, not JSON
-                error = e
-        raise error or OSError("no node configured")
-
-    def upload(self, record: dict) -> dict:
-        return self._first(lambda c: c.upload(record))
-
-    def hero_stats(self) -> dict:
-        return self._first(lambda c: c.hero_stats())
-
-    def guides(self) -> list:
-        return self._first(lambda c: c.guides())
+def game_item(ident: it.Identity, row) -> dict:
+    record = game_record(row)
+    return it.make(ident.for_game(record["lobby"]), "game", record, day=record["day"])
 
 
 class Sync(threading.Thread):
-    """Background thread: sends settled games, refreshes the community stats file."""
+    """Background thread: signs settled games (when uploading is on), pulls from and pushes to the
+    nodes, and writes the community stats file and guide folder from the local commons."""
 
-    def __init__(self, db_path: Path, client: Nodes | Client, stats_path: Path, enabled, guides_dir: Path | None = None,
+    def __init__(self, app_dir: Path, nodes: list[str], stats_path: Path, enabled, guides_dir: Path | None = None,
                  log=print):
         super().__init__(daemon=True, name="taverncompass-sync")
-        self.db_path, self.client, self.stats_path = Path(db_path), client, Path(stats_path)
+        self.app_dir, self.nodes, self.stats_path = Path(app_dir), list(nodes), Path(stats_path)
         self.guides_dir = Path(guides_dir) if guides_dir else None  # community guides land here, one file each
         self.enabled = enabled  # () -> bool: re-read each round (the menu can switch it)
         self.log = log
         self.status = ""  # last outcome, for the panel
-        self._stats_at = 0.0
+        self._pulled_at = 0.0
+        self._items = -1  # items in the commons when the outputs were last written
 
     def run(self):
         from .store import Store
-        store = Store(self.db_path)  # its own connection: sqlite3 objects stay in their thread
+        games = Store(self.app_dir / "games.sqlite")  # own connections: sqlite3 objects stay in their thread
+        commons = ItemStore(self.app_dir / "commons.sqlite")
+        ident = it.Identity.load(self.app_dir / "identity.json")
         while True:
             try:
-                self.round(store)
+                self.round(games, commons, ident)
             except Exception as e:  # never let the thread die; try again next round
                 self.status = f"同步出错：{type(e).__name__}"
                 self.log(f"sync: {e!r}")
-            time.sleep(UPLOAD_EVERY)
+            time.sleep(ROUND_EVERY)
 
-    def round(self, store, now: float | None = None):
+    def round(self, games, commons: ItemStore, ident: it.Identity, now: float | None = None):
         now = time.time() if now is None else now
+        signed = 0
         if self.enabled():
-            sent = 0
-            for row in store.unshared(now - SETTLE):
-                try:
-                    self.client.upload(game_record(row))
-                except urllib.error.HTTPError as e:
-                    if e.code not in (400, 409, 422):  # rejected records are not retried
-                        raise
-                store.set_shared(row["seed"], now)
-                sent += 1
-            if sent:
-                self.status = f"已上传 {sent} 局"
-        if now - self._stats_at > STATS_EVERY:
-            stats = self.client.hero_stats()
-            if isinstance(stats, dict) and isinstance(stats.get("heroes"), dict):
-                tmp = self.stats_path.with_suffix(".tmp")
-                tmp.write_text(json.dumps(stats, ensure_ascii=False), encoding="utf-8")
-                os.replace(tmp, self.stats_path)
-            if self.guides_dir is not None:
-                self.save_guides(self.client.guides())
-            self._stats_at = now
+            for row in games.unshared(now - SETTLE):
+                if row["placement"]:
+                    try:
+                        commons.add(game_item(ident, row))
+                        signed += 1
+                    except it.Rejected as e:  # not a game the commons takes (unknown hero, ...)
+                        self.log(f"sync: game not shared: {e}")
+                games.set_shared(row["seed"], now)
+        if signed or now - self._pulled_at > PULL_EVERY:
+            if self.nodes:
+                self.exchange(commons)
+            self._pulled_at = now
+        n = commons.totals()["items"]
+        if n and n != self._items:  # an empty commons (no node answered yet) keeps the old files
+            self.write_outputs(commons)
+            self._items = n
+
+    def exchange(self, commons: ItemStore) -> None:
+        """Pull from every listed node, push our own items to those that answered; when none of
+        them answers, try the nodes they told us about before (peer exchange)."""
+        answered, failed = [], []
+        for url in self.nodes:
+            try:
+                sync.sync_with(commons, url)
+                answered.append(url)
+            except Exception as e:  # unreachable, refused, not JSON
+                failed.append(f"{url}: {type(e).__name__}")
+        if not answered:
+            for p in commons.peers():
+                if p["url"] not in self.nodes:
+                    try:
+                        sync.sync_with(commons, p["url"])
+                        answered.append(p["url"])
+                        break
+                    except Exception:
+                        continue
+        for url in answered:
+            peer = sync.Peer(url)
+            sync.learn_peers(commons, peer)
+            mine = commons.unpushed(url)
+            if mine:
+                got = sync.push(peer, commons.get(mine))
+                commons.mark_pushed(url, mine)
+                self.status = f"已上传 {got['new'] + got['known']} 条"
+        if failed and not answered:
+            self.log("sync: no node answered: " + "; ".join(failed))
+
+    def write_outputs(self, commons: ItemStore) -> None:
+        stats = commons.stats_file()
+        tmp = self.stats_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(stats, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, self.stats_path)
+        if self.guides_dir is not None:
+            self.save_guides([{"id": g["id"], "text": commons.guide_text(g["id"])}
+                              for g in commons.best_versions() if not g["expired"]])
 
     def save_guides(self, guides: list) -> None:
-        """Mirror the nodes' current guides as <comp id>.txt; files of guides no longer listed go."""
+        """Mirror the commons' current guides as <comp id>.txt; files of guides no longer listed go."""
         self.guides_dir.mkdir(parents=True, exist_ok=True)
         keep = set()
         for g in guides:

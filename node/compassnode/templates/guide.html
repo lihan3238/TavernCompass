@@ -3,7 +3,7 @@
 {% block body %}
 <h1>{{ g.name }} {% for t in g.tribes %}<a class="tag" href="/guides?tribe={{ t }}">{{ race_zh(t) }}</a>{% else %}<span class="tag">中立</span>{% endfor %}
 {% if g.rating %}<span class="tag">{{ g.rating }}</span>{% endif %}{% if g.expired %}<span class="tag bad">过期</span>{% endif %}</h1>
-<p class="dim">{{ g.author }} · {{ g.day }}{% if g.season %} · 适用 {{ g.season }}{% endif %} · 许可 {{ g.license }} · 编号 <code>{{ g.id }}</code>
+<p class="dim">{{ g.author }}（钥匙 <code>{{ short_key(g.key) }}</code>）· {{ g.day }}{% if g.season %} · 适用 {{ g.season }}{% endif %} · 许可 {{ g.license }} · 编号 <code>{{ g.id }}</code>
 {% if parent %} · 基于 <a href="/guides/{{ parent.id }}">{{ parent.name }}</a>（{{ parent.author }}）{% endif %}</p>
 {% if g.expired %}<p class="bad">这些核心卡已不在当前卡池：{{ g.gone|join("、") }}。可以“基于此修改”出一个新赛季的版本。</p>{% endif %}
 <div class="cols">

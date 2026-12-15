@@ -96,6 +96,13 @@ class BookTest(unittest.TestCase):
         self.assertIn("流派 机械发射机 · T1 |  核心 1/4 · 换", text)  # wrapped at a " · " to fit the strip
         self.assertIn("缺 ③机器人发射机 |  ③偏折机器人 |  ⑤报废废铁回收机", text)  # by tavern tier, two a line
         self.assertIn("已有 ①拔线机", text)  # owned core cards too
+        from taverncompass import pool
+        p = pool.refresh_any(g, ["机器人发射机", "偏折机器人", "报废废铁回收机"])
+        self.assertTrue(0.05 < p < 0.3)
+        self.assertIn(f"刷一次 约 {p:.0%} 至少出一张", text)
+        g.tier = 2  # every missing one is above tier 2: no odds line
+        self.assertNotIn("刷一次", ingame.guide_block(g, self.book.matches(g.lobby_races, g.owned)).text())
+        g.tier = 5
         self.assertIn("商店有 ⑤报废废铁回收机", text)
         self.assertNotIn("辅助", text)  # the support cards only for a comp you picked
         self.assertIn("备选 海盗 · 核心 0/1", text)

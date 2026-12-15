@@ -1,8 +1,8 @@
 # 酒馆罗盘 TavernCompass
 
-开源的炉石传说酒馆战棋浮窗助手，为国服（网易）客户端设计，界面是中文。它只读游戏自己写的日志，把游戏不显示、也不方便自己算的信息，放在游戏画面两边的空白处。流派攻略和全局统计由玩家在去中心化的社区节点上共建。
+开源的炉石传说酒馆战棋浮窗助手，为国服（网易）客户端设计，界面是中文。它只读游戏自己写的日志，把游戏不显示、也不方便自己算的信息，放在游戏画面两边的空白处。流派攻略和全局统计由玩家共建，数据去中心化保存。
 
-> An open-source Hearthstone Battlegrounds overlay for Windows, built for the Chinese (NetEase) client. It reads only the game's own log: no memory reading, no injection. Comp guides and anonymous game results are shared through community nodes that replicate each other's data, so the community does not depend on any central server. UI and docs are in Chinese.
+> An open-source Hearthstone Battlegrounds overlay for Windows, built for the Chinese (NetEase) client. It reads only the game's own log: no memory reading, no injection. Comp guides and anonymous game results are signed items: every overlay keeps a full copy and computes the statistics itself, and community nodes only relay them, so the community does not depend on any server. UI and docs are in Chinese.
 
 ![第 9 回合的示意图](docs/images/overlay.png)
 
@@ -39,29 +39,30 @@
 - 从社区节点同步来的；
 - 程序附带的种子攻略（`guides/`）。
 
-## 社区节点
+## 社区数据
 
-节点是一个小网站，任何人都能开，节点之间会互相复制数据。在节点上可以：
+社区数据（匿名对局、攻略、赞）没有中心服务器：每条都带作者的签名，每个浮窗都存一份完整的副本，自己算统计和攻略排名。节点是一个小网站，任何人都能开，用来交换数据，也可以在上面：
 
 - 发布攻略，也可以在别人的攻略基础上改进；
 - 看攻略按上传对局的实战成绩排的名；
 - 看英雄和卡牌的统计。
 
-要连上节点，在 `%APPDATA%\TavernCompass\config.json` 里写上节点地址。写几个都行，按顺序用第一个能连上的：
+要连上节点，在 `%APPDATA%\TavernCompass\config.json` 里写上节点地址，写几个都行：
 
 ```json
 {"nodes": ["https://节点地址"]}
 ```
 
-连上后，浮窗会下载社区的统计和攻略。**上传默认关闭**，在右键菜单里打开。上传的是匿名记录，不带昵称、账号和具体时间；打开前，可以先用 `python -m taverncompass --share-preview` 看会传什么。
+连上后，浮窗会同步社区数据。**上传默认关闭**，在右键菜单里打开。上传的是匿名记录，不带昵称、账号和具体时间，每局用单独的钥匙签名，别人无法把你的几局串起来；打开前，可以先用 `python -m taverncompass --share-preview` 看会传什么。没有节点时，也可以用数据包交换：`--export-items 文件` 导出，`--import-items 文件` 导入。
 
-- 节点协议和上传的字段：[docs/protocol.md](docs/protocol.md)
+- 协议和上传的字段：[docs/protocol.md](docs/protocol.md)
+- 为什么这样设计：[docs/decentralization.md](docs/decentralization.md)
 - 自己开节点：[node/README.md](node/README.md)
 
 ## 已知限制
 
 - 日志里没有本局完整的 5 个种族，选英雄时要你点一下补上。
-- 分数要靠 HDT 开着（它的酒馆战棋浮窗可以关掉）。
+- 分数不在日志里：游戏只记一笔“分数更新了”，不写数值，HDT 和 Firestone 都是读游戏内存拿的。所以浮窗本身不显示分数；HDT 正好开着时，会顺便读它记下的分数。其余功能都不需要 HDT。
 - 模拟还没算饰品、任务奖励和异常规则。
 - 双人模式还没有实测。
 

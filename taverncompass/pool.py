@@ -9,6 +9,8 @@ and the odds an estimate: the panels say "约".
 """
 from __future__ import annotations
 
+from math import comb
+
 from . import cards
 from .events import BgGame
 
@@ -43,22 +45,28 @@ def taken(game: BgGame) -> dict[str, int]:
     return out
 
 
+def _left(game: BgGame) -> dict[str, int]:
+    """name -> copies that may still be in the pool, of the minions a refresh can show now."""
+    gone = taken(game)
+    return {n: max(0, copies - gone.get(n, 0)) for n, (_tier, copies) in offered(game).items()}
+
+
+def _none_shown(left: dict[str, int], names, slots: int) -> float:
+    """Chance a shop of `slots` minions, drawn without replacement, shows none of `names`."""
+    total = sum(left.values())
+    want = sum(left.get(n, 0) for n in set(names))
+    slots = min(total, slots)
+    return comb(total - want, slots) / comb(total, slots) if total else 1.0
+
+
 def refresh_odds(game: BgGame, names) -> dict[str, float]:
     """Chance that one refresh shows at least one copy of each named minion (0 for one above your
     tier or not in this lobby)."""
-    pool = offered(game)
-    gone = taken(game)
-    left = {n: max(0, copies - gone.get(n, 0)) for n, (_tier, copies) in pool.items()}
-    total = sum(left.values())
+    left = _left(game)
     slots = SHOP_MINIONS.get(game.tier, 6)
-    if not total:
-        return {n: 0.0 for n in names}
-    return {n: 1 - (1 - left.get(n, 0) / total) ** slots for n in names}
+    return {n: 1 - _none_shown(left, [n], slots) for n in names}
 
 
-def any_odds(odds: dict[str, float]) -> float:
-    """Chance a refresh shows at least one of them (treating them as independent)."""
-    miss = 1.0
-    for p in odds.values():
-        miss *= 1 - p
-    return 1 - miss
+def refresh_any(game: BgGame, names) -> float:
+    """Chance that one refresh shows at least one of the named minions."""
+    return 1 - _none_shown(_left(game), names, SHOP_MINIONS.get(game.tier, 6))

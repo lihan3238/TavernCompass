@@ -20,6 +20,7 @@ BORDER = "#343c4a"  # a 1-pixel frame that separates the window from the game be
 CHIP_BG = {"gold": "#3a3426", "": "#2a303a", "dim": "#1e232b"}  # tabs: chosen or known, likely, unlikely
 
 IS_WIN = sys.platform == "win32"
+DIM_ALPHA = 0.3  # the other windows while the hover card is up (HDT fades its panels the same way)
 if IS_WIN:
     import ctypes
     from ctypes import wintypes
@@ -127,9 +128,11 @@ class Overlay:
         self._drag = None
         self._press = None
         self._shown = True
+        self._dim = False
+        self.alpha = config.get("alpha", 0.92)
         win.overrideredirect(True)
         win.attributes("-topmost", True)
-        win.attributes("-alpha", config.get("alpha", 0.92))
+        win.attributes("-alpha", self.alpha)
         win.configure(bg=BG, highlightthickness=1, highlightbackground=BORDER, highlightcolor=BORDER)
         # Default: bottom-left, below HDT's left panel and above the player name. HDT's own
         # panels take the top-right corner, the right edge and the top centre.
@@ -291,6 +294,14 @@ class Overlay:
     def dragging(self) -> bool:
         return self._drag is not None
 
+    def set_dim(self, dim: bool) -> bool:
+        """Fade (while the hover card is up, so it stands out) or come back; True if it changed."""
+        if dim == self._dim:
+            return False
+        self._dim = dim
+        self.root.attributes("-alpha", DIM_ALPHA if dim else self.alpha)
+        return True
+
     def set_visible(self, visible: bool) -> bool:
         """Show or hide without taking focus; True if that changed anything (see restack)."""
         if visible == self._shown:
@@ -450,9 +461,11 @@ class Marker:
         self.hwnd = None
         self._shown = True
         self._where = None
+        self._dim = False
+        self.alpha = config.get("alpha", 0.92)
         win.overrideredirect(True)
         win.attributes("-topmost", True)
-        win.attributes("-alpha", config.get("alpha", 0.92))
+        win.attributes("-alpha", self.alpha)
         family = config.get("font", "Microsoft YaHei UI" if IS_WIN else "Noto Sans CJK SC")
         self.font = tkfont.Font(family=family, size=max(config.get("font_size", 10) - 2, 7), weight="bold")
         self.label = tk.Label(win, text="", font=self.font, padx=5, pady=1)
@@ -476,6 +489,14 @@ class Marker:
             self._where = where
             self.root.geometry(f"+{where[0]}+{where[1]}")
         return self.set_visible(True)
+
+    def set_dim(self, dim: bool) -> bool:
+        """Fade (while the hover card is up, so it stands out) or come back; True if it changed."""
+        if dim == self._dim:
+            return False
+        self._dim = dim
+        self.root.attributes("-alpha", DIM_ALPHA if dim else self.alpha)
+        return True
 
     def set_visible(self, visible: bool) -> bool:
         return Overlay.set_visible(self, visible)

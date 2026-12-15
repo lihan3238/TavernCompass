@@ -43,7 +43,7 @@ const chip = ([n, t]) => `<span class="mc"><span class="tier">${t || '·'}</span
 let timer;
 async function check() {
   const f = document.getElementById('f');
-  const r = await fetch('/api/v1/check', {method: 'POST', headers: {'Content-Type': 'application/json'},
+  const r = await fetch('/api/v2/check', {method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({text: ta.value, author: f.author.value, license: f.license.value})});
   const d = await r.json(); const p = document.getElementById('preview');
   let h = d.error ? `<p class="bad">${esc(d.error)}</p>` : '<p class="good">可以发布</p>';

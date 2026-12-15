@@ -1,5 +1,5 @@
-"""Community node: uploads, statistics, guides and their revisions, likes, replication between
-nodes. Run from the repository root:
+"""Community node: signed items pushed by overlays, statistics, guides and their revisions,
+likes, replication between nodes. Run from the repository root:
 PYTHONPATH=. node/.venv/bin/python -m unittest discover -s node/nodetests -t node"""
 import importlib
 import importlib.util
@@ -17,6 +17,9 @@ os.environ["COMPASSNODE_NO_PULL"] = "1"  # tests pull by hand
 from fastapi.testclient import TestClient  # noqa: E402
 
 from taverncompass import events as ev  # noqa: E402
+from taverncompass.commons import items as it  # noqa: E402
+from taverncompass.commons import sync  # noqa: E402
+from taverncompass.commons.sync import API  # noqa: E402
 from taverncompass.events import base_hero_id  # noqa: E402
 from taverncompass.share import game_record, lobby_id  # noqa: E402
 from taverncompass.store import Store  # noqa: E402
@@ -60,29 +63,51 @@ def publish(client, text=GUIDE, author="测试", license="CC0 1.0"):
     return r.headers["location"].rsplit("/", 1)[1]
 
 
-class NodeTest(unittest.TestCase):
+class ClientPeer(sync.Peer):
+    """A node reached through a test client instead of the network."""
+
+    def __init__(self, client, url):
+        super().__init__(url)
+        self.client = client
+
+    def _call(self, path, body=None):
+        r = self.client.post(API + path, json=body) if body is not None else self.client.get(API + path)
+        r.raise_for_status()
+        return r.json()
+
+
+class LowWork(unittest.TestCase):
+    def setUp(self):
+        self._difficulty = dict(it.DIFFICULTY)
+        it.DIFFICULTY.update(dict.fromkeys(it.KINDS, 4))
+
+    def tearDown(self):
+        it.DIFFICULTY.update(self._difficulty)
+
+
+class NodeTest(LowWork):
     @classmethod
     def setUpClass(cls):
         cls.records = records()
 
     def setUp(self):
+        super().setUp()
         self.tmp = tempfile.TemporaryDirectory()
         self.app = node(Path(self.tmp.name) / "s.sqlite")
         self.client = TestClient(self.app.app)
 
     def tearDown(self):
-        self.app.db.db.close()
+        self.app.db.close()
         self.tmp.cleanup()
+        super().tearDown()
 
-    def token(self, client=None):
-        r = (client or self.client).post("/api/v1/register")
-        self.assertEqual(r.status_code, 200)
-        return {"Authorization": f"Bearer {r.json()['token']}"}
+    def items(self, player=None):
+        """The fixture games as one player's overlay signs them (a key per game)."""
+        player = player or it.Identity.new()
+        return [it.make(player.for_game(r["lobby"]), "game", r, day=r["day"]) for r in self.records]
 
-    def upload_all(self, client=None):
-        auth = self.token(client)
-        for rec in self.records:
-            (client or self.client).post("/api/v1/games", json=rec, headers=auth)
+    def push(self, items, client=None):
+        return (client or self.client).post("/api/v2/items", json={"items": items})
 
     def test_record_is_anonymous(self):
         r = self.records[0]
@@ -94,17 +119,14 @@ class NodeTest(unittest.TestCase):
         self.assertEqual(len(r["lobby_heroes"]), 7)
         self.assertEqual(len(r["hero_options"]), 4)
 
-    def test_upload_and_hero_stats(self):
-        auth = self.token()
-        self.assertEqual(self.client.post("/api/v1/games", json=self.records[0]).status_code, 401)
-        for rec in self.records:
-            r = self.client.post("/api/v1/games", json=rec, headers=auth)
-            self.assertEqual((r.status_code, r.json()), (201, {"stored": True}))
-        again = self.client.post("/api/v1/games", json=self.records[0], headers=auth)
-        self.assertEqual((again.status_code, again.json()), (200, {"stored": False}))
+    def test_push_and_hero_stats(self):
+        mine = self.items()
+        r = self.push(mine)
+        self.assertEqual((r.status_code, r.json()["new"]), (201, 2))
+        self.assertEqual(self.push(mine).json()["known"], 2)
         # a second player in the same lobby sends the same game result: it counts once
-        self.client.post("/api/v1/games", json=self.records[0], headers=self.token())
-        s = self.client.get("/api/v1/stats/heroes").json()
+        self.assertEqual(self.push(self.items()[:1]).json()["new"], 1)
+        s = self.client.get("/api/v2/stats/heroes").json()
         heroes = s["heroes"]
         for hero, place in {self.records[0]["hero"]: 8.0, self.records[1]["hero"]: 1.0}.items():
             self.assertEqual(heroes[base_hero_id(hero)]["games"], 1)
@@ -116,14 +138,21 @@ class NodeTest(unittest.TestCase):
         self.assertIn("厨师曲奇", page)
         self.assertIn("1.00", page)
 
-    def test_bad_records(self):
-        auth = self.token()
-        for change in ({"v": 2}, {"place": 9}, {"hero": "NOPE"}, {"lobby": "1474019145"}, {"day": "yesterday"},
-                       {"rating_band": 4321}, {"build": "x"}):
-            r = self.client.post("/api/v1/games", json={**self.records[0], **change}, headers=auth)
-            self.assertEqual(r.status_code, 422, change)
-        r = self.client.post("/api/v1/games", content=b"x" * 70000, headers=auth)
-        self.assertEqual(r.status_code, 422)
+    def test_bad_items(self):
+        good = self.items()[0]
+        me = it.Identity.new()
+        bad = [dict(good, b={**good["b"], "place": 1}),  # changed after signing
+               {"h": good["h"], "b": good["b"], "s": "0" * 128}, "not an item"]
+        for change in ({"place": 9}, {"hero": "NOPE"}, {"lobby": "1474019145"}, {"rating_band": 4321}, {"build": "x"}):
+            try:
+                bad.append(it.make(me, "game", {**self.records[0], **change}, day=self.records[0]["day"]))
+                self.fail(change)
+            except it.Rejected:
+                pass
+        r = self.push(bad).json()
+        self.assertEqual((r["new"], r["invalid"]), (0, 3))
+        self.assertEqual(len(r["errors"]), 3)
+        self.assertEqual(self.push([good] * 101).status_code, 422)
 
     def test_guides_publish_like_rank(self):
         gid = publish(self.client)
@@ -138,12 +167,12 @@ class NodeTest(unittest.TestCase):
         self.assertTrue(text.startswith("作者：测试\n许可：CC0 1.0\n流派：机械圣盾"))  # author and license travel in it
         from taverncompass.guides import parse
         self.assertEqual(parse(text)[0].id, gid)  # its name is its text's hash, the same everywhere
-        g = self.client.get("/api/v1/guides").json()["guides"][0]
+        g = self.client.get("/api/v2/guides").json()["guides"][0]
         self.assertEqual((g["name"], g["likes"], g["expired"], g["text"]), ("机械圣盾", 1, False, text))
         # game 2 ended on a mech board holding these core cards: it counts for the guide
-        self.upload_all()
-        self.upload_all()  # a second player sends the same games
-        g = self.client.get("/api/v1/guides").json()["guides"][0]
+        self.push(self.items())
+        self.push(self.items())  # a second player sends the same games
+        g = self.client.get("/api/v2/guides").json()["guides"][0]
         self.assertEqual((g["games"], g["avg_place"]), (1, 1.0))
         self.assertIn("机械圣盾", self.client.get("/guides?tribe=MECHANICAL").text)
         self.assertNotIn("机械圣盾", self.client.get("/guides?tribe=UNDEAD").text)
@@ -172,68 +201,70 @@ class NodeTest(unittest.TestCase):
         self.assertIn(f"基于：{first}", form)
         self.assertNotIn("作者：甲", form)  # the reviser signs their own
         better = publish(self.client, GUIDE.replace("要点：保圣盾", "要点：保圣盾，先拿偏折") + f"基于：{first}\n", author="乙")
-        self.assertEqual(len(self.client.get("/api/v1/guides").json()["guides"]), 1)  # overlays get one per line
+        self.assertEqual(len(self.client.get("/api/v2/guides").json()["guides"]), 1)  # overlays get one per line
         lines = {g["id"]: g for g in self.app.db.guides()}
         self.assertEqual((lines[better]["root"], lines[better]["versions"], lines[better]["parent"]), (first, 2, first))
         page = self.client.get(f"/guides/{better}").text
         self.assertIn("基于 <a href", page)
         self.assertIn("2 个版本", page)
         self.client.post(f"/guides/{better}/like")
-        self.assertEqual(self.client.get("/api/v1/guides").json()["guides"][0]["id"], better)  # the liked one leads
+        self.assertEqual(self.client.get("/api/v2/guides").json()["guides"][0]["id"], better)  # the liked one leads
         self.assertIn("显示同一流派的所有版本", self.client.get("/guides").text)
         self.assertEqual(self.client.get("/guides?all=1").text.count("机械圣盾"), 2)
 
     def test_owner_imports_a_whole_file(self):
-        many = "作者：甲\n许可：CC0 1.0\n\n" + "".join(GUIDE.replace("机械圣盾", f"变体{i}") for i in range(6))
+        many = "作者：甲\n许可：CC0 1.0\n\n" + "".join(GUIDE.replace("机械圣盾", f"变体{i}") for i in range(12))
         many += "流派：只有一张\n核心：拔线机\n"
         out = self.app.db.import_guides("匿名", many)
-        self.assertEqual([n for n, _ in out], [f"变体{i}" for i in range(6)] + ["只有一张"])
-        self.assertTrue(all(len(r) == 12 for _, r in out[:6]))  # past the daily limit of 5
-        self.assertIn("至少", out[6][1])
+        self.assertEqual([n for n, _ in out], [f"变体{i}" for i in range(12)] + ["只有一张"])
+        self.assertTrue(all(len(r) == 12 for _, r in out[:12]))
+        self.assertIn("至少", out[12][1])
         self.assertIn("许可：CC0 1.0", self.client.get(f"/guides/{out[0][1]}.txt").text)  # the file's lines go with each
-        self.assertEqual({x["license"] for x in self.client.get("/api/v1/guides").json()["guides"]}, {"CC0 1.0"})
+        self.assertEqual({x["license"] for x in self.client.get("/api/v2/guides").json()["guides"]}, {"CC0 1.0"})
+        self.assertEqual({g["key"] for g in self.app.db.guides()}, {self.app.db.owner().public})
 
     def test_shell_changes_reach_the_running_node(self):
         from compassnode.db import Db
-        self.assertEqual(self.client.get("/api/v1/guides").json()["guides"], [])  # the node caches the list
+        self.assertEqual(self.client.get("/api/v2/guides").json()["guides"], [])  # the node caches the list
         shell = Db(os.environ["COMPASSNODE_DB"])  # python -m compassnode import, another process
         gid = shell.import_guides("匿名", "许可：CC0 1.0\n" + GUIDE)[0][1]
-        self.assertEqual(len(self.client.get("/api/v1/guides").json()["guides"]), 1)
-        shell.hide(gid, True)
-        self.assertEqual(self.client.get("/api/v1/guides").json()["guides"], [])
-        self.assertEqual(self.client.get("/api/v1/feed").json()["items"], [])  # hidden: not passed on either
-        shell.db.close()
+        self.assertEqual(len(self.client.get("/api/v2/guides").json()["guides"]), 1)
+        shell.hide_guide(gid)
+        self.assertEqual(self.client.get("/api/v2/guides").json()["guides"], [])
+        self.assertEqual(self.client.get("/api/v2/buckets").json()["buckets"], {})  # hidden: not passed on either
+        shell.close()
 
     def test_expired_guide_goes_last(self):
         publish(self.client, GUIDE.replace("机械圣盾", "旧流派"), author="a")
         publish(self.client, GUIDE.replace("拔线机、", ""), author="b")
         db = self.app.db
         self.assertEqual([g["name"] for g in db.guides()], ["机械圣盾", "旧流派"])  # newer first otherwise
-        import compassnode.db as dbmod
-        real = dbmod.cards.pool
+        import taverncompass.commons.store as st
+        real = st.cards.pool
         try:  # a new season takes 拔线机 out of the pool
-            dbmod.cards.pool = lambda: [r for r in real() if r[1] != "拔线机"]
-            db._guide_cache = None
+            st.cards.pool = lambda: [r for r in real() if r[1] != "拔线机"]
+            db._cache.clear()
             gs = db.guides()
             self.assertEqual([(g["name"], g["expired"]) for g in gs], [("机械圣盾", False), ("旧流派", True)])
             self.assertEqual(gs[1]["gone"], ["拔线机"])
-            self.assertEqual([g["name"] for g in self.client.get("/api/v1/guides").json()["guides"]], ["机械圣盾"])
+            self.assertEqual([g["name"] for g in self.client.get("/api/v2/guides").json()["guides"]], ["机械圣盾"])
         finally:
-            dbmod.cards.pool = real
+            st.cards.pool = real
+            db._cache.clear()
 
     def test_check_and_cards(self):
-        d = self.client.post("/api/v1/check", json={"text": GUIDE, "author": "x", "license": "CC0 1.0"}).json()
+        d = self.client.post("/api/v2/check", json={"text": GUIDE, "author": "x", "license": "CC0 1.0"}).json()
         self.assertEqual((d["error"], d["name"], d["tribes"]), ("", "机械圣盾", ["机械"]))
         self.assertEqual(d["core"][0], ["拔线机", 1])
         self.assertEqual(d["completeness"], 30)  # core cards only: the rest is hinted
         self.assertEqual(len(d["hints"]), 4)
-        bad = self.client.post("/api/v1/check", json={"text": GUIDE.replace("拔线机", "拔线鸡"), "author": "x",
+        bad = self.client.post("/api/v2/check", json={"text": GUIDE.replace("拔线机", "拔线鸡"), "author": "x",
                                                       "license": "CC0 1.0"}).json()
         self.assertEqual(bad["unknown"], ["拔线鸡"])
         self.assertIn("对不上", bad["error"])
         self.assertIn("还没有对局数据", self.client.get("/cards").text)
         publish(self.client)
-        self.upload_all()
+        self.push(self.items())
         page = self.client.get("/cards").text
         self.assertIn("统计 2 局", page)
         self.assertIn("/cards/偏折机器人", page)
@@ -243,10 +274,11 @@ class NodeTest(unittest.TestCase):
         self.assertEqual(self.client.get("/cards/没有这张").status_code, 404)
 
 
-class ReplicationTest(unittest.TestCase):
-    """Two nodes: B copies A's feed; what reaches B is checked again, and B passes it on."""
+class ReplicationTest(LowWork):
+    """Two nodes: B copies from A; what reaches B is checked again, and B passes it on."""
 
     def setUp(self):
+        super().setUp()
         self.tmp = tempfile.TemporaryDirectory()
         d = Path(self.tmp.name)
         self.a = node(d / "a.sqlite")
@@ -256,52 +288,39 @@ class ReplicationTest(unittest.TestCase):
         self.records = records()
 
     def tearDown(self):
-        self.a.db.db.close()
-        self.b.db.db.close()
+        self.a.db.close()
+        self.b.db.close()
         self.tmp.cleanup()
+        super().tearDown()
 
-    def fetch_a(self, url):
-        self.assertTrue(url.startswith("http://a/api/v1/feed?"))
-        return self.ca.get(url[len("http://a"):]).json()
-
-    def test_pull_feed_and_forget(self):
-        auth = {"Authorization": f"Bearer {self.ca.post('/api/v1/register').json()['token']}"}
-        for rec in self.records:
-            self.ca.post("/api/v1/games", json=rec, headers=auth)
+    def test_pull_and_forget(self):
+        player = it.Identity.new()
+        self.ca.post("/api/v2/items", json={"items": [
+            it.make(player.for_game(r["lobby"]), "game", r, day=r["day"]) for r in self.records]})
         gid = publish(self.ca)
         self.ca.post(f"/guides/{gid}/like")
-        feed = self.ca.get("/api/v1/feed?since=0&limit=2").json()
-        self.assertEqual(([i["kind"] for i in feed["items"]], feed["more"]), (["game", "game"], True))
-        self.assertNotIn("sender", json.dumps(feed))  # tokens never leave the node
-
-        got = self.b.db.pull("http://a/", self.fetch_a)
+        a = ClientPeer(self.ca, "http://a")
+        got = sync.pull(self.b.db, a)
         self.assertEqual(got, {"new": 4})
-        self.assertEqual(self.b.db.pull("http://a", self.fetch_a), {})  # nothing new since
-        self.assertEqual(self.cb.get("/api/v1/stats/heroes").json()["source"], "社区统计 · 2 局")
-        g = self.cb.get("/api/v1/guides").json()["guides"][0]
+        self.assertEqual(sync.pull(self.b.db, a), {})  # nothing new since
+        self.assertEqual(self.cb.get("/api/v2/stats/heroes").json()["source"], "社区统计 · 2 局")
+        g = self.cb.get("/api/v2/guides").json()["guides"][0]
         self.assertEqual((g["id"], g["likes"], g["games"]), (gid, 1, 1))
-        self.assertEqual(len(self.cb.get("/api/v1/feed").json()["items"]), 4)  # B passes on what it copied
-        self.assertEqual(self.cb.get("/api/v1/node").json()["peers"], ["http://a"])
+        self.assertEqual(self.cb.get("/api/v2/buckets").json(), self.ca.get("/api/v2/buckets").json())
 
-        # a like made on B reaches A too, and an item that fails the checks is skipped
+        # a like made on B reaches A too
         self.cb.post(f"/guides/{gid}/like")
+        self.assertEqual(sync.pull(self.a.db, ClientPeer(self.cb, "http://b")), {"new": 1})
+        self.assertEqual(self.ca.get("/api/v2/guides").json()["guides"][0]["likes"], 2)
 
-        def fetch_b(url):
-            page = self.cb.get(url[len("http://b"):]).json()
-            page["items"].append({"seq": 99, "kind": "game", "id": "x", "data": {"v": 9}})
-            return page
-        self.assertEqual(self.a.db.pull("http://b", fetch_b), {"known": 4, "new": 1, "skipped": 1})
-        self.assertEqual(self.ca.get("/api/v1/guides").json()["guides"][0]["likes"], 2)
-
-        down = self.b.db.pull("http://c", lambda url: (_ for _ in ()).throw(OSError("refused")))
-        self.assertEqual(down, {"error": 1})
-        self.assertIn("refused", next(p for p in self.b.db.peers() if p["url"] == "http://c")["error"])
+        self.b.db.add_peer("http://a")
+        self.assertEqual(self.cb.get("/api/v2/node").json()["peers"], ["http://a"])
         self.assertEqual(self.b.db.forget_peer("http://a"), 4)
         self.assertEqual(self.b.db.totals()["games"], 0)
-        self.assertEqual(self.cb.get("/api/v1/guides").json()["guides"], [])
+        self.assertEqual(self.cb.get("/api/v2/guides").json()["guides"], [])
 
 
-class SyncEndToEndTest(unittest.TestCase):
+class SyncEndToEndTest(LowWork):
     """The overlay's sync thread against a real node on a local port, after a dead one."""
 
     def test_upload_stats_and_guides(self):
@@ -311,7 +330,8 @@ class SyncEndToEndTest(unittest.TestCase):
 
         import uvicorn
 
-        from taverncompass.share import Nodes, Sync
+        from taverncompass.commons.store import ItemStore
+        from taverncompass.share import Sync
         from taverncompass.stats import ChainStats, JsonFileStats
 
         with tempfile.TemporaryDirectory() as d:
@@ -334,23 +354,23 @@ class SyncEndToEndTest(unittest.TestCase):
                 store = Store(d / "games.sqlite")
                 for g in [e.game for e in events if isinstance(e, ev.GameEnded)]:
                     store.record(g)
+                commons, ident = ItemStore(d / "commons.sqlite"), it.Identity.load(d / "identity.json")
                 enabled = {"on": False}
-                nodes = Nodes([f"http://127.0.0.1:{dead}", f"http://127.0.0.1:{port}"], d / "node_tokens.json", timeout=5)
-                sync = Sync(d / "games.sqlite", nodes, d / "community_stats.json", enabled=lambda: enabled["on"],
-                            guides_dir=d / "guides" / "社区")
+                live = f"http://127.0.0.1:{port}"
+                sync_ = Sync(d, [f"http://127.0.0.1:{dead}", live], d / "community_stats.json",
+                             enabled=lambda: enabled["on"], guides_dir=d / "guides" / "社区", log=lambda m: None)
                 later = 2e9  # long after the games: no rating is coming any more
-                sync.round(store, now=later)
+                sync_.round(store, commons, ident, now=later)
                 self.assertEqual(app.db.totals()["games"], 0)  # uploading is off: nothing sent
                 self.assertTrue((d / "community_stats.json").exists())  # stats and guides still come down
                 self.assertEqual(sorted(p.name for p in (d / "guides" / "社区").iterdir()), [f"{gid}.txt"])
 
                 enabled["on"] = True
-                sync._stats_at = 0
-                sync.round(store, now=later)
+                sync_.round(store, commons, ident, now=later)
                 self.assertEqual(app.db.totals()["games"], 2)
-                self.assertEqual(list(json.loads((d / "node_tokens.json").read_text())), [f"http://127.0.0.1:{port}"])
                 self.assertEqual(store.unshared(later), [])
-                sync.round(store, now=later + 1)  # nothing is sent twice
+                self.assertEqual(commons.unpushed(live), [])
+                sync_.round(store, commons, ident, now=later + 1)  # nothing is sent twice
                 self.assertEqual(app.db.totals()["games"], 2)
 
                 stats = ChainStats([JsonFileStats(d / "hero_stats.json"), JsonFileStats(d / "community_stats.json")])

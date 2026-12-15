@@ -2,22 +2,23 @@
 {% block title %}节点与数据 · {{ site }}{% endblock %}
 {% block body %}
 <h1>节点与数据</h1>
-<p>酒馆罗盘没有中心服务器：每个节点都保存完整的数据（匿名对局、攻略、点赞），并定时从别的节点复制自己没有的。
-谁都可以开节点；一个节点关了，数据还在别的节点上。浮窗可以同时填几个节点地址，前一个连不上就用下一个。</p>
+<p>酒馆罗盘没有中心服务器。每条数据（一局的匿名记录、一篇攻略、一个赞）都带作者钥匙的签名，编号是内容的哈希：
+谁转手都改不了它。每个节点、每个浮窗都存一份完整的数据，互相比对后只补自己缺的，并逐条重新核对签名。
+一个节点关了，数据还在别的节点和每个玩家的电脑上；没有网络时也能用数据包（一个文件）在群里或用 U 盘传。</p>
 <h2>本节点</h2>
-<p>{{ totals.games }} 局 · {{ totals.guides }} 篇攻略 · 同步 {{ totals.peers }} 个节点</p>
-{% if peers %}<table><tr><th>节点</th><th class="num">已复制到</th><th>上次</th><th>状态</th></tr>
-{% for p in peers %}<tr><td>{{ p.url }}</td><td class="num">{{ p.cursor }}</td><td class="dim">{{ p.checked or "—" }}</td>
+<p>{{ totals.games }} 局 · {{ totals.guides }} 篇攻略 · 共 {{ totals.items }} 条 · 同步 {{ totals.peers }} 个节点</p>
+{% if peers %}<table><tr><th>节点</th><th>上次</th><th>状态</th></tr>
+{% for p in peers %}<tr><td>{{ p.url }}</td><td class="dim">{{ p.checked or "—" }}</td>
 <td class="{{ 'bad' if p.error else 'good' }}">{{ p.error or "正常" }}</td></tr>{% endfor %}</table>{% endif %}
 <h2>开放数据</h2>
 <p>所有数据都能直接下载，格式见仓库里的 <code>docs/protocol.md</code>：</p>
 <ul>
-<li><code>GET /api/v1/feed?since=0</code>：按到达顺序分页列出所有条目（对局、攻略、点赞），<code>next</code> 是下一页的 <code>since</code>。</li>
-<li><code>GET /api/v1/guides</code>：每个流派最好的版本，带全文。</li>
-<li><code>GET /api/v1/stats/heroes</code>：英雄统计。</li>
-<li><code>GET /api/v1/node</code>：本节点概况和它同步的节点。</li>
+<li><code>GET /api/v2/buckets</code>：按种类和日期分桶，每桶的条数和编号哈希；<code>POST /api/v2/ids</code> 列出桶里的编号，<code>POST /api/v2/items/get</code> 按编号取条目。</li>
+<li><code>POST /api/v2/items</code>：提交签过名的条目（浮窗上传对局就用它）。</li>
+<li><code>GET /api/v2/guides</code>：每个流派最好的版本，带全文；<code>GET /api/v2/stats/heroes</code>：英雄统计。</li>
+<li><code>GET /api/v2/node</code>：本节点概况和它同步的节点。</li>
 </ul>
 <h2>开一个节点</h2>
 <p>用仓库里的 <code>node/Dockerfile</code>，设置 <code>COMPASSNODE_PEERS=本站地址</code> 就会开始复制，详见 <code>node/README.md</code>。
-每个节点自己管理内容：站长下架的攻略不再出现在本节点的页面和数据里，也就不会再传给别的节点。</p>
+每个节点自己管理内容：站长可以下架攻略、屏蔽某把钥匙，只影响本节点，不会删掉别处的数据。</p>
 {% endblock %}

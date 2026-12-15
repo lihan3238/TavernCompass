@@ -4,6 +4,8 @@ python -m taverncompass                    overlay window
 python -m taverncompass --headless         print panels instead of drawing a window
 python -m taverncompass --replay PATH      replay a saved Power.log (nothing is recorded)
 python -m taverncompass --stats            your recorded results per hero
+python -m taverncompass --import-items F   add a bundle of community items (from a node or a friend)
+python -m taverncompass --export-items F   write your copy of the community items to a file
 """
 from __future__ import annotations
 
@@ -63,6 +65,9 @@ def main(argv=None):
     ap.add_argument("--trace", help="append every panel change to this JSON-lines file")
     ap.add_argument("--share-preview", action="store_true",
                     help="print the anonymous records the community upload would send next, and exit")
+    ap.add_argument("--import-items", metavar="FILE", help="add a bundle of community items to your copy, and exit")
+    ap.add_argument("--export-items", metavar="FILE", help="write your copy of the community items (.jsonl or"
+                    " .jsonl.gz), and exit")
     args = ap.parse_args(argv)
 
     APP_DIR.mkdir(parents=True, exist_ok=True)
@@ -78,6 +83,15 @@ def main(argv=None):
         print(json.dumps([game_record(r) for r in rows], ensure_ascii=False, indent=1))
         print(f"共 {len(rows)} 局待上传" + ("" if cfg.get("share_enabled") else "（上传未开启：右键菜单打开）"),
               file=sys.stderr)
+        return 0
+    if args.import_items or args.export_items:
+        from .commons.store import ItemStore
+        from .commons.sync import export_bundle, import_bundle
+        commons = ItemStore(APP_DIR / "commons.sqlite")
+        if args.export_items:
+            print(f"wrote {export_bundle(commons, Path(args.export_items))} items")
+        else:
+            print(dict(import_bundle(commons, Path(args.import_items))), "(the overlay uses them within a minute)")
         return 0
     stats = ChainStats([JsonFileStats(Path(cfg.get("stats_file", APP_DIR / "hero_stats.json"))),
                         JsonFileStats(APP_DIR / COMMUNITY_STATS)])
@@ -113,13 +127,11 @@ def main(argv=None):
     session = Session(store, stats, trace_path=args.trace, problem=problem, hdt=HdtResults(cfg.get("hdt_results")),
                       guides=guides, odds=odds)
     tail = Tail(hs) if hs else None
-    if cfg.get("nodes"):
-        from .guides import COMMUNITY_DIR
-        from .share import Nodes, Sync
-        sync = Sync(APP_DIR / "games.sqlite", Nodes(cfg["nodes"], APP_DIR / "node_tokens.json"),
-                    APP_DIR / COMMUNITY_STATS, enabled=lambda: bool(cfg.get("share_enabled")),
-                    guides_dir=guide_dir / COMMUNITY_DIR, log=lambda m: print(m, file=sys.stderr))
-        sync.start()
+    from .guides import COMMUNITY_DIR
+    from .share import Sync
+    Sync(APP_DIR, cfg.get("nodes") or [], APP_DIR / COMMUNITY_STATS,
+         enabled=lambda: bool(cfg.get("nodes") and cfg.get("share_enabled")), guides_dir=guide_dir / COMMUNITY_DIR,
+         log=lambda m: print(m, file=sys.stderr)).start()
     if args.headless:
         if tail is None:
             print(problem, file=sys.stderr)

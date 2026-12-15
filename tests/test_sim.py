@@ -242,4 +242,7 @@ class PoolTest(unittest.TestCase):
         after = pool.refresh_odds(g, [name])[name]
         self.assertTrue(0 < after < before < 1)  # fewer copies left: less likely
         self.assertEqual(pool.refresh_odds(g, ["没有这张卡"]), {"没有这张卡": 0.0})
-        self.assertAlmostEqual(pool.any_odds({"a": 0.5, "b": 0.5}), 0.75)
+        # drawn without replacement: 2 wanted copies among 4, a shop of 2 -> 1 - C(2,2)/C(4,2) = 5/6
+        self.assertAlmostEqual(pool._none_shown({"a": 1, "b": 1, "c": 2}, ["a", "b"], 2), 1 / 6)
+        both = pool.refresh_any(g, [name, next(n for n in offered if n != name)])
+        self.assertTrue(after < both < 1)

@@ -2,9 +2,9 @@
 
 一个节点就是一个小网站。它的工作：
 
-- 收浮窗用户自愿上传的匿名对局，汇总成英雄统计、卡牌统计和攻略的实战排名；
-- 让大家发布、改进、点赞流派攻略；
-- 和其他节点互相复制数据。
+- 保存一份社区数据（签过名的匿名对局、攻略、赞），汇总成英雄统计、卡牌统计和攻略的实战排名；
+- 收浮窗推来的条目，让大家在网页上发布、改进、点赞流派攻略；
+- 和其他节点互相复制数据。每个浮窗也存一份同样的数据，节点不是必需的，只是方便。
 
 协议见 [docs/protocol.md](../docs/protocol.md)。
 
@@ -23,7 +23,7 @@ docker run -d --name compassnode --restart unless-stopped \
   compassnode
 ```
 
-要对外开放，前面再加一层 HTTPS，比如反向代理（nginx、Caddy）或 Cloudflare Tunnel。节点放在 Cloudflare 后面时，会用 `CF-Connecting-IP` 区分访问者。这个地址只用来限制每天新建令牌的数量，只在内存里计数，不写进数据库；容器也不开访问日志。
+要对外开放，前面再加一层 HTTPS，比如反向代理（nginx、Caddy）或 Cloudflare Tunnel。节点放在 Cloudflare 后面时，会用 `CF-Connecting-IP` 区分访问者。这个地址只用来限制每天的提交量，只在内存里计数，不写进数据库；容器也不开访问日志。
 
 不用 Docker 时（需要 [uv](https://docs.astral.sh/uv/)，一个 Python 包管理工具）：
 
@@ -45,15 +45,18 @@ COMPASSNODE_DB=/path/compassnode.sqlite PYTHONPATH=.:node node/.venv/bin/uvicorn
 ## 管理
 
 ```sh
-docker exec compassnode python -m compassnode list               # 攻略：编号、是否下架、作者、流派
-docker exec compassnode python -m compassnode hide c7493a3f771d  # 在本节点下架
-docker exec compassnode python -m compassnode show c7493a3f771d  # 恢复
+docker exec compassnode python -m compassnode list               # 攻略：编号、钥匙、作者、流派
+docker exec compassnode python -m compassnode hide c7493a3f771d  # 在本节点下架（所有副本）
+docker exec compassnode python -m compassnode show c7493a3f771d  # 恢复（下次同步时取回）
+docker exec compassnode python -m compassnode block <公钥>        # 屏蔽一把钥匙签的所有条目
 docker exec compassnode python -m compassnode peers              # 关注的节点和同步状态
 docker exec compassnode python -m compassnode pull https://某节点  # 关注并马上复制
 docker exec compassnode python -m compassnode forget https://某节点 # 停止关注，并删掉最先从它来的条目
+docker exec compassnode python -m compassnode export /data/all.jsonl.gz  # 导出数据包
+docker exec compassnode python -m compassnode load /tmp/all.jsonl.gz     # 导入数据包（逐条校验）
 ```
 
-站长发布自己写的整份攻略文件时，每个流派发成一篇，不受每天 5 篇的限制。文件里要写“许可：”：
+站长发布自己写的整份攻略文件时，每个流派发成一篇，用本节点的站长钥匙签名（钥匙在数据库里，第一次用时生成）。文件里要写“许可：”：
 
 ```sh
 docker cp 攻略.txt compassnode:/tmp/g.txt

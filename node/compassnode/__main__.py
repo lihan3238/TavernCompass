@@ -1,39 +1,51 @@
 """The node owner's shell commands (COMPASSNODE_DB names the database):
 
-  python -m compassnode list                     guides: id, hidden, author, name
-  python -m compassnode hide ID | show ID        take a guide off this node, or back
+  python -m compassnode list                     guides: comp id, key, author, name
+  python -m compassnode hide ID | show ID        take a guide off this node, or let it come back
+  python -m compassnode block KEY | unblock KEY  refuse everything a key signed (spam), or stop
   python -m compassnode import AUTHOR FILE       publish a guide file of your own, one guide per comp,
-                                                 without the daily limit (the file says under what
-                                                 license: 许可：)
+                                                 signed with this node's owner key (the file says
+                                                 under what license: 许可：)
   python -m compassnode peers                    nodes this one copies from
   python -m compassnode pull URL                 copy what that node has (and keep following it)
   python -m compassnode forget URL               stop following it and drop what came only from it
+  python -m compassnode export FILE              write every item to a bundle (.jsonl or .jsonl.gz)
+  python -m compassnode load FILE                add the items of a bundle
 """
 import os
 import sys
+from pathlib import Path
 
-from .db import Db, fetch
+from taverncompass.commons.sync import export_bundle, import_bundle, sync_with
+
+from .db import Db
 
 
 def main(argv):
     db = Db(os.environ.get("COMPASSNODE_DB", "compassnode.sqlite"))
-    if argv[:1] == ["list"]:
-        for row in db.db.execute("SELECT g.id, i.hidden, g.author, g.name FROM guides g"
-                                 " JOIN items i ON i.kind = 'guide' AND i.id = g.id ORDER BY i.seq"):
-            print(*row, sep="\t")
-    elif len(argv) == 2 and argv[0] in ("hide", "show"):
-        db.hide(argv[1], argv[0] == "hide")
-    elif len(argv) == 3 and argv[0] == "import":
-        with open(argv[2], encoding="utf-8-sig") as f:
-            for name, result in db.import_guides(argv[1], f.read()):
+    cmd, args = (argv[0], argv[1:]) if argv else ("", [])
+    if cmd == "list" and not args:
+        for g in db.guides():
+            print(g["id"], g["key"][:8], g["author"], g["name"], sep="\t")
+    elif cmd in ("hide", "show") and len(args) == 1:
+        print(f"{db.hide_guide(args[0], cmd == 'hide')} copies")
+    elif cmd in ("block", "unblock") and len(args) == 1:
+        print(f"{db.block(args[0], cmd == 'block')} items")
+    elif cmd == "import" and len(args) == 2:
+        with open(args[1], encoding="utf-8-sig") as f:
+            for name, result in db.import_guides(args[0], f.read()):
                 print(name, result, sep="\t")
-    elif argv[:1] == ["peers"]:
+    elif cmd == "peers" and not args:
         for p in db.peers():
-            print(p["url"], p["cursor"], p["checked"] or "-", p["error"] or "ok", sep="\t")
-    elif len(argv) == 2 and argv[0] == "pull":
-        print(db.pull(argv[1], fetch))
-    elif len(argv) == 2 and argv[0] == "forget":
-        print(f"dropped {db.forget_peer(argv[1])} items")
+            print(p["url"], p["checked"] or "-", p["error"] or "ok", sep="\t")
+    elif cmd == "pull" and len(args) == 1:
+        print(dict(sync_with(db, args[0])))
+    elif cmd == "forget" and len(args) == 1:
+        print(f"dropped {db.forget_peer(args[0])} items")
+    elif cmd == "export" and len(args) == 1:
+        print(f"wrote {export_bundle(db, Path(args[0]))} items")
+    elif cmd == "load" and len(args) == 1:
+        print(dict(import_bundle(db, Path(args[0]))))
     else:
         print(__doc__)
         return 2

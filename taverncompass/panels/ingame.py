@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .. import cards
 from ..events import RACE_ZH, BgGame
+from ..pool import refresh_any
 from .base import Cell, Panel, ago_text, board_summary, card_rows, hp_text, pct, race_tabs, text_rows, watched
 
 
@@ -33,6 +34,9 @@ def guide_rows(game: BgGame, matches, pinned: str | None = None, listing: bool =
         return rows
     rows += card_rows("已有", top.have, "good")  # on the board or in hand
     rows += card_rows("缺", top.missing)
+    p = refresh_any(game, top.missing) if top.missing else 0.0
+    if p > 0:  # the missing ones at or below your tier, of this lobby's tribes
+        rows += text_rows("刷一次", f"约 {p:.0%} 至少出一张" if p >= 0.01 else "不到 1% 出一张")
     # Core cards of tribes this lobby does not have: they cannot come (guessed tribes: may not)
     rows += card_rows("本局没有" if game.races_certain else "可能没有", top.gone, "dim")
     # Only the comp shown: the alternate's cards lit up in gold read as "buy this" for the wrong comp

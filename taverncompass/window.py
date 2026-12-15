@@ -245,6 +245,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict):
         hover_at["slot"], session.hover_dirty = slot, False
         if session.hover_panel is None or rect is None:
             hover_win.set_visible(False)
+            dim_others(False)
             return
         shown = not hover_win.shown()
         hover_win.render(session.hover_panel)
@@ -252,8 +253,13 @@ def run_window(session: Session, tail: Tail | None, cfg: dict):
         game_left = left + w * (1 - (4 / 3) / (w / h)) / 2  # the game draws in a centred 4:3 area
         hover_win.move_to(int(game_left + h * 0.69 / 8 * 1.15), int(top + slot_top(h, slot)))
         hover_win.set_visible(True)
+        dim_others(True)
         if shown:
             stack()
+
+    def dim_others(dim: bool):
+        for w in (ov, lobby_win, tiers_win, banner_win, guide_win, *markers):
+            w.set_dim(dim)
 
     tick()
     visibility()

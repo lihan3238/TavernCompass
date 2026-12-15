@@ -1,0 +1,471 @@
+"""A set of items (items.py) in one SQLite file: what a node serves, and the copy an overlay
+keeps to compute statistics and guide rankings itself.
+
+The set only grows by union, like a CRDT grow-only set, so peers that have seen the same items
+hold the same data whatever the order they came in. Rules that involve several items pick a
+winner the same way everywhere, the smallest id:
+  - one game record per author and lobby;
+  - one copy of a guide per author and text; one like per author and guide;
+  - at most CAPS[kind] items per author and day;
+  - a retract removes its target when both have the same author.
+Losers, and what this store's owner hides or blocks (moderation is local), are remembered as
+refused, so syncing does not fetch them again.
+
+Sync compares buckets (kind, day) by a hash of their ids, then fetches only missing ids, the
+way BitTorrent compares piece hashes (sync.py).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import threading
+from collections import Counter
+from datetime import date, timedelta
+
+from .. import cards
+from ..guides import parse as parse_guide
+from . import items as it
+
+SCHEMA = """
+PRAGMA journal_mode = WAL;
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, kind TEXT NOT NULL, author TEXT NOT NULL,
+    day TEXT NOT NULL, data TEXT NOT NULL, origin TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS items_bucket ON items(kind, day);
+CREATE INDEX IF NOT EXISTS items_author ON items(author, kind, day);
+CREATE TABLE IF NOT EXISTS refused (id TEXT PRIMARY KEY, kind TEXT NOT NULL, day TEXT NOT NULL,
+    author TEXT NOT NULL, reason TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS refused_bucket ON refused(kind, day);
+CREATE TABLE IF NOT EXISTS games (id TEXT PRIMARY KEY, author TEXT NOT NULL, lobby TEXT NOT NULL,
+    build TEXT NOT NULL, mode TEXT NOT NULL, hero TEXT NOT NULL, place INTEGER NOT NULL, board TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS games_mine ON games(author, lobby);
+CREATE INDEX IF NOT EXISTS games_seat ON games(lobby, hero, place);
+CREATE TABLE IF NOT EXISTS hero_offers (game TEXT NOT NULL, hero TEXT NOT NULL, picked INTEGER NOT NULL,
+    locked INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS hero_offers_game ON hero_offers(game);
+CREATE TABLE IF NOT EXISTS guides (id TEXT PRIMARY KEY, cid TEXT NOT NULL, author TEXT NOT NULL,
+    author_name TEXT NOT NULL, name TEXT NOT NULL, season TEXT NOT NULL, license TEXT NOT NULL,
+    parent TEXT NOT NULL, text TEXT NOT NULL, day TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS guides_cid ON guides(cid);
+CREATE TABLE IF NOT EXISTS likes (id TEXT PRIMARY KEY, author TEXT NOT NULL, guide TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS likes_guide ON likes(guide);
+CREATE TABLE IF NOT EXISTS retracts (id TEXT PRIMARY KEY, author TEXT NOT NULL, target TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS retracts_target ON retracts(target);
+CREATE TABLE IF NOT EXISTS blocked (author TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS peers (url TEXT PRIMARY KEY, checked TEXT, error TEXT);
+CREATE TABLE IF NOT EXISTS pushed (id TEXT NOT NULL, peer TEXT NOT NULL, PRIMARY KEY (id, peer));
+CREATE TABLE IF NOT EXISTS peer_buckets (peer TEXT NOT NULL, bucket TEXT NOT NULL, hash TEXT NOT NULL,
+    PRIMARY KEY (peer, bucket));
+"""
+CAPS = {"game": 60, "guide": 50, "like": 300, "retract": 100}  # per author and day (a soft bound: keys are free)
+GAME_DAYS = 180  # games older than this are dropped: statistics follow the current seasons
+MIN_GAMES = 300  # below this the latest build's stats also take in earlier builds
+MATCH_SHARE = 0.6  # a final board "is" a comp when it holds this share of the comp's core cards
+MIN_RANKED = 5  # games a guide needs before its average place ranks it
+SUGGEST_SHARE = 0.4  # a card on this share of a guide's top-4 boards, and not in the guide, is suggested
+# One row per game seat (lobby, hero, place): two players claiming the same seat count once
+SEATS = "SELECT MIN(id) FROM games GROUP BY lobby, hero, place"
+
+
+def bucket_hash(ids) -> str:
+    return hashlib.sha256("\n".join(sorted(ids)).encode()).hexdigest()[:16]
+
+
+class ItemStore:
+    def __init__(self, path):
+        self.db = sqlite3.connect(str(path), check_same_thread=False)
+        self.db.executescript(SCHEMA)
+        self.lock = threading.RLock()  # one writer; FastAPI runs sync endpoints in a thread pool
+        self._cache: dict[str, tuple] = {}  # name -> (data_version, value)
+
+    def close(self):
+        self.db.close()
+
+    def _cached(self, name: str, make):
+        """Results that hold until the database changes (other processes write too)."""
+        version = (self.db.execute("PRAGMA data_version").fetchone()[0], self.db.total_changes)
+        hit = self._cache.get(name)
+        if hit is not None and hit[0] == version:
+            return hit[1]
+        value = make()
+        self._cache[name] = (version, value)
+        return value
+
+    def meta(self, key: str, make=None) -> str | None:
+        row = self.db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        if row is None and make is not None:
+            with self.lock:
+                self.db.execute("INSERT OR IGNORE INTO meta VALUES (?, ?)", (key, make()))
+                self.db.commit()
+            return self.meta(key)
+        return row[0] if row else None
+
+    # --- adding ----------------------------------------------------------------------------------
+    def add(self, item, origin: str = "", today: date | None = None) -> tuple[str, str]:
+        """Check and keep one item: (id, "new" | "known" | "refused"). Raises items.Rejected when the
+        item itself is invalid."""
+        c = it.check(item, today)
+        with self.lock:
+            status = self._add(c, origin)
+            self.db.commit()
+        return c.id, status
+
+    def add_many(self, items, origin: str = "", today: date | None = None) -> Counter:
+        got = Counter()
+        for item in items:
+            try:
+                got[self.add(item, origin, today)[1]] += 1
+            except it.Rejected:
+                got["invalid"] += 1
+        return got
+
+    def _add(self, c: it.Checked, origin: str) -> str:
+        q = self.db.execute
+        if q("SELECT 1 FROM items WHERE id = ?", (c.id,)).fetchone():
+            return "known"
+        if q("SELECT 1 FROM refused WHERE id = ?", (c.id,)).fetchone():
+            return "refused"
+        if q("SELECT 1 FROM blocked WHERE author = ?", (c.author,)).fetchone():
+            return self._refuse(c, "blocked")
+        if c.kind != "retract" and q("SELECT 1 FROM retracts WHERE target = ? AND author = ?",
+                                     (c.id, c.author)).fetchone():
+            return self._refuse(c, "retracted")
+        if c.kind == "game" and c.day < (date.today() - timedelta(days=GAME_DAYS)).isoformat():
+            return self._refuse(c, "old")
+        rival = self._rival(c)
+        if rival is not None:
+            if rival < c.id:
+                return self._refuse(c, "duplicate")
+            self._evict(rival, "duplicate")
+        q("INSERT INTO items (id, kind, author, day, data, origin) VALUES (?,?,?,?,?,?)",
+          (c.id, c.kind, c.author, c.day, json.dumps(c.item, ensure_ascii=False, sort_keys=True), origin))
+        f = c.facts
+        if c.kind == "game":
+            q("INSERT INTO games VALUES (?,?,?,?,?,?,?,?)", (c.id, c.author, f["lobby"], f["build"], f["mode"],
+                                                             f["hero"], f["place"], json.dumps(f["board"])))
+            for o in f["options"]:
+                b = it.base_hero_id(o)
+                q("INSERT INTO hero_offers VALUES (?,?,?,?)", (c.id, b, int(b == f["hero"]), int(o in f["locked"])))
+        elif c.kind == "guide":
+            comp = f["comp"]
+            q("INSERT INTO guides VALUES (?,?,?,?,?,?,?,?,?,?)",
+              (c.id, f["cid"], c.author, comp.author[:40], comp.name[:60], comp.season[:40], comp.license[:60],
+               comp.parent, c.item["b"]["text"], c.day))
+        elif c.kind == "like":
+            q("INSERT INTO likes VALUES (?,?,?)", (c.id, c.author, f["guide"]))
+        else:
+            q("INSERT INTO retracts VALUES (?,?,?)", (c.id, c.author, f["item"]))
+            if q("SELECT 1 FROM items WHERE id = ? AND author = ?", (f["item"], c.author)).fetchone():
+                self._evict(f["item"], "retracted")
+        over = q("SELECT id FROM items WHERE author = ? AND kind = ? AND day = ? ORDER BY id LIMIT -1 OFFSET ?",
+                 (c.author, c.kind, c.day, CAPS[c.kind])).fetchall()
+        for (iid,) in over:
+            self._evict(iid, "over the daily cap")
+        return "refused" if any(iid == c.id for (iid,) in over) else "new"
+
+    def _rival(self, c: it.Checked) -> str | None:
+        """The kept item that says the same thing as `c` (only one of the two may stay)."""
+        f, q = c.facts, self.db.execute
+        if c.kind == "game":
+            row = q("SELECT id FROM games WHERE author = ? AND lobby = ?", (c.author, f["lobby"])).fetchone()
+        elif c.kind == "guide":
+            row = q("SELECT id FROM guides WHERE author = ? AND cid = ?", (c.author, f["cid"])).fetchone()
+        elif c.kind == "like":
+            row = q("SELECT id FROM likes WHERE author = ? AND guide = ?", (c.author, f["guide"])).fetchone()
+        else:
+            row = q("SELECT id FROM retracts WHERE author = ? AND target = ?", (c.author, f["item"])).fetchone()
+        return row[0] if row else None
+
+    def _refuse(self, c: it.Checked, reason: str) -> str:
+        self.db.execute("INSERT OR IGNORE INTO refused VALUES (?,?,?,?,?)", (c.id, c.kind, c.day, c.author, reason))
+        return "refused"
+
+    def _evict(self, iid: str, reason: str) -> None:
+        row = self.db.execute("SELECT kind, day, author FROM items WHERE id = ?", (iid,)).fetchone()
+        if row is None:
+            return
+        kind = row[0]
+        self.db.execute("DELETE FROM items WHERE id = ?", (iid,))
+        self.db.execute(f"DELETE FROM {kind}s WHERE id = ?", (iid,))
+        if kind == "game":
+            self.db.execute("DELETE FROM hero_offers WHERE game = ?", (iid,))
+        self.db.execute("INSERT OR REPLACE INTO refused VALUES (?,?,?,?,?)", (iid, *row, reason))
+
+    # --- local moderation --------------------------------------------------------------------------
+    def hide_guide(self, cid: str, hidden: bool = True) -> int:
+        """Take every copy of a guide off this store (or let them come back with the next sync)."""
+        with self.lock:
+            if hidden:
+                ids = [r[0] for r in self.db.execute("SELECT id FROM guides WHERE cid = ?", (cid,))]
+                for iid in ids:
+                    self._evict(iid, "hidden:" + cid)
+            else:
+                ids = [r[0] for r in self.db.execute("SELECT id FROM refused WHERE reason = ?", ("hidden:" + cid,))]
+                self.db.execute("DELETE FROM refused WHERE reason = ?", ("hidden:" + cid,))
+                self.db.execute("DELETE FROM peer_buckets")  # look again everywhere
+            self.db.commit()
+        return len(ids)
+
+    def block(self, author: str, blocked: bool = True) -> int:
+        """Refuse everything a key signed (spam), or stop refusing it."""
+        with self.lock:
+            if blocked:
+                self.db.execute("INSERT OR IGNORE INTO blocked VALUES (?)", (author,))
+                ids = [r[0] for r in self.db.execute("SELECT id FROM items WHERE author = ?", (author,))]
+                for iid in ids:
+                    self._evict(iid, "blocked")
+            else:
+                self.db.execute("DELETE FROM blocked WHERE author = ?", (author,))
+                ids = [r[0] for r in self.db.execute("SELECT id FROM refused WHERE author = ? AND reason = 'blocked'",
+                                                     (author,))]
+                self.db.execute("DELETE FROM refused WHERE author = ? AND reason = 'blocked'", (author,))
+                self.db.execute("DELETE FROM peer_buckets")
+            self.db.commit()
+        return len(ids)
+
+    def prune(self, today: date | None = None) -> int:
+        """Drop games older than GAME_DAYS (and forget having refused them)."""
+        cut = ((today or date.today()) - timedelta(days=GAME_DAYS)).isoformat()
+        with self.lock:
+            ids = [r[0] for r in self.db.execute("SELECT id FROM items WHERE kind = 'game' AND day < ?", (cut,))]
+            for iid in ids:
+                self._evict(iid, "old")
+            self.db.execute("DELETE FROM refused WHERE kind = 'game' AND day < ?", (cut,))
+            self.db.commit()
+        return len(ids)
+
+    # --- serving and syncing -------------------------------------------------------------------------
+    def buckets(self) -> dict[str, list]:
+        """{"kind/day": [count, hash of the sorted ids]} of everything this store serves."""
+        def make():
+            out: dict[str, list] = {}
+            for kind, day, ids in self.db.execute("SELECT kind, day, group_concat(id, ' ') FROM items GROUP BY kind, day"):
+                ids = ids.split(" ")
+                out[f"{kind}/{day}"] = [len(ids), bucket_hash(ids)]
+            return out
+        return self._cached("buckets", make)
+
+    def bucket_ids(self, key: str) -> list[str]:
+        kind, _, day = key.partition("/")
+        return [r[0] for r in self.db.execute("SELECT id FROM items WHERE kind = ? AND day = ? ORDER BY id", (kind, day))]
+
+    def settled_hash(self, key: str) -> str:
+        """The hash of what this store has decided about a bucket (kept or refused): when a peer
+        serves exactly that, there is nothing to fetch from it."""
+        kind, _, day = key.partition("/")
+        ids = [r[0] for r in self.db.execute("SELECT id FROM items WHERE kind = ? AND day = ? UNION"
+                                             " SELECT id FROM refused WHERE kind = ? AND day = ?", (kind, day, kind, day))]
+        return bucket_hash(ids)
+
+    def unknown(self, ids) -> list[str]:
+        """The ids this store has neither kept nor refused."""
+        out = []
+        for iid in ids:
+            if it.is_hex(iid, 64) and not self.db.execute(
+                    "SELECT 1 FROM items WHERE id = ? UNION SELECT 1 FROM refused WHERE id = ?", (iid, iid)).fetchone():
+                out.append(iid)
+        return out
+
+    def get(self, ids) -> list[dict]:
+        out = []
+        for iid in ids:
+            row = self.db.execute("SELECT data FROM items WHERE id = ?", (iid,)).fetchone()
+            if row:
+                out.append(json.loads(row[0]))
+        return out
+
+    def all_items(self, kinds=it.KINDS):
+        for (data,) in self.db.execute(f"SELECT data FROM items WHERE kind IN ({','.join('?' * len(kinds))})"
+                                       " ORDER BY kind, day, id", kinds):
+            yield json.loads(data)
+
+    def seen_bucket(self, peer: str, key: str) -> str | None:
+        row = self.db.execute("SELECT hash FROM peer_buckets WHERE peer = ? AND bucket = ?", (peer, key)).fetchone()
+        return row[0] if row else None
+
+    def mark_bucket(self, peer: str, key: str, h: str) -> None:
+        with self.lock:
+            self.db.execute("INSERT OR REPLACE INTO peer_buckets VALUES (?,?,?)", (peer, key, h))
+            self.db.commit()
+
+    def unpushed(self, peer: str) -> list[str]:
+        """Items made here (not copied from anywhere) that have not been sent to `peer`."""
+        return [r[0] for r in self.db.execute("SELECT id FROM items WHERE origin = '' AND id NOT IN"
+                                              " (SELECT id FROM pushed WHERE peer = ?) ORDER BY id", (peer.rstrip("/"),))]
+
+    def mark_pushed(self, peer: str, ids) -> None:
+        with self.lock:
+            self.db.executemany("INSERT OR IGNORE INTO pushed VALUES (?, ?)", [(i, peer.rstrip("/")) for i in ids])
+            self.db.commit()
+
+    def add_peer(self, url: str) -> None:
+        with self.lock:
+            self.db.execute("INSERT OR IGNORE INTO peers (url) VALUES (?)", (url.rstrip("/"),))
+            self.db.commit()
+
+    def peer_checked(self, url: str, error: str | None) -> None:
+        with self.lock:
+            self.db.execute("UPDATE peers SET checked = ?, error = ? WHERE url = ?",
+                            (date.today().isoformat(), error, url.rstrip("/")))
+            self.db.commit()
+
+    def peers(self) -> list[dict]:
+        return [{"url": u, "checked": t, "error": e}
+                for u, t, e in self.db.execute("SELECT url, checked, error FROM peers ORDER BY url")]
+
+    def forget_peer(self, url: str) -> int:
+        """Stop following a peer and drop the items that came from it."""
+        url = url.rstrip("/")
+        with self.lock:
+            ids = [r[0] for r in self.db.execute("SELECT id FROM items WHERE origin = ?", (url,))]
+            for iid in ids:
+                self._evict(iid, "forgotten")
+            self.db.execute("DELETE FROM refused WHERE reason = 'forgotten'")
+            self.db.execute("DELETE FROM peers WHERE url = ?", (url,))
+            self.db.execute("DELETE FROM peer_buckets WHERE peer = ?", (url,))
+            self.db.commit()
+        return len(ids)
+
+    # --- statistics --------------------------------------------------------------------------------
+    def builds_for_stats(self, mode="solo") -> list[str]:
+        """The latest build, plus earlier ones (newest first) until there are MIN_GAMES games."""
+        rows = self.db.execute(f"SELECT build, COUNT(*) FROM games WHERE mode = ? AND id IN ({SEATS})"
+                               " GROUP BY build ORDER BY CAST(build AS INTEGER) DESC", (mode,)).fetchall()
+        out, n = [], 0
+        for build, count in rows:
+            out.append(build)
+            n += count
+            if n >= MIN_GAMES:
+                break
+        return out
+
+    def hero_stats(self, builds: list[str] | None = None, mode="solo") -> dict:
+        """Per base hero: games, average place, top-4 and first rates, pick rate when offered and not
+        locked."""
+        builds = self.builds_for_stats(mode) if builds is None else builds
+        if not builds:
+            return {}
+        q = ",".join("?" * len(builds))
+        out = {}
+        for hero, n, avg, top4, first in self.db.execute(
+                f"SELECT hero, COUNT(*), AVG(place), AVG(place <= 4), AVG(place = 1) FROM games"
+                f" WHERE mode = ? AND build IN ({q}) AND id IN ({SEATS}) GROUP BY hero", (mode, *builds)):
+            out[hero] = {"games": n, "avg_place": round(avg, 3), "top4": round(top4, 3), "first": round(first, 3)}
+        for hero, offered, picked in self.db.execute(
+                f"SELECT o.hero, COUNT(*), SUM(o.picked) FROM hero_offers o JOIN games g ON g.id = o.game"
+                f" WHERE g.mode = ? AND g.build IN ({q}) AND g.id IN ({SEATS}) AND o.locked = 0 GROUP BY o.hero",
+                (mode, *builds)):
+            out.setdefault(hero, {"games": 0})["pick_rate"] = round(picked / offered, 3)
+            out[hero]["offered"] = offered
+        return out
+
+    def stats_file(self) -> dict:
+        """The hero statistics in the format of hero_stats.json (what the overlay reads)."""
+        builds = self.builds_for_stats()
+        heroes = self.hero_stats(builds)
+        n = sum(h.get("games", 0) for h in heroes.values())
+        more = f"（最新版本样本不足，含之前 {len(builds) - 1} 个版本）" if len(builds) > 1 else ""
+        return {"source": f"社区统计 · {n} 局{more}", "updated": date.today().isoformat(), "builds": builds,
+                "heroes": heroes}
+
+    def totals(self) -> dict:
+        q = self.db.execute
+        return {"games": q(f"SELECT COUNT(*) FROM games WHERE id IN ({SEATS})").fetchone()[0],
+                "players": q("SELECT COUNT(DISTINCT author) FROM games").fetchone()[0],
+                "guides": q("SELECT COUNT(DISTINCT cid) FROM guides").fetchone()[0],
+                "items": q("SELECT COUNT(*) FROM items").fetchone()[0],
+                "peers": q("SELECT COUNT(*) FROM peers").fetchone()[0]}
+
+    # --- guides ------------------------------------------------------------------------------------
+    def guide_text(self, cid: str) -> str | None:
+        row = self.db.execute("SELECT text FROM guides WHERE cid = ? ORDER BY id LIMIT 1", (cid,)).fetchone()
+        return row[0] if row else None
+
+    def guides(self) -> list[dict]:
+        """Every guide (one row per text, its first publisher: the smallest item id) with its likes,
+        versions, and the results of games whose final board matches it; best first: by average
+        place of matching games (when there are MIN_RANKED or more), then by likes. A guide is
+        expired when one of its core cards has left the current shop pool (a new season). A
+        revision ("基于") belongs to its parent's line."""
+        return self._cached("guides", self._rank_guides)
+
+    def _rank_guides(self) -> list[dict]:
+        pool = {name for _cid, name, *_ in cards.pool()}
+        boards = [({cards.name_of(c) for c in json.loads(b)}, p) for b, p in self.db.execute(
+            f"SELECT board, place FROM games WHERE mode = 'solo' AND id IN ({SEATS})")]
+        likes = dict(self.db.execute("SELECT guide, COUNT(DISTINCT author) FROM likes GROUP BY guide").fetchall())
+        rows = self.db.execute(
+            "SELECT g.cid, g.author, g.author_name, g.name, g.season, g.license, g.parent, g.text, g.day, i.rowid"
+            " FROM guides g JOIN items i ON i.id = g.id"
+            " WHERE g.id IN (SELECT MIN(id) FROM guides GROUP BY cid)").fetchall()
+        parents = {r[0]: r[6] for r in rows}
+        out = []
+        for cid, key, author, name, season, lic, parent, text, day, seq in rows:
+            c = parse_guide(text)[0]
+            need = max(2, round(len(c.core) * MATCH_SHARE))
+            hits = [(names, p) for names, p in boards if len(names & set(c.core)) >= need]
+            places = [p for _, p in hits]
+            top = [names for names, p in hits if p <= 4]
+            seen = Counter(n for names in top for n in names if n in pool and n not in c.core and n not in c.extra)
+            suggest = [n for n, k in seen.most_common(5) if len(top) >= 3 and k >= SUGGEST_SHARE * len(top)]
+            root, hops = cid, 0
+            while parents.get(root) in parents and hops < 50:  # a known parent: the same line
+                root, hops = parents[root], hops + 1
+            out.append({"id": cid, "key": key, "author": author, "name": name, "season": season, "license": lic,
+                        "day": day, "parent": parent if parent in parents else "", "root": root,
+                        "tribes": c.tribes, "core": c.core, "extra": c.extra, "heroes": c.heroes,
+                        "timing": c.timing, "rating": c.rating, "likes": likes.get(cid, 0), "games": len(places),
+                        "avg_place": round(sum(places) / len(places), 2) if places else None,
+                        "top4": round(sum(p <= 4 for p in places) / len(places), 2) if places else None,
+                        "suggest": suggest, "expired": any(n not in pool for n in c.core),
+                        "gone": [n for n in c.core if n not in pool], "seq": seq})
+        out.sort(key=lambda g: (g["expired"], g["games"] < MIN_RANKED,
+                                g["avg_place"] if g["games"] >= MIN_RANKED else 0, -g["likes"], -g["seq"]))
+        lines = Counter(g["root"] for g in out)
+        for g in out:
+            g["versions"] = lines[g["root"]]
+        return out
+
+    def best_versions(self) -> list[dict]:
+        """The best-ranked version of each guide line (what overlays use)."""
+        seen, out = set(), []
+        for g in self.guides():
+            if g["root"] not in seen:
+                seen.add(g["root"])
+                out.append(g)
+        return out
+
+    def liked(self, cid: str, author: str) -> bool:
+        return bool(self.db.execute("SELECT 1 FROM likes WHERE guide = ? AND author = ?", (cid, author)).fetchone())
+
+    # --- cards ---------------------------------------------------------------------------------------
+    def _boards(self, builds: list[str]) -> list[tuple[set, int]]:
+        if not builds:
+            return []
+        q = ",".join("?" * len(builds))
+        return [({cards.name_of(c) for c in json.loads(b)} - {""}, p) for b, p in self.db.execute(
+            f"SELECT board, place FROM games WHERE mode = 'solo' AND build IN ({q}) AND id IN ({SEATS})", builds)]
+
+    def card_usage(self) -> tuple[list[dict], int, list[str]]:
+        """Per shop pool card, on the final boards of the latest builds' solo games: on how many,
+        their share, average place and top-4 rate. Returns (rows by boards, boards, builds)."""
+        builds = self.builds_for_stats()
+        boards = self._boards(builds)
+        tiers = cards.tier_by_name()
+        places: dict[str, list] = {}
+        for names, p in boards:
+            for n in names:
+                if n in tiers:
+                    places.setdefault(n, []).append(p)
+        rows = [{"name": n, "tier": tiers[n], "boards": len(ps), "share": len(ps) / len(boards),
+                 "avg_place": sum(ps) / len(ps), "top4": sum(x <= 4 for x in ps) / len(ps)} for n, ps in places.items()]
+        rows.sort(key=lambda r: (-r["boards"], r["avg_place"], r["name"]))
+        return rows, len(boards), builds
+
+    def card_together(self, name: str, top: int = 12) -> list[tuple[str, float]]:
+        """Cards most often on the same final board as `name`, with the share of its boards."""
+        mine = [names for names, _ in self._boards(self.builds_for_stats()) if name in names]
+        tiers = cards.tier_by_name()
+        seen = Counter(n for names in mine for n in names if n != name and n in tiers)
+        return [(n, k / len(mine)) for n, k in seen.most_common(top)]
