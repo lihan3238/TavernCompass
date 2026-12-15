@@ -18,7 +18,8 @@ $o.tr_heroes = @($live | Where-Object { $_ -match '"kind": "heroes"' } | ForEach
 $ends = @($live | Where-Object { $_ -match '"event": "GameEnded"' })
 $o.tr_ends = $ends.Count
 $lastEnd = $ends | Select-Object -Last 1
-$o.tr_last_place = if ($lastEnd -match '第 (\d+) 名') { $Matches[1] } else { '' }
+# the game's own row comes first; the session's earlier games are listed under it
+$o.tr_last_place = if ($lastEnd -match '对局中断') { 'interrupted' } elseif ($lastEnd -match '第 (\d+) 名') { $Matches[1] } else { '' }
 $o.err_bytes = if (Test-Path "$d\error.log") { (Get-Item "$d\error.log").Length } else { 0 }
 $p = Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.CommandLine -match 'TavernCompass' }
 $o.overlay = if ($p) { "up:$($p.ProcessId)" } else { 'down' }

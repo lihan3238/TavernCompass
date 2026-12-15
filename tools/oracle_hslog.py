@@ -40,7 +40,9 @@ def summarize(tree):
             if tags.get(GameTag.CARDTYPE) == CardType.MINION and tags.get(GameTag.TECH_LEVEL) and tags.get(GameTag.CARDRACE):
                 r = Race(tags[GameTag.CARDRACE]).name
                 if r not in ("INVALID", "ALL", "BLANK"):
-                    races[r] = races.get(r, 0) + 1
+                    # distinct cards, not entities: one dual-tribe card (CARDRACE is its first tribe) can be
+                    # made dozens of times in shops and combats and outnumber a real tribe
+                    races.setdefault(r, set()).add(pk.card_id)
         elif isinstance(pk, packets.Choices):
             if pk.player is not None:
                 pass
@@ -61,8 +63,8 @@ def summarize(tree):
     out["turn"] = turn
     out["final_tier"] = out["tiers"][-1][1] if out["tiers"] else None
     out["final_place"] = out["placements"][-1][1] if out["placements"] else None
-    out["races_top5"] = sorted(r for r, _ in sorted(races.items(), key=lambda kv: -kv[1])[:5])
-    out["race_counts"] = races
+    out["race_counts"] = {r: len(ids) for r, ids in races.items()}
+    out["races_top5"] = sorted(r for r, _ in sorted(out["race_counts"].items(), key=lambda kv: -kv[1])[:5])
     out["state"] = State(g.tags.get(GameTag.STATE, 0)).name
     out["seed"] = g.tags.get(GameTag.GAME_SEED)
     out["local_name"] = local.name

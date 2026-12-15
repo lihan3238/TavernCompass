@@ -242,7 +242,7 @@ class SourcesTest(unittest.TestCase):
         seeds = GuideBook(Path("/nonexistent"), builtin=root / "guides")
         seeds.refresh()
         self.assertEqual(seeds.errors, [])
-        self.assertGreaterEqual(len(seeds.comps), 27)
+        self.assertGreaterEqual(len(seeds.comps), 23)  # the player's 21 and Claude's 2
         self.assertEqual([c for c in seeds.comps if c.unknown], [])  # every seed name matches the card table
         self.assertTrue(all(c.license.startswith("CC0") and c.author for c in seeds.comps))
         with tempfile.TemporaryDirectory() as d:
