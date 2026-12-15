@@ -87,7 +87,7 @@ def card_rows(label: str, names, style: str = "") -> list:
 
 
 def watched(title: str, game: BgGame) -> str:
-    return f"观战 · {title}" if game.spectated else title
+    return f"观战 {title}" if game.spectated else title
 
 
 def races_text(game: BgGame) -> str:
@@ -125,12 +125,12 @@ def race_tabs(game: BgGame, choosing: bool = False) -> list[Cell]:
 
 
 def board_summary(board, tribes_shown: int = 3) -> str:
-    """e.g. "龙×3 野兽 · 26/27": tribes by count, then total attack/health."""
+    """e.g. "龙×3 野兽  26/27": tribes by count, then total attack/health."""
     from collections import Counter
     races = Counter(r for m in board for r in m.races if r != "ALL")
     tribes = " ".join(RACE_ZH.get(r, r) + (f"×{n}" if n > 1 else "") for r, n in races.most_common(tribes_shown))
     total = f"{sum(m.atk for m in board)}/{sum(m.health for m in board)}"
-    return f"{tribes} · {total}" if tribes else total
+    return f"{tribes}  {total}" if tribes else total
 
 
 KEY_SHORT = {"DIVINE_SHIELD": "盾", "TAUNT": "嘲", "REBORN": "生", "POISONOUS": "毒", "VENOMOUS": "烈",
@@ -183,7 +183,7 @@ TOKEN = re.compile(r"[A-Za-z0-9.+\-/%~–]+|\s+|.")
 NO_LINE_START = set("，。、：；）」』·…%！？,.:;)")
 NO_LINE_END = set("第（「『(")
 TEXT_CHARS = 12  # CJK characters of free text a line in the strip windows (YaHei 8 pt, ~180 px)
-SEP = " · "
+SEP = "  "  # between items on a line: where a long line breaks first
 
 
 def text_width(s: str) -> float:
@@ -212,7 +212,7 @@ def _wrap_unit(text: str, width: float) -> list[str]:
 
 
 def wrap(text: str, width: float = TEXT_CHARS) -> list[str]:
-    """Free text in lines of at most `width` CJK characters, broken at " · " where it can be."""
+    """Free text in lines of at most `width` CJK characters, broken between items (SEP) where it can be."""
     lines: list[str] = []
     for unit in text.split(SEP):
         if lines and text_width(lines[-1] + SEP + unit) <= width:

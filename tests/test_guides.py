@@ -76,9 +76,9 @@ class BookTest(unittest.TestCase):
         self.assertEqual(len(self.book.comps), 2)
         self.assertEqual(len(self.book.errors), 2)
         status = " ".join(c.text for c in between.guide_status(self.book))
-        self.assertIn("攻略：2 个流派", status)
+        self.assertIn("攻略 2 个流派", status)
         self.assertIn("坏.txt：无法读取", status)
-        self.assertIn("没认出 2 个名字：没有这个英雄（机械发射机）、不存在的卡（海盗）", status)
+        self.assertIn("认不出 2 个名字：没有这个英雄（机械发射机）、不存在的卡（海盗）", status)
 
     def test_matches_follow_lobby_and_board(self):
         lobby = ["BEAST", "DEMON", "MECHANICAL", "PIRATE", "QUILBOAR"]
@@ -93,25 +93,32 @@ class BookTest(unittest.TestCase):
         g = ev.BgGame(hero_card="H", hero_name="我", turn=9, tier=5, owned=["拔线机"], shop=["报废废铁回收机", "小鬼"])
         g.confirmed_races.update({"BEAST", "DEMON", "MECHANICAL", "PIRATE", "QUILBOAR"})
         text = ingame.guide_block(g, self.book.matches(g.lobby_races, g.owned)).text()
-        self.assertIn("流派 机械发射机 · T1 |  核心 1/4 · 换", text)  # wrapped at a " · " to fit the strip
+        self.assertIn("流派 机械发射机  1/4  T1  换", text)
         self.assertIn("缺 ③机器人发射机 |  ③偏折机器人 |  ⑤报废废铁回收机", text)  # by tavern tier, two a line
-        self.assertIn("已有 ①拔线机", text)  # owned core cards too
+        self.assertIn("有 ①拔线机", text)  # owned core cards too
         from taverncompass import pool
         p = pool.refresh_any(g, ["机器人发射机", "偏折机器人", "报废废铁回收机"])
         self.assertTrue(0.05 < p < 0.3)
-        self.assertIn(f"刷一次 约 {p:.0%} 至少出一张", text)
+        self.assertIn(f"刷新 {p:.0%} 出货", text)
         g.tier = 2  # every missing one is above tier 2: no odds line
-        self.assertNotIn("刷一次", ingame.guide_block(g, self.book.matches(g.lobby_races, g.owned)).text())
+        self.assertNotIn("出货", ingame.guide_block(g, self.book.matches(g.lobby_races, g.owned)).text())
         g.tier = 5
-        self.assertIn("商店有 ⑤报废废铁回收机", text)
+        self.assertIn("[攻略] 流派 机械发射机  1/4  T1  换 | 商店有 |", text)  # a missing core card is for sale
+        g.shop_slots = list(g.shop)
+        self.assertEqual(ingame.shop_marks(g, self.book.matches(g.lobby_races, g.owned)), [(0, 2, "攻略")])
+        g.shop = ["拔线机", "小鬼"]  # one we have, not golden yet: a triple is still to come
+        self.assertIn("商店有", ingame.guide_block(g, self.book.matches(g.lobby_races, g.owned)).text())
+        g.golden = ["拔线机"]  # golden already: nothing to buy, reroll
+        self.assertNotIn("商店有", ingame.guide_block(g, self.book.matches(g.lobby_races, g.owned)).text())
+        g.shop, g.golden = ["报废废铁回收机", "小鬼"], []
         self.assertNotIn("辅助", text)  # the support cards only for a comp you picked
-        self.assertIn("备选 海盗 · 核心 0/1", text)
+        self.assertIn("备选 海盗  0/1", text)
         g.shop.append("顶尖大盗")  # the alternate's core card: not this comp's, so not lit up
         self.assertNotIn("顶尖大盗", ingame.guide_block(g, self.book.matches(g.lobby_races, g.owned)).text())
         offer = ev.Offer("hero", 1, [("BG21_HERO_020", "厨师曲奇"), ("TB_BaconShop_HERO_62_SKIN_A", "玛维·影歌")],
                          locked={"TB_BaconShop_HERO_62_SKIN_A"})
         p = hero.hero_offer(offer, {}, "src", guided=self.book.for_heroes({"BG21_HERO_020", "TB_BaconShop_HERO_62"}))
-        self.assertEqual([c.text for c in p.footer if "攻略" in c.text], ["攻略推荐 厨师曲奇：机械发射机"])  # not the locked one
+        self.assertEqual([c.text for c in p.footer if "适合" in c.text], ["厨师曲奇  适合 机械发射机"])  # not the locked one
 
     def test_marks_on_the_game(self):
         from taverncompass.panels import hero
@@ -141,14 +148,14 @@ class BookTest(unittest.TestCase):
         empty = ev.BgGame(hero_card="H", hero_name="我", turn=2, tier=1)
         empty.confirmed_races.update(lobby)
         first = ingame.guide_block(empty, self.book.matches(lobby, [], limit=None))
-        self.assertIn("流派 本局能玩 2 个 · 点此挑选", first.text())  # nothing owned: no comp pushed yet
+        self.assertIn("流派 2 个可选 ▾", first.text())  # nothing owned: no comp pushed yet
         self.assertNotIn("缺", first.text())
         mine = self.book.matches(lobby, [], limit=None, pinned=auto[0].comp.key)
         self.assertIn("辅助 ②吵吵模组 |  ⑤坎格尔的学徒", ingame.guide_block(empty, mine, guide=(auto[0].comp.key, False)).text())
         pinned = self.book.matches(lobby, g.owned, limit=None, pinned=pirates)
         self.assertEqual(pinned[0].comp.name, "海盗")
         text = ingame.guide_block(g, pinned, guide=(pirates, False)).text()
-        self.assertIn("流派 海盗 · 核心 0/1 · 已选", text)
+        self.assertIn("流派 ✓海盗  0/1", text)
         self.assertNotIn("备选", text)
         no_pirates = ["BEAST", "DEMON", "MECHANICAL", "UNDEAD", "QUILBOAR"]
         self.assertEqual(self.book.matches(no_pirates, [], pinned=pirates)[0].comp.name, "海盗")  # picked: kept
@@ -165,14 +172,14 @@ class BookTest(unittest.TestCase):
         cut = next(i for i in range(g2, len(lines)) if "tag=TURN value=17" in lines[i])  # game 2 (mechs), turn 9 shop
         s.feed(lines[:cut + 3000])
         self.assertIn("流派 机械发射机", s.guide_panel.text())
-        self.assertIn("核心", s.guide_panel.text())
+        self.assertIn("3/4", s.guide_panel.text())
         s.action("guide:list")
-        self.assertIn("自动（按手上的核心卡）", s.guide_panel.text())
+        self.assertIn("✓ 自动", s.guide_panel.text())
         pick = next(c.action for r in s.guide_panel.rows for c in r if "海盗" in c.text and c.action)
         s.action(pick)
-        self.assertIn("流派 海盗 · 核心 0/1 · 已选", s.guide_panel.text())
+        self.assertIn("流派 ✓海盗  0/1", s.guide_panel.text())
         s.feed(lines[cut + 3000:cut + 3200])
-        self.assertIn("流派 海盗", s.guide_panel.text())  # stays picked while the game goes on
+        self.assertIn("流派 ✓海盗", s.guide_panel.text())  # stays picked while the game goes on
         s.action(pick)  # clicked again: back to automatic
         self.assertIn("流派 机械发射机", s.guide_panel.text())
         store.close()
@@ -216,12 +223,12 @@ class AbsentTribeTest(unittest.TestCase):
         g.confirmed_races.update(lobby[:3])
         g.races.update({"MECHANICAL": 5, "UNDEAD": 4})  # two tribes only from shop counts
         text = ingame.guide_block(g, ms).text()
-        self.assertIn("核心 1/2", text)
+        self.assertIn("龙  1/2", text)
         self.assertIn("可能没有 ⑤骄傲的私掠者 |  ⑥空军上将罗杰斯", text)
         self.assertNotIn("缺 ⑤骄傲的私掠者", text)
         g.declared_races.update(lobby[3:])  # the player clicked the other two in: now it is sure
         self.assertIn("本局没有 ⑤骄傲的私掠者", ingame.guide_block(g, ms).text())
-        self.assertEqual(ingame.shop_marks(g, ms), [])
+        self.assertEqual(ingame.shop_marks(g, ms), [(0, 1, "攻略")])  # for sale after all: worth buying
         everything = self.book.matches(lobby, [], limit=None)  # tribes not known: nothing ruled out
         self.assertEqual(len(everything), 2)
 
@@ -260,7 +267,7 @@ class StripWidthTest(unittest.TestCase):
 
     def test_every_seed_comp_fits(self):
         from taverncompass.panels.base import TEXT_CHARS, text_width, wrap
-        self.assertEqual(wrap("机械发射机 · T1 · 核心 1/4 · 换"), ["机械发射机 · T1", "核心 1/4 · 换"])
+        self.assertEqual(wrap("机械发射机加长版本  1/4  待验证  换"), ["机械发射机加长版本  1/4", "待验证  换"])
         self.assertEqual(wrap("5 本拿到废铁枪骑士后，第 9–11 回合"), ["5 本拿到废铁枪骑士后，", "第 9–11 回合"])
         root = Path(__file__).resolve().parent.parent
         book = GuideBook(Path("/nonexistent"), builtin=root / "guides")

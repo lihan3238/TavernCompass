@@ -47,8 +47,9 @@ def _play_minions(game: Game) -> list:
                   key=lambda e: int(e.tag("ZONE_POSITION", "0") or 0))
 
 
-def _side_input(game: Game, hero, minions, ctrl, tier) -> dict:
-    """One side of a combat as the simulator takes it (taverncompass.sim.side_input)."""
+def _side_input(game: Game, hero, minions, ctrl, tier, deity_ent=None, deity_dbf=None) -> dict:
+    """One side of a combat as the simulator takes it (taverncompass.sim.side_input). `deity_ent`:
+    the side's hidden Deity entity (BG_OldGod), `deity_dbf`: the lobby's, when the side has none."""
     ids = {str(e.id) for e in minions}
     enchants: dict = {}
     for e in game.in_play.values():
@@ -57,7 +58,7 @@ def _side_input(game: Game, hero, minions, ctrl, tier) -> dict:
 
     def minion(e):
         m = {"card": e.card_id, "atk": _num(e, "ATK"), "hp": _num(e, "HEALTH") - _num(e, "DAMAGE"),
-             "max_hp": _num(e, "HEALTH"), "golden": _golden(e),
+             "max_hp": _num(e, "HEALTH"), "golden": _golden(e), "tier": _num(e, "TECH_LEVEL"),
              "kw": {k: int(v) for k in COMBAT_KEYWORDS if (v := e.tag(k, "0")).isdigit() and v != "0"}}
         data = [_num(e, f"TAG_SCRIPT_DATA_NUM_{i}") for i in (1, 2, 3, 4)]
         if any(data):
@@ -77,12 +78,29 @@ def _side_input(game: Game, hero, minions, ctrl, tier) -> dict:
         m = game.entities.get(ent) if ent else None
         if m is not None and m.tag("CARDTYPE") == "MINION":
             loaded.append(dict(minion(m), power=hp_.card_id))
-    return {"hero": hero.card_id if hero is not None else "", "tier": tier,
-            "health": _num(hero, "HEALTH") - _num(hero, "DAMAGE") if hero is not None else None,
-            "armor": _num(hero, "ARMOR") if hero is not None else 0,
-            "powers": sorted(e.card_id for e in held if e.tag("CARDTYPE") == "HERO_POWER"),
-            "extras": sorted(e.card_id for e in held if e.tag("CARDTYPE") in EXTRA_TYPES),
-            "player": player, "minions": [minion(e) for e in minions], "loaded": loaded}
+    out = {"hero": hero.card_id if hero is not None else "", "tier": tier,
+           "health": _num(hero, "HEALTH") - _num(hero, "DAMAGE") if hero is not None else None,
+           "armor": _num(hero, "ARMOR") if hero is not None else 0,
+           "powers": sorted(e.card_id for e in held if e.tag("CARDTYPE") == "HERO_POWER"),
+           "extras": sorted(e.card_id for e in held if e.tag("CARDTYPE") in EXTRA_TYPES),
+           "player": player, "minions": [minion(e) for e in minions], "loaded": loaded}
+    deity = _deity(pe, deity_ent, deity_dbf)
+    if deity:
+        out["deity"] = deity
+    return out
+
+
+def _deity(pe, ent, lobby_dbf) -> list | None:
+    """[card, attack, health] of a side's Deity as combat starts, or None. Each player has their own
+    (its hidden BG_OldGod entity names it); its size is on the player entity, set for the combat
+    before the boards are placed (the opponent's on the combat dummy player, 0 again after)."""
+    atk = _num(pe, "BACON_OLD_GOD_ATTACK") if pe is not None else 0
+    hp = _num(pe, "BACON_OLD_GOD_HEALTH") if pe is not None else 0
+    if ent is not None and not (atk or hp):
+        atk, hp = _num(ent, "BACON_EVOLUTION_CARD_OVERWRITE_ATK"), _num(ent, "BACON_EVOLUTION_CARD_OVERWRITE_HEALTH")
+    dbf = _dbf(ent, "BACON_EVOLUTION_CARD_ID") or lobby_dbf
+    hit = cards._table()[1].get(dbf) if dbf else None
+    return [hit[0], atk, hp] if hit and hp > 0 else None
 
 
 # "This game" counters the simulator uses (tag names as the log gives them; numbers are tags
@@ -95,6 +113,7 @@ COUNTER_TAGS = ("NUM_SPELLS_PLAYED_THIS_GAME", "3088", "3873", "4639", "2878", "
 # Player enchantments whose script data is a counter: card -> names for data 1 and 2.
 PLAYER_ENCHANTS = {"BG_TTN_401pe": ("AUTOMATONS", None), "BG25_011pe": ("UNDEAD_ATK", "UNDEAD_HP")}
 COUNTER_ENCHANTS = ("BG25_011pe",)  # read by Tracker._counters
+DEITY = "BG_OldGod"  # each player's hidden Deity: BACON_EVOLUTION_CARD_ID names it
 TAG_TRANSFER = "Bacon_TagTransferPlayerE"  # the opponent's counters, attached to its player entity each combat
 
 
@@ -140,6 +159,7 @@ class Tracker:
         self._days = 0
         self._lobby_changed = False
         self._minions: dict = {}  # entity id -> minion entity, for minions in PLAY or HAND
+        self._deities: dict = {}  # entity id -> hidden Deity (BG_OldGod): one per player, one more per combat
         self._opp_hp: int | None = None  # the current combat opponent's health when it started
         self._board_changed = False
         self._counters_changed = False  # a tag of our player entity or of a counter enchantment changed
@@ -265,6 +285,7 @@ class Tracker:
 
     def on_game_created(self, game: Game):
         self._minions = {}  # a reconnect re-sends every entity
+        self._deities = {}
 
     def on_game_info(self, game: Game, key: str, value: str):
         if key != "GameType":
@@ -348,6 +369,7 @@ class Tracker:
         if e.card_id in COUNTER_ENCHANTS:  # created with its values, no tag change follows
             self._counters_changed = True
         self._track_minion(e)
+        self._track_deity(e)
         ho = bg.hero_offer
         if ho is not None and not ho.picked and e.id in ho.entity_ids:
             # a reroll replaces the card of an offered hero entity in place
@@ -409,6 +431,7 @@ class Tracker:
             return
         if tag in ("ZONE", "CONTROLLER", "CARDTYPE"):
             self._track_minion(e)
+            self._track_deity(e)
         hero = self._local_hero(game)
         if hero is not None and e.id == hero.id and tag == "PLAYER_TECH_LEVEL" and new.isdigit() and int(new) != bg.tier:
             bg.tier = int(new)
@@ -498,13 +521,14 @@ class Tracker:
         o = bg.opponents.get(bg.next_opponent)
         return {"turn": bg.turn, "seat": bg.next_opponent, "ghost": bool(o and o.dead_turn is not None),
                 "cap": bg.damage_cap, "anomaly": bg.anomaly_dbf, "first": None,
-                "sides": [self._my_side(game), _side_input(game, opp_hero, theirs, ctrl, o.tier if o else 1)],
+                "sides": [self._my_side(game), _side_input(game, opp_hero, theirs, ctrl, o.tier if o else 1,
+                                                           self._deity_of(ctrl), bg.deity_dbf)],
                 "result": None, "taken": 0, "dealt": None}
 
     def _my_side(self, game: Game) -> dict:
         pid = str(game.local_player_id)
         return _side_input(game, self._local_hero(game), [e for e in _play_minions(game) if e.tag("CONTROLLER") == pid],
-                           pid, self.game.tier)
+                           pid, self.game.tier, self._deity_of(pid), self.game.deity_dbf)
 
     def _damage_cap(self, ge):
         cap = ge.tag("BACON_COMBAT_DAMAGE_CAP", "")
@@ -568,6 +592,15 @@ class Tracker:
         if c is not None:
             c["result"], c["taken"], c["dealt"] = rec.result, rec.taken, rec.dealt
 
+    def _track_deity(self, e):
+        if e.card_id == DEITY:
+            self._deities[e.id] = e
+
+    def _deity_of(self, ctrl):
+        """A side's hidden Deity: the opponent's for this combat is created under our controller
+        and handed over before the boards are placed, so the newest one it controls now."""
+        return max((e for e in self._deities.values() if e.tag("CONTROLLER") == ctrl), key=lambda e: e.id, default=None)
+
     def _track_minion(self, e):
         """Minions in play or hand, and the Tavern spells in the shop (they take a shop slot too)."""
         kind, zone = e.tag("CARDTYPE"), e.tag("ZONE")
@@ -587,7 +620,7 @@ class Tracker:
         """Names of our minions (play and hand) and, in the shop phase, of the shop's minions."""
         bg = self.game
         pid, shop_phase = str(game.local_player_id), self._shop_phase(game)
-        owned, shop, board, slots = [], [], [], []
+        owned, golden, shop, board, slots = [], [], [], [], []
         for e in sorted(self._minions.values(), key=lambda e: (e.tag("ZONE"), int(e.tag("ZONE_POSITION", "0") or 0))):
             name = e.name or game.card_names.get(e.card_id, "") or cards.name_of(e.card_id)
             if e.tag("CARDTYPE") != "MINION":  # a Tavern spell for sale
@@ -595,6 +628,8 @@ class Tracker:
                     slots.append(name)
             elif e.tag("CONTROLLER") == pid:
                 owned.append(name)
+                if _golden(e):
+                    golden.append(name)
                 if e.tag("ZONE") == "PLAY":
                     board.append(self._minion(game, e))
             elif shop_phase and e.tag("ZONE") == "PLAY":
@@ -603,8 +638,8 @@ class Tracker:
         bg.shop_slots = slots  # the shop row left to right, spells included (where to mark a card)
         hero = self._local_hero(game)
         health, armor = self._hp(hero), (_num(hero, "ARMOR") if hero is not None else 0)
-        if (owned, shop, board, health, armor) != (bg.owned, bg.shop, bg.my_board, bg.health, bg.armor):
-            bg.owned, bg.shop, bg.my_board, bg.health, bg.armor = owned, shop, board, health, armor
+        if (owned, golden, shop, board, health, armor) != (bg.owned, bg.golden, bg.shop, bg.my_board, bg.health, bg.armor):
+            bg.owned, bg.golden, bg.shop, bg.my_board, bg.health, bg.armor = owned, golden, shop, board, health, armor
             if shop_phase:
                 bg.my_side = self._my_side(game)  # what a combat simulator takes, see sim.py
             self._emit(ev.BoardChanged)

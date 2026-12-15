@@ -2,7 +2,7 @@
 and the fight strip shown while a combat is animated."""
 from __future__ import annotations
 
-from .. import cards
+from .. import cards, ratings
 from ..events import RACE_ZH, BgGame
 from ..pool import refresh_any
 from .base import Cell, Panel, ago_text, board_summary, card_rows, hp_text, pct, race_tabs, text_rows, watched
@@ -18,37 +18,48 @@ def guide_rows(game: BgGame, matches, pinned: str | None = None, listing: bool =
     c = top.comp
     chosen = pinned is not None and c.key == pinned
     if not chosen and not top.have and not listing:  # nothing owned yet: the order is only the files'
-        return [[Cell("流派", "dim", "guide:list"), Cell(f"本局能玩 {len(matches)} 个 · 点此挑选", "", "guide:list")]]
-    rating = f" · {c.rating}" if c.rating else ""
-    more = " ▾" if listing else " · 换" if len(matches) > 1 else ""
-    rows = text_rows("流派", f"{c.name}{rating} · 核心 {len(top.have)}/{top.core}{' · 已选' if chosen else ''}{more}",
+        return [[Cell("流派", "dim", "guide:list"), Cell(f"{len(matches)} 个可选 ▾", "", "guide:list")]]
+    r = ratings.text(c.learned, c.rating)
+    rating = f"  {r}" if r else ""
+    more = " ▾" if listing else "  换" if len(matches) > 1 else ""
+    rows = text_rows("流派", f"{'✓' if chosen else ''}{c.name}  {len(top.have)}/{top.core}{rating}{more}",
                      "gold" if chosen else "bold", "guide:list")
     if listing:
         for m in matches:
             mark = "✓ " if pinned is not None and m.comp.key == pinned else ""
-            r = f" · {m.comp.rating}" if m.comp.rating else ""
-            rows += text_rows("", f"{mark}{m.comp.name}{r} · 核心 {len(m.have)}/{m.core}", "gold" if mark else "",
+            r = ratings.text(m.comp.learned, m.comp.rating)
+            r = f"  {r}" if r else ""
+            rows += text_rows("", f"{mark}{m.comp.name}  {len(m.have)}/{m.core}{r}", "gold" if mark else "",
                               f"guide:pick:{m.comp.key}")
-        rows += text_rows("", "✓ 自动（按手上的核心卡）" if pinned is None else "自动（按手上的核心卡）",
+        rows += text_rows("", "✓ 自动" if pinned is None else "自动",
                           "gold" if pinned is None else "dim", "guide:auto")
         return rows
-    rows += card_rows("已有", top.have, "good")  # on the board or in hand
+    if wanted_in_shop(game, c):  # buy before you reroll; which one the marks on the cards say
+        rows.append([Cell("商店有", "hot")])
+    rows += card_rows("有", top.have, "good")  # on the board or in hand
     rows += card_rows("缺", top.missing)
     p = refresh_any(game, top.missing) if top.missing else 0.0
     if p > 0:  # the missing ones at or below your tier, of this lobby's tribes
-        rows += text_rows("刷一次", f"约 {p:.0%} 至少出一张" if p >= 0.01 else "不到 1% 出一张")
+        rows += text_rows("刷新", f"{p:.0%} 出货" if p >= 0.01 else "不到 1% 出货")
     # Core cards of tribes this lobby does not have: they cannot come (guessed tribes: may not)
     rows += card_rows("本局没有" if game.races_certain else "可能没有", top.gone, "dim")
-    # Only the comp shown: the alternate's cards lit up in gold read as "buy this" for the wrong comp
-    rows += card_rows("商店有", list(dict.fromkeys(n for n in top.missing if n in game.shop)), "hot")
     if chosen:  # the full list only for a comp you picked
         rows += card_rows("辅助", c.extra, "dim")
     if c.timing:
         rows += text_rows("成型", c.timing)
     if not chosen and len(matches) > 1:
         m = matches[1]
-        rows += text_rows("备选", f"{m.comp.name} · 核心 {len(m.have)}/{m.core}", "dim", f"guide:pick:{m.comp.key}")
+        rows += text_rows("备选", f"{m.comp.name}  {len(m.have)}/{m.core}", "dim", f"guide:pick:{m.comp.key}")
     return rows
+
+
+def wanted(game: BgGame, comp, name: str) -> bool:
+    """A core card of the comp you follow that is still worth buying: missing, or not golden yet."""
+    return name in comp.core and name not in game.golden
+
+
+def wanted_in_shop(game: BgGame, comp) -> bool:
+    return any(wanted(game, comp, n) for n in game.shop)
 
 
 def damage(tier: int, board, cap: int | None) -> tuple[int, bool]:
@@ -68,11 +79,11 @@ def damage_rows(game: BgGame) -> list:
     if o.board and game.health is not None:
         d, _ = damage(o.tier, o.board, game.damage_cap)
         if d >= game.health:
-            rows.append([Cell("输了", "bad"), Cell(f"可能被打死：它全活打 {d}，你 {hp_text(game.health, game.armor)} 血", "alert")])
+            rows.append([Cell("输了可能死", "alert"), Cell(f"它满伤 {d}  你 {hp_text(game.health, game.armor)} 血", "dim")])
     if game.my_board and o.health is not None and o.dead_turn is None:
         d, _ = damage(game.tier, game.my_board, game.damage_cap)
         if d >= o.health:
-            rows.append([Cell("赢了", "good"), Cell(f"可能斩杀：你全活打 {d}，它 {hp_text(o.health, o.armor)} 血", "win")])
+            rows.append([Cell("赢了可能斩杀", "win"), Cell(f"你满伤 {d}  它 {hp_text(o.health, o.armor)} 血", "dim")])
     return rows
 
 
@@ -93,10 +104,10 @@ def opponent_rows(game: BgGame, in_fight: bool = False) -> list:
     o = game.opponents.get(game.next_opponent) if game.next_opponent else None
     if o is None or not o.board:
         return []
-    ghost = " · 已出局，打它的旧阵容" if o.dead_turn is not None else ""
-    rows = [[Cell("对手", "dim"), Cell(f"{o.hero_name or '?'} · {o.tier} 级{ghost}")]]
+    ghost = "  旧阵容" if o.dead_turn is not None else ""
+    rows = [[Cell("对手", "dim"), Cell(f"{o.hero_name or '?'}  {o.tier} 本{ghost}")]]
     if not in_fight:  # in the fight its board is on the screen
-        rows.append([Cell("上次", "dim"), Cell(f"{ago_text(game.turn - o.board_turn)} · {board_summary(o.board, 2)}",
+        rows.append([Cell("上次", "dim"), Cell(f"{ago_text(game.turn - o.board_turn)}  {board_summary(o.board, 2)}",
                                               "bold" if game.turn - o.board_turn <= 2 else "")])
         if threat_text(o.board):
             rows.append([Cell(""), Cell(threat_text(o.board), "dim")])
@@ -113,7 +124,11 @@ def odds_rows(game: BgGame, shown) -> list:
         return []
     o, seen = shown
     # against the board of the 上次 row above, which says how old it is; lethal lines are in the banner
-    return [[Cell("模拟", "dim"), Cell(f"胜 {pct(o.win)} · 平 {pct(o.tie)} · 负 {pct(o.loss)}", odds_style(o))]]
+    return [[Cell("模拟", "dim"), Cell(odds_text(o), odds_style(o))]]
+
+
+def odds_text(o) -> str:
+    return f"胜 {pct(o.win)}  平 {pct(o.tie)}  负 {pct(o.loss)}"
 
 
 def odds_style(o) -> str:
@@ -121,13 +136,24 @@ def odds_style(o) -> str:
     return "good" if o.win >= 0.6 else "bad" if o.loss >= 0.6 else ""
 
 
+# Win odds only against a board seen this recently: replayed against the board from the previous
+# fight with the same seat, odds from boards 4-8 turns old said "100% win" for 5 of 11 fights
+# that were lost (the boards had grown since); the one board 1 turn old was right.
+SIM_MAX_AGE = 2
+
+
+def fresh(game: BgGame, odds):
+    """Shop-phase odds ((Odds, turn the board was seen) or None) if that board is recent enough."""
+    return odds if odds is not None and game.turn - odds[1] <= SIM_MAX_AGE else None
+
+
 def lethal_rows(o) -> list:
     """Death as a share of the losses: "if you lose, how likely it kills you", not a forecast of death."""
     rows = []
     if o.lethal_us >= 0.01 and o.loss > 0:
-        rows.append([Cell("输了", "bad"), Cell(f"{pct(min(o.lethal_us / o.loss, 1))} 会被打死", "alert")])
+        rows.append([Cell(f"输了 {pct(min(o.lethal_us / o.loss, 1))} 会死", "alert")])
     if o.lethal_them >= 0.01 and o.win > 0:
-        rows.append([Cell("赢了", "good"), Cell(f"{pct(min(o.lethal_them / o.win, 1))} 能打死它", "win")])
+        rows.append([Cell(f"赢了 {pct(min(o.lethal_them / o.win, 1))} 斩杀", "win")])
     return rows
 
 
@@ -141,15 +167,15 @@ def damage_text(o, ghost: bool = False) -> str:
         parts.append(f"赢了打 {band(o.dealt)}")
     if o.taken and o.loss >= 0.05:
         parts.append(f"输了掉 {band(o.taken)}")
-    return " · ".join(parts)
+    return "  ".join(parts)
 
 
 def fight_rows(o) -> list:
     """The combat being animated, simulated on the real warbands (HDT's Bob's Buddy)."""
-    rows = [[Cell("本场", "dim"), Cell(f"胜 {pct(o.win)} · 平 {pct(o.tie)} · 负 {pct(o.loss)}", odds_style(o) or "bold")]]
+    rows = [[Cell("本场", "dim"), Cell(odds_text(o), odds_style(o) or "bold")]]
     if damage_text(o):
         rows.append([Cell("伤害", "dim"), Cell(damage_text(o), "dim")])
-    return rows + lethal_rows(o)
+    return rows + [[Cell("")] + r for r in lethal_rows(o)]
 
 
 def counter_rows(game: BgGame) -> list:
@@ -175,12 +201,12 @@ def counter_rows(game: BgGame) -> list:
     if deity and (max(deity) >= 25 or sum(1 for r in board if r in ("ABERRATION", "ALL")) >= 3):
         items.append(f"神明 {deity[0]}/{deity[1]}")
     if c.get("gold_next"):
-        items.append(f"下回合多 {c['gold_next']} 铸币")
+        items.append(f"下回合 +{c['gold_next']} 铸币")
     if c.get("free_refresh"):
-        items.append(f"免费刷新 {c['free_refresh']} 次")
+        items.append(f"免费刷新 ×{c['free_refresh']}")
     if c.get("max_gold"):
         items.append(f"铸币上限 {c['max_gold']}")
-    return [[Cell("计数" if i == 0 else "", "dim"), Cell(item)] for i, item in enumerate(items)]
+    return [[Cell(item)] for item in items]
 
 
 def fight_strip(game: BgGame, odds, pending: bool) -> Panel:
@@ -189,14 +215,13 @@ def fight_strip(game: BgGame, odds, pending: bool) -> Panel:
     o = game.opponents.get(game.next_opponent)
     ghost = o is not None and o.dead_turn is not None  # an odd number left: a dead player's last board
     name = o.hero_name if o is not None and o.hero_name else ""
-    title = f"本场 · 对 {name}的旧阵容（已出局）" if ghost and name else f"本场 · 对 {name}" if name else "本场"
+    title = f"对 {name} 旧阵容" if ghost and name else f"对 {name}" if name else "本场"
     if odds is None:
-        return Panel("fight", title, rows=[[Cell("模拟中…" if pending else "没有模拟", "dim")]])
-    rows = [[Cell(f"胜 {pct(odds.win)} · 平 {pct(odds.tie)} · 负 {pct(odds.loss)}", odds_style(odds) or "bold")]]
+        return Panel("fight", title, rows=[[Cell("模拟中…" if pending else "无模拟", "dim")]])
+    rows = [[Cell(odds_text(odds), odds_style(odds) or "bold")]]
     if damage_text(odds, ghost):
         rows.append([Cell(damage_text(odds, ghost), "dim")])
-    rows += [[Cell(f"{r[0].text} {r[1].text}", r[1].style)] for r in lethal_rows(odds)]  # keep "if you lose/win"
-    return Panel("fight", title, rows=rows)
+    return Panel("fight", title, rows=rows + lethal_rows(odds))
 
 
 TIMEWARP = "时空扭曲"  # the name prefix of a timewarped card
@@ -223,7 +248,7 @@ def timewarp_rows(game: BgGame, comp=None) -> list:
     board = Counter(r for m in game.my_board for r in m.races if r != "ALL")
     lobby = set(game.lobby_races)
     guide = set(comp.core) | set(comp.extra) if comp is not None else set()
-    rows = [[Cell("时空扭曲 · 和你场上的契合", "dim")]]
+    rows = [[Cell("时空扭曲", "dim")]]
     for cid, name in o.options:
         short = name.removeprefix(TIMEWARP) or name
         races = cards.races_of(cid)
@@ -237,11 +262,11 @@ def timewarp_rows(game: BgGame, comp=None) -> list:
                 notes.append(f"{RACE_ZH.get(have[0][1], have[0][1])}×{have[0][0]}")
                 style = "good"
             elif races and lobby and not set(races) & lobby:
-                notes.append("本局无此种族")
+                notes.append("本局没有")
         if name in guide or short in guide:
             notes.append("攻略")
             style = "good"
-        rows.append([Cell(" · ".join([short] + notes), style)])
+        rows.append([Cell("  ".join([short] + notes), style)])
     return rows
 
 
@@ -256,14 +281,14 @@ def left_block(game: BgGame, odds=None, in_fight=False, comp=None) -> Panel:
     about = []
     if game.wrong_clicks:
         wrong = "、".join(RACE_ZH.get(r, r) for r in sorted(game.wrong_clicks))
-        about.append([Cell("种族", "dim"), Cell(f"卡牌表明没有{wrong}，已不算", "bad")])
+        about.append([Cell("种族", "dim"), Cell(f"没有{wrong}", "bad")])
     if game.deity_dbf and "ABERRATION" in game.lobby_races and cards.name_of_dbf(game.deity_dbf):
         about.append([Cell("神明", "dim"), Cell(cards.name_of_dbf(game.deity_dbf))])
     if game.anomaly_dbf and cards.name_of_dbf(game.anomaly_dbf):
         about.append([Cell("规则", "dim"), Cell(cards.name_of_dbf(game.anomaly_dbf))])
     about += counter_rows(game)
     if game.won_already:
-        fight = [[Cell("名次", "dim"), Cell("对手都已出局：你已是第 1 名", "good")]]
+        fight = [[Cell("名次", "dim"), Cell("第 1 名已定", "good")]]
     else:
         fight = opponent_rows(game, in_fight) + (odds_rows(game, odds) if odds is not None and not in_fight else [])
     rows = []
@@ -275,15 +300,16 @@ def left_block(game: BgGame, odds=None, in_fight=False, comp=None) -> Panel:
 
 
 def shop_marks(game: BgGame, matches, pinned: str | None = None) -> list[tuple[int, int, str]]:
-    """(slot, slots in the shop row, label) for each shop card the comp you follow still needs: the
-    guide's "商店有", put on the card itself (HSReplay's and Firestone's pins)."""
+    """(slot, slots in the shop row, label) for each shop card the comp you follow still wants (see
+    `wanted`), put on the card itself (HSReplay's and Firestone's pins). Only the comp shown: the
+    alternate's cards marked too would read as "buy this" for the wrong comp."""
     if not matches or not game.shop_slots:
         return []
     top = matches[0]
     if not top.have and (pinned is None or top.comp.key != pinned):
         return []  # no comp to follow yet (see guide_rows)
     n = len(game.shop_slots)
-    return [(k, n, "攻略") for k, name in enumerate(game.shop_slots) if name in top.missing]
+    return [(k, n, "攻略") for k, name in enumerate(game.shop_slots) if wanted(game, top.comp, name)]
 
 
 def guide_block(game: BgGame, matches, guide=(None, False)) -> Panel | None:
@@ -295,12 +321,19 @@ def guide_block(game: BgGame, matches, guide=(None, False)) -> Panel | None:
 def banner(game: BgGame, in_fight=False, fight_odds=None, fight_pending=False, odds=None, strip=True) -> Panel | None:
     """The band above the tavern keeper, centred: in a combat being animated its simulated odds
     (HDT's Bob's Buddy; `strip`: the player wants them); in the shop phase, and only then, a
-    warning that the next fight can kill you or the opponent (from a fresh simulation `odds`, or
-    the deterministic bound of damage_rows)."""
+    warning that the next fight can kill you or the opponent: from the simulation `odds` ((Odds,
+    turn the board was seen)) when that board is fresh, else the deterministic bound of damage_rows,
+    with its share from an older board's simulation when there is one."""
     if game.won_already or game.finished:
         return None
     if in_fight:
         return fight_strip(game, fight_odds, fight_pending) if strip else None
-    rows = [[Cell(f"{r[0].text} {r[1].text}", r[1].style)] for r in lethal_rows(odds[0])] if odds is not None \
-        else [[Cell(f"{r[0].text} {r[1].text}", r[1].style)] for r in damage_rows(game)]
+    if fresh(game, odds) is not None:
+        rows = lethal_rows(odds[0])
+    else:
+        # The bound says a kill is possible. A board that old cannot say who wins, but it can say how
+        # often a win (or a loss) kills: shown with the board it assumed.
+        sim = {r[0].text[:2]: r for r in lethal_rows(odds[0])} if odds is not None else {}
+        rows = [sim[r[0].text[:2]] + [Cell(f"按第 {odds[1]} 回合阵容", "dim")] if r[0].text[:2] in sim else r
+                for r in damage_rows(game)]
     return Panel("banner", "下一场", rows=rows) if rows else None

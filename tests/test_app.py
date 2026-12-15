@@ -75,7 +75,7 @@ class StoreTest(unittest.TestCase):
         self.store.set_rating("1474019145", 4569, 4500)
         self.store.set_rating("1503672337", 4500, 4601)
         text = between.waiting("s", session=self.store.session(now)).text()
-        self.assertIn("本次 2 局 · 平均 4.5 名 · 分数 +32（4569 起）", text)
+        self.assertIn("本次 2 局  均 4.5 名  4569→4601  +32", text)
         self.assertIn("厨师曲奇 第 1 名 +101 机械", text)
         self.assertNotIn("金", text)
         many = [dict(session[0], seed=str(i), place=i % 8 + 1) for i in range(10)]  # newest first
@@ -136,8 +136,8 @@ class InGameHelpTest(unittest.TestCase):
         self.assertEqual(ingame.damage(5, g.opponents[3].board, None), (14, False))
         self.assertEqual(ingame.damage(5, g.opponents[3].board, 10), (10, True))
         rows = [[c.text for c in r] for r in ingame.damage_rows(g)]
-        self.assertEqual(rows, [["输了", "可能被打死：它全活打 10，你 9 血"],
-                                ["赢了", "可能斩杀：你全活打 10，它 8 血"]])
+        self.assertEqual(rows, [["输了可能死", "它满伤 10  你 9 血"],
+                                ["赢了可能斩杀", "你满伤 10  它 8 血"]])
         g.health, g.opponents[3].health, g.damage_cap = 30, 40, None
         self.assertEqual(ingame.damage_rows(g), [])  # nobody dies: nothing to say
 
@@ -170,7 +170,7 @@ class ViewTest(unittest.TestCase):
         offer = ev.Offer("hero", 1, [("A", "甲"), ("B", "乙"), ("C", "丙"), ("D", "丁")], locked={"A"})
         ext = {"A": HeroStat(3.0), "B": HeroStat(4.6), "C": HeroStat(3.8)}
         p = hero.hero_offer(offer, ext, "src")
-        self.assertEqual([r[0].text for r in p.rows], ["丙", "乙", "丁", "甲（锁）"])
+        self.assertEqual([r[0].text for r in p.rows], ["丙", "乙", "丁", "甲 锁"])
         self.assertEqual(p.header, ["英雄", "均名", "前四", "选取"])  # no record of your own: that is history
         self.assertEqual(p.rows[0][1].style, "good")
         self.assertEqual(p.rows[1][1].style, "bad")
@@ -202,7 +202,7 @@ class ViewTest(unittest.TestCase):
         self.assertEqual(g.wrong_clicks, {"UNDEAD"})
         tabs = {t.text: t for t in ingame.left_block(g).tabs}
         self.assertEqual((tabs["亡灵"].style, tabs["亡灵"].action), ("bad", "race:UNDEAD"))  # click it away
-        self.assertIn("卡牌表明没有亡灵，已不算", ingame.left_block(g).text())
+        self.assertIn("种族 没有亡灵", ingame.left_block(g).text())
         g.confirmed_races.discard("MECHANICAL")
         g.declared_races.clear()
         g.turn = 4
@@ -224,7 +224,7 @@ class ViewTest(unittest.TestCase):
         p = lobby.lobby(g)
         self.assertEqual([[c.text for c in r] for r in p.rows], [  # health and tier: the leaderboard shows them
             ["甲", "2 回合前"],  # in leaderboard order: no place column
-            ["  龙×2 · 8/9"],
+            ["  龙×2  8/9"],
             ["▶ 乙", ""],  # not fought yet: nothing under it
             ["丙", "第 5 回合出局"],
         ])
@@ -251,11 +251,11 @@ class ViewTest(unittest.TestCase):
     def test_counters_only_when_they_matter(self):
         g = ev.BgGame(hero_card="H", hero_name="我", turn=8)
         g.counters = {"gem": (3, 3), "spell": (1, 1), "undead": (5, 0), "deity": (10, 10), "max_gold": 12}
-        self.assertEqual([[c.text for c in r] for r in ingame.counter_rows(g)], [["计数", "铸币上限 12"]])
+        self.assertEqual([[c.text for c in r] for r in ingame.counter_rows(g)], [["铸币上限 12"]])
         g.my_board = [ev.Minion("a", "a", 1, 1, ("QUILBOAR",)), ev.Minion("b", "b", 1, 1, ("UNDEAD",))]
         g.counters.update(spell=(16, 4), free_refresh=2)
         text = " ".join(c.text for r in ingame.counter_rows(g) for c in r)
-        self.assertEqual(text, "计数 血宝石 +3/+3  酒馆法术 +16/+4  亡灵 +5 攻  免费刷新 2 次  铸币上限 12")  # one a line
+        self.assertEqual(text, "血宝石 +3/+3 酒馆法术 +16/+4 亡灵 +5 攻 免费刷新 ×2 铸币上限 12")  # one a line
         self.assertNotIn("神明", text)  # small, and no Aberrations on the board
         live = replay()[0]
         self.assertEqual(live.game.counters, {})  # the game clears them at the end
@@ -279,10 +279,10 @@ class ViewTest(unittest.TestCase):
         self.assertIsNone(lobby.seat_at(g, 8))
         card = lobby.seat_card(g, seat)
         self.assertEqual(card.title, o.hero_name)
-        self.assertIn(f"酒馆 {o.tier} 级", card.text())
+        self.assertIn(f"{o.tier} 本", card.text())
         self.assertEqual(sorted(o.tier_turns), list(range(2, o.tier + 1)))  # each tier-up, with its turn
         self.assertTrue(all(a < b for a, b in zip(list(o.tier_turns.values()), list(o.tier_turns.values())[1:])))
-        self.assertIn("升本回合 ②", card.text())
+        self.assertIn("升本 ②", card.text())
         self.assertEqual(sum(o.triples_by_tier.values()), o.triples)
 
     def test_tier_table(self):
@@ -300,7 +300,7 @@ class ViewTest(unittest.TestCase):
         g.confirmed_races = {"BEAST", "DRAGON", "MECHANICAL", "PIRATE", "QUILBOAR"}
         self.assertEqual(tiers.tier_table(g, 6).text().count("空军上将罗杰斯"), 1)
         self.assertIn("空军上将罗杰斯", both)
-        self.assertIn("种族未全部确认", tiers.tier_table(ev.BgGame(hero_card="H", races=Counter(BEAST=3)), 1).footer[-1].text)
+        self.assertIn("种族未定", tiers.tier_table(ev.BgGame(hero_card="H", races=Counter(BEAST=3)), 1).footer[-1].text)
 
 
 class SessionTest(unittest.TestCase):
@@ -351,13 +351,13 @@ class SessionTest(unittest.TestCase):
             s.set_log_path("Hearthstone_2026_12_14_11_13_03")
             s.feed(lines[:cut])
             tier = s.tracker.game.tier
-            self.assertEqual(s.tiers_panel.title, f"随从表 · 酒馆 {tier} 级")
+            self.assertEqual(s.tiers_panel.title, f"{tier} 本随从")
             s.action("tier:6")
-            self.assertEqual(s.tiers_panel.title, "随从表 · 酒馆 6 级")
+            self.assertEqual(s.tiers_panel.title, "6 本随从")
             s.feed(lines[cut:cut + 200])  # other events keep the picked tier
-            self.assertEqual(s.tiers_panel.title, "随从表 · 酒馆 6 级")
+            self.assertEqual(s.tiers_panel.title, "6 本随从")
             s.action(f"tier:{tier}")
-            self.assertEqual(s.tiers_panel.title, f"随从表 · 酒馆 {tier} 级")
+            self.assertEqual(s.tiers_panel.title, f"{tier} 本随从")
             self.assertIsNotNone(s.lobby_panel)
             store.close()
 
@@ -407,10 +407,10 @@ class SessionTest(unittest.TestCase):
             s.feed(lines[:g2] + [begin, second] + lines[g2:mid])
             g = s.tracker.game
             self.assertTrue(g.spectated)
-            self.assertTrue(s.panel.title.startswith("观战 · "))
+            self.assertTrue(s.panel.title.startswith("观战 "))
             s.feed([end])  # left in the middle of the game
             self.assertTrue(g.finished and not g.completed)
-            self.assertEqual(s.panel.title, "观战 · 对局结束")
+            self.assertEqual(s.panel.title, "观战 对局结束")
             self.assertIn("离开观战", s.panel.text())
             s.feed(lines[mid:])
             s.close()
@@ -437,9 +437,9 @@ class SessionTest(unittest.TestCase):
             s.set_log_path("Hearthstone_2026_12_14_11_13_03")
             s.feed(lines[:at + 8])
             rows = [r[0] for r in s.panel.rows if len(r) == 1]
-            self.assertEqual(rows[0].text, "时空扭曲 · 和你场上的契合")  # first: it is the decision now
+            self.assertEqual(rows[0].text, "时空扭曲")  # first: it is the decision now
             fits = {c.text: c.style for c in rows[1:6]}
-            self.assertEqual(fits["旋翼机 · 机械×3"], "good")  # three mechs on the board
+            self.assertEqual(fits["旋翼机  机械×3"], "good")  # three mechs on the board
             self.assertEqual(fits["雄斑虎"], "dim")
             s.feed(lines[at + 8:picked])
             self.assertNotIn("时空扭曲", s.panel.text())  # picked: gone
@@ -458,7 +458,7 @@ class SessionTest(unittest.TestCase):
             g = s.tracker.game
             self.assertEqual(s.panel.kind, "heroes")
             self.assertEqual(len(s.panel.tabs), 10)
-            self.assertIn("点上面的种族", s.panel.text())
+            self.assertIn("点选本局 5 个种族", s.panel.text())
             missing = [r for r in ["BEAST", "DRAGON", "MECHANICAL", "QUILBOAR", "UNDEAD"] if r not in g.confirmed_races]
             for r in missing:
                 s.action(f"race:{r}")
@@ -541,7 +541,7 @@ class HdtRatingTest(unittest.TestCase):
             self.assertNotIn("分数", s.panel.text())  # HDT has not written the file yet
             xml.write_text(HDT_XML, encoding="utf-8")
             s.tick()
-            self.assertIn("4500 → 4601（+101）", s.panel.text())
+            self.assertIn("4500 → 4601  +101", s.panel.text())
             self.assertEqual(store.totals().rating_delta, 32)
             self.assertEqual(store.rating_of("1474019145"), (4569, 4500))
             store.close()
@@ -566,7 +566,7 @@ class HdtRatingTest(unittest.TestCase):
             s.caught_up()
             s.tick()
             self.assertEqual(store.totals().rating_delta, -21)
-            self.assertIn("4521 → 4500（-21）", s.panel.text())
+            self.assertIn("4521 → 4500  -21", s.panel.text())
             store.close()
 
 

@@ -178,7 +178,7 @@ class Session:
         self._set_marks([("shop", *m) for m in ingame.shop_marks(g, matches, self._guide_pin)])
         top = matches[0] if matches else None
         follow = top.comp if top is not None and (top.have or top.comp.key == self._guide_pin) else None
-        return ingame.left_block(g, odds, comp=follow)
+        return ingame.left_block(g, ingame.fresh(g, odds), comp=follow)
 
     def _set_marks(self, marks: list):
         if marks != self.marks:
@@ -194,19 +194,13 @@ class Session:
                 self._trace({"event": "FightStrip" if banner.kind == "fight" else "Banner", "seed": g.game_seed,
                              "logged_at": self.tracker.parser.clock, "fight": banner.text()})
 
-    # Odds only against a board seen this recently: replayed against the board from the previous
-    # fight with the same seat, odds from boards 4-8 turns old said "100% win" for 5 of 11 fights
-    # that were lost (the boards had grown since); the one board 1 turn old was right.
-    SIM_MAX_AGE = 2
-
     def _request_odds(self, g):
-        """Shop phase: simulate our board against the next opponent's last seen board."""
+        """Shop phase: simulate our board against the next opponent's last seen board (however old:
+        the panels decide what an old board's odds may say, see ingame.SIM_MAX_AGE)."""
         if self.odds is None:
             return
         last = g.opponent_side(g.next_opponent) \
             if (self.live and not g.finished and not g.won_already and g.shop and g.my_side) else None
-        if last is not None and g.turn - last[1] > self.SIM_MAX_AGE:
-            last = None
         if last is None:
             self._odds_key = self._odds_shown = None
             return
@@ -218,7 +212,7 @@ class Session:
             if self._odds_shown is not None and seen != self._odds_seen:
                 self._odds_shown = None  # another opponent: the old odds mean nothing
             self._odds_key, self._odds_seen = key, seen
-            self.odds.want(key, g.my_side, them, g.damage_cap, ghost)
+            self.odds.want(key, g.my_side, them, g.damage_cap, ghost, g.turn)
 
     def _fight_panel(self):
         """A combat being animated: the game as it began, its odds in the banner."""
@@ -237,7 +231,7 @@ class Session:
         c = g.combats.get(g.turn)
         if self.odds is not None and c is not None and not g.won_already:
             self._fight_key = json.dumps(["fight", g.game_seed, g.turn])
-            self.odds.want(self._fight_key, c["sides"][0], c["sides"][1], c["cap"], c["ghost"])
+            self.odds.want(self._fight_key, c["sides"][0], c["sides"][1], c["cap"], c["ghost"], c["turn"])
         self._show(self._fight_panel(), lobby.lobby(self._held, None), "CombatStarted")
 
     def _release(self, name: str = "ScreenCaughtUp"):

@@ -166,7 +166,7 @@ class InterruptedGameTest(unittest.TestCase):
             s.set_log_path(None)  # the client went down; a new launch folder, no log yet
             self.assertTrue(g.interrupted)
             self.assertEqual(s.panel.title, "对局中断")
-            self.assertIn(f"第 {turn} 回合时炉石关掉了", s.panel.text())
+            self.assertIn(f"第 {turn} 回合中断", s.panel.text())
             self.assertIsNone(s.tiers_panel)
             s.set_log_path("Hearthstone_2026_12_14_16_00_00")  # back in the game: the same GAME_SEED
             s.feed(lines[second:])

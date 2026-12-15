@@ -45,7 +45,8 @@
   - 每个座位恰有一个常驻排行榜英雄：SETASIDE 且 CONTROLLER 不是本方，带名次、酒馆等级、三连。血量 = `HEALTH` + `ARMOR` − `DAMAGE`，护甲分开显示；降到 0 以下即出局。每场战斗另建的英雄副本战后移除，不能用来定座位英雄，但 PLAY 区那个带座位号，用来认这场的对手。
   - 只剩奇数个玩家时会和已出局玩家的旧阵容打（幽灵，英雄 `TB_BaconShop_HERO_KelThuzad`，带那个座位的 `PLAYER_ID`）；幽灵不掉血。
   - 名次在客户端重排排行榜时同一秒里来回跳几十次，所以全体对手面板每批输入只更新一次（`LobbyChanged`）。
-- **其他标签**：神明是 GameEntity 的 `BACON_GLOBAL_OLD_GOD_DBID`（大厅有畸变怪时才生效）；异常规则是 `BACON_GLOBAL_ANOMALY_DBID`。`TURN` 奇数是买牌阶段，偶数是战斗；商店是买牌阶段 PLAY 区里不归本方的随从和酒馆法术（法术占最后一格）。刷新、冻结、升本是本方的 `BLOCK_START BlockType=PLAY`，实体 `TB_BaconShop_8p_Reroll_Button`、`TB_BaconShopLockAll_Button`、`TB_BaconShopTechUp0N_Button`。铸币 = 本方玩家实体的 `RESOURCES` + `TEMP_RESOURCES` − `RESOURCES_USED`。
+- **神明**（大厅有畸变怪时才生效）：大厅的神明是 GameEntity 的 `BACON_GLOBAL_OLD_GOD_DBID`。每个玩家有一个隐藏的 `BG_OldGod`，它的 `BACON_EVOLUTION_CARD_ID` 是哪个神明（战后会被改写，开战时的才对）；对手每场另建一个，建在本方名下、布阵前才交给对手（`Tracker._deity_of` 按当前控制者取最新的）。大小在玩家实体的 `BACON_OLD_GOD_ATTACK`/`HEALTH`，对手的写在假玩家上、战后归 0。模拟必须带上双方神明和回合数（范达尔的技能第 7 回合起才复制），缺一样就会把输的战斗算成必胜（`tests/test_sim.py` 的 `BgsimTest`）。
+- **其他标签**：异常规则是 `BACON_GLOBAL_ANOMALY_DBID`。`TURN` 奇数是买牌阶段，偶数是战斗；商店是买牌阶段 PLAY 区里不归本方的随从和酒馆法术（法术占最后一格）。刷新、冻结、升本是本方的 `BLOCK_START BlockType=PLAY`，实体 `TB_BaconShop_8p_Reroll_Button`、`TB_BaconShopLockAll_Button`、`TB_BaconShopTechUp0N_Button`。铸币 = 本方玩家实体的 `RESOURCES` + `TEMP_RESOURCES` − `RESOURCES_USED`。
 - **时空扭曲**：每局两次（`BACON_TOTAL_TIMEWARPS_FOR_GAME`=2），目前都在第 6、9 回合的买牌阶段开头：GameEntity 的 `BACON_TURNS_UNTIL_ALT_TAVERN` 每回合减 2，到 0 那回合来，`BACON_ALT_TAVERN_IN_PROGRESS` 标出那 30–45 秒；来源 `BG34_BlackMarket`。选项归本方、在 SETASIDE，选中的进手牌。倒计时和时空币（本方的 `BACON_ALT_TAVERN_COIN`）游戏自己显示。
 - **选择分类**：`TB_BaconShop_Triples_01` 是三连奖励，来源为 HERO_POWER 的是英雄技能，其余是发现；饰品和任务按来源卡和选项类型判断。
 - **重连**（夹具 `bg_reconnect`）：同一 `GAME_SEED` 再来一个 CREATE_GAME，重发全部状态。HDT 把重连时刻记成这局的 StartTime，按开局时间找 HDT 记录时要把重连时刻也算上。
@@ -72,8 +73,8 @@
 - 布局：游戏画面是居中的 4:3 区域，两边是空的竖条（1920×1080 时各约 225–230 像素宽）。主窗口在左边竖条从排行榜顶往下，全体对手在它下面；攻略在右边竖条顶上，随从表在它下面；顶部横幅在酒馆老板上方；悬停卡在排行榜头像旁边；小标记贴在商店卡和英雄选项上。游戏各部分的几何（HDT 的）在 `layout.py` 和 `tools/preview.py`。改布局时加大 `window.LAYOUT`，玩家保存过的位置会被清掉。
 - 竖条窄：这些窗口用小一号字（`Panel.compact`），卡名按宽度装行，叠在别的窗口下面的最高到竖条底，放不下就分页。加内容后用 `tools/preview.py` 的整屏示意图确认没压到游戏。
 - 尺寸：按 1920×1080 全屏、桌面缩放 125% 设计；雅黑 10 号一个汉字约 17 像素、8 号约 14 像素。
-- 措辞要准：后果写成条件式（"输了 可能被打死"；模拟时"输了 X% 会被打死"是输的那些里死的比例），不写成预测。
-- 要马上处理的用带底色的样式（`overlay.CHIP`）：`hot` 攻略要的卡在商店里，`alert` 可能被打死，`win` 可能斩杀；新出现时闪几下，之后常亮。
+- 文案像游戏里的提示，不像说明书：数字和短词（“6 本”“满伤 5”“11% 出货”），不写整句、不加括号说明、不用“·”串联（同一行的几项用两个空格隔开，`base.SEP`），不加“约”“至少”这类缓冲词，一眼能懂的不加标签。后果仍写成条件式（“输了可能死”；模拟时“输了 X% 会死”是输的那些里死的比例），不写成预测。
+- 要马上处理的用带底色的样式（`overlay.CHIP`）：`hot` 商店里有攻略还要的核心卡（缺的，或还没三连的：看到“商店有”就买，没有就刷新），`alert` 可能被打死，`win` 可能斩杀；新出现时闪几下，之后常亮。
 - 看界面：`tools/preview.py 输出目录 [--guides 目录]`。Tk 要带 Xft，否则中文会变成 `\u` 转义（anaconda 的 Tk 就没有）：Debian/Ubuntu 上用系统的 `python3-tk`。
 
 ## 战斗模拟
@@ -88,7 +89,7 @@
 - 运行时数据在 `%APPDATA%\TavernCompass\`：`games.sqlite`、`commons.sqlite`（社区集合）、`identity.json`（本机钥匙，不外传）、`community_stats.json`、`config.json`、`error.log`、`guides\`（`社区\` 子目录由同步程序维护，文件名是攻略编号）。
 - 攻略按内容寻址（`guides.comp_id`）：同一文本处处同号，`GuideBook` 按编号去重（玩家的、社区的、程序附带的 `guides/` 依次优先），被别的攻略 `基于` 的不再用。改 `comp_id` 的归一化会改掉所有编号，等于让全网攻略换名：不要改。
 - 社区数据是带签名的条目组成的集合（`taverncompass/commons/`，只用标准库，浮窗和节点共用；协议见 `docs/protocol.md`，设计取舍见 `docs/decentralization.md`）。各处的结果必须一致：凡是二选一都留编号小的，`check` 只看条目本身和收到的日期；判定有效性的代码（签名、正文规则、合并规则）一改，旧副本和新副本就会分叉，所以要改就提升条目版本 `v`。对局用每局推出的一次性钥匙签名（`Identity.for_game`），不要改成主钥匙：那会让一个玩家的所有对局可被关联。
-- 统计和攻略排名在 `ItemStore` 里算，浮窗用自己的副本算，不用节点算的数。攻略的实战排名用终局阵容含六成以上核心卡的对局（`MATCH_SHARE`），满 `MIN_RANKED` 局才排；同一 `基于` 链是一条线，浮窗只用每条线最好的版本（`best_versions`）。管理（`hide`、`block`）只管本机的副本，不传播删除。
+- 统计和攻略评级在 `ItemStore` 和 `ratings.py` 里算，浮窗用自己的副本加本机对局算（`Sync.write_ratings`），不用节点算的数。评级按第 6、8、10、12 回合的阵容认流派，和同一回合还活着的人比；不要改回按终局阵容排：终局阵容只看得到活到最后的人，越晚成型的流派越虚高（`tests/test_ratings.py`，`docs/comp-rating.md`）。同一 `基于` 链是一条线，共用一个评级，浮窗只用每条线一个版本（`best_versions`）。管理（`hide`、`block`）只管本机的副本，不传播删除。
 - 浮窗端（`share.py`）的同步线程总在跑（算统计、写社区攻略），只在 `config.json` 写了 `nodes` 时联网；上传默认关，`--share-preview` 打印将要上传的内容。测试里用 `items.DIFFICULTY` 降低工作量。
 - 仓库的 `guides/` 是种子攻略（CC0）：`匿名.txt` 是一位玩家自拟的 21 个流派，`Claude.txt` 是按卡牌文本设计、评级“待验证”的 6 个。
 

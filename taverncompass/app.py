@@ -15,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-from .config import APP_DIR, COMMUNITY_STATS, load_config
+from .config import APP_DIR, COMMUNITY_STATS, COMP_RATINGS, load_config
 from .guides import GuideBook
 from .hdt import HdtResults
 from .logwatch import Tail, find_hs_dir, log_config_problem
@@ -96,7 +96,8 @@ def main(argv=None):
     stats = ChainStats([JsonFileStats(Path(cfg.get("stats_file", APP_DIR / "hero_stats.json"))),
                         JsonFileStats(APP_DIR / COMMUNITY_STATS)])
     guide_dir = Path(cfg.get("guides_dir", APP_DIR / "guides"))
-    guides = GuideBook(guide_dir, builtin=Path(__file__).resolve().parent.parent / "guides")  # beside the package
+    builtin = Path(__file__).resolve().parent.parent / "guides"  # beside the package
+    guides = GuideBook(guide_dir, builtin=builtin, ratings_path=APP_DIR / COMP_RATINGS)
     guides.write_howto()
 
     if args.replay:
@@ -131,7 +132,8 @@ def main(argv=None):
     from .share import Sync
     Sync(APP_DIR, cfg.get("nodes") or [], APP_DIR / COMMUNITY_STATS,
          enabled=lambda: bool(cfg.get("nodes") and cfg.get("share_enabled")), guides_dir=guide_dir / COMMUNITY_DIR,
-         log=lambda m: print(m, file=sys.stderr)).start()
+         log=lambda m: print(m, file=sys.stderr),
+         book=GuideBook(guide_dir, builtin=builtin, ratings_path=APP_DIR / COMP_RATINGS)).start()
     if args.headless:
         if tail is None:
             print(problem, file=sys.stderr)

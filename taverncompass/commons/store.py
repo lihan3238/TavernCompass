@@ -23,7 +23,7 @@ import threading
 from collections import Counter
 from datetime import date, timedelta
 
-from .. import cards
+from .. import cards, ratings
 from ..guides import parse as parse_guide
 from . import items as it
 
@@ -61,9 +61,6 @@ CREATE TABLE IF NOT EXISTS peer_buckets (peer TEXT NOT NULL, bucket TEXT NOT NUL
 CAPS = {"game": 60, "guide": 50, "like": 300, "retract": 100}  # per author and day (a soft bound: keys are free)
 GAME_DAYS = 180  # games older than this are dropped: statistics follow the current seasons
 MIN_GAMES = 300  # below this the latest build's stats also take in earlier builds
-MATCH_SHARE = 0.6  # a final board "is" a comp when it holds this share of the comp's core cards
-MIN_RANKED = 5  # games a guide needs before its average place ranks it
-SUGGEST_SHARE = 0.4  # a card on this share of a guide's top-4 boards, and not in the guide, is suggested
 # One row per game seat (lobby, hero, place): two players claiming the same seat count once
 SEATS = "SELECT MIN(id) FROM games GROUP BY lobby, hero, place"
 
@@ -382,46 +379,45 @@ class ItemStore:
         row = self.db.execute("SELECT text FROM guides WHERE cid = ? ORDER BY id LIMIT 1", (cid,)).fetchone()
         return row[0] if row else None
 
+    def records(self) -> list[dict]:
+        """The body of every game item kept: the records the comp ratings learn from."""
+        return self._cached("records", lambda: [json.loads(d)["b"] for (d,) in self.db.execute(
+            "SELECT data FROM items WHERE kind = 'game'")])
+
     def guides(self) -> list[dict]:
         """Every guide (one row per text, its first publisher: the smallest item id) with its likes,
-        versions, and the results of games whose final board matches it; best first: by average
-        place of matching games (when there are MIN_RANKED or more), then by likes. A guide is
-        expired when one of its core cards has left the current shop pool (a new season). A
-        revision ("基于") belongs to its parent's line."""
+        versions and its line's rating (taverncompass.ratings: learned from the game records);
+        best first: rated ones by their rating, then by likes, then the newest. A guide is expired
+        when one of its core cards has left the current shop pool (a new season). A revision
+        ("基于") belongs to its parent's line, and shares its rating."""
         return self._cached("guides", self._rank_guides)
 
     def _rank_guides(self) -> list[dict]:
         pool = {name for _cid, name, *_ in cards.pool()}
-        boards = [({cards.name_of(c) for c in json.loads(b)}, p) for b, p in self.db.execute(
-            f"SELECT board, place FROM games WHERE mode = 'solo' AND id IN ({SEATS})")]
         likes = dict(self.db.execute("SELECT guide, COUNT(DISTINCT author) FROM likes GROUP BY guide").fetchall())
         rows = self.db.execute(
             "SELECT g.cid, g.author, g.author_name, g.name, g.season, g.license, g.parent, g.text, g.day, i.rowid"
             " FROM guides g JOIN items i ON i.id = g.id"
             " WHERE g.id IN (SELECT MIN(id) FROM guides GROUP BY cid)").fetchall()
         parents = {r[0]: r[6] for r in rows}
+        comps = {}
+        for cid, *_rest in rows:
+            c = parse_guide(_rest[6])[0]
+            c.id = cid
+            comps[cid] = c
+        rated = ratings.rate(self.records(), comps.values())
         out = []
         for cid, key, author, name, season, lic, parent, text, day, seq in rows:
-            c = parse_guide(text)[0]
-            need = max(2, round(len(c.core) * MATCH_SHARE))
-            hits = [(names, p) for names, p in boards if len(names & set(c.core)) >= need]
-            places = [p for _, p in hits]
-            top = [names for names, p in hits if p <= 4]
-            seen = Counter(n for names in top for n in names if n in pool and n not in c.core and n not in c.extra)
-            suggest = [n for n, k in seen.most_common(5) if len(top) >= 3 and k >= SUGGEST_SHARE * len(top)]
-            root, hops = cid, 0
-            while parents.get(root) in parents and hops < 50:  # a known parent: the same line
-                root, hops = parents[root], hops + 1
+            c = comps[cid]
+            r = rated.get(cid) or ratings.Rating(cid)
             out.append({"id": cid, "key": key, "author": author, "name": name, "season": season, "license": lic,
-                        "day": day, "parent": parent if parent in parents else "", "root": root,
+                        "day": day, "parent": parent if parent in parents else "", "root": r.line,
                         "tribes": c.tribes, "core": c.core, "extra": c.extra, "heroes": c.heroes,
-                        "timing": c.timing, "rating": c.rating, "likes": likes.get(cid, 0), "games": len(places),
-                        "avg_place": round(sum(places) / len(places), 2) if places else None,
-                        "top4": round(sum(p <= 4 for p in places) / len(places), 2) if places else None,
-                        "suggest": suggest, "expired": any(n not in pool for n in c.core),
+                        "timing": c.timing, "rating": c.rating, "likes": likes.get(cid, 0),
+                        **{k: v for k, v in r.as_dict().items() if k != "line"},
+                        "expired": any(n not in pool for n in c.core),
                         "gone": [n for n in c.core if n not in pool], "seq": seq})
-        out.sort(key=lambda g: (g["expired"], g["games"] < MIN_RANKED,
-                                g["avg_place"] if g["games"] >= MIN_RANKED else 0, -g["likes"], -g["seq"]))
+        out.sort(key=lambda g: (g["expired"], g["tier"] is None, g["delta"] if g["tier"] else 0, -g["likes"], -g["seq"]))
         lines = Counter(g["root"] for g in out)
         for g in out:
             g["versions"] = lines[g["root"]]

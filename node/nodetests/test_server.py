@@ -173,7 +173,9 @@ class NodeTest(LowWork):
         self.push(self.items())
         self.push(self.items())  # a second player sends the same games
         g = self.client.get("/api/v2/guides").json()["guides"][0]
-        self.assertEqual((g["games"], g["avg_place"]), (1, 1.0))
+        self.assertEqual((g["final_games"], g["final_avg"]), (1, 1.0))
+        self.assertGreaterEqual(g["games"], 1)  # followed it at a landmark turn
+        self.assertIsNone(g["tier"])  # far too few games for a tier
         self.assertIn("机械圣盾", self.client.get("/guides?tribe=MECHANICAL").text)
         self.assertNotIn("机械圣盾", self.client.get("/guides?tribe=UNDEAD").text)
         self.assertIn("机械圣盾", self.client.get("/guides?q=偏折").text)
@@ -305,7 +307,7 @@ class ReplicationTest(LowWork):
         self.assertEqual(sync.pull(self.b.db, a), {})  # nothing new since
         self.assertEqual(self.cb.get("/api/v2/stats/heroes").json()["source"], "社区统计 · 2 局")
         g = self.cb.get("/api/v2/guides").json()["guides"][0]
-        self.assertEqual((g["id"], g["likes"], g["games"]), (gid, 1, 1))
+        self.assertEqual((g["id"], g["likes"], g["final_games"]), (gid, 1, 1))
         self.assertEqual(self.cb.get("/api/v2/buckets").json(), self.ca.get("/api/v2/buckets").json())
 
         # a like made on B reaches A too

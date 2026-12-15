@@ -163,7 +163,7 @@ def home(request: Request, sort: str = "avg_place"):
         "stats": s, "rows": rows, "totals": db.totals(), "sort": sort, "guides": db.best_versions()[:6]})
 
 
-SORTS = {"rank": "综合", "new": "最新", "likes": "点赞", "games": "成型对局"}
+SORTS = {"rank": "综合", "new": "最新", "likes": "点赞", "games": "对局数"}
 
 
 @app.get("/guides", response_class=HTMLResponse)

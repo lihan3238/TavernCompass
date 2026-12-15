@@ -2,7 +2,7 @@
 {% block title %}{{ g.name }} · {{ site }}{% endblock %}
 {% block body %}
 <h1>{{ g.name }} {% for t in g.tribes %}<a class="tag" href="/guides?tribe={{ t }}">{{ race_zh(t) }}</a>{% else %}<span class="tag">中立</span>{% endfor %}
-{% if g.rating %}<span class="tag">{{ g.rating }}</span>{% endif %}{% if g.expired %}<span class="tag bad">过期</span>{% endif %}</h1>
+{% if g.tier %}<span class="tag">{{ g.tier }}{{ '' if g.firm else '?' }}</span>{% endif %}{% if g.rating %}<span class="tag dim">作者 {{ g.rating }}</span>{% endif %}{% if g.expired %}<span class="tag bad">过期</span>{% endif %}</h1>
 <p class="dim">{{ g.author }}（钥匙 <code>{{ short_key(g.key) }}</code>）· {{ g.day }}{% if g.season %} · 适用 {{ g.season }}{% endif %} · 许可 {{ g.license }} · 编号 <code>{{ g.id }}</code>
 {% if parent %} · 基于 <a href="/guides/{{ parent.id }}">{{ parent.name }}</a>（{{ parent.author }}）{% endif %}</p>
 {% if g.expired %}<p class="bad">这些核心卡已不在当前卡池：{{ g.gone|join("、") }}。可以“基于此修改”出一个新赛季的版本。</p>{% endif %}
@@ -26,8 +26,8 @@
   <div class="card">
     <b>实战数据</b>
     <p>{{ data_line(g) }}</p>
-    <p class="dim">“成型对局”：上传的对局里，终局阵容含这篇六成以上核心卡的那些。</p>
-    {% if g.suggest %}<p>前四的成型阵容里常见、这篇没写的卡：</p><div>{{ cardlist(g.suggest) }}</div>{% endif %}
+    <p class="dim">在第 6、8、10、12 回合阵容里有这个流派 2 张以上核心卡的玩家，比同一回合还活着的人平均好（负）或差（正）多少名；样本少时向 0 收缩，满 15 局给出评级（带 ? 是初步的），满 50 局去掉 ?。“成型”是终局阵容有六成核心卡的对局，只说明成型以后怎样。算法见 docs/comp-rating.md。</p>
+    {% if g.suggest %}<p>这个流派前四的阵容里常见、这篇没写的卡：</p><div>{{ cardlist(g.suggest) }}</div>{% endif %}
   </div>
   {% if line|length > 1 %}<div class="card"><b>这个流派的 {{ line|length }} 个版本</b>
     {% for v in line %}<div>{% if v.id == g.id %}▶ {% endif %}<a href="/guides/{{ v.id }}">{{ v.name }}</a> <span class="dim">{{ v.author }} · {{ v.day }} · {{ v.likes }} 赞 · {{ data_line(v) }}</span></div>{% endfor %}

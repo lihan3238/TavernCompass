@@ -12,7 +12,7 @@
   <a href="/guides?tribe=NONE&sort={{ sort }}&q={{ q }}" class="tag {{ 'on' if tribe == 'NONE' }}">中立</a>
 </p>
 <p class="dim">排序：{% for k, v in sorts.items() %}<a href="/guides?tribe={{ tribe }}&sort={{ k }}&q={{ q }}{{ '&all=1' if all }}" class="tag {{ 'on' if k == sort }}">{{ v }}</a>{% endfor %}
-  “综合”先看成型对局（终局阵容有六成以上核心卡的上传对局）的平均名次，满 5 局才算，其次看点赞。同一流派有多个改进版本时默认只列最好的那个。</p>
+  “综合”按实战评级排（比同一回合还活着的人平均好多少名，样本少时向 0 收缩），没有评级的按点赞。同一流派的改进版本共用一个评级，默认只列点赞最多的那个。</p>
 <div class="grid">
 {% for g in guides %}{{ guide_tile(g) }}{% else %}<p class="dim">没有符合的攻略。<a href="/guides/new">发布一篇</a></p>{% endfor %}
 </div>

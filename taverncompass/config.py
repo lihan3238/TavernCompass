@@ -8,6 +8,7 @@ from pathlib import Path
 
 APP_DIR = Path(os.environ.get("APPDATA", Path.home() / ".config")) / "TavernCompass"
 COMMUNITY_STATS = "community_stats.json"  # written by the community sync (share.Sync)
+COMP_RATINGS = "comp_ratings.json"  # comp id -> its rating learned from games (share.Sync.write_ratings)
 
 
 def load_config() -> dict:

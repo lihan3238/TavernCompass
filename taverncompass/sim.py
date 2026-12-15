@@ -44,10 +44,11 @@ def side_input(side: dict) -> dict:
             "health": side.get("health"), "armor": side.get("armor", 0),
             "player": {k: v for k, v in side.get("player", {}).items() if k in PLAYER_TAGS},
             "minions": [{k: m[k] for k in MINION_KEYS if k in m} for m in side.get("minions", [])],
-            "loaded": [{k: m[k] for k in MINION_KEYS + ("power",) if k in m} for m in side.get("loaded", [])]}
+            "loaded": [{k: m[k] for k in MINION_KEYS + ("power",) if k in m} for m in side.get("loaded", [])],
+            "deity": side.get("deity")}
 
 
-MINION_KEYS = ("card", "atk", "hp", "max_hp", "golden", "kw", "data", "ench")
+MINION_KEYS = ("card", "atk", "hp", "max_hp", "golden", "kw", "data", "ench", "tier")
 
 
 def spread(hist: list, cap: int | None) -> tuple | None:
@@ -96,8 +97,9 @@ class Simulator:
                                      stderr=subprocess.DEVNULL, text=True, encoding="utf-8", bufsize=1,
                                      creationflags=flags)
 
-    def run(self, us: dict, them: dict, n: int = 1000, seed: int = 1, ghost: bool = False) -> dict:
-        req = json.dumps({"n": n, "seed": seed, "a": side_input(us), "b": side_input(them), "ghost": ghost})
+    def run(self, us: dict, them: dict, n: int = 1000, seed: int = 1, ghost: bool = False, turn: int = 0) -> dict:
+        req = json.dumps({"n": n, "seed": seed, "a": side_input(us), "b": side_input(them), "ghost": ghost,
+                          "turn": turn})
         with self.lock:
             for attempt in (0, 1):  # a crashed helper is restarted once
                 if self.proc is None or self.proc.poll() is not None:
@@ -116,7 +118,7 @@ class Simulator:
     def combat(self, record: dict, n: int = 1000, seed: int = 1) -> Odds:
         """Odds for a recorded combat (Tracker._snapshot_combat)."""
         us, them = record["sides"]
-        ans = self.run(us, them, n, seed, record.get("ghost", False))
+        ans = self.run(us, them, n, seed, record.get("ghost", False), record.get("turn") or 0)
         if "error" in ans:
             raise RuntimeError(ans["error"])
         return odds(ans, us, them, record.get("cap"), record.get("ghost", False))
@@ -125,8 +127,14 @@ class Simulator:
         if self.proc is not None:
             try:
                 self.proc.kill()
-            except OSError:
+                self.proc.wait(5)
+            except (OSError, subprocess.TimeoutExpired):
                 pass
+            for f in (self.proc.stdin, self.proc.stdout):
+                try:
+                    f.close()
+                except OSError:
+                    pass
             self.proc = None
 
 
@@ -136,15 +144,15 @@ class OddsWorker:
 
     def __init__(self, sim: Simulator, n: int = 1000):
         self.sim, self.n = sim, n
-        self._want = None  # (key, us, them, cap, ghost)
+        self._want = None  # (key, us, them, cap, ghost, turn)
         self._done: tuple | None = None  # (key, Odds or None)
         self._cv = threading.Condition()
         self.error = ""
         threading.Thread(target=self._loop, daemon=True, name="bgsim").start()
 
-    def want(self, key, us: dict, them: dict, cap, ghost: bool):
+    def want(self, key, us: dict, them: dict, cap, ghost: bool, turn: int = 0):
         with self._cv:
-            self._want = (key, us, them, cap, ghost)
+            self._want = (key, us, them, cap, ghost, turn)
             self._cv.notify()
 
     def result(self):
@@ -156,10 +164,10 @@ class OddsWorker:
             with self._cv:
                 while self._want is None:
                     self._cv.wait()
-                key, us, them, cap, ghost = self._want
+                key, us, them, cap, ghost, turn = self._want
                 self._want = None
             try:
-                ans = self.sim.run(us, them, self.n, seed=1, ghost=ghost)
+                ans = self.sim.run(us, them, self.n, seed=1, ghost=ghost, turn=turn)
                 o = odds(ans, us, them, cap, ghost) if "error" not in ans else None
                 self.error = ans.get("error", "")
             except (RuntimeError, OSError) as e:

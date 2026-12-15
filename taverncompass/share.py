@@ -18,6 +18,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from . import ratings
 from .commons import items as it
 from .commons import sync
 from .commons.store import ItemStore
@@ -45,6 +46,7 @@ def game_record(row) -> dict:
         return json.loads(v) if v else default
 
     game_type = row["game_type"]
+    mine, seen = boards_of(j("combats", []))
     return {
         "v": RECORD_VERSION,
         "build": row["build"] or "",
@@ -63,10 +65,27 @@ def game_record(row) -> dict:
         "picks": [{k: o.get(k) for k in ("turn", "category", "source", "options", "picked")} for o in j("offers", [])],
         "final_board": j("final_board", []),
         "comp": row["comp"] or "",
-        "lobby_heroes": [{k: o.get(k) for k in ("hero", "place", "tier", "triples", "dead_turn")} for o in j("lobby", [])],
+        "lobby_heroes": [dict({k: o.get(k) for k in ("hero", "place", "tier", "triples", "dead_turn")},
+                              boards=seen.get(o.get("seat"), {})) for o in j("lobby", [])],
+        "my_boards": mine,
         "turn_log": [{k: t.get(k) for k in ("turn", "tier", "gold", "unspent", "rerolls", "freezes", "result", "taken",
                                             "dealt", "health")} for t in j("turn_log", [])],
     }
+
+
+def boards_of(combats) -> tuple[dict, dict]:
+    """Card ids on each side of every combat (Tracker._snapshot_combat): ours by turn, and each
+    opponent seat's by turn ({"8": [card ids]}), what the comp ratings classify players by
+    (taverncompass.ratings). A ghost fight shows a dead player's old board: not counted."""
+    mine, seen = {}, {}
+    for c in combats if isinstance(combats, list) else []:
+        if not isinstance(c, dict) or not isinstance(c.get("turn"), int) or len(c.get("sides") or []) != 2:
+            continue
+        us, them = c["sides"]
+        mine[str(c["turn"])] = [m.get("card") for m in us.get("minions", [])]
+        if not c.get("ghost") and c.get("seat") is not None:
+            seen.setdefault(c["seat"], {})[str(c["turn"])] = [m.get("card") for m in them.get("minions", [])]
+    return mine, seen
 
 
 def game_item(ident: it.Identity, row) -> dict:
@@ -79,10 +98,12 @@ class Sync(threading.Thread):
     nodes, and writes the community stats file and guide folder from the local commons."""
 
     def __init__(self, app_dir: Path, nodes: list[str], stats_path: Path, enabled, guides_dir: Path | None = None,
-                 log=print):
+                 log=print, book=None):
         super().__init__(daemon=True, name="taverncompass-sync")
         self.app_dir, self.nodes, self.stats_path = Path(app_dir), list(nodes), Path(stats_path)
         self.guides_dir = Path(guides_dir) if guides_dir else None  # community guides land here, one file each
+        self.book = book  # guides.GuideBook of this thread's own, with ratings_path: the comps to rate
+        self._rated = None  # (commons items, own games, guide files) when the ratings were last written
         self.enabled = enabled  # () -> bool: re-read each round (the menu can switch it)
         self.log = log
         self.status = ""  # last outcome, for the panel
@@ -122,6 +143,22 @@ class Sync(threading.Thread):
         if n and n != self._items:  # an empty commons (no node answered yet) keeps the old files
             self.write_outputs(commons)
             self._items = n
+        if self.book is not None:
+            self.book.refresh()
+            key = (n, games.count(), tuple(c.id for c in self.book.everything))
+            if key != self._rated:
+                self.write_ratings(games, commons)
+                self._rated = key
+
+    def write_ratings(self, games, commons: ItemStore) -> None:
+        """Rate every comp the overlay knows from the commons' games and our own (the same lobby
+        from both counts once), for the guide panel (GuideBook.ratings_path)."""
+        records = commons.records() + [game_record(r) for r in games.rows() if r["placement"]]
+        rated = ratings.rate(records, self.book.everything)
+        path = self.book.ratings_path
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({cid: r.as_dict() for cid, r in rated.items()}, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
 
     def exchange(self, commons: ItemStore) -> None:
         """Pull from every listed node, push our own items to those that answered; when none of

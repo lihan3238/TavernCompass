@@ -12,6 +12,7 @@ copies from anywhere merge; "基于：<id>" makes it a revision of another comp.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -82,6 +83,7 @@ class Comp:
     id: str = ""  # comp_id of its text
     file: str = ""
     unknown: list = field(default_factory=list)  # names in the file that match no card
+    learned: dict | None = None  # its line's rating from the games (taverncompass.ratings, GuideBook.ratings_path)
 
     @property
     def key(self) -> str:
@@ -230,11 +232,13 @@ class GuideBook:
     from several places counts once, the player's copy first; a comp another loaded comp revises
     ("基于") steps aside for it."""
 
-    def __init__(self, folder: Path, builtin: Path | None = None):
+    def __init__(self, folder: Path, builtin: Path | None = None, ratings_path: Path | None = None):
         self.folder = Path(folder)
         self.builtin = Path(builtin) if builtin else None
+        self.ratings_path = Path(ratings_path) if ratings_path else None  # share.Sync writes it
         self._stamp = None
         self.comps: list[Comp] = []
+        self.everything: list[Comp] = []  # the revised versions too: a line's games count for all of it
         self.errors: list[str] = []
 
     def _files(self):
@@ -262,6 +266,10 @@ class GuideBook:
             stamp = tuple((str(p), p.stat().st_mtime, p.stat().st_size) for p in files)
         except OSError:
             return False
+        try:
+            stamp += ((self.ratings_path.stat().st_mtime,) if self.ratings_path else ())
+        except OSError:
+            pass
         if stamp == self._stamp:
             return False
         self._stamp, self.errors = stamp, []
@@ -277,7 +285,17 @@ class GuideBook:
                 self.errors.append(f"{p.name}：没有找到“流派：”开头的段落")
             for c in found:
                 comps.setdefault(c.id, c)
+        learned = {}
+        if self.ratings_path:
+            try:
+                learned = json.loads(self.ratings_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                pass
+        for c in comps.values():
+            r = learned.get(c.id) if isinstance(learned, dict) else None
+            c.learned = r if isinstance(r, dict) else None
         revised = {c.parent for c in comps.values()}
+        self.everything = list(comps.values())
         self.comps = [c for c in comps.values() if c.id not in revised]
         return True
 
@@ -292,8 +310,8 @@ class GuideBook:
 
     def matches(self, lobby_races, owned_names, limit: int | None = 2, pinned: str | None = None,
                 absent=()) -> list[Match]:
-        """Comps whose tribes are all in the lobby, by core cards owned. With nothing owned yet,
-        the order is the files' order. Core cards of the tribes `absent` (ruled out of the lobby)
+        """Comps whose tribes are all in the lobby, by core cards owned, then by the rating learned
+        from games (for those that have a tier), then in the files' order. Core cards of the tribes `absent` (ruled out of the lobby)
         cannot come unless owned already: a comp that lost more than half its core to them is left
         out. The comp the player picked (`pinned`, a Comp.key) comes first whatever the lobby."""
         lobby = set(lobby_races)
@@ -309,6 +327,7 @@ class GuideBook:
             if not first and len(gone) * 2 > len(c.core):
                 continue
             m = Match(c, have, [n for n in lacking if n not in gone], gone)
-            out.append((not first, -len(have), -(len(have) / m.core) if m.core else 0, i, m))
-        out.sort(key=lambda r: r[:4])
-        return [r[4] for r in out[:limit]]
+            rated = c.learned.get("delta", 0.0) if c.learned and c.learned.get("tier") else 0.0
+            out.append((not first, -len(have), -(len(have) / m.core) if m.core else 0, rated, i, m))
+        out.sort(key=lambda r: r[:5])
+        return [r[5] for r in out[:limit]]

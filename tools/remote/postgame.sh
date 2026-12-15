@@ -23,5 +23,10 @@ if [[ -x sim/target/release/bgsim ]]; then  # cd sim && cargo build --release
     echo "--- simulator vs the real combats of this log (tools/simeval.py)"
     python3 tools/simeval.py --exe sim/target/release/bgsim "$OUT/log.gz" 2>&1 | grep -E "miss|fights:" || true
 fi
+# Refresh odds (taverncompass/pool.py) against every shop seen so far: draws pile up outside the repo.
+DRAWS=${DRAWS:-$HOME/.local/share/taverncompass/pool-draws.jsonl}
+mkdir -p "$(dirname "$DRAWS")"
+echo "--- refresh odds vs the shops of every game so far (tools/pooleval.py, $DRAWS)"
+python3 tools/pooleval.py "$OUT/log.gz" --append "$DRAWS" --report "$DRAWS" 2>&1 | grep -vE "^  (1|2|8|12|20)%-" || true
 if [[ -s "$OUT/error.log" ]]; then echo "--- error.log (last 20 lines)"; tail -20 "$OUT/error.log"; fi
 echo "work files: $OUT"

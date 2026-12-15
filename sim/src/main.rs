@@ -1,11 +1,13 @@
 //! bgsim: combat odds for the overlay.
 //!
 //! Reads one JSON request per line on stdin, writes one JSON answer per line on stdout:
-//!   {"n": 1000, "seed": 7, "a": SIDE, "b": SIDE, "ghost": false}
+//!   {"n": 1000, "seed": 7, "turn": 7, "a": SIDE, "b": SIDE, "ghost": false}
 //!   SIDE = {"hero": "BG21_HERO_020", "powers": ["BG21_HERO_020p"], "tier": 6, "health": 30, "armor": 0,
 //!           "minions": [{"card": "BG37_180_G", "atk": 11, "hp": 7, "max_hp": 7, "golden": true,
-//!                        "kw": {"DIVINE_SHIELD": 1}, "data": [5, 5, 0, 0], "ench": ["BG32_172e"]}],
-//!           "player": {"BACON_BLOODGEMBUFFATKVALUE": 1}}
+//!                        "kw": {"DIVINE_SHIELD": 1}, "data": [5, 5, 0, 0], "ench": ["BG32_172e"], "tier": 4}],
+//!           "player": {"BACON_BLOODGEMBUFFATKVALUE": 1}, "deity": ["BGFYM_009", 13, 10]}
+//! `turn` is the game turn of the combat (hero powers that unlock on a turn check it). `deity` is
+//! the side's Deity and its stats as the combat starts: it joins the fight when it awakens.
 //! `data` is the minion's TAG_SCRIPT_DATA_NUM_1..4: the numbers its text shows now. A card that
 //! improves keeps its state in the engine's `counter`; it is found by searching for the counter
 //! whose shown numbers are these. `ench` are the minion's enchantments: those of a Magnetic
@@ -23,7 +25,7 @@ use std::io::{BufRead, Write};
 use hsbg_engine::actions::Action;
 use hsbg_engine::cards::{CardId, CardKind, db};
 use hsbg_engine::script::{Shown, script};
-use hsbg_engine::state::Minion;
+use hsbg_engine::state::{DeityState, Minion};
 use hsbg_engine::types::Kw;
 use hsbg_engine::{Game, RulesConfig};
 use serde::Deserialize;
@@ -47,6 +49,10 @@ struct MinionIn {
     /// For a minion loaded into a hero power: that power (Tavish's Lock and Load).
     #[serde(default)]
     power: String,
+    /// The minion's Tavern Tier as the game has it now (a patch can move a minion before the
+    /// engine's card data follows); it counts in the damage a winner deals. 0: the engine's.
+    #[serde(default)]
+    tier: u8,
 }
 
 #[derive(Deserialize)]
@@ -68,6 +74,9 @@ struct SideIn {
     /// Minions loaded into a hero power, summoned and fired at the start of combat.
     #[serde(default)]
     loaded: Vec<MinionIn>,
+    /// The side's Deity (card, attack, health), if it has one.
+    #[serde(default)]
+    deity: Option<(String, i32, i32)>,
 }
 
 fn one() -> u8 {
@@ -84,6 +93,8 @@ struct Request {
     b: SideIn,
     #[serde(default)]
     ghost: bool,
+    #[serde(default)]
+    turn: u32,
 }
 
 fn default_n() -> u32 {
@@ -179,6 +190,9 @@ fn build_minion(g: &mut Game, p: usize, m: &MinionIn, unknown: &mut Vec<String>,
     x.hp = m.hp;
     x.max_hp = m.max_hp.unwrap_or(m.hp).max(m.hp);
     x.golden = m.golden || x.golden;
+    if (1..=7).contains(&m.tier) {
+        x.tier = m.tier;
+    }
     let mut kw = x.kw;
     for (name, flag) in LOGGED {
         kw = Kw(kw.0 & !flag.0);
@@ -206,6 +220,11 @@ fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, unmat
         }
     }
     g.players[p].tier = s.tier.clamp(1, 7);
+    if let Some((card, atk, hp)) = &s.deity {
+        if let Some(c) = find(card, unknown) {
+            g.players[p].deity = Some(DeityState { card: c, atk: *atk, hp: *hp, golden: false, reborn: false });
+        }
+    }
     if let Some(h) = s.health {
         g.players[p].health = h.max(1);
     }
@@ -245,6 +264,9 @@ fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, unmat
 fn answer(req: Request) -> Value {
     let (mut unknown, mut unmatched) = (vec![], vec![]);
     let mut g = blank_game(req.seed);
+    if req.turn > 0 {
+        g.turn = req.turn;
+    }
     set_side(&mut g, 0, &req.a, &mut unknown, &mut unmatched);
     set_side(&mut g, 1, &req.b, &mut unknown, &mut unmatched);
     let n = req.n.clamp(1, 20000);

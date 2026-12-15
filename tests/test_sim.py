@@ -37,16 +37,16 @@ class OddsTest(unittest.TestCase):
         self.assertEqual((o.dealt, o.taken), ((12, 13), (6, 8)))  # 10th to 90th percentile of each histogram
         self.assertEqual((capped.dealt, capped.taken), ((5, 5), (5, 5)))
         rows = [[c.text for c in r] for r in ingame.fight_rows(o)]
-        self.assertEqual(rows[:2], [["本场", "胜 50% · 平 10% · 负 40%"], ["伤害", "赢了打 12–13 · 输了掉 6–8"]])
+        self.assertEqual(rows[:2], [["本场", "胜 50%  平 10%  负 40%"], ["伤害", "赢了打 12–13  输了掉 6–8"]])
 
     def test_rows(self):
         g = ev.BgGame(hero_card="H", turn=7)
         rows = [[c.text for c in r] for r in ingame.odds_rows(g, (Odds(1000, .6, .1, .3, .05, 0, []), 5))]
-        self.assertEqual(rows, [["模拟", "胜 60% · 平 10% · 负 30%"]])  # the lethal lines are in the banner
+        self.assertEqual(rows, [["模拟", "胜 60%  平 10%  负 30%"]])  # the lethal lines are in the banner
         rows = [[c.text for c in r] for r in ingame.lethal_rows(Odds(1000, .6, .1, .3, .05, 0, []))]
-        self.assertEqual(rows, [["输了", "17% 会被打死"]])  # 5% of all fights, a sixth of the losses
+        self.assertEqual(rows, [["输了 17% 会死"]])  # 5% of all fights, a sixth of the losses
         rows = [[c.text for c in r] for r in ingame.lethal_rows(Odds(1000, .07, .08, .85, .85, .02, []))]
-        self.assertEqual(rows, [["输了", "100% 会被打死"], ["赢了", "29% 能打死它"]])
+        self.assertEqual(rows, [["输了 100% 会死"], ["赢了 29% 斩杀"]])
         self.assertEqual(ingame.odds_rows(g, None), [])
 
 
@@ -55,7 +55,7 @@ class FakeWorker:
         self.asked = []
         self.done = None
 
-    def want(self, key, us, them, cap, ghost):
+    def want(self, key, us, them, cap, ghost, turn=0):
         self.asked.append((key, us, them, cap, ghost))
 
     def result(self):
@@ -82,15 +82,23 @@ class SessionOddsTest(unittest.TestCase):
             self.assertNotIn("模拟", s.panel.text())  # nothing until the simulation is back
             w.done = (w.asked[0][0], Odds(1000, .7, .1, .2, 0, .3, []))
             s.tick()
-            self.assertIn("胜 70% · 平 10% · 负 20%", s.panel.text())
-            self.assertIn("赢了 43% 能打死它", s.banner_panel.text())  # 30% of fights, of 70% won
+            self.assertIn("胜 70%  平 10%  负 20%", s.panel.text())
+            self.assertIn("赢了 43% 斩杀", s.banner_panel.text())  # 30% of fights, of 70% won
             s._in_game(g)
             self.assertEqual(len(w.asked), 1)  # same boards: not asked again
             g.shop = []  # combat: no odds
             self.assertNotIn("模拟", s._in_game(g).text())
-            g.shop, g.turn = ["x"], 7  # the board is 3 turns old now: it says little
+            g.shop, g.turn = ["x"], 7  # the board is 3 turns old now: no win rate from it
             self.assertNotIn("模拟", s._in_game(g).text())
-            self.assertEqual(len(w.asked), 1)
+            self.assertEqual(len(w.asked), 2)  # asked again after the combat
+            self.assertIsNone(s.banner_panel)  # nor a kill share while the bound says no kill
+            g.tier, g.my_board = 4, [ev.Minion("X", "甲", 5, 5, tier=3), ev.Minion("Y", "乙", 5, 5, tier=3)]
+            w.done = (w.asked[-1][0], Odds(1000, .7, .1, .2, 0, .3, []))
+            s.tick()  # 4 + 3 + 3 >= 9 health: a win can kill; the old board says how often
+            self.assertEqual(s.banner_panel.text(), "[下一场] 赢了 43% 斩杀 按第 4 回合阵容")
+            w.done = (w.asked[-1][0], Odds(1000, .7, .1, .2, 0, 0, []))
+            s.tick()  # the simulation finds no kill: the bound stays
+            self.assertIn("赢了可能斩杀 你满伤 10  它 9 血", s.banner_panel.text())
             store.close()
 
 
@@ -131,18 +139,18 @@ class ScreenClockTest(unittest.TestCase):
             self.assertNotIn("上次交手", s.panel.text())  # its board is on the screen
             self.assertEqual(s._shown_game().opponents[seat].health, before)  # health before the combat
             self.assertEqual(s.banner_panel.rows[0][0].text, "模拟中…")  # the strip at the top of the game
-            self.assertTrue(s.banner_panel.title.startswith("本场 · 对 "))
+            self.assertTrue(s.banner_panel.title.startswith("对 "))
             w.done = (key, Odds(1000, .55, .15, .3, 0, 0, []))
             s.tick()
             self.assertNotIn("胜 55%", s.panel.text())  # in the banner only
-            self.assertEqual(s.banner_panel.rows[0][0].text, "胜 55% · 平 15% · 负 30%")
+            self.assertEqual(s.banner_panel.rows[0][0].text, "胜 55%  平 15%  负 30%")
             ghost = copy.deepcopy(s._held)
             ghost.opponents[seat].dead_turn = 2  # a dead player's last board: it takes no damage
             strip = ingame.fight_strip(ghost, Odds(1000, .6, .1, .3, 0, 0, [], [], (9, 12), (4, 6)), False)
-            self.assertTrue(strip.title.endswith("的旧阵容（已出局）"))
+            self.assertTrue(strip.title.endswith(" 旧阵容"))
             self.assertEqual(strip.rows[1][0].text, "输了掉 4–6")  # no "赢了打"
             strip = ingame.fight_strip(s._held, Odds(1000, .2, .1, .7, .35, .05, []), False)
-            self.assertEqual([r[0].text for r in strip.rows[1:]], ["输了 50% 会被打死", "赢了 25% 能打死它"])
+            self.assertEqual([r[0].text for r in strip.rows[1:]], ["输了 50% 会死", "赢了 25% 斩杀"])
             s.odds_strip = False  # the player turned the strip off
             s.refresh()
             self.assertIsNone(s.banner_panel)
@@ -200,7 +208,7 @@ class WorkerTest(unittest.TestCase):
         gate, seen = threading.Event(), []
 
         class Sim:
-            def run(self, us, them, n, seed=1, ghost=False):
+            def run(self, us, them, n, seed=1, ghost=False, turn=0):
                 seen.append(us["tier"])
                 gate.wait(5)
                 if us["tier"] == 9:
@@ -246,3 +254,41 @@ class PoolTest(unittest.TestCase):
         self.assertAlmostEqual(pool._none_shown({"a": 1, "b": 1, "c": 2}, ["a", "b"], 2), 1 / 6)
         both = pool.refresh_any(g, [name, next(n for n in offered if n != name)])
         self.assertTrue(after < both < 1)
+
+
+BGSIM = Path(__file__).resolve().parent.parent / "sim" / "target" / "release" / "bgsim"
+
+
+@unittest.skipUnless(BGSIM.exists(), "bgsim not built (cd sim && cargo build --release)")
+class BgsimTest(unittest.TestCase):
+    def test_turn_and_deity_reach_the_engine(self):
+        """A turn-7 fight simulated as a sure win and lost: Vanndar's power copies a minion from
+        turn 7 on, and the opponent's N'Zoth (13/10, grown by its Aberrations) wakes up."""
+        from taverncompass.sim import Simulator
+        us = {"hero": "TB_BaconShop_HERO_56", "powers": ["TB_BaconShop_HP_024", "TB_BaconShop_HP_064"], "tier": 6,
+              "health": 30, "armor": 4, "player": {"NUM_SPELLS_PLAYED_THIS_GAME": 6, "3088": 6, "3873": 4},
+              "minions": [{"card": "BG28_595", "atk": 11, "hp": 9, "max_hp": 9, "kw": {"REBORN": 1},
+                           "ench": ["BG34_637e", "TB_BaconShop_HP_024e2"]},
+                          {"card": "BG37_012", "atk": 10, "hp": 14, "max_hp": 14, "ench": ["BG36_624e", "BG34_637e"]}],
+              "deity": ["BGFYM_009", 3, 2]}
+        them = {"hero": "BG22_HERO_003", "powers": ["BG22_HERO_003p", "BG34_HERO_000p"], "tier": 4, "health": 23,
+                "player": {"3088": 10, "3873": 2, "4639": 3, "2878": 1, "4768": 3},
+                "minions": [{"card": "BG36_113", "atk": 2, "hp": 1, "max_hp": 1,
+                             "kw": {"TAUNT": 1, "REBORN": 1, "DEATHRATTLE": 1}, "data": [2, 1, 0, 0]},
+                            {"card": "BG36_106", "atk": 8, "hp": 8, "max_hp": 8, "data": [4, 4, 0, 0],
+                             "ench": ["BG36_106e"]},
+                            {"card": "BG36_099", "atk": 3, "hp": 4, "max_hp": 4, "data": [2, 2, 0, 0]}],
+                "deity": ["BGFYM_009", 13, 10]}
+        sim = Simulator(BGSIM)
+        try:
+            def rates(a, b, turn):
+                ans = sim.run(a, b, 500, 1, False, turn)
+                return ans["win"] / ans["n"], ans["loss"] / ans["n"]
+            no_deity = [{k: v for k, v in s.items() if k != "deity"} for s in (us, them)]
+            self.assertEqual(rates(*no_deity, 7), (1.0, 0.0))  # what we showed before
+            win, loss = rates(us, them, 7)
+            self.assertLess(win, 0.1)
+            self.assertGreater(loss, 0.3)
+            self.assertGreater(rates(us, them, 6)[0], 0.3)  # before turn 7 Vanndar copies nothing
+        finally:
+            sim.close()

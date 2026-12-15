@@ -136,6 +136,17 @@ class Store:
         finally:
             self.db.row_factory = None
 
+    def count(self) -> int:
+        return self.db.execute("SELECT COUNT(*) FROM games").fetchone()[0]
+
+    def rows(self) -> list[sqlite3.Row]:
+        """Every game, oldest first: what the comp ratings learn from (share.Sync.write_ratings)."""
+        self.db.row_factory = sqlite3.Row
+        try:
+            return self.db.execute("SELECT * FROM games ORDER BY ended_at").fetchall()
+        finally:
+            self.db.row_factory = None
+
     def set_shared(self, seed: str, at: float) -> None:
         self.db.execute("UPDATE games SET shared_at = ? WHERE seed = ?", (at, seed))
         self.db.commit()

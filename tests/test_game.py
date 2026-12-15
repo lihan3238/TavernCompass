@@ -266,10 +266,10 @@ class LastOpponentLeavesTest(unittest.TestCase):
         t, _ = replay(lines[:fight], folder=LAST_LEAVES_FOLDER)
         g = t.game
         self.assertTrue(g.won_already and not g.finished)
-        self.assertIn("你已是第 1 名", ingame.left_block(g).text())
+        self.assertIn("第 1 名已定", ingame.left_block(g).text())
         self.assertIsNone(ingame.banner(g))  # 2 health against its old board: it would warn otherwise
         g.opponents[3].dead_turn = None
-        self.assertIn("可能被打死", ingame.banner(g).text())
+        self.assertIn("输了可能死", ingame.banner(g).text())
 
 
 class SharedRoundTest(unittest.TestCase):

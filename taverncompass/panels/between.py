@@ -12,7 +12,7 @@ def waiting(status: str, problem: str | None = None, rating: int | None = None, 
     spells out its final board (`shown`: that game's seed)."""
     rows = [[Cell(problem, "bad")]] if problem else []
     trend = f" {sparkline(ratings)}" if len(ratings) >= 2 else ""
-    rows.append([Cell("等待酒馆战棋对局…")] + ([Cell(f"分数 {rating}{trend}", "dim")] if rating else []))
+    rows.append([Cell("等待对局")] + ([Cell(f"分数 {rating}{trend}", "dim")] if rating else []))
     if session:
         rows += [[]] + session_rows(session, shown)
     return Panel("waiting", "酒馆罗盘", rows=rows,
@@ -27,10 +27,10 @@ def session_rows(games, shown: str | None) -> list:
     a click on one spells out its final board (shown: that game's seed)."""
     places = [g["place"] for g in games]
     rated = [g for g in games if g["before"] is not None and g["after"] is not None]
-    head = f"本次 {len(games)} 局 · 平均 {sum(places) / len(places):.1f} 名"
+    head = f"本次 {len(games)} 局  均 {sum(places) / len(places):.1f} 名"
     if rated:
         start, end = rated[-1]["before"], rated[0]["after"]
-        head += f" · 分数 {end - start:+d}（{start} 起）"
+        head += f"  {start}→{end}  {end - start:+d}"
     rows = [[Cell(head, "dim")]]
     for g in games[:SESSION_SHOWN]:
         act = f"game:{g['seed']}"
@@ -55,20 +55,20 @@ def final_minion_text(m) -> str:
 def interrupted(game: BgGame) -> Panel:
     """The client stopped in the middle of a game (crash, quit, lost connection and restart)."""
     return Panel("waiting", "对局中断", rows=[
-        [Cell(f"{game.hero_name or '这局'} · 第 {game.turn} 回合时炉石关掉了", "bad")],
-        [Cell("重连回这局后接着显示；开了新的一局就从新的一局开始", "dim")]])
+        [Cell(f"{game.hero_name or '这局'}  第 {game.turn} 回合中断", "bad")],
+        [Cell("重连后继续", "dim")]])
 
 
 def guide_status(book) -> list[Cell]:
     """Between games: how many comps were imported, and what in the files needs fixing."""
     if book is None or (not book.comps and not book.errors):
         return []
-    out = [Cell(f"攻略：{len(book.comps)} 个流派", "dim")] if book.comps else []
+    out = [Cell(f"攻略 {len(book.comps)} 个流派", "dim")] if book.comps else []
     out += [Cell(e, "bad") for e in book.errors[:3]]
     unknown = [(c.name, n) for c in book.comps for n in c.unknown]
     if unknown:
         shown = "、".join(f"{n}（{c}）" for c, n in unknown[:4]) + ("…" if len(unknown) > 4 else "")
-        out.append(Cell(f"没认出 {len(unknown)} 个名字：{shown}", "bad"))
+        out.append(Cell(f"认不出 {len(unknown)} 个名字：{shown}", "bad"))
     return out
 
 
@@ -103,7 +103,7 @@ def game_end(game: BgGame, rating=None, session=(), shown: str | None = None) ->
     elif game.spectated:
         result = Cell("离开观战", "dim")
     else:
-        result = Cell("对局中断，没有结果", "dim")
+        result = Cell("对局中断", "dim")
     rows = [[Cell(game.hero_name or game.hero_card, "bold"), result, Cell(f"{game.turn} 回合", "dim")]]
     if game.final_board:
         n = sum(1 for m in game.final_board if game.comp in m.races or "ALL" in m.races)
@@ -113,11 +113,11 @@ def game_end(game: BgGame, rating=None, session=(), shown: str | None = None) ->
         recs = game.turns.values()
         rows.append([Cell("战斗", "dim"), Cell(record_text(game))])
         unspent = sum(r.unspent for r in recs)
-        rows.append([Cell("操作", "dim"), Cell(f"刷新 {sum(r.rerolls for r in recs)} 次 · 冻结 {sum(r.freezes for r in recs)} 次"
-                                              + (f" · 剩下没花的铸币 {unspent}" if unspent else ""), "")])
+        rows.append([Cell("操作", "dim"), Cell(f"刷新 {sum(r.rerolls for r in recs)}  冻结 {sum(r.freezes for r in recs)}"
+                                              + (f"  浪费铸币 {unspent}" if unspent else ""), "")])
     if rating and rating[0] is not None and rating[1] is not None:
         d = rating[1] - rating[0]
-        rows.append([Cell("分数", "dim"), Cell(f"{rating[0]} → {rating[1]}（{d:+d}）", "good" if d > 0 else "bad" if d < 0 else "")])
+        rows.append([Cell("分数", "dim"), Cell(f"{rating[0]} → {rating[1]}  {d:+d}", "good" if d > 0 else "bad" if d < 0 else "")])
     if session:
         rows += [[]] + session_rows(session, shown)
     return Panel("end", watched("对局结束", game), rows=rows)

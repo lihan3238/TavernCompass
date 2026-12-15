@@ -28,7 +28,7 @@ def lobby(game: BgGame, shown: int | None = None) -> Panel | None:
             rows.append([Cell("  " + board_summary(o.board, 2), "dim", act)])
         if o.player_id == shown and o.board:
             rows += [[Cell("  " + line, "", act)] for line in board_lines(o.board, per_row=1)]
-    return Panel("lobby", "全体对手", rows=rows, compact=True)
+    return Panel("lobby", "对手", rows=rows, compact=True)
 
 
 def leaderboard_slot(width: int, height: int, x: float, y: float) -> int | None:
@@ -65,17 +65,17 @@ def seat_card(game: BgGame, seat: int) -> Panel | None:
     if o is None or game.finished or not game.hero_card:
         return None
     state = f"第 {o.dead_turn} 回合出局" if o.dead_turn is not None else \
-        f"血 {hp_text(o.health, o.armor)}"
-    rows = [[Cell(f"{state} · 酒馆 {o.tier} 级" + (f" · 三连 {o.triples}" if o.triples else ""), "dim")]]
+        f"{hp_text(o.health, o.armor)} 血"
+    rows = [[Cell(f"{state}  {o.tier} 本" + (f"  三连 {o.triples}" if o.triples else ""), "dim")]]
     ups = "  ".join(f"{TIER_MARK[t - 1]}{turn}" for t, turn in sorted(o.tier_turns.items()) if 2 <= t <= 7)
     if ups:
-        rows.append([Cell(f"升本回合 {ups}", "dim")])
+        rows.append([Cell(f"升本 {ups}", "dim")])
     if o.triples_by_tier:
-        rows.append([Cell("三连：" + "  ".join(f"{TIER_MARK[t - 1]}×{n}" for t, n in sorted(o.triples_by_tier.items())),
+        rows.append([Cell("三连 " + "  ".join(f"{TIER_MARK[t - 1]}×{n}" for t, n in sorted(o.triples_by_tier.items())),
                           "dim")])
     if o.board:
-        rows.append([Cell(f"{ago_text(game.turn - o.board_turn)}：{board_summary(o.board)}")])
+        rows.append([Cell(f"{ago_text(game.turn - o.board_turn)}  {board_summary(o.board)}")])
         rows += [[Cell(line)] for line in board_lines(o.board, per_row=1)]
     else:
-        rows.append([Cell("还没和它交过手", "dim")])
+        rows.append([Cell("未交手", "dim")])
     return Panel("seat", o.hero_name or "?", rows=rows)

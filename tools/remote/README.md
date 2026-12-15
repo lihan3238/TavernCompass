@@ -12,7 +12,7 @@ export TC_HOST=我的游戏电脑   # ssh 别名
 | --- | --- |
 | `deploy.sh [--restart]` | 把程序复制到那边的 `%USERPROFILE%\TavernCompass`。`bgsim.exe` 只在变了时才传。加 `--restart` 会在桌面会话里重启浮窗（用一个计划任务 `TavernCompass`） |
 | `watch.sh` | 每 20 秒检查一次，每有变化打一行：开局、结束（附 HDT 的名次和分数）、`error.log` 增长、浮窗或炉石的进程起停 |
-| `postgame.sh` | 一局结束后，取回日志、HDT 结果和浮窗的 trace，比较本程序、hslog（HearthSim 的日志解析库，用作对照）和 HDT 给出的名次、英雄、终局阵容和分数，再评估模拟准确率 |
+| `postgame.sh` | 一局结束后，取回日志、HDT 结果和浮窗的 trace，比较本程序、hslog（HearthSim 的日志解析库，用作对照）和 HDT 给出的名次、英雄、终局阵容和分数，再评估模拟准确率；每局的商店抽牌累积到 `~/.local/share/taverncompass/pool-draws.jsonl`，用 `tools/pooleval.py` 检验刷新概率 |
 | `ps.sh 脚本.ps1` | 在那边运行一个 PowerShell 脚本 |
 
 `postgame.sh` 用到的对照环境：
