@@ -5,7 +5,8 @@ Replays a fixture through the real Session and draws each panel with the real Ov
 (tkinter) class, then captures each window with ImageMagick's `import`. Run under an X
 display (WSLg works). Chinese text uses Microsoft YaHei from the Windows fonts folder when it
 is there, at 125% scaling (a common 1080p desktop setting), so sizes match the real overlay:
-  python3 tools/preview.py OUT_DIR [--guides DIR]
+  python3 tools/preview.py OUT_DIR [--guides DIR] [--readme]
+The README's picture: python3 tools/preview.py OUT_DIR --guides guides --readme
 """
 import argparse
 import os
@@ -42,6 +43,21 @@ def moments(lines, g2):
             ("5-end", len(lines))]
 
 
+def label_font(size: int):
+    """A font with Chinese for the outline labels: Microsoft YaHei, else what fontconfig offers."""
+    from PIL import ImageFont
+    candidates = [WIN_FONTS / "msyh.ttc"]
+    try:
+        found = subprocess.run(["fc-match", "-f", "%{file}", ":lang=zh"], capture_output=True, text=True).stdout
+        candidates.append(Path(found))
+    except OSError:
+        pass
+    for f in candidates:
+        if f.is_file():
+            return ImageFont.truetype(str(f), size)
+    return ImageFont.load_default()
+
+
 def screen(path: Path, shots: dict):
     """The windows where layout.spot puts them on a 1920x1080 game, over outlines of the game's own
     parts (from HDT's geometry): any overlap shows."""
@@ -63,6 +79,12 @@ def screen(path: Path, shots: dict):
     d.rectangle([620, 920, 1225, 1079], outline="#6a5a8a", width=2)  # hand
     d.rectangle([1003, 680, 1291, 972], outline="#8a3b6e", width=2)  # hero power zone
     d.rectangle([1536, 356, 1676, 464], outline="#8a8a3b", width=2)  # anomaly icon
+    font = label_font(22)
+    for text, xy, color in (("排行榜", (244, 128), "#8a6d3b"), ("酒馆", (490, 266), "#3b6e8a"),
+                            ("你的随从", (490, 682), "#3b8a5a"), ("手牌", (630, 886), "#6a5a8a"),
+                            ("英雄和技能", (1013, 688), "#8a3b6e"), ("规则", (1546, 322), "#8a8a3b"),
+                            ("游戏画面（4:3）", (x0 + 12, 1040), "#555b66")):
+        d.text(xy, text, fill=color, font=font)
     placed = {}
     for key in ("main", "guide", "banner", "lobby", "tiers"):
         if key not in shots:
@@ -79,6 +101,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
     ap.add_argument("--guides", help="a guides folder to show comps from")
+    ap.add_argument("--readme", action="store_true", help="also write docs/images/overlay.png (the turn-9 screen)")
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -136,7 +159,7 @@ def main():
             root.after(150)
             root.update()
             png = out / f"{name}-{key}.png"
-            subprocess.run(["import", "-window", w.root.wm_frame(), str(png)], check=True)
+            subprocess.run(["import", "-silent", "-window", w.root.wm_frame(), str(png)], check=True)  # -silent: no bell per shot
             shots[key] = png
             if key != "hover":
                 size = (w.root.winfo_reqwidth(), w.root.winfo_reqheight())
@@ -145,6 +168,13 @@ def main():
         screen(out / f"{name}-screen.png", shots)
     root.destroy()
     store.close()
+    if args.readme:
+        from PIL import Image
+        img = Image.open(out / "4-turn9-shop-screen.png").resize((1280, 720), Image.LANCZOS)
+        dest = ROOT / "docs" / "images" / "overlay.png"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        img.save(dest, optimize=True)
+        print(dest)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,8 @@
 """Pieces every panel uses: cells, styles, number formats, card and board text."""
 from __future__ import annotations
 
+import re
+
 from dataclasses import asdict, dataclass, field
 from .. import cards
 from ..events import BgGame, RACE_ZH
@@ -175,6 +177,60 @@ def record_text(game: BgGame) -> str:
 
 def pct(x: float) -> str:
     return f"{x * 100:.0f}%"
+
+
+TOKEN = re.compile(r"[A-Za-z0-9.+\-/%~–]+|\s+|.")
+NO_LINE_START = set("，。、：；）」』·…%！？,.:;)")
+NO_LINE_END = set("第（「『(")
+TEXT_CHARS = 12  # CJK characters of free text a line in the strip windows (YaHei 8 pt, ~180 px)
+SEP = " · "
+
+
+def text_width(s: str) -> float:
+    """Width in CJK characters (Microsoft YaHei): a Latin letter or digit about half of one, a
+    space or a middle dot less."""
+    return sum(1 if ord(c) >= 0x2E80 else 0.3 if c in " ·" else 0.55 for c in s)
+
+
+def _wrap_unit(text: str, width: float) -> list[str]:
+    """Chinese breaks anywhere; a run of Latin letters or digits stays whole; closing punctuation
+    never starts a line and "第" or an opening bracket never ends one (the character next to it
+    moves down instead)."""
+    lines, cur = [], ""
+    for tok in TOKEN.findall(text):
+        if not cur or tok.isspace() or text_width(cur + tok) <= width:
+            cur += tok if cur or not tok.isspace() else ""
+            continue
+        kept = cur.rstrip()
+        if len(kept) > 1 and (tok[0] in NO_LINE_START or kept[-1] in NO_LINE_END):
+            lines.append(kept[:-1].rstrip())
+            cur = cur[len(kept) - 1:] + tok if kept[-1] in NO_LINE_END else kept[-1] + tok
+        else:
+            lines.append(kept)
+            cur = tok
+    return lines + ([cur.rstrip()] if cur.strip() else [])
+
+
+def wrap(text: str, width: float = TEXT_CHARS) -> list[str]:
+    """Free text in lines of at most `width` CJK characters, broken at " · " where it can be."""
+    lines: list[str] = []
+    for unit in text.split(SEP):
+        if lines and text_width(lines[-1] + SEP + unit) <= width:
+            lines[-1] += SEP + unit
+        else:
+            lines += _wrap_unit(unit, width)
+    if len(lines) >= 2 and text_width(lines[-1]) < 2 and SEP in lines[-2]:  # no lone "换" on a line
+        head, tail = lines[-2].rsplit(SEP, 1)
+        if text_width(tail + SEP + lines[-1]) <= width:
+            lines[-2:] = [head, tail + SEP + lines[-1]]
+    return lines
+
+
+def text_rows(label: str, text: str, style: str = "", tag: str | None = None, label_style: str = "dim",
+              width: float = TEXT_CHARS) -> list:
+    """A labelled line of free text in a narrow window, wrapped onto as many rows as it needs."""
+    return [[Cell(label, label_style, tag) if i == 0 and label else Cell(""), Cell(line, style, tag)]
+            for i, line in enumerate(wrap(text, width))]
 
 
 def pack(names, width: int) -> list[str]:

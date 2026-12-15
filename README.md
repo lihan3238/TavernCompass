@@ -4,6 +4,10 @@
 
 > An open-source Hearthstone Battlegrounds overlay for Windows, built for the Chinese (NetEase) client. It reads only the game's own log: no memory reading, no injection. Comp guides and anonymous game results are shared through community nodes that replicate each other's data, so the community does not depend on any central server. UI and docs are in Chinese.
 
+![第 9 回合的示意图](docs/images/overlay.png)
+
+示意图：深色的是浮窗，彩色框是游戏自己的界面区域。浮窗只占游戏画面两边的空白竖条和顶部正中。图由 `tools/preview.py` 用测试对局生成，不是真实截图。
+
 ## 功能
 
 对局中：

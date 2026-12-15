@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .. import cards
 from ..events import RACE_ZH, BgGame
-from .base import Cell, Panel, ago_text, board_summary, card_rows, hp_text, pct, race_tabs, watched
+from .base import Cell, Panel, ago_text, board_summary, card_rows, hp_text, pct, race_tabs, text_rows, watched
 
 
 def guide_rows(game: BgGame, matches, pinned: str | None = None, listing: bool = False) -> list:
@@ -20,17 +20,16 @@ def guide_rows(game: BgGame, matches, pinned: str | None = None, listing: bool =
         return [[Cell("流派", "dim", "guide:list"), Cell(f"本局能玩 {len(matches)} 个 · 点此挑选", "", "guide:list")]]
     rating = f" · {c.rating}" if c.rating else ""
     more = " ▾" if listing else " · 换" if len(matches) > 1 else ""
-    rows = [[Cell("流派", "dim", "guide:list"),
-             Cell(f"{c.name}{rating} · 核心 {len(top.have)}/{top.core}{' · 已选' if chosen else ''}{more}",
-                  "gold" if chosen else "bold", "guide:list")]]
+    rows = text_rows("流派", f"{c.name}{rating} · 核心 {len(top.have)}/{top.core}{' · 已选' if chosen else ''}{more}",
+                     "gold" if chosen else "bold", "guide:list")
     if listing:
         for m in matches:
             mark = "✓ " if pinned is not None and m.comp.key == pinned else ""
             r = f" · {m.comp.rating}" if m.comp.rating else ""
-            rows.append([Cell(""), Cell(f"{mark}{m.comp.name}{r} · 核心 {len(m.have)}/{m.core}",
-                                        "gold" if mark else "", f"guide:pick:{m.comp.key}")])
-        rows.append([Cell(""), Cell("✓ 自动（按手上的核心卡）" if pinned is None else "自动（按手上的核心卡）",
-                                    "gold" if pinned is None else "dim", "guide:auto")])
+            rows += text_rows("", f"{mark}{m.comp.name}{r} · 核心 {len(m.have)}/{m.core}", "gold" if mark else "",
+                              f"guide:pick:{m.comp.key}")
+        rows += text_rows("", "✓ 自动（按手上的核心卡）" if pinned is None else "自动（按手上的核心卡）",
+                          "gold" if pinned is None else "dim", "guide:auto")
         return rows
     rows += card_rows("已有", top.have, "good")  # on the board or in hand
     rows += card_rows("缺", top.missing)
@@ -41,11 +40,10 @@ def guide_rows(game: BgGame, matches, pinned: str | None = None, listing: bool =
     if chosen:  # the full list only for a comp you picked
         rows += card_rows("辅助", c.extra, "dim")
     if c.timing:
-        rows.append([Cell("成型", "dim"), Cell(c.timing)])
+        rows += text_rows("成型", c.timing)
     if not chosen and len(matches) > 1:
         m = matches[1]
-        rows.append([Cell("备选", "dim", f"guide:pick:{m.comp.key}"),
-                     Cell(f"{m.comp.name} · 核心 {len(m.have)}/{m.core}", "dim", f"guide:pick:{m.comp.key}")])
+        rows += text_rows("备选", f"{m.comp.name} · 核心 {len(m.have)}/{m.core}", "dim", f"guide:pick:{m.comp.key}")
     return rows
 
 

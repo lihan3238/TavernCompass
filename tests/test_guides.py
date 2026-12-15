@@ -93,7 +93,7 @@ class BookTest(unittest.TestCase):
         g = ev.BgGame(hero_card="H", hero_name="我", turn=9, tier=5, owned=["拔线机"], shop=["报废废铁回收机", "小鬼"])
         g.confirmed_races.update({"BEAST", "DEMON", "MECHANICAL", "PIRATE", "QUILBOAR"})
         text = ingame.guide_block(g, self.book.matches(g.lobby_races, g.owned)).text()
-        self.assertIn("流派 机械发射机 · T1 · 核心 1/4 · 换", text)
+        self.assertIn("流派 机械发射机 · T1 |  核心 1/4 · 换", text)  # wrapped at a " · " to fit the strip
         self.assertIn("缺 ③机器人发射机 |  ③偏折机器人 |  ⑤报废废铁回收机", text)  # by tavern tier, two a line
         self.assertIn("已有 ①拔线机", text)  # owned core cards too
         self.assertIn("商店有 ⑤报废废铁回收机", text)
@@ -128,7 +128,7 @@ class BookTest(unittest.TestCase):
         auto = self.book.matches(lobby, g.owned, limit=None)
         pirates = auto[1].comp.key
         listed = ingame.guide_block(g, auto, guide=(None, True))
-        picks = [c.action for r in listed.rows for c in r if c.action.startswith("guide:")]
+        picks = list(dict.fromkeys(c.action for r in listed.rows for c in r if c.action.startswith("guide:")))
         self.assertEqual(picks[-3:], [f"guide:pick:{auto[0].comp.key}", f"guide:pick:{pirates}", "guide:auto"])
         self.assertIn("✓ 自动", listed.text())
         empty = ev.BgGame(hero_card="H", hero_name="我", turn=2, tier=1)
@@ -245,3 +245,27 @@ class SourcesTest(unittest.TestCase):
             (mine / "mine.txt").write_text(base.replace("评级：T1", "评级：T2") + f"基于：{first}\n", encoding="utf-8")
             book.refresh()
             self.assertEqual([(c.rating, c.parent) for c in book.comps], [("T2", first)])  # the revision only
+
+
+class StripWidthTest(unittest.TestCase):
+    """The guide window sits in the narrow strip right of the game: no line of it may be wider
+    than the strip, whatever a guide calls its comps (the seed guides have long names)."""
+
+    def test_every_seed_comp_fits(self):
+        from taverncompass.panels.base import TEXT_CHARS, text_width, wrap
+        self.assertEqual(wrap("机械发射机 · T1 · 核心 1/4 · 换"), ["机械发射机 · T1", "核心 1/4 · 换"])
+        self.assertEqual(wrap("5 本拿到废铁枪骑士后，第 9–11 回合"), ["5 本拿到废铁枪骑士后，", "第 9–11 回合"])
+        root = Path(__file__).resolve().parent.parent
+        book = GuideBook(Path("/nonexistent"), builtin=root / "guides")
+        book.refresh()
+        g = ev.BgGame(hero_card="H", hero_name="我", turn=9, tier=5)
+        for c in book.comps:
+            lobby = list(c.tribes) + [r for r in ("BEAST", "DEMON", "MECHANICAL", "PIRATE", "UNDEAD") if r not in c.tribes]
+            g.confirmed_races = set(lobby[:5])
+            g.owned = c.core[:1]
+            m = book.matches(lobby[:5], g.owned, limit=None, pinned=c.key)
+            for listing in (False, True):
+                block = ingame.guide_block(g, m, guide=(c.key, listing))
+                for row in block.rows:
+                    self.assertLessEqual(text_width(row[-1].text), TEXT_CHARS, (c.name, row[-1].text))
+
