@@ -4,11 +4,12 @@
 
 ## 硬约束
 
-- **只读日志和本机文件，不读游戏内存，不注入，不干预客户端的连接。** 对局状态只来自 `Power.log`；分数只来自 HDT 写的 `%APPDATA%\HearthstoneDeckTracker\BgsLastGames.xml`。
+- **只读日志、本机文件和游戏内存，不写内存，不注入，不干预客户端的连接。** 对局状态来自 `Power.log`。内存只用 `memory.py` 读（进程只开 `PROCESS_VM_READ`），只读游戏界面上显示、日志里没有的：本局 5 个种族、局末分数；像 Firestone 那样不读游戏不给玩家看的（比如 `m_raceCounts`）。加读别的东西前先确认游戏界面上显示它。玩家关掉读内存（`read_memory`）时，分数只来自 HDT 写的 `%APPDATA%\HearthstoneDeckTracker\BgsLastGames.xml`。
 - **不用未授权的统计**：HSReplay 和 Firestone 的数据（static.zerotoheroes.com）条款要求书面许可，炉石盒子没有接口。全局英雄、饰品、流派统计只来自玩家自己的 `hero_stats.json`（格式见 README）或社区节点；其余统计只用本机战绩。
 - **参考项目**（浅克隆到临时目录读，不放进本仓库，不运行里面的代码，不照抄无许可或 GPL 代码）：
   - Firestone（Zero-to-Heroes/firestone）无许可证，只读思路；它的日志转事件层 hs-game-converter-csharp-port 是 MIT；模拟器 `@firestone-hs/simulate-bgs-battle` 保留所有权利。
   - HDT 和 HSTracker 官方仓库已改为保留所有权利；参考 MIT 时期的分支：HDT 用 jbzdarkid/Hearthstone-Deck-Tracker（v1.60.7），HSTracker 用 Archer222arc/HSTracker（v3.7.1）和 BubbleCal/HSTracker。
+  - 读内存：Zero-to-Heroes/unity-spy-.net4.5（MIT，UnitySpy 的炉石分支，Firestone 用它）。`memory.OFF` 是它 `MonoLibraryOffsets.cs` 里 Unity 6000.3 x64 那一组；炉石升级 Unity 后读不到时（`error.log` 里有 `reading game memory`），对照它更新。字段名和路径看它的 `UnitySpy.HearthstoneLib`。
   - MIT：AutoTavern（MCG-NJU）、Gallo13th/HSBRSIM 的 `rust/`、kumatch/hsbg-kifu（日志字段 `docs/log-schema.md`）、python-hearthstone、hslog。
   - GPL/AGPL：cinder-hs、bg-sim、tavern-ledger，只借鉴思路（本项目是 AGPL-3.0，但仍不照抄）。
   - 卡牌数据来自 HearthstoneJSON，版权归暴雪。
@@ -40,7 +41,7 @@
   - 从菜单投降（夹具 `bg_concede`）：本方玩家实体上 tag 3479 变 1，紧接着本方英雄得到名次，然后客户端离开这局：没有 `PLAYSTATE`=LOST，也没有 `STATE=COMPLETE`，下一局的 CREATE_GAME 换了种子。所以这一局按那个名次马上结束（`Tracker._left`），不算中断。还活着的对手的名次停在离开那一刻，可能和本方重复。
   - 只剩两人、对方在买牌阶段离开（夹具 `bg_last_leaves`）：本方名次先变 1，之后还要和对方的旧阵容打一场，输了 `PLAYSTATE`=LOST，名次仍是 1。所以名次只认名次标签。对手全部出局后（`BgGame.won_already`）不再提醒、不再模拟。
 - **终局阵容**：`PLAYSTATE` 那一刻本方在 PLAY 区的随从，与 HDT 的 FinalBoard 逐个攻防一致。
-- **种族**：只带一个 `BACON_SUBSET_<X>` 标签的卡（英雄卡也算）确认种族 X；带两个的不算。其余是玩家点选的，再按卡池随从的 `CARDRACE` 计数补足 5 个；确认的和点选的超过 5 个时卡牌优先（`BgGame.wrong_clicks`）。标签拼写：`MECH`、`QUILLBOAR`、`ELEMENTALS`。完整的 5 个种族不在日志里（HDT 读内存），但选英雄界面和局内游戏都显示，所以只在选英雄时和要补全、纠正时让玩家点。
+- **种族**：只带一个 `BACON_SUBSET_<X>` 标签的卡（英雄卡也算）确认种族 X；带两个的不算。其余是玩家点选的，再按卡池随从的 `CARDRACE` 计数补足 5 个；确认的和点选的超过 5 个时卡牌优先（`BgGame.wrong_clicks`）。标签拼写：`MECH`、`QUILLBOAR`、`ELEMENTALS`。完整的 5 个种族不在日志里，从内存读（`GameState.s_instance.m_availableRacesInBattlegroundsExcludingAmalgam`，TAG_RACE 编号），选英雄时就有；读数和卡牌确认的冲突时不收。读到的当作确认的，读不到时才让玩家点（选英雄时和要补全、纠正时）。
 - **对手**：
   - 座位号是英雄实体上的 `PLAYER_ID`，不是对局里的 PlayerID。下一个对手看本地玩家实体的 `NEXT_OPPONENT_PLAYER_ID`；第一个对手的这个标签在 CREATE_GAME 的玩家块里，早于 GameType 行。
   - 每个座位恰有一个常驻排行榜英雄：SETASIDE 且 CONTROLLER 不是本方，带名次、酒馆等级、三连。血量 = `HEALTH` + `ARMOR` − `DAMAGE`，护甲分开显示；降到 0 以下即出局。每场战斗另建的英雄副本战后移除，不能用来定座位英雄，但 PLAY 区那个带座位号，用来认这场的对手。
@@ -55,12 +56,12 @@
 - **多局日志**：本方 PlayerID 每局都会变（按 CREATE_GAME 分段解析）。`GAME_SEED` 每局唯一，是数据库主键。
 - **观战**：`Begin Spectating`（不含"2nd"）到 `End Spectator` 之间开始的对局不入库。行的格式取自 Firestone 的 MIT 转换器，还没在真实日志里见过：第一次观战后核对并做夹具。
 - **日志文件**：只跟名字最大的 `Logs\Hearthstone_<时间>` 目录，否则会把旧对局当直播重放；客户端退出时 `Power.log` 改名为 `Power_old.log`。`log.config` 的 `[Power]` 需要 `LogLevel=1`、`FilePrinting=True`、`Verbose=True`；安装目录的 `client.config` 还要有 `[Log]` `FileSizeLimit.Int=-1`（HDT 和 Firestone 都写），否则 `Power.log` 到约 10 MB 就不再写，浮窗停在那一刻（2026-12-15 在没装 HDT 的机器上，第二局中途停在 10,247,254 字节）。
-- **日志里没有的**：分数和本局的 5 个种族。试过把 EndOfGame、Net、Packets、Bob、Rachelle、Ben、Party、Zone 类日志全开（2026-12-15）：`Net.log` 只在登录和局末记 `OnNetCacheObjReceived SAVE --> NetCacheBaconRatingInfo`，不写数值。不必再试。
+- **日志里没有的**：分数和本局的 5 个种族，都从内存读（分数在 `GameState.s_instance.m_gameEntity` 的 `RatingChangeData`：`_NewRating` 和 `_RatingChange`，局末才有）。每局（和每次重连）一个新的 `GameState`，`Session._read_memory` 按它第一次出现时的对局认读数属于哪局。试过把 EndOfGame、Net、Packets、Bob、Rachelle、Ben、Party、Zone 类日志全开（2026-12-15）：`Net.log` 只在登录和局末记 `OnNetCacheObjReceived SAVE --> NetCacheBaconRatingInfo`，不写数值。不必再试。
 - **译名**以卡牌文本为准，不要猜（ABERRATION 是"畸变怪"）；查不到官方译名的用中性说法（anomaly 写"规则"）。
 
 ## 代码约定
 
-- 分层：`logparse` → `game`/`events` → `store`、`stats`、`hdt`、`cards`、`guides`、`share`、`sim`、`pool` → `panels/`（纯数据面板）→ `session`（事件变面板、入库、模拟请求、动画对齐）→ `layout`、`overlay`、`window`（tkinter）→ `app`。新功能先在 `panels` 出面板数据并写测试，最后才动 tkinter。
+- 分层：`logparse` → `game`/`events` → `store`、`stats`、`hdt`、`memory`、`cards`、`guides`、`share`、`sim`、`pool` → `panels/`（纯数据面板）→ `session`（事件变面板、入库、模拟请求、动画对齐）→ `layout`、`overlay`、`window`（tkinter）→ `app`。新功能先在 `panels` 出面板数据并写测试，最后才动 tkinter。
 - 事件带的 `game` 是活对象，事件在整批输入解析完后才处理：要看事件那一刻的状态，用 `Event.state` 快照或事件自带的副本（`CombatStarted.at_start`）。
 - 按区域找实体用 `Game.in_play`（解析器在设 `ZONE` 时维护），不要遍历 `Game.entities`（局末上万个）。
 - **动画对齐**：战斗开始时 `Session` 拿那一刻的副本显示，并用真实阵容请求"本场"模拟；直到画面时钟到下一回合或 `STEP=FINAL_GAMEOVER` 才切回现状，结束面板也等最后一场演完；最多等 `SCREEN_WAIT`。没有 PowerTaskList 行时（夹具、回放）不等。
@@ -91,7 +92,7 @@
 - 攻略按内容寻址（`guides.comp_id`）：同一文本处处同号，`GuideBook` 按编号去重（玩家的、社区的、程序附带的 `guides/` 依次优先），被别的攻略 `基于` 的不再用。改 `comp_id` 的归一化会改掉所有编号，等于让全网攻略换名：不要改。
 - 社区数据是带签名的条目组成的集合（`taverncompass/commons/`，只用标准库，浮窗和节点共用；协议见 `docs/protocol.md`，设计取舍见 `docs/decentralization.md`）。各处的结果必须一致：凡是二选一都留编号小的，`check` 只看条目本身和收到的日期；判定有效性的代码（签名、正文规则、合并规则）一改，旧副本和新副本就会分叉，所以要改就提升条目版本 `v`。对局用每局推出的一次性钥匙签名（`Identity.for_game`），不要改成主钥匙：那会让一个玩家的所有对局可被关联。
 - 统计和攻略评级在 `ItemStore` 和 `ratings.py` 里算，浮窗用自己的副本加本机对局算（`Sync.write_ratings`），不用节点算的数。评级按第 6、8、10、12 回合的阵容认流派，和同一回合还活着的人比；不要改回按终局阵容排：终局阵容只看得到活到最后的人，越晚成型的流派越虚高（`tests/test_ratings.py`，`docs/comp-rating.md`）。同一 `基于` 链是一条线，共用一个评级，浮窗只用每条线一个版本（`best_versions`）。管理（`hide`、`block`）只管本机的副本，不传播删除。
-- 浮窗端（`share.py`）的同步线程总在跑（算统计、写社区攻略），只在 `config.json` 写了 `nodes` 时联网；上传默认关，`--share-preview` 打印将要上传的内容。测试里用 `items.DIFFICULTY` 降低工作量。
+- 浮窗端（`share.py`）的同步线程总在跑（算统计、写社区攻略），只在 `config.json` 写了 `nodes` 时联网（另一处联网是悬停卡名时从 HearthstoneJSON 下卡图，`cardart.py`，菜单可关）；上传默认关，`--share-preview` 打印将要上传的内容。测试里用 `items.DIFFICULTY` 降低工作量。
 - 仓库的 `guides/` 是种子攻略（CC0）：`匿名.txt` 是一位玩家自拟的 21 个流派，`Claude.txt` 是 2 个按卡牌文本、对照实战前三名阵容写的（评级“待验证”）。只按卡牌文本空想的流派（2026-12-16 删掉的 4 个）在实战阵容里一次都没出现过：新写的先拿 `tools/` 外的对局数据对一遍，与玩家攻略重复的不写。
 
 ## 待做（按价值排序）
@@ -105,4 +106,4 @@
 7. **对局可信度**：签名只防篡改不防编造。在同一大厅的多个上传者之间交叉核对（名次、英雄互不冲突），没人核对的大厅降权。
 8. **去中心化的下一步**（`docs/decentralization.md`）：浮窗的管理界面（下架、屏蔽钥匙）、DHT 节点发现、数据包分享码。
 
-不做：分数（HDT 开着时读它的记录）、完整种族的自动获取、悬停是哪个头像（三者都要读内存；我们用点选和光标位置）、全局英雄/饰品/任务/流派统计、对手昵称和分数、Duos 队友阵容、"断线重连"跳过动画（在干预连接）、时空扭曲倒计时和时空币（游戏自己显示）。
+不做：悬停是哪个头像（读内存也能拿到，光标位置已经够用）、全局英雄/饰品/任务/流派统计、对手昵称和分数、Duos 队友阵容、"断线重连"跳过动画（在干预连接）、时空扭曲倒计时和时空币（游戏自己显示）。

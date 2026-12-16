@@ -125,8 +125,10 @@ def main(argv=None):
     from .sim import EXE, OddsWorker, Simulator
     sim_exe = Path(__file__).resolve().parent.parent / EXE  # deploy.sh puts it beside the package
     odds = OddsWorker(Simulator(sim_exe)) if cfg.get("simulate", True) and sim_exe.is_file() else None
+    from . import memory
+    watcher = memory.Watcher().start() if memory.IS_WIN and cfg.get("read_memory", True) else None
     session = Session(store, stats, trace_path=args.trace, problem=problem, hdt=HdtResults(cfg.get("hdt_results")),
-                      guides=guides, odds=odds)
+                      guides=guides, odds=odds, memory=watcher)
     tail = Tail(hs) if hs else None
     from .guides import COMMUNITY_DIR
     from .share import Sync

@@ -196,6 +196,27 @@ class BookTest(unittest.TestCase):
         self.assertIn("流派 机械发射机", s.guide_panel.text())
         store.close()
 
+    def test_guide_trace(self):
+        """Live, the comp followed and the cards lit go to the trace when they change."""
+        import json
+        from taverncompass.session import Session
+        from taverncompass.stats import JsonFileStats
+        from taverncompass.store import Store
+        store = Store(self.folder / "g.sqlite")
+        s = Session(store, JsonFileStats(self.folder / "none.json"), guides=self.book, trace_path=self.folder / "t.jsonl")
+        s.set_log_path("Hearthstone_2026_12_14_11_13_03")
+        s.caught_up()
+        lines = fixture_bytes().decode("utf-8").splitlines(keepends=True)
+        for line in lines:
+            s.feed([line])
+        store.close()
+        s.trace.close()
+        rows = [json.loads(x) for x in (self.folder / "t.jsonl").read_text(encoding="utf-8").splitlines()]
+        guide = [(r["guide"], r["lit"]) for r in rows if r["event"] == "Guide"]
+        self.assertTrue(any("机械发射机" in comp for comp, _ in guide))
+        self.assertTrue(any(lit.get("hot") for _, lit in guide))  # a core card it lacked came up in a shop
+        self.assertTrue(all(a != b for a, b in zip(guide, guide[1:])))  # only changes
+
 
 if __name__ == "__main__":
     unittest.main()

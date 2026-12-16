@@ -17,7 +17,9 @@ LAYOUT = 2  # windows placed by layout.spot; positions saved before it belong to
 def run_window(session: Session, tail: Tail | None, cfg: dict):
     import tkinter as tk
 
-    from .overlay import ForegroundWatch, Marker, Overlay, enable_dpi_awareness, restack
+    from . import cardart, memory
+    from .config import APP_DIR
+    from .overlay import CardPopup, ForegroundWatch, Marker, Overlay, char_at, enable_dpi_awareness, restack
 
     enable_dpi_awareness()
     if cfg.get("layout") != LAYOUT:  # a new layout: windows go to their new places
@@ -44,6 +46,19 @@ def run_window(session: Session, tail: Tail | None, cfg: dict):
         cfg["hover_boards"] = not cfg.get("hover_boards", True)
         save_config(cfg)
 
+    def toggle_art():
+        cfg["card_art"] = not cfg.get("card_art", True)
+        save_config(cfg)
+
+    def toggle_memory():
+        cfg["read_memory"] = not cfg.get("read_memory", True)
+        save_config(cfg)
+        if session.memory is not None:
+            session.memory.close()
+            session.memory = None
+        elif cfg["read_memory"] and memory.IS_WIN:
+            session.memory = memory.Watcher().start()
+
     def toggle_fight():
         cfg["show_fight"] = not cfg.get("show_fight", True)
         save_config(cfg)
@@ -69,7 +84,9 @@ def run_window(session: Session, tail: Tail | None, cfg: dict):
                  ("隐藏战斗模拟条" if cfg.get("show_fight", True) else "显示战斗模拟条", toggle_fight),
                  ("隐藏随从表" if cfg.get("show_tiers", False) else "显示随从表", toggle_tiers),
                  ("悬停排行榜头像时不显示阵容" if cfg.get("hover_boards", True) else "悬停排行榜头像时显示阵容",
-                  toggle_hover)]
+                  toggle_hover),
+                 ("悬停卡名时不显示卡图" if cfg.get("card_art", True) else "悬停卡名时显示卡图", toggle_art),
+                 ("不读游戏内存" if cfg.get("read_memory", True) else "读游戏内存（种族、分数）", toggle_memory)]
         if cfg.get("nodes"):
             items.append(("停止上传对局到社区" if cfg.get("share_enabled") else "上传对局到社区（匿名）", toggle_share))
         items.append(("复位所有浮窗位置", reset_positions))
@@ -101,6 +118,9 @@ def run_window(session: Session, tail: Tail | None, cfg: dict):
     for m in markers:
         m.set_visible(False)
     hover_win.set_visible(False)
+    card_win = CardPopup(tk.Toplevel(root))  # the picture of a card named where the mouse is
+    card_win.set_visible(False)
+    art = cardart.ArtCache(APP_DIR / "cards")
     fg = ForegroundWatch()
     hover_at = {"slot": None}
     scaled = {"by": 1.0}
@@ -140,6 +160,8 @@ def run_window(session: Session, tail: Tail | None, cfg: dict):
             else:
                 session.caught_up()
                 session.tick()
+                if session.odds is not None and session.odds.pending():
+                    delay = 25  # the answer takes milliseconds: show it then, not a tick later
         rescale()
         drawn = False
         if session.live or tail is None:  # replaying the log at start: draw once caught up
@@ -200,7 +222,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict):
             stack()
 
     def stack():
-        restack([lobby_win, tiers_win, guide_win, ov, banner_win, *markers, hover_win])
+        restack([lobby_win, tiers_win, guide_win, ov, banner_win, *markers, hover_win, card_win])
 
     def place_all():
         place(ov, "main", "")
@@ -242,6 +264,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict):
         """Which leaderboard portrait the mouse is on, ten times a second while the game is in front."""
         try:
             show_hover()
+            show_card()
         except Exception:  # keep polling; the error goes to error.log
             import traceback
             traceback.print_exc()
@@ -271,6 +294,29 @@ def run_window(session: Session, tail: Tail | None, cfg: dict):
         dim_others(True)
         if shown:
             stack()
+
+    def show_card():
+        """The picture of the card whose name the mouse rests on, in any of our windows."""
+        x, y = root.winfo_pointerxy()
+        w = root.winfo_containing(x, y) if cfg.get("card_art", True) else None
+        win = next((o for o in (ov, lobby_win, tiers_win, guide_win, banner_win, hover_win)
+                    if w is not None and str(w).startswith(str(o.body) + ".")), None)
+        card = cardart.card_at(w.cget("text"), char_at(w, x)) if win is not None and isinstance(w, tk.Label) else None
+        size = 256 if scaled["by"] < 1.4 else 512  # the game's own card is about 390 pixels high at 1080
+        path = art.get(card, size) if card else None
+        if path is None:
+            if card_win.shown():
+                card_win.hide()
+            return
+        top = win.root
+        rect = fg.hearthstone_rect()
+        area = (rect[0], rect[1], rect[0] + rect[2], rect[1] + rect[3]) if rect else win._work_area()
+        try:
+            if card_win.show((card, size), path, (top.winfo_rootx(), top.winfo_rootx() + top.winfo_width()), y, area):
+                stack()
+        except tk.TclError:  # not a picture Tk can read
+            art.bad(card, size)
+            card_win.hide()
 
     def dim_others(dim: bool):
         for w in (ov, lobby_win, tiers_win, banner_win, guide_win, *markers):

@@ -222,12 +222,14 @@ class WorkerTest(unittest.TestCase):
         deadline = time.monotonic() + 5
         while not seen and time.monotonic() < deadline:
             time.sleep(0.01)
+        self.assertTrue(w.pending())  # "a" running
         w.want("b", dict(US, tier=2), THEM, None, False)  # replaced before it starts
         w.want("c", dict(US, tier=3), THEM, None, False)
         gate.set()
         while (w.result() or ("",))[0] != "c" and time.monotonic() < deadline:
             time.sleep(0.01)
         self.assertEqual(seen, [1, 3])
+        self.assertFalse(w.pending())
         self.assertEqual(w.result()[1].win, 1.0)
         w.want("d", dict(US, tier=9), THEM, None, False)
         while (w.result() or ("",))[0] != "d" and time.monotonic() < deadline:
@@ -393,6 +395,46 @@ class BgsimTest(unittest.TestCase):
         try:
             self.assertEqual(sim.run(us, them([]), 300, 1, False, 2)["tie"], 300)
             self.assertEqual(sim.run(us, them(["TB_Bacon_Secrets_15"]), 300, 1, False, 2)["loss"], 300)
+        finally:
+            sim.close()
+
+    def test_first_attacker_is_a_coin_flip(self):
+        """Equal minion counts: the game flips a coin for who attacks first, whatever the Tavern
+        Tiers (the engine let the higher tier go first). 2/3 Tusked Camper (Rally: +1/+1 from a
+        Blood Gem) against a 3/3: it wins if it attacks first, dies if attacked. The winner's
+        damage still counts its own tier."""
+        from taverncompass.sim import Simulator
+        us = {"hero": "BG34_HERO_002", "tier": 2, "health": 30,
+              "minions": [{"card": "BG33_886", "atk": 2, "hp": 3, "max_hp": 3, "tier": 1, "kw": {"BACON_RALLY": 1}}]}
+        them = {"hero": "BG34_HERO_004", "tier": 1, "health": 30,
+                "minions": [{"card": "BG35_814", "atk": 3, "hp": 3, "max_hp": 3, "tier": 1}]}
+        sim = Simulator(BGSIM)
+        try:
+            ans = sim.run(us, them, 1000, 1, False, 2)
+        finally:
+            sim.close()
+        self.assertEqual(ans["tie"], 0)
+        self.assertGreater(ans["win"], 400)
+        self.assertGreater(ans["loss"], 400)
+        self.assertEqual([d for d, k in enumerate(ans["dmg_win"]) if k], [3])  # tier 2 + a tier-1 minion
+        self.assertEqual([d for d, k in enumerate(ans["dmg_loss"]) if k], [2])  # tier 1 + a tier-1 minion
+
+    def test_stacked_magnets(self):
+        """A second Auto Assembler magnetized onto the same minion merges into the first's
+        enchantment, +2/+2 becoming +4/+4: its Deathrattle then summons two Ancestral Automatons.
+        One 3/4 loses to a 5/12; two, 6/6 each (+3/+2 for the other), win."""
+        from taverncompass.sim import Simulator
+
+        def us(k):
+            return {"hero": "TB_BaconShop_HERO_17", "tier": 4, "health": 30, "minions": [
+                {"card": "BG31_177", "atk": 1, "hp": 1, "max_hp": 1, "tier": 2, "kw": {"DEATHRATTLE": 1},
+                 "ench": ["BG32_172e"], "ench_data": [2 * k], "ench_data2": [2 * k]}]}
+        them = {"hero": "TB_BaconShop_HERO_02", "tier": 4, "health": 30,
+                "minions": [{"card": "BGS_004", "atk": 5, "hp": 12, "max_hp": 12, "tier": 1}]}
+        sim = Simulator(BGSIM)
+        try:
+            self.assertEqual(sim.run(us(1), them, 300, 1, False, 7)["loss"], 300)
+            self.assertEqual(sim.run(us(2), them, 300, 1, False, 7)["win"], 300)
         finally:
             sim.close()
 

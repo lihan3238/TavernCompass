@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from .. import cards
 from ..events import BgGame, RACE_ZH
-from .base import Cell, Panel, fmt_delta, pct, place_style, record_text, result_text, sparkline, watched
+from .base import Cell, Panel, fmt_delta, place_style, record_text, result_text, sparkline, watched
 
 
 def waiting(status: str, problem: str | None = None, rating: int | None = None, guides=None,
@@ -72,27 +72,26 @@ def guide_status(book) -> list[Cell]:
     return out
 
 
+REVIEW_NAME = 4  # characters of a hero's name in the review: it sits in the strip left of the leaderboard
+
+
 def review(game: BgGame) -> Panel | None:
-    """After a game: one row per turn."""
+    """After a game: one row per turn, narrow enough for the strip left of the leaderboard (the
+    totals of gold and rerolls are in the end panel). A fight against a dead seat's last board
+    shows that hero's name dim, as the game greys its portrait."""
     if not game.turns:
         return None
     rows = []
     for r in game.turns.values():
         o = game.opponents.get(r.opponent)
-        name = (o.hero_name if o else "") or "—"
-        if o is not None and o.dead_turn is not None and o.dead_turn < r.turn:
-            name += "（已出局）"  # we fought a dead seat's last board
-        gold = f"{r.gold}" + (f" 剩 {r.unspent}" if r.unspent else "") if r.result else "—"
-        sim = (game.combats.get(r.turn) or {}).get("odds")
-        rows.append([Cell(str(r.turn), "dim"), Cell(str(r.tier)), Cell(gold, "bad" if r.unspent else ""),
-                     Cell(str(r.rerolls) if r.rerolls else ""), Cell(name, "dim" if not r.result else ""),
+        name = ((o.hero_name if o else "") or "—").split("·")[0]
+        if len(name) > REVIEW_NAME:
+            name = name[:REVIEW_NAME - 1] + "…"
+        ghost = o is not None and o.dead_turn is not None and o.dead_turn < r.turn
+        rows.append([Cell(str(r.turn), "dim"), Cell(str(r.tier)), Cell(name, "dim" if ghost or not r.result else ""),
                      Cell(result_text(r), {"W": "good", "L": "bad"}.get(r.result, "dim")),
-                     Cell(pct(sim["win"]) if sim else "", "dim"),
                      Cell("" if r.health is None else str(r.health), "dim")])
-    header = ["回合", "等级", "铸币", "刷新", "对手", "结果", "胜率", "血"]
-    if not any((c or {}).get("odds") for c in game.combats.values()):  # no simulation this game
-        header, rows = header[:6] + header[7:], [r[:6] + r[7:] for r in rows]
-    return Panel("review", "对局复盘", header=header, rows=rows)
+    return Panel("review", "对局复盘", header=["回合", "等级", "对手", "结果", "血"], rows=rows, compact=True)
 
 
 def game_end(game: BgGame, rating=None, session=(), shown: str | None = None) -> Panel:

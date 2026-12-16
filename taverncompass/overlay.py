@@ -29,6 +29,7 @@ if IS_WIN:
     kernel32 = ctypes.windll.kernel32
     GWL_EXSTYLE = -20
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_NOACTIVATE = 0x80, 0x8, 0x08000000
+    WS_EX_TRANSPARENT = 0x20  # the mouse goes through to what is under it
     SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
     HWND_TOPMOST = -1
     SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE = 0x1, 0x2, 0x10
@@ -124,6 +125,15 @@ class Overlay:
         self.collapsed = False
         self._seen: set = set()  # (style, text) of the chips on screen
         self._now_seen: set = set()
+        # The body's widgets, kept from one render to the next (making a Label costs about a
+        # millisecond; a panel of 50 cells redrawn whole stalled every window): grid (row, column)
+        # or (row, "gap") -> [what it shows, the widget, its grid options].
+        self._slots: dict = {}
+        self._columns = 1  # grid columns of the panel shown
+        self._used: set = set()  # slots placed by the render under way
+        self._spare: list = []  # labels off the grid, for the next cell that needs one
+        self._hidden: set = set()  # grid rows the last render put off its page
+        self._tab_sig = None  # what the tab bar shows
         self.hwnd = None
         self._drag = None
         self._press = None
@@ -232,11 +242,12 @@ class Overlay:
 
     # --- window behaviour -------------------------------------------------------------
     def _bind(self, w, action: str = ""):
+        w.tc_action = action  # read on release: a reused label changes it without binding again
         w.bind("<ButtonPress-1>", self._start_drag)
         w.bind("<B1-Motion>", self._do_drag)
         # Tk 9.0 on Windows once called this with no event while the panel was being redrawn (no click):
         # tkinter then passes no argument, and that release is simply dropped
-        w.bind("<ButtonRelease-1>", lambda e=None: self._end_drag(e, action))
+        w.bind("<ButtonRelease-1>", lambda e=None, w=w: self._end_drag(e, w.tc_action))
         w.bind("<Button-3>", self._menu)
 
     def _apply_win_styles(self):
@@ -337,53 +348,120 @@ class Overlay:
         return True
 
     # --- content ------------------------------------------------------------------------
+    def _place(self, key, shows, grid: dict, make, update=None):
+        """Put the body's widget for `key` (see _slots): the one already there if it shows the
+        same, or changed in place by update(widget) when it can be, else a new one from make()."""
+        self._used.add(key)
+        old = self._slots.get(key)
+        if old is not None and old[0] == shows:
+            w = old[1]
+        elif old is not None and update is not None and old[0][0] == shows[0]:
+            w = old[1]
+            update(w)
+        else:
+            if old is not None:
+                self._drop(old)
+            if update is not None and self._spare:
+                w = self._spare.pop()
+                update(w)
+            else:
+                w = make()
+            old = None
+        if old is None or old[2] != grid or grid["row"] in self._hidden:
+            w.grid(**grid)
+        self._slots[key] = [shows, w, grid]
+
     def _cell(self, text, style, row, col, font, columnspan=1, action="", parts=()):
+        pad = (0, 0 if col + columnspan >= self._columns else 10)  # a gap between columns, none after the last
         if parts:  # one line in pieces styled apart (a card in the shop lit up among the others)
-            box = tk.Frame(self.body, bg=BG)
-            box.grid(row=row, column=col, columnspan=columnspan, sticky="w", padx=(0, 10))
-            self._bind(box, action)
-            gap = font.measure(SEP)
-            for i, p in enumerate(parts):
-                self._label(box, p.text, p.style, font, action).pack(
-                    side="left", padx=(gap if i else 0, 0), pady=1 if p.style in CHIP else 0)
+            for p in parts:
+                if p.style in CHIP:
+                    self._now_seen.add((p.style, p.text))
+
+            def make():
+                box = tk.Frame(self.body, bg=BG)
+                self._bind(box, action)
+                gap = font.measure(SEP)
+                for i, p in enumerate(parts):
+                    self._label(box, p.text, p.style, font, action).pack(
+                        side="left", padx=(gap if i else 0, 0), pady=1 if p.style in CHIP else 0)
+                return box
+            self._place((row, col), ("parts", tuple((p.text, p.style) for p in parts), str(font), action),
+                        dict(row=row, column=col, columnspan=columnspan, sticky="w", padx=pad, pady=0), make)
             return
-        self._label(self.body, text, style, font, action).grid(
-            row=row, column=col, columnspan=columnspan, sticky="w", padx=(0, 10), pady=1 if style in CHIP else 0)
+        if style in CHIP:
+            self._now_seen.add((style, text))
+        self._place((row, col), ("label", text, style, str(font), action),
+                    dict(row=row, column=col, columnspan=columnspan, sticky="w", padx=pad,
+                         pady=1 if style in CHIP else 0),
+                    lambda: self._label(self.body, text, style, font, action),
+                    lambda lab: self._restyle(lab, text, style, font, action))
+
+    def _drop(self, slot):
+        """A widget no longer shown: a label waits off the grid for another cell (see _spare)."""
+        if slot[0][0] == "label":
+            slot[1].grid_remove()
+            slot[1].tc_blink = None
+            self._spare.append(slot[1])
+        else:
+            slot[1].destroy()
+
+    def _gap(self, row, width):
+        """An empty strip between two sections."""
+        self._place((row, "gap"), ("gap",), dict(row=row, column=0, columnspan=width),
+                    lambda: tk.Frame(self.body, bg=BG, height=6))
 
     def _label(self, parent, text, style, font, action) -> tk.Label:
-        chip = CHIP.get(style)
-        lab = tk.Label(parent, text=text, bg=chip[0] if chip else BG, fg=COLORS.get(style, COLORS[""]), font=font,
-                       anchor="w", padx=4 if chip else 0, cursor="hand2" if action else "")
+        lab = tk.Label(parent, anchor="w")
         self._bind(lab, action)
-        if chip and (style, text) not in self._seen:  # new on the screen: blink to catch the eye
-            self._blink(lab, chip, BLINKS)
-        if chip:
-            self._now_seen.add((style, text))
+        self._restyle(lab, text, style, font, action)
         return lab
 
-    def _blink(self, lab, chip, left):
-        if left <= 0:
+    def _restyle(self, lab, text, style, font, action):
+        chip = CHIP.get(style)
+        lab.configure(text=text, bg=chip[0] if chip else BG, fg=COLORS.get(style, COLORS[""]), font=font,
+                      padx=4 if chip else 0, cursor="hand2" if action else "")
+        lab.tc_action = action
+        lab.tc_blink = None  # stops a blink still going from what it showed before
+        if chip and (style, text) not in self._seen:  # new on the screen: blink to catch the eye
+            lab.tc_blink = object()
+            self._blink(lab, chip, BLINKS, lab.tc_blink)
+
+    def _blink(self, lab, chip, left, token):
+        if left <= 0 or getattr(lab, "tc_blink", None) is not token:
             return
         try:
             lab.configure(bg=chip[left % 2])
-        except tk.TclError:  # redrawn meanwhile
+        except tk.TclError:  # gone meanwhile
             return
-        lab.after(220, lambda: self._blink(lab, chip, left - 1))
+        lab.after(220, lambda: self._blink(lab, chip, left - 1, token))
 
     def _tabs(self, tabs, per_row: int, compact: bool = False):
-        for w in self.tabbar.winfo_children():
-            w.destroy()
+        shows = (tuple((c.text, c.style, c.action) for c in tabs or ()), per_row, compact)
+        if shows == self._tab_sig:
+            return
+        same_shape = self._tab_sig is not None and (len(self._tab_sig[0]), *self._tab_sig[1:]) == \
+            (len(shows[0]), per_row, compact)
+        self._tab_sig = shows
+        if not same_shape:  # another set of tabs: made anew; the same set restyled in place
+            for w in self.tabbar.winfo_children():
+                w.destroy()
         if not tabs:
             self.tabbar.pack_forget()
             return
+        labels = self.tabbar.grid_slaves()[::-1] if same_shape else []  # grid_slaves lists the last first
         for i, cell in enumerate(tabs):
-            lab = tk.Label(self.tabbar, text=cell.text, bg=CHIP_BG.get(cell.style, CHIP_BG[""]),
-                           fg=COLORS.get(cell.style, COLORS[""]),
-                           font=(self.small_bold if cell.style == "gold" else self.small) if compact
-                           else (self.bold if cell.style == "gold" else self.font),
-                           padx=6, pady=1, cursor="hand2" if cell.action else "")
-            lab.grid(row=i // per_row, column=i % per_row, sticky="we", padx=(0, 4), pady=(0, 4))
-            self._bind(lab, cell.action)
+            if same_shape:
+                lab = labels[i]
+            else:
+                lab = tk.Label(self.tabbar, padx=6, pady=1)
+                lab.grid(row=i // per_row, column=i % per_row, sticky="we", padx=(0, 4), pady=(0, 4))
+                self._bind(lab, cell.action)
+            lab.configure(text=cell.text, bg=CHIP_BG.get(cell.style, CHIP_BG[""]), fg=COLORS.get(cell.style, COLORS[""]),
+                          font=(self.small_bold if cell.style == "gold" else self.small) if compact
+                          else (self.bold if cell.style == "gold" else self.font),
+                          cursor="hand2" if cell.action else "")
+            lab.tc_action = cell.action
         self.tabbar.pack(fill="x", after=self.titlebar)
 
     def set_max_height(self, h: int | None):
@@ -438,6 +516,7 @@ class Overlay:
         keep = set(pages[self._page])
         for i, (g, _, _) in enumerate(rows):
             if i not in keep:
+                self._hidden.add(g)
                 for w in self.body.grid_slaves(row=g):
                     w.grid_remove()
         arrow = "▼" if self._page < self._pages - 1 else "▲"
@@ -450,9 +529,8 @@ class Overlay:
         self._now_seen = set()  # chips drawn this time; the ones not drawn last time blink
         self.header.configure(text=panel.title)
         self._tabs(panel.tabs, panel.tabs_per_row, panel.compact)
-        for w in self.body.winfo_children():
-            w.destroy()
-        width = max([len(panel.header)] + [len(r) for r in panel.rows] + [1])
+        self._used = set()
+        width = self._columns = max([len(panel.header)] + [len(r) for r in panel.rows] + [1])
         r = 0
         if panel.header:
             for c, name in enumerate(panel.header):
@@ -462,7 +540,7 @@ class Overlay:
         for row in panel.rows:
             body_rows.append((r, not row, bool(row) and bool(row[0].text)))
             if not row:  # a gap between two sections
-                tk.Frame(self.body, bg=BG, height=6).grid(row=r, column=0, columnspan=width)
+                self._gap(r, width)
                 r += 1
                 continue
             for c, cell in enumerate(row):
@@ -476,6 +554,9 @@ class Overlay:
         for cell in panel.footer:
             self._cell(cell.text, cell.style, r, 0, self.small, width)
             r += 1
+        for key in [k for k in self._slots if k not in self._used]:
+            self._drop(self._slots.pop(key))
+        self._hidden = set()  # every row placed above is on the grid again (see _place)
         self._paginate(body_rows, r, width)
         self._seen = self._now_seen
         self._fit()
@@ -538,6 +619,86 @@ class Marker:
 
     def shown(self) -> bool:
         return self._shown
+
+
+class CardPopup:
+    """A card's picture beside the window whose text names it (cardart): no title, never takes
+    focus, lets the mouse through. Hidden until a picture is shown."""
+
+    KEY = "#010203"  # the see-through colour around the card's rounded edges (Windows)
+    KEEP = 40  # pictures kept loaded
+
+    def __init__(self, win):
+        self.root = win
+        self.hwnd = None
+        self._shown = True
+        self._dim = False
+        self.alpha = 1.0
+        self.shows: tuple | None = None  # (card, size) on screen
+        self._images: dict = {}  # (card, size) -> tk.PhotoImage, oldest first
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        bg = BG
+        if IS_WIN:
+            win.attributes("-transparentcolor", self.KEY)
+            bg = self.KEY
+        win.configure(bg=bg)
+        self.label = tk.Label(win, bg=bg, bd=0, highlightthickness=0)
+        self.label.pack()
+        win.after(50, self._apply_win_styles)
+
+    def _apply_win_styles(self):
+        Overlay._apply_win_styles(self)
+        if IS_WIN and self.hwnd:
+            style = user32.GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE)
+            user32.SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, style | WS_EX_TRANSPARENT)
+
+    def show(self, key: tuple, path, beside: tuple, y: int, area: tuple) -> bool:
+        """The picture in file `path` beside the window at `beside` (left, right: screen x),
+        on the side towards the middle of `area` (left, top, right, bottom), centred on y; True
+        if it was hidden."""
+        img = self._images.pop(key, None) or tk.PhotoImage(file=str(path))
+        self._images[key] = img
+        while len(self._images) > self.KEEP:
+            self._images.pop(next(iter(self._images)))
+        if key != self.shows:
+            self.shows = key
+            self.label.configure(image=img)
+        w, h = img.width(), img.height()
+        left, top, right, bottom = area
+        x = beside[1] + 6 if beside[0] + beside[1] < left + right else beside[0] - w - 6
+        x = max(left, min(x, right - w))
+        y = max(top, min(int(y - h / 2), bottom - h))
+        self.root.geometry(f"+{x}+{y}")
+        return self.set_visible(True)
+
+    def hide(self):
+        self.shows = None
+        self.set_visible(False)
+
+    def set_visible(self, visible: bool) -> bool:
+        return Overlay.set_visible(self, visible)
+
+    def shown(self) -> bool:
+        return self._shown
+
+
+def char_at(label, x_root: int) -> int:
+    """Index of the character of a left-aligned Label's text at screen x (-1 left of the text)."""
+    text = label.cget("text")
+    font = tkfont.nametofont(str(label.cget("font")))
+    x = x_root - label.winfo_rootx() - int(label.cget("bd")) - int(label.cget("highlightthickness")) \
+        - int(label.cget("padx"))
+    if x < 0:
+        return -1
+    lo, hi = 0, len(text)  # the most characters whose width stays left of x
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if font.measure(text[:mid]) <= x:
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
 
 
 def restack(windows) -> None:

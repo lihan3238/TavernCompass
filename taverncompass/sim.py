@@ -51,7 +51,7 @@ def side_input(side: dict) -> dict:
             "deity": side.get("deity")}
 
 
-MINION_KEYS = ("card", "atk", "hp", "max_hp", "golden", "kw", "data", "ench", "ench_data", "tier")
+MINION_KEYS = ("card", "atk", "hp", "max_hp", "golden", "kw", "data", "ench", "ench_data", "ench_data2", "tier")
 
 
 def spread(hist: list, cap: int | None) -> tuple | None:
@@ -145,10 +145,11 @@ class OddsWorker:
     """Runs simulations off the UI thread. Only the latest request matters: a board that changes
     while a simulation runs replaces the waiting request."""
 
-    def __init__(self, sim: Simulator, n: int = 1000):
+    def __init__(self, sim: Simulator, n: int = 10000):
         self.sim, self.n = sim, n
         self._want = None  # (key, us, them, cap, ghost, turn)
         self._done: tuple | None = None  # (key, Odds or None)
+        self._running = False
         self._cv = threading.Condition()
         self.error = ""
         threading.Thread(target=self._loop, daemon=True, name="bgsim").start()
@@ -162,6 +163,11 @@ class OddsWorker:
         with self._cv:
             return self._done
 
+    def pending(self) -> bool:
+        """A request is waiting or being simulated (the window then looks for the answer sooner)."""
+        with self._cv:
+            return self._want is not None or self._running
+
     def _loop(self):
         while True:
             with self._cv:
@@ -169,6 +175,7 @@ class OddsWorker:
                     self._cv.wait()
                 key, us, them, cap, ghost, turn = self._want
                 self._want = None
+                self._running = True
             try:
                 ans = self.sim.run(us, them, self.n, seed=1, ghost=ghost, turn=turn)
                 o = odds(ans, us, them, cap, ghost) if "error" not in ans else None
@@ -177,3 +184,4 @@ class OddsWorker:
                 o, self.error = None, str(e)
             with self._cv:
                 self._done = (key, o)
+                self._running = False

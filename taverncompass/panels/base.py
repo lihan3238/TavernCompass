@@ -114,10 +114,11 @@ def race_tabs(game: BgGame, choosing: bool = False) -> list[Cell]:
     for known ones (confirmed by a card, or clicked), plain with "?" for guessed ones. Always at
     the hero choice; in the game (which shows the five itself) only to complete or correct them:
     on turn 1 after a click (to compare with the game's list), and while some are unknown or a
-    click is ruled out by a card, to turn 3. A ruled-out click is red."""
+    click is ruled out by a card, to turn 3. A ruled-out click is red. None once all five are
+    confirmed (by cards, or read from the game's memory)."""
     known = game.confirmed_races | game.declared_races
     wrong = game.wrong_clicks
-    if game.finished or not (choosing or (game.turn <= 1 and game.declared_races)
+    if game.finished or len(game.confirmed_races) >= 5 or not (choosing or (game.turn <= 1 and game.declared_races)
                              or (game.turn <= 3 and (len(known) < 5 or wrong))):
         return []
     lobby = set(game.lobby_races)
@@ -175,7 +176,7 @@ RESULT_ZH = {"W": "胜", "L": "负", "T": "平"}
 
 def result_text(r) -> str:
     if r.result == "W":
-        return "胜" + (f" 打掉 {r.dealt}" if r.dealt else "")
+        return "胜" + (f" {r.dealt}" if r.dealt else "")
     if r.result == "L":
         return f"负 -{r.taken}"
     return RESULT_ZH.get(r.result, "—")

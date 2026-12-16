@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """What the overlay did in one game, from its trace (postgame.sh fetches it): combat views held
-while the client animated, how they were released, whether the combat odds came in time.
+while the client animated, how they were released, whether the combat odds came in time; the
+comps the guide followed and the cards it lit.
   python3 tools/review.py TRACE.jsonl [SEED]     (default: the last game in the trace)
 """
 import json
@@ -41,6 +42,13 @@ def main():
     panels = [r for r in game if "panel" in r]
     flips = sum(1 for a, b in zip(panels, panels[1:]) if a["panel"]["kind"] != b["panel"]["kind"])
     print(f"panel kind changes: {flips}")
+    guide = [r for r in live if r["seed"] == seed and r["event"] == "Guide"]
+    comps = list(dict.fromkeys(r["guide"].removeprefix("流派 ").split("  ")[0] for r in guide if r["guide"]))
+    lit = {style: [x for r in guide for x in r["lit"].get(style, [])] for style in ("hot", "gold")}
+    picks = list(dict.fromkeys(c["text"] for r in panels if r["panel"]["kind"] == "ingame"
+                               for row in r["panel"]["rows"] for c in row if c["style"] == "hot"))
+    print(f"guide: followed {comps or 'none'}; core cards lit {len(lit['hot'])} times {sorted(set(lit['hot']))}; "
+          f"support cards lit {len(lit['gold'])} times; timewarp picks lit {picks}")
 
 
 if __name__ == "__main__":

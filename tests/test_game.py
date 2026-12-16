@@ -226,7 +226,8 @@ class RealReconnectTest(unittest.TestCase):
         self.assertEqual([r.taken for r in recs], [2, 2, 5, 7, 0, 10, 0, 15])
         self.assertEqual([r.health for r in recs], [46, 44, 39, 32, None, 15, 15, 0])
         self.assertEqual((recs[6].opponent, recs[6].dealt), (1, 0))  # a dead seat's board takes no damage
-        self.assertIn("伊特努丝（已出局）", between.review(self.g).text())
+        ghost = between.review(self.g).rows[6]
+        self.assertEqual((ghost[2].text, ghost[2].style), ("伊特努丝", "dim"))
 
     def test_ghost_fight_keeps_the_dead_seats_hero(self):
         # seat 1 died on turn 5; on turn 7 we fought its last board, shown as Kel'Thuzad

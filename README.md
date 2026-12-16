@@ -1,8 +1,8 @@
 # 酒馆罗盘 TavernCompass
 
-开源的炉石传说酒馆战棋浮窗助手，为国服（网易）客户端设计，界面是中文。它只读游戏自己写的日志，把游戏不显示、也不方便自己算的信息，放在游戏画面两边的空白处。流派攻略和全局统计由玩家共建，数据去中心化保存。
+开源的炉石传说酒馆战棋浮窗助手，为国服（网易）客户端设计，界面是中文。它读游戏自己写的日志，另外从游戏内存里只读两样日志里没有的：本局的 5 个种族和局末分数。它把游戏不显示、也不方便自己算的信息，放在游戏画面两边的空白处。流派攻略和全局统计由玩家共建，数据去中心化保存。
 
-> An open-source Hearthstone Battlegrounds overlay for Windows, built for the Chinese (NetEase) client. It reads only the game's own log: no memory reading, no injection. Comp guides and anonymous game results are signed items: every overlay keeps a full copy and computes the statistics itself, and community nodes only relay them, so the community does not depend on any server. UI and docs are in Chinese.
+> An open-source Hearthstone Battlegrounds overlay for Windows, built for the Chinese (NetEase) client. It reads the game's own log, and from the game's memory, read-only, just the lobby's five tribes and the rating after a game: no writing, no injection. Comp guides and anonymous game results are signed items: every overlay keeps a full copy and computes the statistics itself, and community nodes only relay them, so the community does not depend on any server. UI and docs are in Chinese.
 
 ![第 9 回合的示意图](docs/images/overlay.png)
 
@@ -13,13 +13,14 @@
 对局中：
 
 - **致命提醒**：下一个对手上次的阵容全活就能打死你时，标红提醒；反过来能斩杀对方时，标绿提醒。
-- **战斗模拟**：开战时用双方的真实阵容模拟 1000 场，给出胜负比例和伤害区间。结果等战斗动画演完才更新，不会提前剧透。
+- **战斗模拟**：开战时用双方的真实阵容模拟 1 万场，给出胜负比例和伤害区间。结果等战斗动画演完才更新，不会提前剧透。
 - **对手阵容**：下一个对手上次的阵容一直显示；鼠标停在排行榜的头像上，可以看任意一家的阵容。
 - **流派攻略**：按本局的种族挑出离你最近的流派，列出你已有的核心卡和还缺的；商店里有还要的核心卡（缺的，或还没三连的）时，卡单里那张卡亮起黄底，商店里那张卡上也做标记；商店里的辅助卡用金色字标出。流派名后面是从对局里算出的评级（“T1 37局”，带 ? 是初步的），对局不够时是作者写的评级。
-- **选英雄**：给出统计数据和攻略推荐。
+- **选英雄**：给出统计数据和攻略推荐。本局的 5 个种族从游戏内存里读出，不用自己点。
 - **时空扭曲**：标出每个选项和你场面的契合程度，以及你跟的攻略推荐了哪些。
+- **卡图**：鼠标停在浮窗里的卡名上，旁边显示这张卡的图。第一次用到某张卡时从 HearthstoneJSON 下载，存进 `%APPDATA%\TavernCompass\cards\`；不想联网可以在右键菜单里关掉。
 
-两局之间：对局总结、逐回合复盘、本次会话的战绩；用 `python -m taverncompass --stats` 可以看你自己的长期统计。
+两局之间：对局总结（含分数变化，不需要 HDT）、逐回合复盘、本次会话的战绩；用 `python -m taverncompass --stats` 可以看你自己的长期统计。
 
 游戏界面上看得到的（回合、血量、等级、种族等）不重复显示。浮窗只在炉石处于前台时出现，可以拖动，按 1920×1080 全屏设计。
 
@@ -59,10 +60,13 @@
 - 为什么这样设计：[docs/decentralization.md](docs/decentralization.md)
 - 自己开节点：[node/README.md](node/README.md)
 
+## 读游戏内存
+
+本局的 5 个种族和局末分数不在日志里，浮窗像 HDT 和 Firestone 一样从游戏内存里读：只读，不改内存，不注入，只读这两样游戏界面上本来就显示的东西。网易的用户协议禁止“读取”游戏数据的第三方程序，按字面连只读日志的工具也算在内；目前没见过因为 HDT 或 Firestone 封号的公告，但风险由你自己判断。不想读，在右键菜单里选“不读游戏内存”：种族改为选英雄时点一下补上，分数只在 HDT 开着时从它的记录里读。
+
 ## 已知限制
 
-- 日志里没有本局完整的 5 个种族，选英雄时要你点一下补上。
-- 分数不在日志里：游戏只记一笔“分数更新了”，不写数值，HDT 和 Firestone 都是读游戏内存拿的。所以浮窗本身不显示分数；HDT 正好开着时，会顺便读它记下的分数。其余功能都不需要 HDT。
+- 炉石升级 Unity 版本后，读内存可能失效（`error.log` 里会写），要等更新；这期间种族要点选。
 - 模拟还没算饰品、任务奖励和异常规则。
 - 双人模式还没有实测。
 
@@ -73,8 +77,9 @@
 ## 许可
 
 - 代码：[AGPL-3.0](LICENSE)（开源许可：修改后发布或拿来提供网络服务，都要公开源码）。
+- 读内存的方法和数据结构位置：来自 [UnitySpy](https://github.com/Zero-to-Heroes/unity-spy-.net4.5)（Firestone 用的读取库），MIT 许可，声明在 `taverncompass/memory.py` 末尾。
 - 战斗模拟引擎：[HSBRSIM](https://github.com/Gallo13th/HSBRSIM)（开源的酒馆战棋战斗模拟器），MIT 许可，见 `sim/NOTICE.txt`。
 - 攻略：版权归各自作者，按文件里写的许可使用；种子攻略是 CC0（放弃全部权利）。
-- 卡牌数据：来自 [HearthstoneJSON](https://hearthstonejson.com/)（社区维护的炉石卡牌数据），版权归暴雪娱乐。
+- 卡牌数据和卡图：来自 [HearthstoneJSON](https://hearthstonejson.com/)（社区维护的炉石卡牌数据），版权归暴雪娱乐；卡图只在你的电脑上下载和缓存，不随程序发布。
 
 本项目与暴雪娱乐、网易无关。

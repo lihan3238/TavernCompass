@@ -3,6 +3,7 @@ games, and decides what each window shows (as panels.base.Panel data)."""
 from __future__ import annotations
 
 import json
+import sys
 import time
 from datetime import datetime
 
@@ -19,15 +20,18 @@ from .store import Store
 class Session:
     """Everything except drawing: feeds log lines, records games, decides the panel."""
 
-    RATING_WAIT = 600  # seconds to wait for HDT to write a game's rating
+    RATING_WAIT = 600  # seconds to wait for a game's rating (from memory, or written by HDT)
 
     SCREEN_WAIT = 90  # seconds a combat's view is held at most (the longest animation seen: 45 s)
 
     GUIDE_CHECK = 10.0  # seconds between looks at the guides folder (edited by hand, rarely)
 
     def __init__(self, store: Store, stats, record=True, trace_path=None, problem=None, hdt: HdtResults | None = None,
-                 guides: GuideBook | None = None, odds=None):
+                 guides: GuideBook | None = None, odds=None, memory=None):
         self.tracker = Tracker()
+        self.memory = memory  # memory.Watcher, or None: not reading the game's memory
+        self._memory_games: dict[int, str] = {}  # GameState address -> seed of the game it belongs to
+        self._memory_problem = False  # its problem written to error.log
         self.odds = odds  # sim.OddsWorker, or None: no simulator
         self._odds_key = None  # the board pair being simulated for the shop phase
         self._odds_shown = None  # (sim.Odds, turn the opponent's board was seen)
@@ -66,6 +70,7 @@ class Session:
         # shop phase). None outside a game.
         self.guide_panel: base.Panel | None = None
         self.guide_dirty = False
+        self._guide_traced = None  # (comp line, lit cards) last written to the trace
         self.banner_panel: base.Panel | None = None
         self.banner_dirty = False
         self.odds_strip = True  # the player wants the combat odds in the banner
@@ -123,12 +128,15 @@ class Session:
                 if c is not None:  # kept with the combat: the review shows it, the database keeps it
                     c["odds"] = {"win": round(o.win, 3), "tie": round(o.tie, 3), "loss": round(o.loss, 3)}
                 self.refresh()
-        if not self._pending or self.hdt is None:
+        if self.memory is not None:
+            self._read_memory()
+        if not self._pending:
             return
-        self.hdt.refresh()  # a stat() call unless the file changed
+        if self.hdt is not None:
+            self.hdt.refresh()  # a stat() call unless the file changed
         now = time.time()
         for seed, (g, give_up) in list(self._pending.items()):
-            h = self.hdt.find([g.started_at, *g.reconnected_at], g.hero_card)
+            h = self.hdt.find([g.started_at, *g.reconnected_at], g.hero_card) if self.hdt is not None else None
             if h is not None and h.rating is not None and h.rating_after is not None:
                 self.store.set_rating(seed, h.rating, h.rating_after)
                 del self._pending[seed]
@@ -137,8 +145,41 @@ class Session:
             elif now > give_up:
                 del self._pending[seed]
 
+    def _read_memory(self):
+        """What the game's memory adds to the log: the lobby's five tribes, and a finished game's
+        rating. A reading belongs to the game live when its GameState was first seen (a new one each
+        game and reconnect); tribes the cards rule out are not taken."""
+        if self.memory.problem and not self._memory_problem:
+            self._memory_problem = True  # once: the offsets of this Hearthstone build no longer fit
+            print("reading game memory: " + self.memory.problem, file=sys.stderr)
+        r = self.memory.latest()
+        if r is None:
+            return
+        g = self.tracker.game
+        seed = self._memory_games.get(r.game)
+        if seed is None:
+            if not self.live or g is None or g.finished:
+                return
+            seed = self._memory_games[r.game] = g.game_seed
+        if r.tribes and g is not None and g.game_seed == seed and not g.finished \
+                and not set(r.tribes) <= g.confirmed_races and g.confirmed_races <= set(r.tribes):
+            g.confirmed_races |= set(r.tribes)
+            if self._held is not None:
+                self._held.confirmed_races |= set(r.tribes)
+            self._trace({"event": "MemoryTribes", "seed": seed, "tribes": list(r.tribes)})
+            self.refresh()
+            self._update_tiers()
+        if r.rating is not None and seed in self._pending:
+            self.store.set_rating(seed, *r.rating)
+            self._trace({"event": "MemoryRating", "seed": seed, "rating": list(r.rating)})
+            g, _ = self._pending.pop(seed)
+            if self._shown_end is g:
+                self._show_end(g)
+
     def _waiting(self):
         rating = self.hdt.latest_rating() if self.hdt else None
+        if rating is None and self.memory is not None:
+            rating = next(iter(self.store.ratings(1)), None)
         return between.waiting(self.stats.status(), self.problem, rating, self.guides,
                                self.store.session(time.time()), self.store.ratings(20), self._game_shown)
 
@@ -187,6 +228,7 @@ class Session:
     def _set_side(self, guide, banner):
         if guide != self.guide_panel:
             self.guide_panel, self.guide_dirty = guide, True
+            self._trace_guide(guide)
         if banner != self.banner_panel:
             self.banner_panel, self.banner_dirty = banner, True
             g = self.tracker.game
@@ -344,7 +386,7 @@ class Session:
     def _record(self, g):
         if self.record and g.completed and not g.spectated:
             self.store.record(g)
-            if self.hdt is not None and self.store.rating_of(g.game_seed) == (None, None):
+            if (self.hdt is not None or self.memory is not None) and self.store.rating_of(g.game_seed) == (None, None):
                 self._pending[g.game_seed] = (g, time.time() + self.RATING_WAIT)
 
     def action(self, name: str) -> None:
@@ -420,6 +462,25 @@ class Session:
             obj = {"t": now.strftime("%H:%M:%S.%f")[:-3], "live": self.live, **obj}
             self.trace.write(json.dumps(obj, ensure_ascii=False) + "\n")
             self.trace.flush()
+
+    def _trace_guide(self, p):
+        """What of the guide the player acts on: the comp line and the cards lit in its lists, by
+        style (hot: a core card in the shop, gold: a support card there). Written when that changes,
+        not on every redraw."""
+        g = self.tracker.game
+        if not self.live or g is None:
+            return
+        comp = " ".join(c.text for c in p.rows[0]) if p is not None and p.rows else ""
+        lit: dict = {}
+        for row in p.rows if p is not None else []:
+            for c in row:
+                for part in c.parts:
+                    if part.style != c.style:
+                        lit.setdefault(part.style, []).append(part.text)
+        if (comp, lit) != self._guide_traced:
+            self._guide_traced = (comp, lit)
+            self._trace({"event": "Guide", "seed": g.game_seed, "logged_at": self.tracker.parser.clock,
+                         "guide": comp, "lit": lit})
 
     def _trace_panel(self, e, name: str = "Current"):
         g = getattr(e, "game", None) or self.tracker.game  # an earlier game's end can come with the next one

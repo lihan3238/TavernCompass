@@ -103,6 +103,9 @@ def _minion_input(e, ench=()) -> dict:
         nums = [_num(x, "TAG_SCRIPT_DATA_NUM_1") for x in ench]
         if any(nums):  # an enchantment's number (a Battlecruiser Upgrade's: its damage or buff)
             m["ench_data"] = nums
+        nums2 = [_num(x, "TAG_SCRIPT_DATA_NUM_2") for x in ench]
+        if any(nums2):  # with the first: the stats of a Magnetic minion, of all its copies merged
+            m["ench_data2"] = nums2
     return m
 
 
