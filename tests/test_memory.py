@@ -183,6 +183,7 @@ class WatcherTest(unittest.TestCase):
     def test_readings_and_problems(self):
         class Proc:
             closed = 0
+            pid = 7
 
             def close(self):
                 Proc.closed += 1
@@ -199,7 +200,7 @@ class WatcherTest(unittest.TestCase):
         def attach():
             attached.append(1)
             return Proc(), Hs()
-        w = memory.Watcher(period=0.01, attach=attach).start()
+        w = memory.Watcher(period=0.01, attach=attach, running=lambda pid: pid == 7).start()
         try:
             self.assertTrue(self.wait(lambda: w.latest() is not None))
             Hs.fail = True  # e.g. a new build moved a field: given up after three in a row, and said once
@@ -207,6 +208,28 @@ class WatcherTest(unittest.TestCase):
             self.assertEqual(w.problem, "OSError: no field m_gameEntity")
             self.assertIsNone(w.latest())
             self.assertEqual((len(attached), Proc.closed), (1, 1))
+        finally:
+            w.close()
+
+    def test_quit_while_reading(self):
+        """Hearthstone quitting makes reads fail: that is not a problem to report."""
+        class Proc:
+            pid, closed = 7, 0
+
+            def close(self):
+                Proc.closed += 1
+
+        class Hs:
+            def reading(self):
+                raise OSError("cannot read 8 bytes at 0x252f1f220d0")
+        gone = []
+        w = memory.Watcher(period=0.01, attach=lambda: None if gone else (Proc(), Hs()),
+                           running=lambda pid: bool(gone.append(1))).start()  # gone from now on
+        try:
+            self.assertTrue(self.wait(lambda: Proc.closed >= 1))
+            time.sleep(0.1)
+            self.assertIsNone(w.problem)
+            self.assertIsNone(w.latest())
         finally:
             w.close()
 

@@ -333,8 +333,9 @@ class Watcher:
     """Reads Hearthstone's memory every `period` seconds on a background thread while it runs;
     `latest()` is the last reading (None outside a game or when reading fails)."""
 
-    def __init__(self, period: float = 2.0, attach=attach):
+    def __init__(self, period: float = 2.0, attach=attach, running=None):
         self.period, self._attach = period, attach
+        self._running = running or (lambda pid: find_pid() == pid)  # is this Hearthstone process still there
         self._latest: Reading | None = None
         self.problem: str | None = None  # why reading failed, once: the app logs it
         self._stop = threading.Event()
@@ -367,7 +368,12 @@ class Watcher:
                 failures = 0
             except Exception as e:
                 self._latest = None
-                failures += 1  # once: Hearthstone starting or quitting; three in a row: the offsets no longer fit
+                if proc is not None and not self._running(proc.pid):  # it quit: nothing wrong with the reader
+                    proc.close()
+                    proc = hs = None
+                    failures = 0
+                    continue
+                failures += 1  # once: Hearthstone starting; three in a row: the offsets no longer fit
                 if failures >= 3 and self.problem is None:
                     self.problem = "%s: %s" % (type(e).__name__, e)
                 if hs is None or failures >= 3:
