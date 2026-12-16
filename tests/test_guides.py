@@ -201,6 +201,24 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class TimewarpTipsTest(unittest.TestCase):
+    def test_tips_name_the_timewarp_picks(self):
+        """A guide lists its timewarp picks in its tips, by full name: the option is marked; a
+        name the tips only contain inside a longer one is not."""
+        from .helpers import replay
+        lines = fixture_bytes().decode("utf-8").splitlines(keepends=True)
+        g2 = [i for i, line in enumerate(lines) if "CREATE_GAME" in line][1]
+        at = next(i for i in range(g2, len(lines)) if "Source=" in lines[i] and "BG34_BlackMarket" in lines[i])
+        t, _ = replay(lines[:at + 8], folder="Hearthstone_2026_12_14_11_13_03")
+        comp = parse("流派：机械\n核心：雄斑虎\n"
+                     "要点：成型后……\n  小时空扭曲可选：时空扭曲绿植、时空扭曲卷轴之王\n")[0]
+        rows = {r[0].text: r[0].style for r in ingame.timewarp_rows(t.game, comp)[1:]}
+        self.assertEqual(rows["绿植"], "hot")
+        self.assertEqual(rows["卷轴"], "dim")  # 时空扭曲卷轴之王 is another card
+        self.assertEqual(rows["雄斑虎"], "hot")  # in its core list
+        self.assertEqual(rows["旋翼机  机械×3"], "good")  # not the guide's: how it fits the board
+
+
 class AbsentTribeTest(unittest.TestCase):
     """Core cards of a tribe the lobby lacks cannot come: shown apart, not counted, not marked."""
 

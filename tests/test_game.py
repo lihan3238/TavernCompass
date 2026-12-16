@@ -10,8 +10,9 @@ from taverncompass import events as ev
 from taverncompass.game import Tracker
 from taverncompass.panels import between, ingame
 
-from .helpers import (CONCEDE, CONCEDE_FOLDER, LAST_LEAVES, LAST_LEAVES_FOLDER, RECONNECT, RECONNECT_FOLDER,
-                      SHARED_ROUND, SHARED_ROUND_FOLDER, TAVISH, TAVISH_FOLDER, fixture_bytes, replay, summarize)
+from .helpers import (AKAZAMZARAK, AKAZAMZARAK_FOLDER, CONCEDE, CONCEDE_FOLDER, LAST_LEAVES, LAST_LEAVES_FOLDER,
+                      RECONNECT, RECONNECT_FOLDER, SHARED_ROUND, SHARED_ROUND_FOLDER, TAVISH, TAVISH_FOLDER,
+                      fixture_bytes, replay, summarize)
 
 
 class TrackerTest(unittest.TestCase):
@@ -310,6 +311,15 @@ class SharedRoundTest(unittest.TestCase):
         g = [e.game for e in events if isinstance(e, ev.GameEnded)][1]
         them = g.combats[11]["sides"][1]["player"]
         self.assertEqual((them["BACON_BLOODGEMBUFFATKVALUE"], them["BACON_BLOODGEMBUFFHEALTHVALUE"]), (3, 4))
+
+
+class SecretTest(unittest.TestCase):
+    def test_the_opponents_secret_is_in_the_combat(self):
+        _, events = replay(path=AKAZAMZARAK, folder=AKAZAMZARAK_FOLDER)
+        start = [e for e in events if isinstance(e, ev.CombatStarted)][0]
+        for c in (start.game.combats[1], start.at_start.combats[1]):
+            self.assertEqual([s["secrets"] for s in c["sides"]], [[], ["TB_Bacon_Secrets_15"]])
+        self.assertEqual(start.game.combats[1]["result"], "L")
 
 
 class UnseenLoadTest(unittest.TestCase):

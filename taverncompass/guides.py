@@ -34,6 +34,7 @@ TRIBES = {**{v: k for k, v in RACE_ZH.items() if k not in ("MIXED", "ALL")},
           "龙族": "DRAGON", "野猪": "QUILBOAR", "畸变": "ABERRATION", "纳迦": "NAGA", "机甲": "MECHANICAL"}
 LINE_RE = re.compile(r"^\s*([^\s:：]{1,6})\s*[:：]\s*(.*)$")
 SPLIT_RE = re.compile(r"[、，,；;/／|]+|\s{2,}")
+WORD_RE = re.compile(r"[、，,；;/／|：:\s]+")  # what separates the names a tip mentions
 IGNORED = re.compile(r"[\s·•・.。'\"“”‘’（）()]")
 HOWTO_NAME = "_格式说明.txt"  # files whose name starts with "_" are not read
 HOWTO = """# 酒馆罗盘的流派攻略文件（本文件以“_”开头，不会被读取）
@@ -84,6 +85,11 @@ class Comp:
     file: str = ""
     unknown: list = field(default_factory=list)  # names in the file that match no card
     learned: dict | None = None  # its line's rating from the games (taverncompass.ratings, GuideBook.ratings_path)
+
+    @property
+    def mentioned(self) -> set:
+        """The words of the tips: a card the tips name in full ("小时空扭曲可选：时空扭曲匪贼、…")."""
+        return {w for w in WORD_RE.split(self.tips) if w}
 
     @property
     def key(self) -> str:

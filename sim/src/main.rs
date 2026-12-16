@@ -6,7 +6,7 @@
 //!           "minions": [{"card": "BG37_180_G", "atk": 11, "hp": 7, "max_hp": 7, "golden": true,
 //!                        "kw": {"DIVINE_SHIELD": 1}, "data": [5, 5, 0, 0], "ench": ["BG32_172e"], "tier": 4}],
 //!           "player": {"BACON_BLOODGEMBUFFATKVALUE": 1}, "deity": ["BGFYM_009", 13, 10],
-//!           "power_data": {"BG22_HERO_305p": [9, 0, 8, 0]}}
+//!           "power_data": {"BG22_HERO_305p": [9, 0, 8, 0]}, "secrets": ["TB_Bacon_Secrets_15"]}
 //! `turn` is the game turn of the combat (hero powers that unlock on a turn check it). `deity` is
 //! the side's Deity and its stats as the combat starts: it joins the fight when it awakens.
 //! `data` is the minion's TAG_SCRIPT_DATA_NUM_1..4: the numbers its text shows now. A card that
@@ -68,6 +68,9 @@ struct SideIn {
     powers: Vec<String>,
     #[serde(default)]
     power_data: BTreeMap<String, Vec<i32>>,
+    /// The side's Secrets in play (Akazamzarak's).
+    #[serde(default)]
+    secrets: Vec<String>,
     #[serde(default = "one")]
     tier: u8,
     #[serde(default)]
@@ -320,6 +323,11 @@ fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, unmat
                 CardKind::QuestReward => g.players[p].rewards.push(c),
                 _ => {}
             }
+        }
+    }
+    for x in &s.secrets {
+        if let Some(c) = find(x, unknown) {
+            g.players[p].secrets.push(c);
         }
     }
     if let Some((card, atk, hp)) = &s.deity {

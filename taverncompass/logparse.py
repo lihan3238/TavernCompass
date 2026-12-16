@@ -59,6 +59,7 @@ class Game:
         self.info: dict = {}
         self.entities: dict[int, Entity] = {}
         self.in_play: dict[int, Entity] = {}  # entities with ZONE=PLAY: boards, players, heroes, enchantments
+        self.in_secret: dict[int, Entity] = {}  # ZONE=SECRET: Secrets, quests, each player's hidden Deity
         self.game_entity_id: int | None = None
         self.players: dict[int, dict] = {}  # player_id -> {entity_id, account_hi, name}
         self.names: dict[str, int] = {}  # player name -> player entity id
@@ -205,10 +206,11 @@ class PowerLog:
             return
         e.tags[tag] = value
         if tag == "ZONE":
-            if value == "PLAY":
-                self.game.in_play[e.id] = e
-            else:
-                self.game.in_play.pop(e.id, None)
+            for zone, index in (("PLAY", self.game.in_play), ("SECRET", self.game.in_secret)):
+                if value == zone:
+                    index[e.id] = e
+                else:
+                    index.pop(e.id, None)
         if notify:
             self._call("on_tag", e, tag, old, value)
 

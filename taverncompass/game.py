@@ -78,6 +78,9 @@ def _side_input(game: Game, hero, minions, ctrl, tier, deity_ent=None, deity_dbf
            "power_data": {e.card_id: d for e in held if e.tag("CARDTYPE") == "HERO_POWER"
                           and any(d := [_num(e, f"TAG_SCRIPT_DATA_NUM_{i}") for i in (1, 2, 3, 4)])},
            "extras": sorted(e.card_id for e in held if e.tag("CARDTYPE") in EXTRA_TYPES),
+           # Akazamzarak's: the opponent's is put in its Secret zone as the boards are placed
+           "secrets": sorted(e.card_id for e in game.in_secret.values()
+                             if ctrl is not None and e.tag("CONTROLLER") == ctrl and e.tag("SECRET") == "1"),
            "player": player, "minions": [minion(e) for e in minions], "loaded": loaded}
     if hand:
         out["hand"] = [minion(e) for e in hand]

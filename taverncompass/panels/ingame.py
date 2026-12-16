@@ -238,9 +238,10 @@ def timewarp_offer(game: BgGame):
 
 def timewarp_rows(game: BgGame, comp=None) -> list:
     """Each option of the open timewarp choice, in the game's order, and how it fits: how many of
-    its tribe you have on board, whether the comp you follow (comp) uses it, or that this lobby
-    lacks its tribe (nothing in the shop will back it up). The game shows the cards themselves,
-    the countdown and the coins."""
+    its tribe you have on board, whether the comp you follow (comp) uses it (lit; in its card lists,
+    or named in full in its tips: guides list their timewarp picks there), or that this lobby lacks
+    its tribe (nothing in the shop will back it up). The game shows the cards themselves, the
+    countdown and the coins."""
     o = timewarp_offer(game)
     if o is None:
         return []
@@ -248,6 +249,7 @@ def timewarp_rows(game: BgGame, comp=None) -> list:
     board = Counter(r for m in game.my_board for r in m.races if r != "ALL")
     lobby = set(game.lobby_races)
     guide = set(comp.core) | set(comp.extra) if comp is not None else set()
+    named = comp.mentioned if comp is not None else set()
     rows = [[Cell("时空扭曲", "dim")]]
     for cid, name in o.options:
         short = name.removeprefix(TIMEWARP) or name
@@ -263,9 +265,8 @@ def timewarp_rows(game: BgGame, comp=None) -> list:
                 style = "good"
             elif races and lobby and not set(races) & lobby:
                 notes.append("本局没有")
-        if name in guide or short in guide:
-            notes.append("攻略")
-            style = "good"
+        if name in guide or short in guide or name in named:
+            style = "hot"  # take it: lit like the guide's cards in the shop (a note would not fit the strip)
         rows.append([Cell("  ".join([short] + notes), style)])
     return rows
 

@@ -380,6 +380,22 @@ class BgsimTest(unittest.TestCase):
         finally:
             sim.close()
 
+    def test_secret(self):
+        """Akazamzarak's Pack Tactics summons a 3/3 copy of the minion we attack: 2/3 against 2/3
+        is a tie without it and a loss with it (as in the game)."""
+        from taverncompass.sim import Simulator
+        m = {"card": "BG37_400", "atk": 2, "hp": 3, "max_hp": 3, "tier": 1}
+        us = {"hero": "TB_BaconShop_HERO_62", "tier": 1, "health": 30, "minions": [m]}
+
+        def them(secrets):
+            return {"hero": "TB_BaconShop_HERO_21", "tier": 1, "health": 30, "minions": [m], "secrets": secrets}
+        sim = Simulator(BGSIM)
+        try:
+            self.assertEqual(sim.run(us, them([]), 300, 1, False, 2)["tie"], 300)
+            self.assertEqual(sim.run(us, them(["TB_Bacon_Secrets_15"]), 300, 1, False, 2)["loss"], 300)
+        finally:
+            sim.close()
+
     def test_broodmother_whelp_size(self):
         """Broodmother's first number is the size of the Whelp its Avenge (4) summons. Four 1/1s
         leave a 10/12 at 8 Health: a 9/9 Whelp then trades with it, a 1/1 does not."""

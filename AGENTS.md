@@ -33,7 +33,7 @@
 
 - **两条流**：`GameState.*` 是服务器状态，`PowerTaskList.*` 是客户端播放动画时的重复。HDT 和 Firestone 的状态全来自 PowerTaskList，天然与动画同步。我们用 GameState 拿状态（更快），另从 PowerTaskList 只读 GameEntity 的 `TURN` 和 `STEP` 当"画面时钟"。
 - **战斗**：服务器在战斗回合（`TURN` 偶数）开始时就算完，GameState 一秒内结束这场战斗，客户端还要演 12–45 秒。本方玩家实体上 `BACON_WON_LAST_COMBAT`=1 是赢；否则 `DAMAGE_DEALT_TO_HERO_LAST_TURN` 大于 0 是输，都没有是平。前期伤害上限是 GameEntity 的 `BACON_COMBAT_DAMAGE_CAP`（买牌阶段开始时更新：第 1–3 回合 5，4–7 回合 10，8 回合起 15，之后 `BACON_COMBAT_DAMAGE_CAP_ENABLED`=0 取消）。伤害 = 胜方酒馆等级 + 存活随从的酒馆等级，所以按开战阵容算的伤害是估计值。
-- **战斗布置**：GameEntity 的 tag 3533 从 1 变 0 时两边阵容就位，此刻 PLAY 区里不属于本方的随从就是对手阵容。对手由一个 `BACON_DUMMY_PLAYER` 玩家实体控制；日志里它的标签按当场对手的昵称写，不是开局登记的名字，所以没登记过的玩家名都归它（`Game.dummy_entity_id`），否则对手的血宝石和酒馆法术加成全会丢。游戏只写非零的加成，所以 `NEXT_OPPONENT_PLAYER_ID` 变化时要清掉它上面的 `TAVERN_SPELL_*_INCREASE` 和 `BACON_BLOODGEMBUFF*`（HDT 的做法）。对手的计数在每场附到它玩家实体上的最新一个 `Bacon_TagTransferPlayerE` 附魔上。服务器布阵时也把对手战斗要用的手牌随从放进它的 HAND（夹具 `bg_hand_scout`：对手场上空着，只有手牌里的好斗的斥候，开战时召唤复制），所以双方手牌都要传给模拟，对手是哪一边按它在 PLAY 区的英雄认，不能靠它的随从。塔隆·血魔的技能指着的随从带附魔 `BG25_HERO_103pe`；技能的 `TAG_SCRIPT_DATA_ENT_1` 是一份放在一边的复制，不是装填的随从（`game.AIMED_POWERS`）。对手塔维什（子弹上膛）装填的随从不在日志里（`TAG_SCRIPT_DATA_ENT_1` 指着的实体没出现过），开战时技能召唤一份复制（`CREATOR` 是技能），用它补进这场的输入（`Tracker._fired_load`，夹具 `bg_tavish_loaded`）。
+- **战斗布置**：GameEntity 的 tag 3533 从 1 变 0 时两边阵容就位，此刻 PLAY 区里不属于本方的随从就是对手阵容。对手由一个 `BACON_DUMMY_PLAYER` 玩家实体控制；日志里它的标签按当场对手的昵称写，不是开局登记的名字，所以没登记过的玩家名都归它（`Game.dummy_entity_id`），否则对手的血宝石和酒馆法术加成全会丢。游戏只写非零的加成，所以 `NEXT_OPPONENT_PLAYER_ID` 变化时要清掉它上面的 `TAVERN_SPELL_*_INCREASE` 和 `BACON_BLOODGEMBUFF*`（HDT 的做法）。对手的计数在每场附到它玩家实体上的最新一个 `Bacon_TagTransferPlayerE` 附魔上。服务器布阵时也把对手战斗要用的手牌随从放进它的 HAND（夹具 `bg_hand_scout`：对手场上空着，只有手牌里的好斗的斥候，开战时召唤复制），所以双方手牌都要传给模拟，对手是哪一边按它在 PLAY 区的英雄认，不能靠它的随从。塔隆·血魔的技能指着的随从带附魔 `BG25_HERO_103pe`；技能的 `TAG_SCRIPT_DATA_ENT_1` 是一份放在一边的复制，不是装填的随从（`game.AIMED_POWERS`）。对手阿卡扎曼扎拉克的奥秘在布阵时放进它的 SECRET 区（不在 PLAY 区：`Game.in_secret`，夹具 `bg_akazamzarak_secret`）。对手塔维什（子弹上膛）装填的随从不在日志里（`TAG_SCRIPT_DATA_ENT_1` 指着的实体没出现过），开战时技能召唤一份复制（`CREATOR` 是技能），用它补进这场的输入（`Tracker._fired_load`，夹具 `bg_tavish_loaded`）。
 - **名次**：
   - 赢时 `PLAYSTATE=WON` 先到，`PLAYER_LEADERBOARD_PLACE=1` 后到。本方获胜时最后一个对手的名次标签停在 1，要改成 2。
   - 输时（`CONCEDED` 只做标记，等之后的 LOST）名次在 `STATE=COMPLETE` 时定（`Tracker._conclude`），两个候选：LOST 那一刻本方英雄（或另放到 SETASIDE 的本方英雄副本）的名次，和 LOST 之后写到本方英雄上的名次，取没有对手占着的那个。单独出局时后者是与别人重复的旧值（夹具 `bg_two_games`、`bg_reconnect`）；两人同一轮出局时前者是临时值（夹具 `bg_shared_round`）。
@@ -75,7 +75,7 @@
 - 竖条窄：这些窗口用小一号字（`Panel.compact`），卡名按宽度装行，叠在别的窗口下面的最高到竖条底，放不下就分页。加内容后用 `tools/preview.py` 的整屏示意图确认没压到游戏。
 - 尺寸：按 1920×1080 全屏、桌面缩放 125% 设计；雅黑 10 号一个汉字约 17 像素、8 号约 14 像素。别的分辨率和缩放下字号按炉石窗口的高度和屏幕缩放换算（`layout.text_scale`，4K、150% 是 1.67 倍），和游戏画面保持同样比例；像素写死的只有边距。
 - 文案像游戏里的提示，不像说明书：数字和短词（“6 本”“满伤 5”“11% 出货”），不写整句、不加括号说明、不用“·”串联（同一行的几项用两个空格隔开，`base.SEP`），不加“约”“至少”这类缓冲词，一眼能懂的不加标签。后果仍写成条件式（“输了可能死”；模拟时“输了 X% 会死”是输的那些里死的比例），不写成预测。
-- 要马上处理的用带底色的样式（`overlay.CHIP`）：`hot` 商店里有的、攻略还要的核心卡（缺的，或还没三连的），在攻略的卡单里就地高亮：看到就买，没有就刷新；商店里的辅助卡只用金色字，不是必买，`alert` 可能被打死，`win` 可能斩杀；新出现时闪几下，之后常亮。
+- 要马上处理的用带底色的样式（`overlay.CHIP`）：`hot` 商店里有的、攻略还要的核心卡（缺的，或还没三连的），在攻略的卡单里就地高亮：看到就买，没有就刷新；时空扭曲时攻略推荐的选项（卡单里的，或要点里按全名写的）；商店里的辅助卡只用金色字，不是必买，`alert` 可能被打死，`win` 可能斩杀；新出现时闪几下，之后常亮。
 - 看界面：`tools/preview.py 输出目录 [--guides 目录]`。Tk 要带 Xft，否则中文会变成 `\u` 转义（anaconda 的 Tk 就没有）：Debian/Ubuntu 上用系统的 `python3-tk`。
 
 ## 战斗模拟

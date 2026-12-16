@@ -73,5 +73,11 @@ TAVISH_FOLDER = "Hearthstone_2026_12_16_11_35_11"
 BATTLECRUISER = Path(__file__).parent / "fixtures" / "bg_battlecruiser.Power.log.gz"
 BATTLECRUISER_FOLDER = "Hearthstone_2026_12_16_11_35_11"
 
+# Up to the first fight: our 2/3 against Akazamzarak's 2/3 and the Secret it put in play, Pack
+# Tactics (TB_Bacon_Secrets_15), placed in the opponent's Secret zone as the boards are set up. It
+# summoned a 3/3 copy when we attacked: we lost.
+AKAZAMZARAK = Path(__file__).parent / "fixtures" / "bg_akazamzarak_secret.Power.log.gz"
+AKAZAMZARAK_FOLDER = "Hearthstone_2026_12_16_14_37_39"
+
 SHARED_ROUND = Path(__file__).parent / "fixtures" / "bg_shared_round.Power.log.gz"
 SHARED_ROUND_FOLDER = "Hearthstone_2026_12_14_23_05_21"

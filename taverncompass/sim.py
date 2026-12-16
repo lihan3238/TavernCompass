@@ -47,7 +47,7 @@ def side_input(side: dict) -> dict:
             "minions": [{k: m[k] for k in MINION_KEYS if k in m} for m in side.get("minions", [])],
             "loaded": [{k: m[k] for k in MINION_KEYS + ("power",) if k in m} for m in side.get("loaded", [])],
             "hand": [{k: m[k] for k in MINION_KEYS if k in m} for m in side.get("hand", [])],
-            "extras": side.get("extras", []),
+            "extras": side.get("extras", []), "secrets": side.get("secrets", []),
             "deity": side.get("deity")}
 
 
