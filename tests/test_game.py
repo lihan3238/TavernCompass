@@ -11,7 +11,7 @@ from taverncompass.game import Tracker
 from taverncompass.panels import between, ingame
 
 from .helpers import (CONCEDE, CONCEDE_FOLDER, LAST_LEAVES, LAST_LEAVES_FOLDER, RECONNECT, RECONNECT_FOLDER,
-                      SHARED_ROUND, SHARED_ROUND_FOLDER, fixture_bytes, replay, summarize)
+                      SHARED_ROUND, SHARED_ROUND_FOLDER, TAVISH, TAVISH_FOLDER, fixture_bytes, replay, summarize)
 
 
 class TrackerTest(unittest.TestCase):
@@ -297,6 +297,22 @@ class SharedRoundTest(unittest.TestCase):
         self.assertEqual([g.placement for g in games], [5, 3])  # HDT: 5, 3
         for g in games:  # one place each
             self.assertEqual(sorted([g.placement] + [o.place for o in g.opponents.values()]), list(range(1, 9)))
+
+
+
+class UnseenLoadTest(unittest.TestCase):
+    def test_the_copy_completes_the_combat(self):
+        """The opponent's loaded minion comes from the copy its power summons at Start of Combat,
+        in the combat kept with the game and in the CombatStarted copy the overlay simulates."""
+        _, events = replay(path=TAVISH, folder=TAVISH_FOLDER)
+        start = [e for e in events if isinstance(e, ev.CombatStarted)]
+        self.assertEqual(len(start), 1)
+        want = [{"card": "BG31_815", "atk": 3, "hp": 3, "max_hp": 3, "golden": False, "tier": 1, "kw": {},
+                 "data": [1, 1, 0, 0], "power": "BG22_HERO_000p_Alt"}]
+        for c in (start[0].game.combats[1], start[0].at_start.combats[1]):
+            self.assertEqual(([m["card"] for m in c["sides"][1]["minions"]], c["sides"][1]["loaded"]), (["BGS_119"], want))
+            self.assertEqual(c["sides"][0]["loaded"], [])
+        self.assertEqual(start[0].game.combats[1]["result"], "L")
 
 
 if __name__ == "__main__":

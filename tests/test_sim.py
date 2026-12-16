@@ -9,7 +9,7 @@ from taverncompass.panels import ingame
 from taverncompass.sim import Odds, odds, side_input
 from taverncompass.store import Store
 
-from .helpers import HAND_SCOUT, HAND_SCOUT_FOLDER, replay
+from .helpers import HAND_SCOUT, HAND_SCOUT_FOLDER, TAVISH, TAVISH_FOLDER, replay
 
 US = {"hero": "TB_BaconShop_HERO_42_SKIN_B", "tier": 4, "health": 5, "armor": 2,
       "minions": [{"card": "BG32_891", "atk": 6, "hp": 4, "max_hp": 4, "golden": False, "kw": {"TAUNT": 1},
@@ -320,6 +320,20 @@ class BgsimTest(unittest.TestCase):
             unaimed = dict(teron, minions=[dict(teron["minions"][0], ench=[])])
             self.assertEqual(sim.run(unaimed, golden_shield, 300, 1, False, 2)["tie"], 300)
             self.assertEqual(sim.run(teron, golden_shield, 300, 1, False, 2)["win"], 300)
+        finally:
+            sim.close()
+
+    def test_loaded_minion(self):
+        """Tavish's loaded 3/3 fires first and kills our 2/3: a sure loss, not the tie of our 2/3
+        against the 2/1 with Divine Shield and Windfury."""
+        from taverncompass.sim import Simulator
+        t, _ = replay(path=TAVISH, folder=TAVISH_FOLDER)
+        c = t.game.combats[1]
+        unloaded = dict(c, sides=[c["sides"][0], dict(c["sides"][1], loaded=[])])
+        sim = Simulator(BGSIM)
+        try:
+            self.assertEqual(sim.combat(unloaded, n=300).tie, 1.0)
+            self.assertEqual(sim.combat(c, n=300).loss, 1.0)
         finally:
             sim.close()
 

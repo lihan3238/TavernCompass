@@ -58,26 +58,18 @@ def _side_input(game: Game, hero, minions, ctrl, tier, deity_ent=None, deity_dbf
             enchants.setdefault(e.tag("ATTACHED"), []).append(e.card_id)
 
     def minion(e):
-        m = {"card": e.card_id, "atk": _num(e, "ATK"), "hp": _num(e, "HEALTH") - _num(e, "DAMAGE"),
-             "max_hp": _num(e, "HEALTH"), "golden": _golden(e), "tier": _num(e, "TECH_LEVEL"),
-             "kw": {k: int(v) for k in COMBAT_KEYWORDS if (v := e.tag(k, "0")).isdigit() and v != "0"}}
-        data = [_num(e, f"TAG_SCRIPT_DATA_NUM_{i}") for i in (1, 2, 3, 4)]
-        if any(data):
-            m["data"] = data
-        if enchants.get(str(e.id)):
-            m["ench"] = enchants[str(e.id)]
-        return m
+        return _minion_input(e, enchants.get(str(e.id)))
 
     pe = game.player_entity(int(ctrl)) if ctrl and ctrl.isdigit() else None
     player = _player_counters(game, pe) if pe is not None else {}
     held = [e for e in game.in_play.values() if ctrl is not None and e.tag("CONTROLLER") == ctrl]
     # A minion loaded into a hero power, summoned at the start of combat (Tavish's Lock and Load:
-    # the power's TAG_SCRIPT_DATA_ENT_1 is the minion, set aside; 0 once it has been fired).
+    # the power's TAG_SCRIPT_DATA_ENT_1 is the minion, set aside; 0 once it has been fired). An
+    # opponent's is never shown: Tracker._fired_load reads the copy the power summons.
     loaded = []
     for hp_ in held:
-        ent = _num(hp_, "TAG_SCRIPT_DATA_ENT_1") if hp_.tag("CARDTYPE") == "HERO_POWER" else 0
-        m = game.entities.get(ent) if ent and hp_.card_id not in AIMED_POWERS else None
-        if m is not None and m.tag("CARDTYPE") == "MINION":
+        m, _ = _loaded_minion(game, hp_)
+        if m is not None:
             loaded.append(dict(minion(m), power=hp_.card_id))
     out = {"hero": hero.card_id if hero is not None else "", "tier": tier,
            "health": _num(hero, "HEALTH") - _num(hero, "DAMAGE") if hero is not None else None,
@@ -91,6 +83,28 @@ def _side_input(game: Game, hero, minions, ctrl, tier, deity_ent=None, deity_dbf
     if deity:
         out["deity"] = deity
     return out
+
+
+def _minion_input(e, ench=None) -> dict:
+    m = {"card": e.card_id, "atk": _num(e, "ATK"), "hp": _num(e, "HEALTH") - _num(e, "DAMAGE"),
+         "max_hp": _num(e, "HEALTH"), "golden": _golden(e), "tier": _num(e, "TECH_LEVEL"),
+         "kw": {k: int(v) for k in COMBAT_KEYWORDS if (v := e.tag(k, "0")).isdigit() and v != "0"}}
+    data = [_num(e, f"TAG_SCRIPT_DATA_NUM_{i}") for i in (1, 2, 3, 4)]
+    if any(data):
+        m["data"] = data
+    if ench:
+        m["ench"] = ench
+    return m
+
+
+def _loaded_minion(game: Game, power) -> tuple:
+    """(minion entity or None, loaded): what a hero power holds to summon at the start of combat.
+    Loaded but None: an opponent's, which the log does not show (see Tracker._fired_load)."""
+    ent = _num(power, "TAG_SCRIPT_DATA_ENT_1") if power.tag("CARDTYPE") == "HERO_POWER" else 0
+    if not ent or power.card_id in AIMED_POWERS:
+        return None, False
+    m = game.entities.get(ent)
+    return (m if m is not None and m.tag("CARDTYPE") == "MINION" else None), True
 
 
 def _deity(pe, ent, lobby_dbf) -> list | None:
@@ -168,6 +182,10 @@ class Tracker:
         self._minions: dict = {}  # entity id -> minion entity, for minions in PLAY or HAND
         self._deities: dict = {}  # entity id -> hidden Deity (BG_OldGod): one per player, one more per combat
         self._opp_hp: int | None = None  # the current combat opponent's health when it started
+        # Hero powers holding a minion the log does not show (hero power id -> combat side), and the
+        # combat inputs the copies they summon at Start of Combat complete (see _fired_load)
+        self._unseen_loads: dict = {}
+        self._load_into: list = []
         self._board_changed = False
         self._counters_changed = False  # a tag of our player entity or of a counter enchantment changed
         # After PLAYSTATE=LOST the place is settled at STATE=COMPLETE (see _conclude): the place we
@@ -406,6 +424,8 @@ class Tracker:
         bg = self.game
         if bg is None or bg.finished:  # a new game's header arrives before its GameType line
             return
+        if tag == "COPIED_FROM_ENTITY_ID" and new != "0" and self._load_into:  # 0: the copies are cleared after combat
+            self._fired_load(game, e)
         if e.id == game.game_entity_id:
             if tag == "TURN" and new.isdigit():
                 self.turn_tag = int(new)
@@ -434,10 +454,12 @@ class Tracker:
                 # done: the minions in play that are not ours are this opponent's board
                 o = bg.opponents.setdefault(bg.next_opponent, ev.Opponent(bg.next_opponent))
                 o.board, o.board_turn = self._board(game, mine=False), bg.turn
-                if bg.turn not in bg.combats or bg.combats[bg.turn]["result"] is None:
+                fresh = bg.turn not in bg.combats or bg.combats[bg.turn]["result"] is None
+                if fresh:
                     bg.combats[bg.turn] = self._snapshot_combat(game)
                 self._emit(ev.CombatStarted)
                 self._out[-1].at_start = copy.deepcopy(bg)
+                self._load_into = [bg.combats[bg.turn], self._out[-1].at_start.combats[bg.turn]] if fresh else []
             return
         if tag in ("ZONE", "CONTROLLER", "CARDTYPE"):
             self._track_minion(e)
@@ -537,11 +559,25 @@ class Tracker:
         # The opponent's hero tells its side also when its board is empty (its minions may come from hand)
         ctrl = opp_hero.tag("CONTROLLER") if opp_hero is not None else theirs[0].tag("CONTROLLER") if theirs else None
         o = bg.opponents.get(bg.next_opponent)
+        self._unseen_loads = {str(p.id): side for side, ctl in enumerate((pid, ctrl)) for p in game.in_play.values()
+                              if ctl is not None and p.tag("CONTROLLER") == ctl and _loaded_minion(game, p) == (None, True)}
         return {"turn": bg.turn, "seat": bg.next_opponent, "ghost": bool(o and o.dead_turn is not None),
                 "cap": bg.damage_cap, "anomaly": bg.anomaly_dbf, "first": None,
                 "sides": [self._my_side(game), _side_input(game, opp_hero, theirs, ctrl, o.tier if o else 1,
                                                            self._deity_of(ctrl), bg.deity_dbf, self._hand(ctrl))],
                 "result": None, "taken": 0, "dealt": None}
+
+    def _fired_load(self, game: Game, e):
+        """At Start of Combat a hero power summons a copy of the minion loaded into it (Tavish's
+        Lock and Load). The opponent's loaded minion is not in the log before that: the copy
+        completes the combat's input. The overlay's request at CombatStarted has it when the copy
+        comes in the same read as the boards (the server runs the whole combat within a second)."""
+        side = self._unseen_loads.get(e.tag("CREATOR"))
+        if side is None or e.tag("CARDTYPE") != "MINION" or self._load_into[0]["result"] is not None:
+            return
+        m = dict(_minion_input(e), power=game.entities[int(e.tag("CREATOR"))].card_id)
+        for c in self._load_into:
+            c["sides"][side]["loaded"].append(dict(m))
 
     def _my_side(self, game: Game) -> dict:
         pid = str(game.local_player_id)

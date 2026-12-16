@@ -61,5 +61,11 @@ CONCEDE_FOLDER = "Hearthstone_2026_12_15_14_52_29"
 HAND_SCOUT = Path(__file__).parent / "fixtures" / "bg_hand_scout.Power.log.gz"
 HAND_SCOUT_FOLDER = "Hearthstone_2026_12_15_14_52_29"
 
+# Up to the first fight (TURN 2): the opponent Tavish's Lock and Load holds a minion we never see
+# (TAG_SCRIPT_DATA_ENT_1 names an entity not in our log); at Start of Combat it summons a 3/3 copy
+# of it that attacks our only minion, a 2/3, and kills it. We lost (3).
+TAVISH = Path(__file__).parent / "fixtures" / "bg_tavish_loaded.Power.log.gz"
+TAVISH_FOLDER = "Hearthstone_2026_12_16_11_35_11"
+
 SHARED_ROUND = Path(__file__).parent / "fixtures" / "bg_shared_round.Power.log.gz"
 SHARED_ROUND_FOLDER = "Hearthstone_2026_12_14_23_05_21"
