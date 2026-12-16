@@ -40,6 +40,8 @@ COMBAT_KEYWORDS = ("DIVINE_SHIELD", "TAUNT", "REBORN", "POISONOUS", "VENOMOUS", 
                    "STEALTH", "CLEAVE", "DEATHRATTLE", "AVENGE", "BACON_RALLY", "RESILIENT")
 # (CANT_ATTACK is left out: the client sets it on all our minions while combat is set up)
 EXTRA_TYPES = ("BATTLEGROUND_TRINKET", "BATTLEGROUND_QUEST_REWARD", "BATTLEGROUND_SPELL", "SPELL")  # held by a side
+SPELL_TYPES = ("BATTLEGROUND_SPELL", "SPELL")
+TECH_UP = "TB_BaconShopTechUp0"  # the upgrade button, N the tier it goes to; its COST is the price now
 
 
 def _play_minions(game: Game) -> list:
@@ -191,7 +193,7 @@ class Tracker:
         self._last_secs: int | None = None
         self._days = 0
         self._lobby_changed = False
-        self._minions: dict = {}  # entity id -> minion entity, for minions in PLAY or HAND
+        self._minions: dict = {}  # entity id -> minion in PLAY or HAND, Tavern spell for sale, spell in hand
         self._deities: dict = {}  # entity id -> hidden Deity (BG_OldGod): one per player, one more per combat
         self._opp_hp: int | None = None  # the current combat opponent's health when it started
         # Hero powers holding a minion the log does not show (hero power id -> combat side), and the
@@ -602,6 +604,77 @@ class Tracker:
                        and ctrl is not None and e.tag("CONTROLLER") == ctrl),
                       key=lambda e: int(e.tag("ZONE_POSITION", "0") or 0))
 
+    def recruit_snapshot(self) -> dict | None:
+        """Our shop phase as the advisor's engine takes it (sim/src/recruit.rs Snapshot), or None
+        outside one. Only what the game shows us: the others' boards are those we last fought."""
+        game, bg = self.parser.game, self.game
+        if game is None or bg is None or bg.finished or not bg.hero_card or not self._shop_phase(game):
+            return None
+        pid = str(game.local_player_id)
+        pe, ge = game.player_entity(game.local_player_id), game.entities.get(game.game_entity_id)
+        if pe is None or ge is None:
+            return None
+        me = self._my_side(game)
+        me.pop("hand", None)
+        me["hero"] = ev.base_hero_id(me["hero"])  # skins are their hero
+        enchants: dict = {}
+        for e in game.in_play.values():
+            if e.tag("CARDTYPE") == "ENCHANTMENT":
+                enchants.setdefault(e.tag("ATTACHED"), []).append(e)
+
+        def card(e):
+            if e.tag("CARDTYPE") == "MINION":
+                return _minion_input(e, enchants.get(str(e.id), ()))
+            return {"card": e.card_id, "spell": True, "data": _num(e, "TAG_SCRIPT_DATA_NUM_1")}
+
+        pos = lambda e: int(e.tag("ZONE_POSITION", "0") or 0)  # noqa: E731
+        hand = sorted((e for e in self._minions.values() if e.tag("ZONE") == "HAND" and e.tag("CONTROLLER") == pid), key=pos)
+        shop = sorted((e for e in self._minions.values() if e.tag("ZONE") == "PLAY" and e.tag("CONTROLLER") != pid), key=pos)
+        held = [e for e in game.in_play.values() if e.tag("CONTROLLER") == pid]
+        powers = [e for e in held if e.tag("CARDTYPE") == "HERO_POWER"]
+        up = next((e for e in held if e.card_id.startswith(TECH_UP)), None)
+        opponents = []
+        for seat, o in sorted(bg.opponents.items()):
+            seen = bg.opponent_side(seat)
+            opponents.append({"seat": seat, "hero": ev.base_hero_id(o.hero_card), "tier": o.tier, "armor": o.armor,
+                              "health": o.health - o.armor if o.health is not None else None,
+                              "dead": o.dead_turn is not None, "place": o.place or 0,
+                              "board": seen[0]["minions"] if seen else [], "board_turn": seen[1] if seen else 0})
+        last = bg.turns.get(bg.turn - 1)
+        n = lambda tag: _num(pe, tag)  # noqa: E731
+        snap = {"turn": bg.turn, "tribes": bg.lobby_races, "me": me,
+                "hand": [card(e) for e in hand], "shop": [dict(card(e), frozen=e.tag("FROZEN") == "1") for e in shop],
+                "gold": max(0, n("RESOURCES") + n("TEMP_RESOURCES") - n("RESOURCES_USED")),
+                "upgrade": _num(up, "COST") if up is not None else None,
+                "free_refreshes": n("BACON_FREE_REFRESH_COUNT"), "gold_next": n("BACON_PLAYER_EXTRA_GOLD_NEXT_TURN"),
+                "max_gold": n("3148"),
+                "power_uses": {e.card_id: max(_num(e, "HEROPOWER_ACTIVATIONS_THIS_TURN"), _num(e, "EXHAUSTED"))
+                               for e in powers},
+                "power_cost": {e.card_id: _num(e, "COST") for e in powers if e.tag("COST") is not None},
+                "power_games": sum(r.hero_powers for r in bg.turns.values()),
+                "opponents": opponents, "next": bg.next_opponent,
+                "last": last.opponent if last else None, "result": last.result if last else ""}
+        if bg.deity_dbf and "ABERRATION" in bg.lobby_races:
+            hit = cards._table()[1].get(bg.deity_dbf)
+            if hit:
+                snap["deity"] = hit[0]
+        o = bg.offers[-1] if bg.offers else None
+        timewarp = ge.tag("BACON_ALT_TAVERN_IN_PROGRESS") == "1"
+        if o is not None and not o.picked and o.turn == bg.turn and o.category in ("discover", "triple", "hero_power",
+                                                                                        "timewarp"):
+            opts = [game.entity(i) for i in o.entity_ids]
+            if o.category != "timewarp":
+                snap["choice"] = {"kind": "discover", "source": o.source_card, "options": [card(e) for e in opts]}
+            elif timewarp:
+                # The coins are given as the visit starts; what was bought since is spent.
+                spent = sum(_num(game.entity(i), "COST") for x in bg.offers if x.turn == bg.turn
+                            and x.category == "timewarp" and x is not o for i in x.entity_ids
+                            if (game.entity(i).card_id, game.entity(i).name) in x.picked)
+                snap["choice"] = {"kind": "timewarp", "options": [card(e) for e in opts],
+                                  "costs": [_num(e, "COST") for e in opts]}
+                snap["chronum"] = max(0, n("BACON_ALT_TAVERN_COIN") - spent)
+        return snap
+
     def _damage_cap(self, ge):
         cap = ge.tag("BACON_COMBAT_DAMAGE_CAP", "")
         on = ge.tag("BACON_COMBAT_DAMAGE_CAP_ENABLED", "1") != "0"
@@ -674,9 +747,11 @@ class Tracker:
         return max((e for e in self._deities.values() if e.tag("CONTROLLER") == ctrl), key=lambda e: e.id, default=None)
 
     def _track_minion(self, e):
-        """Minions in play or hand, and the Tavern spells in the shop (they take a shop slot too)."""
+        """Minions in play or hand, the Tavern spells in the shop (they take a shop slot too) and
+        the spells in hand."""
         kind, zone = e.tag("CARDTYPE"), e.tag("ZONE")
-        if (kind == "MINION" and zone in ("PLAY", "HAND")) or (kind == "BATTLEGROUND_SPELL" and zone == "PLAY"):
+        if (kind == "MINION" and zone in ("PLAY", "HAND")) or (kind == "BATTLEGROUND_SPELL" and zone == "PLAY") \
+                or (kind in SPELL_TYPES and zone == "HAND"):
             self._minions[e.id] = e
         elif self._minions.pop(e.id, None) is None:
             return

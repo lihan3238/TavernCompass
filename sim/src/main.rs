@@ -24,13 +24,19 @@
 //! (tier + surviving minion tiers); the caller applies the early-game cap.
 //! Side a is "us": win means a won.
 
+use std::collections::HashMap;
 use std::io::{BufRead, Write};
+use std::path::Path;
 
 use hsbg_engine::Game;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+mod advise;
+mod net;
+mod recruit;
 mod side;
+use net::Net;
 use side::{SideIn, blank_game, set_side};
 
 #[derive(Deserialize)]
@@ -74,8 +80,8 @@ impl Tally {
     }
 }
 
-/// Runs `range` of the combat set up in `g` (`raised`: see answer).
-fn run_range(g: &Game, seed: u64, ghost: bool, raised: Option<(usize, i32)>, range: std::ops::Range<u32>) -> Tally {
+/// Runs `range` of the combat set up in `g`.
+fn run_range(g: &Game, seed: u64, ghost: bool, range: std::ops::Range<u32>) -> Tally {
     let mut t = Tally::new();
     for i in range {
         let mut c = g.clone();
@@ -91,11 +97,7 @@ fn run_range(g: &Game, seed: u64, ghost: bool, raised: Option<(usize, i32)>, ran
         if out.truncated {
             t.truncated += 1;
         }
-        let lowered = match raised {
-            Some((lo, diff)) if out.winner == lo as u8 => diff,
-            _ => 0,
-        };
-        let d = ((out.damage - lowered).max(0) as usize).min(63);
+        let d = (out.damage.max(0) as usize).min(63);
         match out.winner {
             0 => {
                 t.win += 1;
@@ -119,19 +121,6 @@ fn answer(req: Request) -> Value {
     }
     set_side(&mut g, 0, &req.a, &mut unknown, &mut unmatched);
     set_side(&mut g, 1, &req.b, &mut unknown, &mut unmatched);
-    // With as many minions on each side, the game flips a coin for who attacks first; the engine
-    // lets the higher Tavern Tier go first (combat.rs first_attacker), which the logged combats
-    // contradict (equal counts, tiers apart: the lower tier attacked first 7 times of 10). So
-    // the lower side fights at the higher tier, and when it wins its damage loses the difference
-    // (the winner's tier counts in it). Its effects that pick by Tavern Tier pick a tier higher.
-    let raised = if g.players[0].board.len() == g.players[1].board.len() && g.players[0].tier != g.players[1].tier {
-        let lo = usize::from(g.players[1].tier < g.players[0].tier);
-        let diff = g.players[1 - lo].tier - g.players[lo].tier;
-        g.players[lo].tier += diff;
-        Some((lo, diff as i32))
-    } else {
-        None
-    };
     let n = req.n.clamp(1, 20000);
     // The runs are split between threads (half the cores, at most 4: the game needs the rest);
     // each run's seed depends only on its index, so the answer is the same however many.
@@ -142,7 +131,7 @@ fn answer(req: Request) -> Value {
         let handles: Vec<_> = (0..threads)
             .map(|t| {
                 let (lo, hi) = (n * t as u32 / threads as u32, n * (t as u32 + 1) / threads as u32);
-                sc.spawn(move || run_range(g, seed, ghost, raised, lo..hi))
+                sc.spawn(move || run_range(g, seed, ghost, lo..hi))
             })
             .collect();
         handles.into_iter().map(|h| h.join().expect("a simulation thread panicked")).collect()
@@ -160,21 +149,125 @@ fn answer(req: Request) -> Value {
            "truncated": truncated, "unknown": unknown, "unmatched": unmatched})
 }
 
+/// The sizes the network reads the observation by (model.py's `L`; tcarena.layout() in training).
+fn layout() -> Value {
+    use hsbg_engine::actions::{N_ACTIONS, N_BOARD, N_CHOICE, N_HAND, N_POWERS, N_SHOP};
+    use hsbg_engine::obs::*;
+    json!({"OBS_FLOATS": OBS_FLOATS, "OBS_CARDS": OBS_CARDS, "N_ACTIONS": N_ACTIONS, "GLOBAL_F": GLOBAL_F,
+           "N_QUESTS": N_QUESTS, "QUEST_F": QUEST_F, "PENDING_KINDS": PENDING_KINDS, "MINION_F": MINION_F,
+           "ITEM_F": ITEM_F, "OPP_F": OPP_F, "N_OPP": N_OPP, "N_BOARD": N_BOARD, "N_HAND": N_HAND, "N_SHOP": N_SHOP,
+           "N_CHOICE": N_CHOICE, "N_POWERS": N_POWERS, "N_SECRETS": N_SECRETS,
+           "N_CARDS": hsbg_engine::cards::db().len() + 1})
+}
+
+/// Networks by file, loaded on first use.
+struct Nets(HashMap<String, Result<Net, String>>);
+
+impl Nets {
+    fn get(&mut self, path: &str) -> Result<&Net, String> {
+        self.0.entry(path.to_string()).or_insert_with(|| Net::load(Path::new(path))).as_ref().map_err(|e| e.clone())
+    }
+}
+
+/// `{"net": PATH, "infer": [{"floats": [...], "cards": [...]}]}`: the network's outputs for given
+/// observations, every token computed (for checking it against PyTorch: ai/tcai/export.py).
+fn infer(nets: &mut Nets, v: &Value) -> Result<Value, String> {
+    let net = nets.get(v["net"].as_str().ok_or("no net")?)?;
+    let obs: Vec<(Vec<f32>, Vec<i32>)> = v["infer"]
+        .as_array()
+        .ok_or("no observations")?
+        .iter()
+        .map(|o| (serde_json::from_value(o["floats"].clone()).unwrap_or_default(), serde_json::from_value(o["cards"].clone()).unwrap_or_default()))
+        .collect();
+    let (nf, nc) = (hsbg_engine::obs::OBS_FLOATS, hsbg_engine::obs::OBS_CARDS);
+    if obs.iter().any(|(f, c)| f.len() != nf || c.len() != nc) {
+        return Err(format!("an observation is {nf} floats and {nc} cards"));
+    }
+    let inputs: Vec<net::Input> = obs.iter().map(|(f, c)| net::Input { floats: f, cards: c, legal: None }).collect();
+    let out = net.forward(&inputs, true);
+    Ok(json!(out.iter().map(|o| json!({"logits": o.logits, "value": o.value, "places": o.places})).collect::<Vec<_>>()))
+}
+
+/// The engine's view of a recruit snapshot (seat 0): what tests compare with the log.
+fn dump(b: &recruit::Built) -> Value {
+    use hsbg_engine::cards::{CardId, db};
+    use hsbg_engine::state::{Item, Minion};
+    let g = &b.game;
+    let pl = &g.players[0];
+    let id = |c: CardId| db().get(c).id.clone();
+    let minion = |m: &Minion| json!({"card": id(m.card), "atk": m.atk, "hp": m.hp, "golden": m.golden});
+    let item = |it: &Item| match it {
+        Item::Minion(m) => minion(m),
+        Item::Spell { card, .. } => json!({"card": id(*card), "spell": true}),
+    };
+    let opps: Vec<Value> = (1..g.players.len())
+        .map(|k| {
+            let o = &g.players[k];
+            json!({"seat": b.seats.get(k - 1), "hero": o.hero.map(id), "health": o.health, "armor": o.armor, "tier": o.tier,
+                   "alive": o.alive, "seen": g.known_board(0, k).0.iter().map(minion).collect::<Vec<_>>()})
+        })
+        .collect();
+    json!({"turn": g.turn, "tier": pl.tier, "gold": pl.gold, "health": pl.health, "armor": pl.armor,
+           "hero": pl.hero.map(id), "powers": pl.powers.iter().map(|h| id(h.card)).collect::<Vec<_>>(),
+           "upgrade": g.upgrade_price(0), "refresh": g.refresh_price(0), "frozen": pl.is_frozen(),
+           "board": pl.board.iter().map(minion).collect::<Vec<_>>(),
+           "hand": pl.hand.iter().map(|h| item(&h.item)).collect::<Vec<_>>(),
+           "shop": pl.shop.iter().map(|s| item(&s.item)).collect::<Vec<_>>(),
+           "lobby": hsbg_engine::types::Races::NAMES.iter().enumerate().filter(|(i, _)| g.lobby_races.0 >> i & 1 == 1)
+               .map(|(_, n)| *n).collect::<Vec<_>>(),
+           "next": pl.next_opponent.and_then(|k| b.seats.get(k - 1)), "ghost": pl.next_is_ghost,
+           "pending": pl.pending.last().map(|p| p.len()), "opponents": opps,
+           "unknown": b.unknown, "unmatched": b.unmatched})
+}
+
+/// `{"advise": SNAPSHOT, "net": PATH, "ms": 150, "seed": 1}`: the advisor's answer (advise.rs);
+/// with `"dump": true` instead the engine state the snapshot became.
+fn advise(nets: &mut Nets, v: &Value) -> Result<Value, String> {
+    let snap: recruit::Snapshot = serde_json::from_value(v["advise"].clone()).map_err(|e| format!("bad snapshot: {e}"))?;
+    let seed = v["seed"].as_u64().unwrap_or(1);
+    let built = recruit::build(&snap, seed)?;
+    if v["dump"].as_bool().unwrap_or(false) {
+        return Ok(dump(&built));
+    }
+    let net = nets.get(v["net"].as_str().ok_or("no net")?)?;
+    let budget = advise::Budget { ms: v["ms"].as_u64().unwrap_or(150), seed, c_q: net.c_q, width: 16, fights: 16 };
+    Ok(advise::advise(net, &built, &budget))
+}
+
+fn handle(nets: &mut Nets, line: &str) -> Value {
+    let v: Value = match serde_json::from_str(line) {
+        Ok(v) => v,
+        Err(e) => return json!({"error": format!("bad request: {e}")}),
+    };
+    let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if v.get("infer").is_some() {
+            infer(nets, &v).unwrap_or_else(|e| json!({"error": e}))
+        } else if v.get("advise").is_some() {
+            advise(nets, &v).unwrap_or_else(|e| json!({"error": e}))
+        } else {
+            match serde_json::from_value::<Request>(v.clone()) {
+                Ok(req) => answer(req),
+                Err(e) => json!({"error": format!("bad request: {e}")}),
+            }
+        }
+    }));
+    run.unwrap_or_else(|_| json!({"error": "engine panic"}))
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--layout") {
+        println!("{}", layout());
+        return;
+    }
     let stdin = std::io::stdin();
     let mut out = std::io::stdout().lock();
+    let mut nets = Nets(HashMap::new());
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
         if line.trim().is_empty() {
             continue;
         }
-        let reply = match serde_json::from_str::<Request>(&line) {
-            Ok(req) => match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| answer(req))) {
-                Ok(v) => v,
-                Err(_) => json!({"error": "engine panic"}),
-            },
-            Err(e) => json!({"error": format!("bad request: {e}")}),
-        };
+        let reply = handle(&mut nets, &line);
         if writeln!(out, "{reply}").and_then(|_| out.flush()).is_err() {
             break;
         }

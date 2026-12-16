@@ -14,6 +14,7 @@ FILES=(taverncompass guides TavernCompass.pyw run.bat run-console.bat README.md 
 build=$(mktemp -d) && trap 'rm -rf "$build"' EXIT
 date -u +%Y%m%d.%H%M > "$build/BUILD"
 sim_exe=sim/target/x86_64-pc-windows-gnu/release/bgsim.exe
+net=ai/advisor.safetensors  # the advisor's network (ai/tcai/export.py), when there is one
 if [[ $HOST == local ]]; then  # the Windows this WSL runs on: copy directly, start in this desktop session
     . tools/remote/local.sh
     dest="$(win_env USERPROFILE)/TavernCompass"
@@ -23,6 +24,9 @@ if [[ $HOST == local ]]; then  # the Windows this WSL runs on: copy directly, st
         (cd /mnt/c && "$WIN/taskkill.exe" /im bgsim.exe /f) >/dev/null 2>&1 || true
         cp "$sim_exe" sim/NOTICE.txt "$dest/"
     fi
+    if [[ -f "$net" ]] && ! cmp -s "$net" "$dest/advisor.safetensors"; then
+        cp "$net" "$dest/"
+    fi
     echo "deployed to local:%USERPROFILE%\\TavernCompass"
     [[ "${1:-}" == "--restart" ]] && win_ps tools/remote/restart.ps1 '$local = $true' | grep -av "CLIXML\|<Objs"
     exit 0
@@ -31,15 +35,20 @@ tar czf - --exclude=__pycache__ "${FILES[@]}" -C "$build" BUILD \
     | ssh -o BatchMode=yes "$HOST" 'cd /d "%USERPROFILE%" & (if not exist TavernCompass mkdir TavernCompass) & (if exist TavernCompass\taverncompass rmdir /s /q TavernCompass\taverncompass) & (if exist TavernCompass\guides rmdir /s /q TavernCompass\guides) & (if exist TavernCompass\.update rmdir /s /q TavernCompass\.update) & tar -xzf - -C TavernCompass' 2>&1 | quiet
 ssh -o BatchMode=yes "$HOST" 'if not exist "%USERPROFILE%\TavernCompass\taverncompass\app.py" exit 1' >/dev/null 2>&1 \
     || { echo "package did not arrive on $HOST" >&2; exit 1; }
-# The combat simulator (sim/, built with: cd sim && cargo build --release --target x86_64-pc-windows-gnu).
+# The combat simulator (sim/, built with: cd sim && cargo build --release --target x86_64-pc-windows-gnu)
+# and the advisor's network, each only when it differs from the copy there.
 # A running copy locks the file: stop it (only bgsim.exe); the overlay starts it again when needed.
-if [[ -f "$sim_exe" ]]; then
-    there=$(ssh -o BatchMode=yes "$HOST" 'certutil -hashfile "%USERPROFILE%\TavernCompass\bgsim.exe" SHA256' 2>/dev/null \
+differs() {
+    there=$(ssh -o BatchMode=yes "$HOST" "certutil -hashfile \"%USERPROFILE%\\TavernCompass\\$2\" SHA256" 2>/dev/null \
             | tr -d '\r ' | grep -E '^[0-9a-fA-F]{64}$' | tr 'A-F' 'a-f' || true)
-    if [[ "$there" != "$(sha256sum "$sim_exe" | cut -c1-64)" ]]; then
-        ssh -o BatchMode=yes "$HOST" 'taskkill /im bgsim.exe /f' >/dev/null 2>&1 || true
-        scp -q -o BatchMode=yes "$sim_exe" sim/NOTICE.txt "$HOST:TavernCompass/" 2>&1 | quiet
-    fi
+    [[ "$there" != "$(sha256sum "$1" | cut -c1-64)" ]]
+}
+if [[ -f "$sim_exe" ]] && differs "$sim_exe" bgsim.exe; then
+    ssh -o BatchMode=yes "$HOST" 'taskkill /im bgsim.exe /f' >/dev/null 2>&1 || true
+    scp -q -o BatchMode=yes "$sim_exe" sim/NOTICE.txt "$HOST:TavernCompass/" 2>&1 | quiet
+fi
+if [[ -f "$net" ]] && differs "$net" advisor.safetensors; then
+    scp -q -o BatchMode=yes "$net" "$HOST:TavernCompass/" 2>&1 | quiet
 fi
 echo "deployed to $HOST:%USERPROFILE%\\TavernCompass"
 if [[ "${1:-}" == "--restart" ]]; then

@@ -5,8 +5,9 @@ Replays a fixture through the real Session and draws each panel with the real Ov
 (tkinter) class, then captures each window with ImageMagick's `import`. Run under an X
 display (WSLg works). Chinese text uses Microsoft YaHei from the Windows fonts folder when it
 is there, at 125% scaling (a common 1080p desktop setting), so sizes match the real overlay:
-  python3 tools/preview.py OUT_DIR [--guides DIR] [--readme]
+  python3 tools/preview.py OUT_DIR [--guides DIR] [--advisor NET] [--readme]
 The README's picture: python3 tools/preview.py OUT_DIR --guides guides --readme
+--advisor: the advice of a network (ai/tcai/export.py) from the built bgsim at each shop moment.
 """
 import argparse
 import os
@@ -58,9 +59,9 @@ def label_font(size: int):
     return ImageFont.load_default()
 
 
-def screen(path: Path, shots: dict):
+def screen(path: Path, shots: dict, marks=()):
     """The windows where layout.spot puts them on a 1920x1080 game, over outlines of the game's own
-    parts (from HDT's geometry): any overlap shows."""
+    parts (from HDT's geometry), and the labels put on shop cards: any overlap shows."""
     from PIL import Image, ImageDraw
 
     from taverncompass import layout
@@ -94,6 +95,16 @@ def screen(path: Path, shots: dict):
         x, y = layout.spot(key, rect, im.size, below)
         img.paste(im, (x, y))
         placed[key] = (x, y, *im.size)
+    from taverncompass.overlay import CHIP, COLORS
+    small = label_font(15)
+    for kind, i, n, text in marks:
+        if kind != "shop":
+            continue
+        cx, y = layout.shop_slot(rect, i, n)
+        y += 26
+        w, h = d.textlength(text, font=small) + 10, 22
+        d.rectangle([cx - w / 2, y - h, cx + w / 2, y], fill=CHIP["hot"][1])
+        d.text((cx - w / 2 + 5, y - h + 2), text, fill=COLORS["hot"], font=small)
     img.save(path)
 
 
@@ -102,6 +113,7 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--guides", help="a guides folder to show comps from")
     ap.add_argument("--readme", action="store_true", help="also write docs/images/overlay.png (the turn-9 screen)")
+    ap.add_argument("--advisor", help="the advisor's network (safetensors) for the built sim/target/release/bgsim")
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -122,7 +134,11 @@ def main():
     g2 = [i for i, line in enumerate(lines) if "CREATE_GAME" in line][1]
     store = Store(tmp / "games.sqlite")
     guides = GuideBook(Path(args.guides)) if args.guides else None
-    s = Session(store, JsonFileStats(tmp / "none.json"), guides=guides)
+    advisor = None
+    if args.advisor:
+        from taverncompass.sim import AdviceWorker, Simulator
+        advisor = AdviceWorker(Simulator(ROOT / "sim/target/release/bgsim"), Path(args.advisor).resolve())
+    s = Session(store, JsonFileStats(tmp / "none.json"), guides=guides, advisor=advisor)
     s.set_log_path("Hearthstone_2026_12_14_11_13_03")
     s.feed(lines[:g2])  # game 1: recorded, so game 2 has history to show
 
@@ -140,6 +156,14 @@ def main():
     for name, upto in moments(lines, g2):
         s.feed(lines[fed:upto])
         fed = upto
+        if advisor is not None:  # what the live overlay asks once it has caught up with the log
+            import time
+            s.live = True
+            s.set_advise(True)
+            while advisor.pending():
+                time.sleep(0.01)
+            s.tick()
+            s.live = False
         g = s.tracker.game
         seat = lobby.seat_at(g, 1) if g is not None else None
         panels = {"main": s.panel, "guide": s.guide_panel, "banner": s.banner_panel, "lobby": s.lobby_panel,
@@ -165,7 +189,7 @@ def main():
                 size = (w.root.winfo_reqwidth(), w.root.winfo_reqheight())
                 placed[key] = (*layout.spot(key, (0, 0, 1920, 1080), size, below), *size)
             print(png)
-        screen(out / f"{name}-screen.png", shots)
+        screen(out / f"{name}-screen.png", shots, s.marks)
     root.destroy()
     store.close()
     if args.readme:

@@ -43,6 +43,7 @@ CLAUDE.local.md
 Thumbs.db
 desktop.ini
 
-# Training (ai/)
+# Training (ai/); the advisor's exported network ships with releases, not in git
 ai/arena/target/
 ai/runs/
+ai/advisor.safetensors

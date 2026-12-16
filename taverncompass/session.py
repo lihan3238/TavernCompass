@@ -27,7 +27,7 @@ class Session:
     GUIDE_CHECK = 10.0  # seconds between looks at the guides folder (edited by hand, rarely)
 
     def __init__(self, store: Store, stats, record=True, trace_path=None, problem=None, hdt: HdtResults | None = None,
-                 guides: GuideBook | None = None, odds=None, memory=None):
+                 guides: GuideBook | None = None, odds=None, memory=None, advisor=None):
         self.tracker = Tracker()
         self.memory = memory  # memory.Watcher, or None: not reading the game's memory
         self._memory_games: dict[int, str] = {}  # GameState address -> seed of the game it belongs to
@@ -36,6 +36,10 @@ class Session:
         self._odds_key = None  # the board pair being simulated for the shop phase
         self._odds_shown = None  # (sim.Odds, turn the opponent's board was seen)
         self._odds_seen = 0
+        self.advisor = advisor  # sim.AdviceWorker, or None: no network beside bgsim
+        self.advise_on = True  # the player wants the advice (config "advise")
+        self._advice_key = None  # the recruit snapshot asked about
+        self._advice = None  # (the advisor's answer, fresh): fresh False while a newer one is coming
         self.guides = guides
         self._guides_checked = 0.0
         if guides is not None:
@@ -101,6 +105,7 @@ class Session:
             self._catchup["lines"] += len(lines)
         for e in self.tracker.feed_lines(lines):
             self._handle(e)
+        self._request_advice()
 
     def close(self) -> None:
         for e in self.tracker.close():
@@ -127,6 +132,11 @@ class Session:
                 c = g.combats.get(self._held.turn) if g is not None and self._held is not None else None
                 if c is not None:  # kept with the combat: the review shows it, the database keeps it
                     c["odds"] = {"win": round(o.win, 3), "tie": round(o.tie, 3), "loss": round(o.loss, 3)}
+                self.refresh()
+        if self.advisor is not None:
+            done = self.advisor.result()
+            if done is not None and done[0] == self._advice_key and self._advice != (done[1], True):
+                self._advice = (done[1], True)
                 self.refresh()
         if self.memory is not None:
             self._read_memory()
@@ -216,10 +226,13 @@ class Session:
         odds = self._odds_shown if self.odds is not None and self._odds_key is not None else None
         matches = self._matches(g)
         self._set_side(ingame.guide_block(g, matches, (self._guide_pin, self._guide_list)), ingame.banner(g, odds=odds))
-        self._set_marks([("shop", *m) for m in ingame.shop_marks(g, matches, self._guide_pin)])
+        buy = ingame.advice_marks(g, self._advice)
+        taken = {m[0] for m in buy}
+        self._set_marks([("shop", *m) for m in buy + [m for m in ingame.shop_marks(g, matches, self._guide_pin)
+                                                      if m[0] not in taken]])
         top = matches[0] if matches else None
         follow = top.comp if top is not None and (top.have or top.comp.key == self._guide_pin) else None
-        return ingame.left_block(g, ingame.fresh(g, odds), comp=follow)
+        return ingame.left_block(g, ingame.fresh(g, odds), comp=follow, advice=self._advice)
 
     def _set_marks(self, marks: list):
         if marks != self.marks:
@@ -255,6 +268,28 @@ class Session:
                 self._odds_shown = None  # another opponent: the old odds mean nothing
             self._odds_key, self._odds_seen = key, seen
             self.odds.want(key, g.my_side, them, g.damage_cap, ghost, g.turn)
+
+    def set_advise(self, on: bool):
+        self.advise_on = on
+        self._request_advice()
+
+    def _request_advice(self):
+        """Ask the advisor about the shop phase as it is now (the screen may still show a combat:
+        the answer then waits for it, see _fight_panel)."""
+        on = self.advisor is not None and self.advise_on and self.live
+        snap = self.tracker.recruit_snapshot() if on else None
+        if snap is None:
+            if self._advice_key is not None:
+                self._advice_key = self._advice = None
+                self.refresh()
+            return
+        key = json.dumps(snap, sort_keys=True)
+        if key != self._advice_key:
+            self._advice_key = key
+            self.advisor.want(key, snap)
+            if self._advice is not None and self._advice[1]:
+                self._advice = (self._advice[0], False)
+                self.refresh()
 
     def _fight_panel(self):
         """A combat being animated: the game as it began, its odds in the banner."""
@@ -334,6 +369,7 @@ class Session:
         self._trace({"event": "CaughtUp", "lines": self._catchup["lines"],
                      "secs": round(time.monotonic() - self._catchup["started"], 3)})
         self._trace_panel(None)
+        self._request_advice()
 
     # --- events -> panels ---------------------------------------------------------------
     def _handle(self, e: ev.Event):

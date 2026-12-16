@@ -31,7 +31,7 @@ RELEASE_KEYS = ("5e7144a72baf3fa80375316b9b413e4b1417540f2fc7e84f706a5e07173bae8
 REPO = "https://github.com/lihan3238/TavernCompass/releases"
 # What a release may hold: the program folder's top-level entries, nothing else.
 TOP = {"taverncompass", "guides", "TavernCompass.pyw", "run.bat", "run-console.bat", "README.md", "LICENSE",
-       "bgsim.exe", "NOTICE.txt", "BUILD"}
+       "bgsim.exe", "NOTICE.txt", "advisor.safetensors", "BUILD"}
 MAX_SIZE = 64 << 20
 FIRST_CHECK = 120  # seconds after start: not while the overlay catches up on the log
 EVERY = 6 * 3600

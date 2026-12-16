@@ -152,12 +152,6 @@ fn stacked(card: CardId, n1: i32, n2: i32) -> usize {
     (n1 / d.atk) as usize
 }
 
-/// Enchantments whose engine card does more than the game does now, and how many of them one
-/// engine card stands for. Unholy Ritual summons one Skeleton (a hotfix: one excess summon per
-/// Ritual in the log), the engine's two: half as many, rounded up. Drop an entry when the engine
-/// has the game's number.
-const PER_ENGINE_CARD: [(&str, usize); 1] = [("BG37_900e", 2)];
-
 /// Jim Raynor's Battlecruiser carries one enchantment per Upgrade family, its number what the
 /// family does now ("BG31_HERO_801ptce" 3: Yamato Cannon deals 3 at Start of Combat). The engine
 /// attaches each Upgrade card bought, with that card's number: split the number into the family's
@@ -228,12 +222,8 @@ fn counter_for(g: &mut Game, p: usize, x: &Minion, data: &[i32]) -> Option<i32> 
 pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, unknown: &mut Vec<String>, unmatched: &mut Vec<String>) -> Option<Minion> {
     let card = find(&m.card, unknown)?;
     let mut x = g.with_recruit(p, |c| c.new_minion(0, card));
-    let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
     for (i, e) in m.ench.iter().enumerate() {
-        let k = seen.entry(e.as_str()).or_default();
-        *k += 1;
-        let per = PER_ENGINE_CARD.iter().find(|(id, _)| id == e).map_or(1, |(_, n)| *n);
-        if let Some(a) = attachment(e).filter(|_| (*k - 1) % per == 0) {
+        if let Some(a) = attachment(e) {
             let n = (m.ench_data.get(i).copied().unwrap_or(0), m.ench_data2.get(i).copied().unwrap_or(0));
             for _ in 0..stacked(a, n.0, n.1) {
                 x.attach(a, 0);

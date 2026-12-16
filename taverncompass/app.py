@@ -122,13 +122,15 @@ def main(argv=None):
     lower_priority()
     hs = find_hs_dir(args.hs_dir or cfg.get("hs_dir"))
     problem = log_config_problem(hs) or (None if hs else "找不到炉石安装目录：在 config.json 里设置 hs_dir")
-    from .sim import EXE, OddsWorker, Simulator
+    from .sim import EXE, NET, AdviceWorker, OddsWorker, Simulator
     sim_exe = Path(__file__).resolve().parent.parent / EXE  # deploy.sh puts it beside the package
     odds = OddsWorker(Simulator(sim_exe)) if cfg.get("simulate", True) and sim_exe.is_file() else None
+    net = sim_exe.parent / NET
+    advisor = AdviceWorker(Simulator(sim_exe), net) if sim_exe.is_file() and net.is_file() else None
     from . import memory
     watcher = memory.Watcher().start() if memory.IS_WIN and cfg.get("read_memory", True) else None
     session = Session(store, stats, trace_path=args.trace, problem=problem, hdt=HdtResults(cfg.get("hdt_results")),
-                      guides=guides, odds=odds, memory=watcher)
+                      guides=guides, odds=odds, memory=watcher, advisor=advisor)
     tail = Tail(hs) if hs else None
     from .guides import COMMUNITY_DIR
     from .share import Sync

@@ -2,7 +2,8 @@
 
 A request is two sides as Tracker._snapshot_combat records them; the answer counts wins, ties
 and losses over n simulated fights and the damage of each. `Odds` turns that into what the
-overlay shows, with the early-game damage cap and both heroes' health applied.
+overlay shows, with the early-game damage cap and both heroes' health applied. The same helper
+answers the advisor (AdviceWorker) with the network's weights beside it (NET; ai/tcai/export.py).
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ from .events import base_hero_id
 from .game import COUNTER_TAGS, PLAYER_ENCHANTS
 
 EXE = "bgsim.exe" if sys.platform == "win32" else "bgsim"
+NET = "advisor.safetensors"  # the advisor's network, beside EXE; without it there is no advice
 
 
 @dataclass
@@ -100,18 +102,21 @@ class Simulator:
                                      creationflags=flags)
 
     def run(self, us: dict, them: dict, n: int = 1000, seed: int = 1, ghost: bool = False, turn: int = 0) -> dict:
-        req = json.dumps({"n": n, "seed": seed, "a": side_input(us), "b": side_input(them), "ghost": ghost,
-                          "turn": turn})
+        return self.ask({"n": n, "seed": seed, "a": side_input(us), "b": side_input(them), "ghost": ghost, "turn": turn})
+
+    def ask(self, req: dict) -> dict:
+        """One request, one answer (sim/src/main.rs)."""
+        line = json.dumps(req)
         with self.lock:
             for attempt in (0, 1):  # a crashed helper is restarted once
                 if self.proc is None or self.proc.poll() is not None:
                     self._start()
                 try:
-                    self.proc.stdin.write(req + "\n")
+                    self.proc.stdin.write(line + "\n")
                     self.proc.stdin.flush()
-                    line = self.proc.stdout.readline()
-                    if line:
-                        return json.loads(line)
+                    out = self.proc.stdout.readline()
+                    if out:
+                        return json.loads(out)
                 except (OSError, ValueError):
                     pass
                 self.close()
@@ -183,4 +188,50 @@ class OddsWorker:
                 o, self.error = None, str(e)
             with self._cv:
                 self._done = (key, o)
+                self._running = False
+
+
+class AdviceWorker:
+    """The advisor off the UI thread (sim/src/advise.rs: the network in bgsim, searching in the
+    engine), in a bgsim process of its own so that combat odds never wait for it. Only the latest
+    recruit snapshot (Tracker.recruit_snapshot) matters."""
+
+    def __init__(self, sim: Simulator, net: Path, ms: int = 400):
+        self.sim, self.net, self.ms = sim, str(net), ms
+        self._want = None  # (key, snapshot)
+        self._done: tuple | None = None  # (key, answer or None)
+        self._running = False
+        self._cv = threading.Condition()
+        self.error = ""
+        threading.Thread(target=self._loop, daemon=True, name="advisor").start()
+
+    def want(self, key, snapshot: dict):
+        with self._cv:
+            self._want = (key, snapshot)
+            self._cv.notify()
+
+    def result(self):
+        with self._cv:
+            return self._done
+
+    def pending(self) -> bool:
+        with self._cv:
+            return self._want is not None or self._running
+
+    def _loop(self):
+        while True:
+            with self._cv:
+                while self._want is None:
+                    self._cv.wait()
+                key, snap = self._want
+                self._want = None
+                self._running = True
+            try:
+                ans = self.sim.ask({"advise": snap, "net": self.net, "ms": self.ms, "seed": 1})
+                self.error = ans.get("error", "")
+                ans = None if self.error else ans
+            except (RuntimeError, OSError) as e:
+                ans, self.error = None, str(e)
+            with self._cv:
+                self._done = (key, ans)
                 self._running = False

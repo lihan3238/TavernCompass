@@ -262,13 +262,58 @@ def timewarp_rows(game: BgGame, comp=None) -> list:
     return rows
 
 
-def left_block(game: BgGame, odds=None, in_fight=False, comp=None) -> Panel:
+ADVICE = {"end": "结束回合", "refresh": "刷新", "upgrade": "升本", "power": "英雄技能", "leave": "离开",
+          "cancel": "取消", "gift": "黑暗赠礼"}
+
+
+def advice_text(a: dict) -> str:
+    """One action of the advisor (sim/src/advise.rs `describe`) in a few words."""
+    kind = a.get("kind", "")
+    name = cards.name_of(a["card"]) if a.get("card") else ""
+    if kind == "freeze":
+        return "解冻" if a.get("frozen") else "冻结"
+    if kind == "play":
+        where = f"  第 {a['pos'] + 1} 位" if a.get("pos") is not None and a.get("board") else ""
+        return f"打出 {name}{where}"
+    if kind == "magnetize":
+        return f"{name} 吸附到 {cards.name_of(a['target'])}" if a.get("target") else f"打出 {name}"
+    if kind == "move":
+        return f"{name} 移到第 {a['to'] + 1} 位"
+    verb = {"buy": "买", "sell": "卖", "choose": "选", "activate": "使用"}.get(kind)
+    return f"{verb} {name}" if verb else ADVICE.get(kind, "")
+
+
+def advice_rows(advice) -> list:
+    """The advisor's next action: `advice` is (its answer, fresh). Before the turn ends the moves
+    that win more simulated fights come first. An answer for an earlier state stays, dimmed,
+    until the new one comes (a few tenths of a second)."""
+    if advice is None or advice[0] is None:
+        return []
+    answer, fresh = advice
+    first = (answer.get("order") or [answer["best"]])[0]
+    text = advice_text(first)
+    return [[Cell("建议", "dim"), Cell(text, "gold" if fresh else "dim")]] if text else []
+
+
+def advice_marks(game: BgGame, advice) -> list[tuple[int, int, str]]:
+    """(slot, slots, label) on the shop card the advisor would buy."""
+    if advice is None or advice[0] is None or not advice[1] or not game.shop_slots:
+        return []
+    best = advice[0]["best"]
+    if best.get("kind") != "buy":
+        return []
+    i, n = best.get("i"), len(game.shop_slots)
+    return [(i, n, "买")] if isinstance(i, int) and 0 <= i < n else []
+
+
+def left_block(game: BgGame, odds=None, in_fight=False, comp=None, advice=None) -> Panel:
     """The left strip, from the top of the leaderboard down: what helps this game's decisions and
     nothing that is only a record of past games, nor what the game shows (its five tribes: the
     tabs only to click in unknown ones early on). While a timewarp choice is open, how its
     options fit (comp: the guide comp you follow, or None); then deity, rule, counters, and the
     next opponent once its board has been seen, with the simulated odds of the next fight when
-    that board is fresh (`odds`: (Odds, turn seen) or None).
+    that board is fresh (`odds`: (Odds, turn seen) or None). The advisor's next action first, when
+    it is on (`advice`, see advice_rows).
     in_fight: the client animates a combat; `game` is then the state when it began."""
     about = []
     if game.wrong_clicks:
@@ -284,7 +329,8 @@ def left_block(game: BgGame, odds=None, in_fight=False, comp=None) -> Panel:
     else:
         fight = opponent_rows(game, in_fight) + (odds_rows(game, odds) if odds is not None and not in_fight else [])
     rows = []
-    for section in ([] if in_fight else timewarp_rows(game, comp), about, fight):
+    advice_ = [] if in_fight or game.won_already else advice_rows(advice)
+    for section in (advice_, [] if in_fight else timewarp_rows(game, comp), about, fight):
         if section:
             rows += ([[]] if rows else []) + section  # [] draws a small gap
     return Panel("ingame", watched(game.hero_name or "酒馆战棋", game), rows=rows, tabs=race_tabs(game), tabs_per_row=5,

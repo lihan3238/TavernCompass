@@ -5,7 +5,8 @@ Releases page, where installed overlays fetch it (taverncompass/update.py).
   tools/release.py [--out DIR] [--publish]
 
 The zip holds the committed program files of HEAD (never the working tree), BUILD (the version:
-UTC date and time) and the Windows simulator with its NOTICE. latest.json is signed with the
+UTC date and time), the Windows simulator with its NOTICE and, when there is one, the advisor's
+network (ai/advisor.safetensors, from ai/tcai/export.py). latest.json is signed with the
 release key: hex in TC_RELEASE_KEY, or the file TC_RELEASE_KEY_FILE
 (default ~/.local/share/taverncompass/release.key). --publish requires the public branch to hold
 exactly HEAD's tree (push it first), so a release is always the public source.
@@ -32,6 +33,7 @@ from taverncompass.commons import ed25519  # noqa: E402
 
 FILES = ["taverncompass", "guides", "TavernCompass.pyw", "run.bat", "run-console.bat", "README.md", "LICENSE"]
 SIM = ROOT / "sim/target/x86_64-pc-windows-gnu/release/bgsim.exe"
+NET = ROOT / "ai/advisor.safetensors"
 REPO = "lihan3238/TavernCompass"
 
 
@@ -61,6 +63,8 @@ def build_zip(version: str) -> bytes:
         z.writestr(zipfile.ZipInfo("BUILD", stamp), version + "\n")
         z.write(SIM, "bgsim.exe")
         z.write(ROOT / "sim/NOTICE.txt", "NOTICE.txt")
+        if NET.is_file():  # an installed copy keeps the one it has when a release comes without
+            z.write(NET, NET.name)
     return out.getvalue()
 
 

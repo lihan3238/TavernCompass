@@ -399,7 +399,7 @@ class BgsimTest(unittest.TestCase):
 
     def test_first_attacker_is_a_coin_flip(self):
         """Equal minion counts: the game flips a coin for who attacks first, whatever the Tavern
-        Tiers (the engine let the higher tier go first). 2/3 Tusked Camper (Rally: +1/+1 from a
+        Tiers (upstream's engine let the higher tier go first; our fork flips). 2/3 Tusked Camper (Rally: +1/+1 from a
         Blood Gem) against a 3/3: it wins if it attacks first, dies if attacked. The winner's
         damage still counts its own tier."""
         from taverncompass.sim import Simulator
@@ -457,7 +457,7 @@ class BgsimTest(unittest.TestCase):
 
     def test_unholy_rituals_stack(self):
         """Each Unholy Ritual on an Undead is its own enchantment and Deathrattle (a Deathly Striker
-        carried ten), and summons one Skeleton (the engine's two: half as many go in). Our 1/1 with
+        carried ten), and summons one Skeleton (the server's hotfix, in our engine fork). Our 1/1 with
         four of them leaves four Skeletons, enough for a 1/4; with two, two are not."""
         from taverncompass.sim import Simulator
         them = {"hero": "BG21_HERO_030", "tier": 2, "health": 30,

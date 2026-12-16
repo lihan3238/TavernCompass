@@ -68,6 +68,11 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None):
         session.odds_strip = cfg["show_fight"]
         session.refresh()
 
+    def toggle_advice():
+        cfg["advise"] = not cfg.get("advise", True)
+        save_config(cfg)
+        session.set_advise(cfg["advise"])
+
     def reset_positions():
         """A window dragged by mistake: forget every saved position and put the windows back."""
         forget_positions()
@@ -87,6 +92,8 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None):
     def menu():
         items = [("局内隐藏全体对手" if cfg.get("show_lobby", False) else "局内显示全体对手", toggle_lobby),
                  ("隐藏战斗模拟条" if cfg.get("show_fight", True) else "显示战斗模拟条", toggle_fight),
+                 *([("不给出牌建议" if cfg.get("advise", True) else "给出牌建议", toggle_advice)]
+                   if session.advisor is not None else []),
                  ("隐藏随从表" if cfg.get("show_tiers", False) else "显示随从表", toggle_tiers),
                  ("悬停排行榜头像时不显示阵容" if cfg.get("hover_boards", True) else "悬停排行榜头像时显示阵容",
                   toggle_hover),
@@ -114,6 +121,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None):
             session.action(name)
 
     session.odds_strip = cfg.get("show_fight", True)
+    session.set_advise(cfg.get("advise", True))
     ov = Overlay(root, cfg, on_move=on_move, menu=menu, on_action=on_action, buttons=buttons)
     # Made now, not when a game starts: a new window could take focus from the game.
     lobby_win = Overlay(tk.Toplevel(root), cfg, key="lobby_", on_move=on_move, menu=menu, on_action=session.action)
@@ -167,7 +175,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None):
             else:
                 session.caught_up()
                 session.tick()
-                if session.odds is not None and session.odds.pending():
+                if any(w is not None and w.pending() for w in (session.odds, session.advisor)):
                     delay = 25  # the answer takes milliseconds: show it then, not a tick later
         rescale()
         drawn = False

@@ -28,7 +28,7 @@ from .model import Net, expected_utility
 
 LIVE_RULES = json.dumps({"timewarp_enabled": True, "lesser_trinket_turn": 0, "greater_trinket_turn": 999,
                          "dark_gift_unlock_turn": 999})
-BUCKETS = (256, 1024, 4096, 8192)  # inference batch sizes (padded): few shapes, so CUDA graphs fit
+BUCKETS = (256, 1024, 4096)  # inference batch sizes (padded): few shapes, so CUDA graphs fit
 
 
 class Buffer:
@@ -105,9 +105,20 @@ def infer_split(nets, f, c, which):
     return lg, v
 
 
+SPENT: dict[str, float] = {}  # seconds per part of the loop, reported with each evaluation
+
+
+def tick(part, t0):
+    t = time.perf_counter()
+    SPENT[part] = SPENT.get(part, 0.0) + t - t0
+    return t
+
+
 def act(arena, nets, L, dev, league_games=0):
     """One round of the arena; returns the number of decisions made."""
+    t = time.perf_counter()
     r = arena.roots()
+    t = tick("roots", t)
     n = r["n"]
     if n == 0:
         arena.commit()
@@ -119,13 +130,20 @@ def act(arena, nets, L, dev, league_games=0):
     logits, rv = infer_split(nets, f, c, league)
     mask = torch.from_numpy(np.frombuffer(r["masks"], np.uint8).reshape(n, -1)).to(dev).bool()
     logits = logits.masked_fill(~mask, -1e9)
-    e = arena.expand(logits.cpu().numpy().tobytes(), rv.cpu().numpy().astype(np.float32).tobytes())
+    lb, vb = logits.cpu().numpy().tobytes(), rv.cpu().numpy().astype(np.float32).tobytes()
+    t = tick("net", t)
+    e = arena.expand(lb, vb)
+    t = tick("copies", t)
     while e["n"]:  # rounds of sequential halving
         cf, cc = to_dev(e, L, dev)
         root = torch.from_numpy(np.frombuffer(e["root"], np.uint32).astype(np.int64)).to(dev)
         _, cv = infer_split(nets, cf, cc, league[root])
-        e = arena.refine(cv.cpu().numpy().astype(np.float32).tobytes())
+        vb = cv.cpu().numpy().astype(np.float32).tobytes()
+        t = tick("net", t)
+        e = arena.refine(vb)
+        t = tick("copies", t)
     arena.commit((~league).to(torch.uint8).cpu().numpy().tobytes())
+    tick("commit", t)
     return n
 
 
@@ -162,12 +180,15 @@ def main():
     ap.add_argument("--text", help="card text embeddings (cardtext.py), .npy")
     ap.add_argument("--pool", type=int, default=20, help="past networks kept as league opponents")
     ap.add_argument("--threads", type=int, default=0, help="arena threads (0: all cores)")
+    ap.add_argument("--gpu-mem", type=float, help="cap on this process's share of GPU memory (a GPU that also runs a game)")
     args = ap.parse_args()
 
     run = Path(args.run)
     run.mkdir(parents=True, exist_ok=True)
     (run / "pool").mkdir(exist_ok=True)
     dev = "cuda"
+    if args.gpu_mem:
+        torch.cuda.set_per_process_memory_fraction(args.gpu_mem)
     torch.backends.cuda.matmul.allow_tf32 = True
     L = tcarena.layout()
     net = Net(L, d=args.d, layers=args.layers, text=np.load(args.text) if args.text else None).to(dev)
@@ -205,7 +226,9 @@ def main():
     while True:
         net.eval()
         decisions += act(arena, (play_fn, opponent), L, dev, league_games if opponent else 0)
+        t = time.perf_counter()
         buf.add(arena.take_samples())
+        t = tick("buffer", t)
         if buf.n < 50_000:
             continue
         net.train()
@@ -230,13 +253,17 @@ def main():
                 acc["dl"] += dl.item()
                 acc["n"] += 1
             if step % args.eval_every == 0:
+                t = tick("train", t)
                 net.eval()
                 place_mean, top4 = evaluate(play_fn, L, dev, args.eval_games, 10_000 + step)
+                t = tick("eval", t)
                 dt = time.time() - t0
                 rec = {"step": step, "time": round(dt), "decisions": decisions, "dec_per_s": round(decisions / dt),
                        **{k: round(acc[k] / max(acc["n"], 1), 4) for k in ("pl", "vl", "dl")},
                        "vs_bots_place": place_mean, "vs_bots_top4": top4, "stuck": arena.stuck,
-                       "lr": opts[1].param_groups[0]["lr"], "c_q": args.c_q}
+                       "lr": opts[1].param_groups[0]["lr"], "c_q": args.c_q,
+                       "spent": {k: round(v / sum(SPENT.values()), 3) for k, v in SPENT.items()}}
+                SPENT.clear()
                 print(json.dumps(rec), flush=True)
                 log.write(json.dumps(rec) + "\n")
                 log.flush()
@@ -260,6 +287,7 @@ def main():
                 pool = pool[-args.pool:]
                 opponent = pick_opponent()
                 net.train()
+        tick("train", t)
 
 
 if __name__ == "__main__":

@@ -8,11 +8,15 @@ publish = false
 description = "Combat odds for the overlay: a JSON-lines front end to the HSBRSIM engine (MIT)"
 
 [dependencies]
-# HSBRSIM's fork of the AutoTavern engine (MIT), data for 37.2.0.258741. Pinned: the overlay's
-# recorded combats measure this exact version.
-hsbg-engine = { git = "https://github.com/Gallo13th/HSBRSIM", rev = "2bbe81df86f573d9e851f6f58f0e829ea6064518" }
+# HSBRSIM's engine (MIT, data for 37.2.0.258741), our fork with the fixes offered upstream
+# (Gallo13th/HSBRSIM#2, #3): the revision ai/ trains the advisor's network on, whose card table
+# and observation the network reads, so the two move together.
+hsbg-engine = { git = "https://github.com/lihan3238/HSBRSIM", rev = "22757a67dde13fed37e7e0dc0b758c10c78a3f56" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The advisor's network on the CPU: one sgemm kernel (runtime AVX2/FMA dispatch), f16 weights.
+matrixmultiply = "0.3.11"
+half = "2.7"
 
 [profile.release]
 lto = "thin"
