@@ -62,14 +62,20 @@ class Mirror:
             data = update.fetch(f"{UPSTREAM}/download/v{rel['version']}/{name}", f["size"], "node")
             if len(data) != f["size"] or hashlib.sha256(data).hexdigest() != f["sha256"]:
                 raise ValueError(f"release {rel['version']}: {name} does not match its manifest")
-            (self.dir / (name + ".tmp")).write_bytes(data)
-            (self.dir / (name + ".tmp")).replace(self.dir / name)
-        (self.dir / "latest.json.tmp").write_bytes(raw)
-        (self.dir / "latest.json.tmp").replace(self.dir / "latest.json")  # once what it names is here
+            self._put(name, data)
+        self._put("latest.json", raw)  # once what it names is here
         for old in self.dir.glob("*.zip"):
             if old.name not in files:
                 old.unlink()
+        for tmp in self.dir.glob("*.tmp"):  # left by a process stopped while writing
+            if time.time() - tmp.stat().st_mtime > EVERY:
+                tmp.unlink(missing_ok=True)
         return rel["version"]
+
+    def _put(self, name: str, data: bytes):
+        tmp = self.dir / f"{name}.{os.getpid()}.tmp"  # its own: another process may mirror the same file
+        tmp.write_bytes(data)
+        tmp.replace(self.dir / name)
 
     def loop(self):
         while True:
