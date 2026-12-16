@@ -41,6 +41,7 @@ PLAYER_TAGS = ("NUM_SPELLS_PLAYED_THIS_GAME", "3088", "3873", "4639", "2878", "4
 def side_input(side: dict) -> dict:
     hero = side.get("hero") or ""
     return {"hero": base_hero_id(hero) if hero else "", "powers": side.get("powers", []), "tier": side.get("tier", 1),
+            "power_data": side.get("power_data", {}),
             "health": side.get("health"), "armor": side.get("armor", 0),
             "player": {k: v for k, v in side.get("player", {}).items() if k in PLAYER_TAGS},
             "minions": [{k: m[k] for k in MINION_KEYS if k in m} for m in side.get("minions", [])],

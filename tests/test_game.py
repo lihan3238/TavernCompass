@@ -278,6 +278,11 @@ class LastOpponentLeavesTest(unittest.TestCase):
         # the opponent's: from this combat's Bacon_TagTransferPlayerE and its player enchantments
         self.assertEqual(them["player"], {"3088": 11, "3873": 2, "4639": 5, "2878": 1, "AUTOMATONS": 1})
 
+    def test_hero_power_numbers_for_the_simulator(self):
+        """The opponent's Broodmother: its first number is the size of the next Whelp (9/9)."""
+        them = [self.game.combats[t]["sides"][1]["power_data"] for t in (5, 12)]
+        self.assertEqual(them, [{"BG22_HERO_305p": [1, 0, 0, 0]}, {"BG22_HERO_305p": [9, 0, 8, 0]}])
+
     def test_no_death_warning_once_first(self):
         lines = fixture_bytes(LAST_LEAVES).decode("utf-8").splitlines(keepends=True)
         fight = next(i for i, line in enumerate(lines) if "tag=TURN value=30" in line)
@@ -298,6 +303,13 @@ class SharedRoundTest(unittest.TestCase):
         for g in games:  # one place each
             self.assertEqual(sorted([g.placement] + [o.place for o in g.opponents.values()]), list(range(1, 9)))
 
+    def test_the_dummy_goes_by_the_opponents_name(self):
+        """The combat dummy's tags are written under the name of the opponent it stands for, never
+        the name the game listed for it: the Blood Gem bonus (each Gem +4/+5 in that fight) is there."""
+        _, events = replay(path=SHARED_ROUND, folder=SHARED_ROUND_FOLDER)
+        g = [e.game for e in events if isinstance(e, ev.GameEnded)][1]
+        them = g.combats[11]["sides"][1]["player"]
+        self.assertEqual((them["BACON_BLOODGEMBUFFATKVALUE"], them["BACON_BLOODGEMBUFFHEALTHVALUE"]), (3, 4))
 
 
 class UnseenLoadTest(unittest.TestCase):

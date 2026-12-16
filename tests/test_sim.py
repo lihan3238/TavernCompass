@@ -380,6 +380,24 @@ class BgsimTest(unittest.TestCase):
         finally:
             sim.close()
 
+    def test_broodmother_whelp_size(self):
+        """Broodmother's first number is the size of the Whelp its Avenge (4) summons. Four 1/1s
+        leave a 10/12 at 8 Health: a 9/9 Whelp then trades with it, a 1/1 does not."""
+        from taverncompass.sim import Simulator
+        them = {"hero": "BG21_HERO_030", "tier": 2, "health": 30,
+                "minions": [{"card": "BG22_001t2", "atk": 10, "hp": 12, "max_hp": 12, "tier": 1}]}
+
+        def us(data):
+            return {"hero": "BG22_HERO_305", "powers": ["BG22_HERO_305p"], "tier": 2, "health": 30,
+                    "power_data": {"BG22_HERO_305p": data} if data else {},
+                    "minions": [{"card": "BG22_001t2", "atk": 1, "hp": 1, "max_hp": 1, "tier": 1}] * 4}
+        sim = Simulator(BGSIM)
+        try:
+            self.assertEqual(sim.run(us(None), them, 300, 1, False, 9)["loss"], 300)
+            self.assertEqual(sim.run(us([9, 0, 8, 0]), them, 300, 1, False, 9)["tie"], 300)
+        finally:
+            sim.close()
+
     def test_unholy_rituals_stack(self):
         """Each Unholy Ritual on an Undead is its own enchantment and Deathrattle (a Deathly Striker
         carried ten), and summons one Skeleton (the engine's two: half as many go in). Our 1/1 with

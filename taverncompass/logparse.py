@@ -78,6 +78,14 @@ class Game:
                 return pid
         return None
 
+    def dummy_entity_id(self) -> int | None:
+        """The Battlegrounds combat dummy: the player entity that stands for each combat opponent
+        in turn. The log names it by that opponent (BattleTag), never by the name the game listed
+        for it, so a player name the game did not list is this entity. None outside Battlegrounds."""
+        ids = [p["entity_id"] for p in self.players.values() if "entity_id" in p
+               and (e := self.entities.get(p["entity_id"])) is not None and e.tag("BACON_DUMMY_PLAYER") == "1"]
+        return ids[0] if len(ids) == 1 else None
+
     def player_entity(self, pid: int | None) -> Entity | None:
         if pid is None or pid not in self.players or "entity_id" not in self.players[pid]:
             return None
@@ -186,7 +194,10 @@ class PowerLog:
             return int(ref)
         if ref == "GameEntity":
             return g.game_entity_id
-        return g.names.get(ref)
+        eid = g.names.get(ref)
+        if eid is None and (eid := g.dummy_entity_id()) is not None:
+            g.names[ref] = eid
+        return eid
 
     def _set(self, e: Entity, tag: str, value: str, notify: bool) -> None:
         old = e.tags.get(tag)

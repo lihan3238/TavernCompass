@@ -5,7 +5,8 @@
 //!   SIDE = {"hero": "BG21_HERO_020", "powers": ["BG21_HERO_020p"], "tier": 6, "health": 30, "armor": 0,
 //!           "minions": [{"card": "BG37_180_G", "atk": 11, "hp": 7, "max_hp": 7, "golden": true,
 //!                        "kw": {"DIVINE_SHIELD": 1}, "data": [5, 5, 0, 0], "ench": ["BG32_172e"], "tier": 4}],
-//!           "player": {"BACON_BLOODGEMBUFFATKVALUE": 1}, "deity": ["BGFYM_009", 13, 10]}
+//!           "player": {"BACON_BLOODGEMBUFFATKVALUE": 1}, "deity": ["BGFYM_009", 13, 10],
+//!           "power_data": {"BG22_HERO_305p": [9, 0, 8, 0]}}
 //! `turn` is the game turn of the combat (hero powers that unlock on a turn check it). `deity` is
 //! the side's Deity and its stats as the combat starts: it joins the fight when it awakens.
 //! `data` is the minion's TAG_SCRIPT_DATA_NUM_1..4: the numbers its text shows now. A card that
@@ -13,7 +14,8 @@
 //! whose shown numbers are these. `ench` are the minion's enchantments: those of a Magnetic
 //! minion or a Dark Gift become attachments, whose effects (a Deathrattle...) the engine runs, and
 //! so do Battlecruiser Upgrades, by `ench_data` (each enchantment's TAG_SCRIPT_DATA_NUM_1).
-//! Stats are not derived from either: `atk`/`hp` already contain everything.
+//! Stats are not derived from either: `atk`/`hp` already contain everything. `power_data` is a
+//! hero power's TAG_SCRIPT_DATA_NUM_1..4, read where the engine keeps that state (`POWER_DATA`).
 //! Answer: {"n", "win", "tie", "loss", "dmg_win": [count per damage], "dmg_loss": [...],
 //!          "truncated", "unknown": [card ids the engine does not have],
 //!          "unmatched": [cards whose shown numbers no counter reproduces]}. Damage is uncapped
@@ -26,7 +28,7 @@ use std::io::{BufRead, Write};
 use hsbg_engine::actions::Action;
 use hsbg_engine::cards::{CardId, CardKind, db};
 use hsbg_engine::script::{Shown, script};
-use hsbg_engine::state::{DeityState, HandCard, Item, Minion};
+use hsbg_engine::state::{DeityState, HandCard, HeroPowerState, Item, Minion};
 use hsbg_engine::types::Kw;
 use hsbg_engine::{Game, RulesConfig};
 use serde::Deserialize;
@@ -64,6 +66,8 @@ struct SideIn {
     hero: String,
     #[serde(default)]
     powers: Vec<String>,
+    #[serde(default)]
+    power_data: BTreeMap<String, Vec<i32>>,
     #[serde(default = "one")]
     tier: u8,
     #[serde(default)]
@@ -215,6 +219,15 @@ fn chosen_power(id: &str) -> (&str, i32) {
     }
 }
 
+/// Hero powers whose shown numbers are state the engine keeps elsewhere: how to set it from the
+/// logged TAG_SCRIPT_DATA_NUM_1..4. Broodmother's first number is the size of its next Whelp,
+/// the engine's `level` one less.
+const POWER_DATA: [(&str, fn(&mut HeroPowerState, &[i32])); 1] = [("BG22_HERO_305p", |h, d| {
+    if let Some(&k) = d.first().filter(|k| **k >= 1) {
+        h.level = k - 1;
+    }
+})];
+
 /// Hero powers aimed at a friendly minion in the shop whose Start of Combat acts on it, with the
 /// enchantment that marks that minion in the log. The engine keeps the target's entity id in the
 /// power's counter (Teron Gorefiend: destroy it, then resummon a copy).
@@ -292,6 +305,10 @@ fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, unmat
             g.players[p].set_hero_power(slot, c);
             if let Some(h) = g.players[p].power_of_mut(c).filter(|_| choice != 0) {
                 h.counter = choice;
+            }
+            let set = POWER_DATA.iter().find(|(k, _)| *k == id).map(|(_, f)| f);
+            if let (Some(f), Some(d), Some(h)) = (set, s.power_data.get(hp), g.players[p].power_of_mut(c)) {
+                f(h, d);
             }
         }
     }
