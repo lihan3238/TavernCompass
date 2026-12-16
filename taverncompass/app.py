@@ -15,7 +15,8 @@ import sys
 import time
 from pathlib import Path
 
-from .config import APP_DIR, COMMUNITY_STATS, COMP_RATINGS, load_config
+from .config import APP_DIR, COMMUNITY_STATS, COMP_RATINGS, LOGS_DIR, load_config
+from .gamelog import Keeper
 from .guides import GuideBook
 from .hdt import HdtResults
 from .logwatch import Tail, find_hs_dir, log_config_problem
@@ -80,9 +81,11 @@ def main(argv=None):
         for stream in (sys.stdout, sys.stderr):  # a redirected Windows stream would escape the Chinese
             stream.reconfigure(encoding="utf-8")
         rows = store.unshared(time.time() - SETTLE)
-        print(json.dumps([game_record(r) for r in rows], ensure_ascii=False, indent=1))
-        print(f"共 {len(rows)} 局待上传" + ("" if cfg.get("share_enabled") else "（上传未开启：右键菜单打开）"),
-              file=sys.stderr)
+        traces = store.unshared_traces()
+        print(json.dumps([game_record(r) for r in rows] + [{"lobby": lobby, "trace": json.loads(data)}
+                                                            for lobby, _, data in traces], ensure_ascii=False, indent=1))
+        print(f"共 {len(rows)} 局、{len(traces)} 份决策轨迹待上传"
+              + ("" if cfg.get("share_enabled") else "（上传未开启：右键菜单打开）"), file=sys.stderr)
         return 0
     if args.import_items or args.export_items:
         from .commons.store import ItemStore
@@ -130,7 +133,8 @@ def main(argv=None):
     from . import memory
     watcher = memory.Watcher().start() if memory.IS_WIN and cfg.get("read_memory", True) else None
     session = Session(store, stats, trace_path=args.trace, problem=problem, hdt=HdtResults(cfg.get("hdt_results")),
-                      guides=guides, odds=odds, memory=watcher, advisor=advisor)
+                      guides=guides, odds=odds, memory=watcher, advisor=advisor,
+                      keeper=Keeper(APP_DIR / LOGS_DIR) if cfg.get("keep_logs", True) else None)
     tail = Tail(hs) if hs else None
     from .guides import COMMUNITY_DIR
     from .share import Sync

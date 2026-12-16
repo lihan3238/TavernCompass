@@ -1,5 +1,6 @@
 """The community commons: signatures, items, the store's merge rules, sync and bundles."""
 import os
+import shutil
 import tempfile
 import time
 import unittest
@@ -12,10 +13,11 @@ from taverncompass.commons import items as it
 from taverncompass.commons import store as st
 from taverncompass.commons import sync
 from taverncompass.commons.store import ItemStore
+from taverncompass.config import LOGS_DIR
 from taverncompass.share import SETTLE, Sync, game_item
 from taverncompass.store import Store
 
-from .helpers import replay
+from .helpers import FIXTURE, replay
 
 GUIDE = "作者：测试\n许可：CC0 1.0\n流派：机械圣盾\n种族：机械\n核心：拔线机、偏折机器人、明光生成机\n"
 _saved = {}
@@ -255,6 +257,8 @@ class OverlaySyncTest(unittest.TestCase):
                 if isinstance(e, ev.GameEnded):
                     games.record(e.game)
             row = games.unshared(time.time() + SETTLE + 10)[0]
+            (d / LOGS_DIR).mkdir()
+            shutil.copy(FIXTURE, d / LOGS_DIR / "kept.log.gz")  # a kept log: anonymized GameState lines
             node = ItemStore(d / "node.sqlite")
             node.add(it.make(it.Identity.new(), "guide", {"text": GUIDE}))
             commons, ident = ItemStore(d / "commons.sqlite"), it.Identity.load(d / "identity.json")
@@ -273,6 +277,11 @@ class OverlaySyncTest(unittest.TestCase):
             authors = {r[0] for r in node.db.execute("SELECT author FROM games")}
             self.assertEqual(len(authors), 2)  # one key per game
             self.assertNotIn(ident.public, authors)
+            # each game's decision trace, signed with the same one-time key as its record
+            self.assertEqual({r[0] for r in node.db.execute("SELECT author FROM traces")}, authors)
+            self.assertEqual(games.unshared_traces(), [])
+            s.round(games, commons, ident, now=time.time() + SETTLE + 20)  # nothing new: nothing extracted again
+            self.assertEqual(commons.db.execute("SELECT COUNT(*) FROM traces").fetchone()[0], 2)
             self.assertEqual([p.name for p in (d / "社区").glob("*.txt")], [node.guides()[0]["id"] + ".txt"])
             self.assertIn("社区统计 · 2 局", (d / "community_stats.json").read_text(encoding="utf-8"))
             self.assertEqual(game_item(ident, row), game_item(ident, row))  # signing again gives the same item

@@ -9,6 +9,12 @@ version of the network in seats 4-7 (a league in the spirit of AlphaStar's, so s
 not only learn to beat itself); their decisions are not trained on. Every --eval-every updates
 the network plays seat 0 without search against seven of the engine's scripted bots; its mean
 placement (4.5 = as good as the bot) goes to RUN_DIR/log.jsonl with the losses and throughput.
+
+--human DIR (tcai.human's output) adds real players' decisions: --human-frac of every batch, the
+player's action as the policy target (smoothed as the bots' are), the game's placement as the
+value. The evaluation then also reports, on the held-out lobbies, how often the network's top
+action is the player's (human_top1) and its placement loss there (human_vl), and how the boards
+it ends its turns with fare against real boards of the same turn (vs_real: wins + ties / 2).
 """
 from __future__ import annotations
 
@@ -42,32 +48,105 @@ class Buffer:
         self.policy = np.zeros((size, L["N_ACTIONS"]), np.float16)
         self.place = np.zeros(size, np.int64)
         self.damage = np.zeros(size, np.int64)
+        self.ret = np.zeros(size, np.float16)
 
     def add(self, s):
+        """Store a batch of samples; returns the rows they went to."""
         n = s["n"]
-        if n == 0:
-            return
         rows = (self.i + np.arange(n)) % self.size
+        if n == 0:
+            return rows
         self.floats[rows] = np.frombuffer(s["floats"], np.float16).reshape(n, -1)
         self.cards[rows] = np.frombuffer(s["cards"], np.uint16).reshape(n, -1).astype(np.int16)
         self.masks[rows] = np.frombuffer(s["masks"], np.uint8).reshape(n, -1).astype(bool)
         self.policy[rows] = np.frombuffer(s["policy"], np.float16).reshape(n, -1)
         self.place[rows] = np.frombuffer(s["placement"], np.uint8).astype(np.int64) - 1
         self.damage[rows] = np.frombuffer(s["damage"], np.uint8)
+        self.ret[rows] = np.frombuffer(s["ret"], np.float16)
         self.i = (self.i + n) % self.size
         self.n = min(self.size, self.n + n)
+        return rows
 
-    def batch(self, b, dev):
-        idx = np.random.randint(0, self.n, b)
+    def batch(self, b, dev, idx=None):
+        idx = np.random.randint(0, self.n, b) if idx is None else idx
         t = lambda a, dt: torch.from_numpy(a[idx]).to(dev, non_blocking=True).to(dt)  # noqa: E731
         return (t(self.floats, torch.float32), t(self.cards, torch.long), t(self.masks, torch.bool),
-                t(self.policy, torch.float32), t(self.place, torch.long), t(self.damage, torch.long))
+                t(self.policy, torch.float32), t(self.place, torch.long), t(self.damage, torch.long), t(self.ret, torch.float32))
+
+
+class Human:
+    """Real players' decisions (tcai.human): the held-out lobbies are kept apart. Read again when
+    tcai.human has rewritten the directory."""
+
+    KEYS = ("floats", "cards", "masks", "action", "place", "damage")
+
+    def __init__(self, path):
+        self.path, self.stamp = Path(path), None
+        self.train = self.held = {}
+        self.reload()
+
+    def reload(self):
+        s = self.path / "summary.json"
+        stamp = s.stat().st_mtime if s.exists() else None
+        if stamp == self.stamp:
+            return
+        self.stamp = stamp
+        # A game can come from several sources (the player's log, the nodes' copies of its trace,
+        # in several trace versions): once, from the newest version.
+        files = sorted(self.path.glob("*.npz"))
+        newest = {}
+        for f in files:
+            with np.load(f) as z:
+                for g, v in zip(zip(z["lobby"].tolist(), z["hero"].tolist()), z["v"].tolist()):
+                    newest[g] = max(v, newest.get(g, v))
+        parts, seen = [], set()
+        for f in files:
+            with np.load(f) as z:
+                if not len(z["action"]):
+                    continue
+                games = list(zip(z["lobby"].tolist(), z["hero"].tolist()))
+                new = np.array([g not in seen and v == newest[g] for g, v in zip(games, z["v"].tolist())])
+                seen.update(g for g, n in zip(games, new) if n)
+                keep = new[z["game"]]
+                parts.append({**{k: z[k][keep] for k in self.KEYS}, "held": z["held"][z["game"]][keep]})
+        if not parts:
+            return
+        cat = {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
+        held = cat.pop("held")
+        self.train = {k: v[~held] for k, v in cat.items()}
+        self.held = {k: v[held] for k, v in cat.items()}
+        print(json.dumps({"human": {"games": len(seen), "train": len(self.train["action"]), "held": len(self.held["action"])}}), flush=True)
+
+    @staticmethod
+    def tensors(d, idx, dev):
+        t = lambda k, dt: torch.from_numpy(d[k][idx]).to(dev).to(dt)  # noqa: E731
+        m, a, place = t("masks", torch.bool), t("action", torch.long), t("place", torch.long) - 1
+        pol = 0.05 * m.float() / m.sum(-1, keepdim=True) + 0.95 * F.one_hot(a, m.shape[1]).float()
+        ret = 1.0 - 2.0 * place.float() / 7.0  # tcai.model.UTILITY
+        return t("floats", torch.float32), t("cards", torch.long), m, pol, place, t("damage", torch.long), ret, a
+
+    def batch(self, b, dev):
+        """Like Buffer.batch, from the training part."""
+        return self.tensors(self.train, np.random.randint(0, len(self.train["action"]), b), dev)[:7]
+
+    @torch.inference_mode()
+    def evaluate(self, net, dev):
+        """Top-1 agreement with the players and the placement loss, on the held-out lobbies."""
+        n = len(self.held.get("action", ()))
+        hits = vl = 0.0
+        for i in range(0, n, 1024):
+            f, c, m, _, place, _, _, a = self.tensors(self.held, np.arange(i, min(n, i + 1024)), dev)
+            with torch.autocast("cuda", torch.bfloat16):
+                logits, v, _ = net(f, c)
+            hits += (logits.float().masked_fill(~m, -1e9).argmax(-1) == a).sum().item()
+            vl += F.cross_entropy(v.float(), place, reduction="sum").item()
+        return {"human_top1": round(hits / n, 4), "human_vl": round(vl / n, 4), "human_n": n} if n else {}
 
 
 def to_dev(d, L, dev):
     n = d["n"]
-    f = torch.from_numpy(np.frombuffer(d["floats"], np.float32).reshape(n, L["OBS_FLOATS"])).to(dev)
-    c = torch.from_numpy(np.frombuffer(d["cards"], np.int32).reshape(n, L["OBS_CARDS"])).to(dev).long()
+    f = torch.from_numpy(np.frombuffer(d["floats"], np.float16).reshape(n, L["OBS_FLOATS"])).to(dev).float()
+    c = torch.from_numpy(np.frombuffer(d["cards"], np.int16).reshape(n, L["OBS_CARDS"])).to(dev).long()
     return f, c
 
 
@@ -114,6 +193,19 @@ def tick(part, t0):
     return t
 
 
+ACTS = {"end": (0, 1), "refresh": (1, 2), "freeze": (2, 3), "upgrade": (3, 4), "power": (4, 6), "buy": (8, 16),
+        "sell": (16, 23), "activate": (23, 30), "choose": (30, 46), "play": (46, 196)}
+
+
+def recent_stats(buf, k=100_000):
+    """What the latest samples look like: their placement labels and the searched actions."""
+    k = min(buf.n, k)
+    idx = (buf.i - 1 - np.arange(k)) % buf.size
+    best = buf.policy[idx].argmax(1)
+    return {"places": np.bincount(buf.place[idx], minlength=8).tolist(),
+            "acts": {a: round(float(((best >= lo) & (best < hi)).mean()), 3) for a, (lo, hi) in ACTS.items()}}
+
+
 def act(arena, nets, L, dev, league_games=0):
     """One round of the arena; returns the number of decisions made."""
     t = time.perf_counter()
@@ -147,16 +239,21 @@ def act(arena, nets, L, dev, league_games=0):
     return n
 
 
-def evaluate(net, L, dev, games, seed):
+def evaluate(net, L, dev, games, seed, real_boards=None):
     """Seat 0 is the network (no search), seats 1-7 the engine's bot: mean placement and top-4
-    rate of seat 0."""
+    rate of seat 0, and with `real_boards` (boards.jsonl) the share of fights its end-of-turn
+    boards win against real boards of the same turn (ties count half), and how many."""
     a = tcarena.Arena(games, seed, LIVE_RULES, bots=list(range(1, 8)), phases=[], explore=False, record=0.0)
+    if real_boards:
+        a.set_real_boards(real_boards, 4)
     places = []
     while len(places) < games:
         act(a, (net, None), L, dev)
         places += [p[0] for p in a.take_placements()]
     places = np.array(places[:games])
-    return float(places.mean()), float((places <= 4).mean())
+    w, t, n = a.take_real()
+    real = {"vs_real": round((w + t / 2) / n, 4), "vs_real_n": n} if n else {}
+    return float(places.mean()), float((places <= 4).mean()), real
 
 
 def main():
@@ -172,15 +269,23 @@ def main():
     ap.add_argument("--batch", type=int, default=2048)
     ap.add_argument("--lr", type=float, default=3e-4)
     ap.add_argument("--aux", type=float, default=0.5, help="weight of the damage loss")
-    ap.add_argument("--replay", type=float, default=4.0, help="times each decision is trained on")
+    ap.add_argument("--replay", type=float, default=2.0, help="times each decision is trained on")
     ap.add_argument("--league", type=float, default=0.25, help="share of games with an earlier network in seats 4-7")
     ap.add_argument("--eval-every", type=int, default=2000)
-    ap.add_argument("--eval-games", type=int, default=256)
+    ap.add_argument("--eval-games", type=int, default=512)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--text", help="card text embeddings (cardtext.py), .npy")
+    ap.add_argument("--warmup", type=int, default=1000, help="steps of linear learning-rate warmup")
+    ap.add_argument("--imitate", type=int, default=0, help="bot decisions to learn from before self-play (fresh runs)")
+    ap.add_argument("--teach-record", type=float, default=0.05, help="share of the bots' decisions kept")
+    ap.add_argument("--teach-mix", type=int, default=16, help="bot lobbies adding samples during self-play (0: none)")
+    ap.add_argument("--td", type=float, default=1.0, help="weight of the TD(lambda) value loss")
+    ap.add_argument("--value-frac", type=float, default=0.1, help="share of samples the value and damage heads learn from")
     ap.add_argument("--pool", type=int, default=20, help="past networks kept as league opponents")
     ap.add_argument("--threads", type=int, default=0, help="arena threads (0: all cores)")
     ap.add_argument("--gpu-mem", type=float, help="cap on this process's share of GPU memory (a GPU that also runs a game)")
+    ap.add_argument("--human", help="real players' decisions (tcai.human's output directory)")
+    ap.add_argument("--human-frac", type=float, default=0.1, help="share of each batch from --human")
     args = ap.parse_args()
 
     run = Path(args.run)
@@ -217,66 +322,125 @@ def main():
     arena = tcarena.Arena(args.games, args.seed + step, LIVE_RULES, phases=phases, c_q=args.c_q, threads=args.threads)
     league_games = int(args.games * args.league)
     buf = Buffer(L, args.buffer)
+    human = Human(args.human) if args.human else None
     log = open(run / "log.jsonl", "a")
     opponent = pick_opponent()
-    decisions = trained = 0
+    decisions = trained = owed = skipped = 0
+    base_lr = args.lr
     t0 = time.time()
-    acc = {"pl": 0.0, "vl": 0.0, "dl": 0.0, "n": 0}
+    acc = {"pl": 0.0, "vl": 0.0, "dl": 0.0, "tl": 0.0, "n": 0, "vn": 0.0, "tn": 0.0, "nn": 0}
     print(json.dumps({"start": step, "params": sum(p.numel() for p in net.parameters()), "pool": len(pool)}), flush=True)
+    # Imitation first (a fresh run): the engine's bots play whole lobbies with no network, fast, and
+    # their decisions become samples, so the policy starts at the bots' level and the value head
+    # learns from many games before self-play's few.
+    teacher = (tcarena.Arena(args.games, args.seed + 1, LIVE_RULES, bots=list(range(8)), phases=[], record=args.teach_record,
+                             threads=args.threads, teach=True) if args.imitate and step == 0 else None)
+    # During self-play a few bot lobbies keep adding samples (about a sixth of the new ones): many
+    # cheap games keep the value head judging positions rather than recognizing games, and the
+    # bots' choices keep the policy near them while the search finds better ones.
+    mixer = (tcarena.Arena(args.teach_mix, args.seed + 2, LIVE_RULES, bots=list(range(8)), phases=[], record=args.teach_record,
+                           threads=args.threads, teach=True) if args.teach_mix else None)
     while True:
         net.eval()
-        decisions += act(arena, (play_fn, opponent), L, dev, league_games if opponent else 0)
-        t = time.perf_counter()
-        buf.add(arena.take_samples())
+        if teacher is not None and decisions < args.imitate:
+            t = time.perf_counter()
+            teacher.roots()
+            teacher.commit()
+            t = tick("bots", t)
+            rows = buf.add(teacher.take_samples())
+            decisions += len(rows)
+            owed += len(rows)  # plenty of games: each sample once
+        else:
+            teacher = None
+            n = act(arena, (play_fn, opponent), L, dev, league_games if opponent else 0)
+            decisions += n
+            owed += n * args.replay
+            t = time.perf_counter()
+            if mixer is not None:
+                mixer.roots()
+                mixer.commit()
+                buf.add(mixer.take_samples())
+            rows = buf.add(arena.take_samples())
+        if buf.n >= 50_000 and len(rows):  # value loss on samples not trained on yet: what generalizes
+            f, c, _, _, place, _, ret = buf.batch(0, dev, rows[np.random.permutation(len(rows))[:1024]])
+            with torch.inference_mode(), torch.autocast("cuda", torch.bfloat16):
+                v = net(f, c)[1].float()
+                acc["vn"] += F.cross_entropy(v, place).item()
+                acc["tn"] += F.mse_loss(expected_utility(v), ret).item()
+                acc["nn"] += 1
         t = tick("buffer", t)
         if buf.n < 50_000:
             continue
         net.train()
-        while trained < decisions * args.replay:  # keep the replay ratio
-            f, c, m, pol, place, dmg = buf.batch(args.batch, dev)
+        while trained < owed:  # keep the replay ratio (of the arena's samples)
+            h = int(args.batch * args.human_frac) if human is not None and len(human.train.get("action", ())) else 0
+            f, c, m, pol, place, dmg, ret = buf.batch(args.batch - h, dev)
+            if h:
+                f, c, m, pol, place, dmg, ret = (torch.cat(x) for x in zip((f, c, m, pol, place, dmg, ret), human.batch(h, dev)))
             with torch.autocast("cuda", torch.bfloat16):
                 logits, v, d = train_fn(f, c)
-            pl = -(pol * F.log_softmax(logits.float().masked_fill(~m, -1e9), -1)).sum(-1).mean()
-            vl = F.cross_entropy(v.float(), place)
-            dl = F.cross_entropy(d.float(), dmg)
+            z = logits.float().masked_fill(~m, -1e9)
+            lse = torch.logsumexp(z, -1)
+            pl = -(pol * (z - lse[:, None])).sum(-1).mean()
+            # Value and damage on a random part of the samples: one game's many samples share one
+            # placement, and a network shown all of them learns to recognize the game.
+            keep = (torch.rand(place.shape[0], device=dev) < (1.0 if teacher else args.value_frac)).float()
+            vl = (F.cross_entropy(v.float(), place, reduction="none") * keep).sum() / keep.sum().clamp(min=1)
+            dl = (F.cross_entropy(d.float(), dmg, reduction="none") * keep).sum() / keep.sum().clamp(min=1)
+            # TD(lambda) target for the expected utility, on every sample: it differs from position to
+            # position within a game, so it cannot be met by recognizing the game.
+            tl = F.mse_loss(expected_utility(v.float()), ret)
+            # z-loss (PaLM): keeps the policy's logits from growing without bound on sharp targets.
+            loss = pl + vl + args.aux * dl + args.td * tl + 1e-4 * (lse ** 2).mean()
             for o in opts:
                 o.zero_grad(set_to_none=True)
-            (pl + vl + args.aux * dl).backward()
+                for g in o.param_groups:
+                    g["lr"] = base_lr * min(1.0, (step + 1) / args.warmup)
+            trained += args.batch - h
+            if not torch.isfinite(loss):  # a bad batch: skip it rather than poison the weights
+                skipped += 1
+                continue
+            loss.backward()
             torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
             for o in opts:
                 o.step()
-            trained += args.batch
             step += 1
             if step % 50 == 0:
                 acc["pl"] += pl.item()
                 acc["vl"] += vl.item()
                 acc["dl"] += dl.item()
+                acc["tl"] += tl.item()
                 acc["n"] += 1
             if step % args.eval_every == 0:
                 t = tick("train", t)
                 net.eval()
-                place_mean, top4 = evaluate(play_fn, L, dev, args.eval_games, 10_000 + step)
+                boards = Path(args.human) / "boards.jsonl" if args.human else None
+                place_mean, top4, real = evaluate(play_fn, L, dev, args.eval_games, 10_000 + step,
+                                                  boards.read_text() if boards and boards.exists() else None)
+                if human is not None:
+                    real.update(human.evaluate(net, dev))
+                    human.reload()
                 t = tick("eval", t)
                 dt = time.time() - t0
                 rec = {"step": step, "time": round(dt), "decisions": decisions, "dec_per_s": round(decisions / dt),
-                       **{k: round(acc[k] / max(acc["n"], 1), 4) for k in ("pl", "vl", "dl")},
-                       "vs_bots_place": place_mean, "vs_bots_top4": top4, "stuck": arena.stuck,
-                       "lr": opts[1].param_groups[0]["lr"], "c_q": args.c_q,
-                       "spent": {k: round(v / sum(SPENT.values()), 3) for k, v in SPENT.items()}}
+                       **{k: round(acc[k] / max(acc["n"], 1), 4) for k in ("pl", "vl", "dl", "tl")},
+                       "vl_new": round(acc["vn"] / max(acc["nn"], 1), 4), "tl_new": round(acc["tn"] / max(acc["nn"], 1), 4),
+                       "vs_bots_place": place_mean, "vs_bots_top4": top4, **real, "stuck": arena.stuck,
+                       "lr": base_lr, "c_q": args.c_q, "skipped": skipped,
+                       "spent": {k: round(v / sum(SPENT.values()), 3) for k, v in SPENT.items()},
+                       "phase": "imitate" if teacher else "self-play", "turn": round(arena.mean_turn, 1), "games": len(arena.take_placements()), **recent_stats(buf)}
                 SPENT.clear()
                 print(json.dumps(rec), flush=True)
                 log.write(json.dumps(rec) + "\n")
                 log.flush()
-                acc = {"pl": 0.0, "vl": 0.0, "dl": 0.0, "n": 0}
+                acc = {"pl": 0.0, "vl": 0.0, "dl": 0.0, "tl": 0.0, "n": 0, "vn": 0.0, "tn": 0.0, "nn": 0}
                 state = {"net": net.state_dict(), "step": step, "args": vars(args)}
                 torch.save(state, ckpt)
                 torch.save(net.state_dict(), run / "pool" / f"{step:08d}.pt")
                 if (run / "adopt.json").exists():  # population-based training (tcai.pbt): a better run's weights
                     hp = json.loads((run / "adopt.json").read_text())
                     net.load_state_dict(torch.load(run / "adopt.pt", map_location=dev))
-                    for o in opts:
-                        for g in o.param_groups:
-                            g["lr"] = hp["lr"]
+                    base_lr = hp["lr"]
                     arena.c_q = args.c_q = hp["c_q"]
                     (run / "adopt.json").unlink()
                     log.write(json.dumps({"step": step, "adopted": hp}) + "\n")

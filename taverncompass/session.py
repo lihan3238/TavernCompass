@@ -13,6 +13,7 @@ from .events import base_hero_id
 from .game import Tracker
 from .guides import GuideBook
 from .hdt import HdtResults
+from .share import lobby_id
 from .panels import base, between, hero, ingame, lobby, tiers
 from .store import Store
 
@@ -27,8 +28,9 @@ class Session:
     GUIDE_CHECK = 10.0  # seconds between looks at the guides folder (edited by hand, rarely)
 
     def __init__(self, store: Store, stats, record=True, trace_path=None, problem=None, hdt: HdtResults | None = None,
-                 guides: GuideBook | None = None, odds=None, memory=None, advisor=None):
+                 guides: GuideBook | None = None, odds=None, memory=None, advisor=None, keeper=None):
         self.tracker = Tracker()
+        self.keeper = keeper  # gamelog.Keeper, or None: finished games' logs are not kept
         self.memory = memory  # memory.Watcher, or None: not reading the game's memory
         self._memory_games: dict[int, str] = {}  # GameState address -> seed of the game it belongs to
         self._memory_problem = False  # its problem written to error.log
@@ -103,6 +105,8 @@ class Session:
     def feed(self, lines) -> None:
         if not self.live:
             self._catchup["lines"] += len(lines)
+        if self.keeper is not None:
+            self.keeper.add(lines)
         for e in self.tracker.feed_lines(lines):
             self._handle(e)
         self._request_advice()
@@ -427,6 +431,8 @@ class Session:
     def _record(self, g):
         if self.record and g.completed and not g.spectated:
             self.store.record(g)
+            if self.keeper is not None:
+                self.keeper.keep(g.game_seed, lobby_id(g.game_seed))
             if (self.hdt is not None or self.memory is not None) and self.store.rating_of(g.game_seed) == (None, None):
                 self._pending[g.game_seed] = (g, time.time() + self.RATING_WAIT)
 

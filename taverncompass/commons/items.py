@@ -25,9 +25,9 @@ from ..guides import Comp, parse as parse_guide
 from . import ed25519
 
 VERSION = 2
-KINDS = ("game", "guide", "like", "retract")
-DIFFICULTY = {"game": 18, "guide": 20, "like": 16, "retract": 12}  # leading zero bits of the id
-MAX_BODY = {"game": 64 * 1024, "guide": 8 * 1024, "like": 256, "retract": 256}
+KINDS = ("game", "trace", "guide", "like", "retract")
+DIFFICULTY = {"game": 18, "trace": 18, "guide": 20, "like": 16, "retract": 12}  # leading zero bits of the id
+MAX_BODY = {"game": 64 * 1024, "trace": 1024 * 1024, "guide": 8 * 1024, "like": 256, "retract": 256}
 FIRST_DAY = date(2024, 1, 1)
 
 
@@ -178,6 +178,14 @@ def check_body(kind: str, b: dict, day: str) -> dict:
     """The rules of each kind's body; returns the facts the stores index."""
     if kind == "game":
         return check_record(b, day)
+    if kind == "trace":
+        # Only the frame: the trace's own format (taverncompass.trace) has its own version and is
+        # read by the trainer, so it can change without changing what is valid here.
+        t = b.get("trace")
+        if set(b) != {"lobby", "trace"} or not is_hex(b["lobby"], 16) or not isinstance(t, dict) \
+                or not isinstance(t.get("v"), int) or isinstance(t.get("v"), bool):
+            raise Rejected("bad trace")
+        return {"lobby": b["lobby"], "v": t["v"]}
     if kind == "guide":
         c = check_guide(b.get("text"))
         return {"cid": c.id, "comp": c}

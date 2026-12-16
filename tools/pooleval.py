@@ -13,8 +13,8 @@ The report checks the model two ways:
     often it did, by bucket.
 It also lists drawn minions the model says cannot come (above your tier, absent tribe, not in
 the pool): rule changes after a patch, or card effects.
-The model is fed the lobby's tribes as known at the end of the game (what the overlay knows once
-the player has clicked them).
+The model is fed the lobby's tribes as known at the end of the game (what the overlay reads from
+game memory at the hero choice).
 """
 import argparse
 import copy

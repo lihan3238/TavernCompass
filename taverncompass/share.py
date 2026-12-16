@@ -19,6 +19,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import ratings
+from .config import LOGS_DIR
 from .commons import items as it
 from .commons import sync
 from .commons.store import ItemStore
@@ -29,6 +30,7 @@ GUIDE_FILE = re.compile(r"^[0-9a-f]{12}$")  # community guides are saved as <com
 SETTLE = 900  # seconds after a game ends before it is signed without a rating (HDT was not running)
 ROUND_EVERY = 60
 PULL_EVERY = 1800  # seconds between pulls from the nodes
+PULL_KINDS = ("game", "guide", "like", "retract")  # traces are for training (ai/), not pulled here
 
 
 def lobby_id(seed: str) -> str:
@@ -106,7 +108,6 @@ class Sync(threading.Thread):
         self._rated = None  # (commons items, own games, guide files) when the ratings were last written
         self.enabled = enabled  # () -> bool: re-read each round (the menu can switch it)
         self.log = log
-        self.status = ""  # last outcome, for the panel
         self._pulled_at = 0.0
         self._items = -1  # items in the commons when the outputs were last written
 
@@ -119,14 +120,23 @@ class Sync(threading.Thread):
             try:
                 self.round(games, commons, ident)
             except Exception as e:  # never let the thread die; try again next round
-                self.status = f"同步出错：{type(e).__name__}"
                 self.log(f"sync: {e!r}")
             time.sleep(ROUND_EVERY)
 
     def round(self, games, commons: ItemStore, ident: it.Identity, now: float | None = None):
         now = time.time() if now is None else now
+        self.extract(games)
         signed = 0
         if self.enabled():
+            started = {lobby_id(r["seed"]): r["started_at"] for r in games.rows()}
+            for lobby, v, data in games.unshared_traces():
+                day = datetime.fromtimestamp(started.get(lobby, now)).strftime("%Y-%m-%d")
+                try:
+                    commons.add(it.make(ident.for_game(lobby), "trace", {"lobby": lobby, "trace": json.loads(data)}, day=day))
+                    signed += 1
+                except it.Rejected as e:
+                    self.log(f"sync: trace not shared: {e}")
+                games.set_trace_shared(lobby, v, now)
             for row in games.unshared(now - SETTLE):
                 if row["placement"]:
                     try:
@@ -150,6 +160,21 @@ class Sync(threading.Thread):
                 self.write_ratings(games, commons)
                 self._rated = key
 
+    def extract(self, games) -> None:
+        """Turn each kept log (gamelog.Keeper) into decision traces, again when it has grown or
+        when an update brought a newer trace format: what the network in ai/ learns from."""
+        from . import trace
+        for path in sorted((self.app_dir / LOGS_DIR).glob("*.log.gz")):
+            size = path.stat().st_size
+            if games.traced(path.name) == (size, trace.VERSION):
+                continue
+            try:
+                found = trace.from_log(path)
+            except Exception as e:  # a log the extractor cannot read: try again with the next version
+                self.log(f"sync: no traces from {path.name}: {e!r}")
+                found = []
+            games.add_traces(path.name, size, trace.VERSION, found)
+
     def write_ratings(self, games, commons: ItemStore) -> None:
         """Rate every comp the overlay knows from the commons' games and our own (the same lobby
         from both counts once), for the guide panel (GuideBook.ratings_path)."""
@@ -166,7 +191,7 @@ class Sync(threading.Thread):
         answered, failed = [], []
         for url in self.nodes:
             try:
-                sync.sync_with(commons, url)
+                sync.sync_with(commons, url, PULL_KINDS)
                 answered.append(url)
             except Exception as e:  # unreachable, refused, not JSON
                 failed.append(f"{url}: {type(e).__name__}")
@@ -174,7 +199,7 @@ class Sync(threading.Thread):
             for p in commons.peers():
                 if p["url"] not in self.nodes:
                     try:
-                        sync.sync_with(commons, p["url"])
+                        sync.sync_with(commons, p["url"], PULL_KINDS)
                         answered.append(p["url"])
                         break
                     except Exception:
@@ -184,9 +209,8 @@ class Sync(threading.Thread):
             sync.learn_peers(commons, peer)
             mine = commons.unpushed(url)
             if mine:
-                got = sync.push(peer, commons.get(mine))
+                sync.push(peer, commons.get(mine))
                 commons.mark_pushed(url, mine)
-                self.status = f"已上传 {got['new'] + got['known']} 条"
         if failed and not answered:
             self.log("sync: no node answered: " + "; ".join(failed))
 
@@ -204,8 +228,6 @@ class Sync(threading.Thread):
         self.guides_dir.mkdir(parents=True, exist_ok=True)
         keep = set()
         for g in guides:
-            if not isinstance(g, dict) or not GUIDE_FILE.match(str(g.get("id"))) or not isinstance(g.get("text"), str):
-                continue
             p = self.guides_dir / f"{g['id']}.txt"
             keep.add(p.name)
             try:

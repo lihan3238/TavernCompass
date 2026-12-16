@@ -62,10 +62,10 @@ class Peer:
         return self._call("/items", {"items": items})
 
 
-def pull(store: ItemStore, peer: Peer) -> Counter:
-    """Copy into `store` what `peer` serves and the store has not decided on yet."""
+def pull(store: ItemStore, peer: Peer, kinds=it.KINDS) -> Counter:
+    """Copy into `store` what `peer` serves of `kinds` and the store has not decided on yet."""
     got = Counter()
-    remote = peer.buckets()
+    remote = {k: v for k, v in peer.buckets().items() if k.split("/")[0] in kinds}
     changed = [k for k, v in remote.items() if isinstance(v, list) and len(v) == 2
                and store.seen_bucket(peer.url, k) != v[1] and store.settled_hash(k) != v[1]]
     for k in set(remote) - set(changed):
@@ -106,12 +106,12 @@ def learn_peers(store: ItemStore, peer: Peer) -> list[str]:
     return new
 
 
-def sync_with(store: ItemStore, url: str) -> Counter:
+def sync_with(store: ItemStore, url: str, kinds=it.KINDS) -> Counter:
     """Pull from one node and note how it went (for the peers list)."""
     peer = Peer(url)
     store.add_peer(url)
     try:
-        got = pull(store, peer)
+        got = pull(store, peer, kinds)
     except (OSError, ValueError, KeyError, TypeError) as e:
         store.peer_checked(url, f"{type(e).__name__}: {e}"[:200])
         raise

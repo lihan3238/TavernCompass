@@ -76,10 +76,9 @@ class HdtResults:
         self.games = games
         return True
 
-    def find(self, started_at, hero_card: str = "") -> HdtGame | None:
-        """The HDT record of a game that started at `started_at`: one time, or several when the
+    def find(self, starts: list, hero_card: str = "") -> HdtGame | None:
+        """The HDT record of a game that started at one of `starts`: its start and each time the
         client reconnected (HDT then gives the reconnect time as the start)."""
-        starts = started_at if isinstance(started_at, (list, tuple)) else [started_at]
         best, best_d = None, None
         for g in self.games:
             d = min(abs(g.start - s) for s in starts)

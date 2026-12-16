@@ -275,6 +275,7 @@ dependencies = [
  "hsbg-engine",
  "pyo3",
  "rayon",
+ "serde",
  "serde_json",
 ]
 

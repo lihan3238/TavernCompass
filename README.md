@@ -57,7 +57,7 @@
 {"nodes": ["https://节点地址"]}
 ```
 
-连上后，浮窗会同步社区数据。**上传默认关闭**，在右键菜单里打开。上传的是匿名记录，不带昵称、账号和具体时间，每局用单独的钥匙签名，别人无法把你的几局串起来；打开前，可以先用 `python -m taverncompass --share-preview` 看会传什么。没有节点时，也可以用数据包交换：`--export-items 文件` 导出，`--import-items 文件` 导入。
+连上后，浮窗会同步社区数据。**上传默认关闭**，在右键菜单里打开。上传的是匿名记录，不带昵称、账号和具体时间，每局用单独的钥匙签名，别人无法把你的几局串起来；开了上传，每局还会上传这局的决策轨迹（每一步的局面和你的操作，给出牌建议的网络学习用，见 [docs/protocol.md](docs/protocol.md)）；为此浮窗把每局匿名化的日志存在 `%APPDATA%\TavernCompass\logs\`（最多 300 MB，`config.json` 写 `"keep_logs": false` 就不存）。打开前，可以先用 `python -m taverncompass --share-preview` 看会传什么。没有节点时，也可以用数据包交换：`--export-items 文件` 导出，`--import-items 文件` 导入。
 
 - 协议和上传的字段：[docs/protocol.md](docs/protocol.md)
 - 为什么这样设计：[docs/decentralization.md](docs/decentralization.md)

@@ -35,6 +35,9 @@ CREATE TABLE IF NOT EXISTS games (
 );
 CREATE INDEX IF NOT EXISTS games_hero ON games(hero_card);
 CREATE INDEX IF NOT EXISTS games_end ON games(ended_at);
+CREATE TABLE IF NOT EXISTS traces (lobby TEXT NOT NULL, v INTEGER NOT NULL, data TEXT NOT NULL, shared_at REAL,
+    PRIMARY KEY (lobby, v));
+CREATE TABLE IF NOT EXISTS traced_logs (name TEXT PRIMARY KEY, size INTEGER NOT NULL, v INTEGER NOT NULL);
 """
 # Version 1 is SCHEMA above. To change the table later, change SCHEMA (what a new file gets), raise
 # SCHEMA_VERSION, and add the SQL that takes an existing file from version v to v + 1 as MIGRATIONS[v].
@@ -147,6 +150,27 @@ class Store:
 
     def set_shared(self, seed: str, at: float) -> None:
         self.db.execute("UPDATE games SET shared_at = ? WHERE seed = ?", (at, seed))
+        self.db.commit()
+
+    # --- decision traces of the kept logs (share.Sync.extract) ---------------------------------------
+    def traced(self, name: str):
+        """(size, trace version) a kept log was last turned into traces at, or None."""
+        row = self.db.execute("SELECT size, v FROM traced_logs WHERE name = ?", (name,)).fetchone()
+        return tuple(row) if row else None
+
+    def add_traces(self, name: str, size: int, v: int, traces) -> None:
+        """The traces of one kept log, made by trace format `v`; older formats' traces go."""
+        self.db.execute("DELETE FROM traces WHERE v < ?", (v,))
+        self.db.executemany("INSERT OR IGNORE INTO traces (lobby, v, data) VALUES (?, ?, ?)",
+                            [(lobby, v, json.dumps(t, separators=(",", ":"))) for lobby, t in traces])
+        self.db.execute("INSERT OR REPLACE INTO traced_logs VALUES (?, ?, ?)", (name, size, v))
+        self.db.commit()
+
+    def unshared_traces(self) -> list[tuple]:
+        return self.db.execute("SELECT lobby, v, data FROM traces WHERE shared_at IS NULL ORDER BY rowid").fetchall()
+
+    def set_trace_shared(self, lobby: str, v: int, at: float) -> None:
+        self.db.execute("UPDATE traces SET shared_at = ? WHERE lobby = ? AND v = ?", (at, lobby, v))
         self.db.commit()
 
     def set_rating(self, seed: str, before: int | None, after: int | None) -> None:

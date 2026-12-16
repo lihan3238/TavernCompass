@@ -28,6 +28,8 @@ CHOICES_RE = re.compile(r"^id=(\d+) Player=(.+?) TaskList=\S* ChoiceType=(\w+) C
 CHOSEN_RE = re.compile(r"^id=(\d+) Player=(.+?) EntitiesCount=\d+")
 ITEM_RE = re.compile(r"^Entities\[\d+\]=(.+)$")
 SOURCE_RE = re.compile(r"^Source=(.+)$")
+# The options the game offers the player and the ones the client sends back (trace.py reads them)
+OPTION_METHODS = ("DebugPrintOptions", "SendOption", "SendChoices")
 
 
 @dataclass
@@ -104,7 +106,9 @@ class PowerLog:
     once its option list is complete, on_chosen(game, choice), on_block(game, block_type, entity)
     at each BLOCK_START (e.g. PLAY for a card or button the player used), on_spectating(game, on)
     when the client starts or stops spectating someone else's games, on_screen(game, tag, value)
-    when a PowerTaskList line shows the GameEntity's TURN or STEP: what the screen shows now.
+    when a PowerTaskList line shows the GameEntity's TURN or STEP: what the screen shows now,
+    on_option_line(game, method, body) for the option listings and the player's answers
+    (OPTION_METHODS), unparsed.
     """
 
     def __init__(self, listener):
@@ -144,6 +148,8 @@ class PowerLog:
             self._choices(body)
         elif method == "DebugPrintEntitiesChosen":
             self._chosen(body)
+        elif method in OPTION_METHODS:
+            self._call("on_option_line", method, body)
 
     def _spectator(self, line: str) -> None:
         """Banner lines such as "D 20:59:42.63 ====== Begin Spectating 1st player ======".

@@ -205,6 +205,9 @@ const POWER_DATA: [(&str, fn(&mut HeroPowerState, &[i32])); 1] = [("BG22_HERO_30
 /// power's counter (Teron Gorefiend: destroy it, then resummon a copy).
 const AIMED: [(&str, &str); 1] = [("BG25_HERO_103p", "BG25_HERO_103pe")];
 
+/// Dancin' Deryl's power and the enchantment of each hat it gave.
+const HATS: (&str, &str) = ("TB_BaconShop_HP_042", "TB_BaconShop_HP_042e");
+
 /// Search the counter that makes the card show the logged numbers (`data`). None: no counter
 /// does, or the card shows nothing that changes.
 fn counter_for(g: &mut Game, p: usize, x: &Minion, data: &[i32]) -> Option<i32> {
@@ -340,6 +343,13 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
             if let Some(h) = g.players[p].power_of_mut(c) {
                 h.counter = eid as i32;
             }
+        }
+    }
+    // Dancin' Deryl's hats: the power keeps one entry per hat, the minion wearing it (the log marks
+    // each hat with an enchantment).
+    if let Some(h) = db().find(HATS.0).and_then(|c| g.players[p].power_of_mut(c)) {
+        for (m, x) in &built {
+            h.values.extend(m.ench.iter().filter(|e| *e == HATS.1).map(|_| x.eid as i32));
         }
     }
     g.players[p].board = built.into_iter().map(|(_, x)| x).collect();

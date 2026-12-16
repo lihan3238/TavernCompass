@@ -77,7 +77,7 @@ pub struct Snapshot {
     /// Our side as a combat takes it (sim.side_input), without the hand.
     pub me: SideIn,
     /// Hand and Tavern, left to right: a minion as `MinionIn`, a spell {"card", "spell": true,
-    /// "data"}; Tavern cards also "frozen".
+    /// "data"}; Tavern cards also "frozen" and "cost" (the price shown).
     #[serde(default)]
     pub hand: Vec<Value>,
     #[serde(default)]
@@ -208,6 +208,20 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
             let mut slot = ShopSlot::new(sid, item);
             slot.frozen = v["frozen"].as_bool().unwrap_or(false);
             g.players[0].shop.push(slot);
+            // The price the game shows, where the engine's differs (discounts it does not know of).
+            // Its own discounts apply on top of an override: offset them.
+            if let Some(cost) = v["cost"].as_i64().map(|c| c as i32) {
+                let k = g.players[0].shop.len() - 1;
+                for _ in 0..2 {
+                    match g.slot_price(0, k) {
+                        Some((now, _, _)) if now != cost => {
+                            let base = g.players[0].shop[k].price.unwrap_or(now);
+                            g.players[0].shop[k].price = Some((base + cost - now).max(0));
+                        }
+                        _ => break,
+                    }
+                }
+            }
         }
     }
     let refill_cap = g.cfg.gold_refill_cap;

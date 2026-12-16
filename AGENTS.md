@@ -91,12 +91,13 @@
 
 ## 社区数据与攻略
 
-- 运行时数据在 `%APPDATA%\TavernCompass\`：`games.sqlite`、`commons.sqlite`（社区集合）、`identity.json`（本机钥匙，不外传）、`community_stats.json`、`config.json`、`error.log`、`update.log`、`guides\`（`社区\` 子目录由同步程序维护，文件名是攻略编号）。
+- 运行时数据在 `%APPDATA%\TavernCompass\`：`games.sqlite`、`commons.sqlite`（社区集合）、`identity.json`（本机钥匙，不外传）、`community_stats.json`、`config.json`、`error.log`、`update.log`、`guides\`（`社区\` 子目录由同步程序维护，文件名是攻略编号）、`logs\`（每局匿名化的日志，`gamelog.Keeper`）。
 - 攻略按内容寻址（`guides.comp_id`）：同一文本处处同号，`GuideBook` 按编号去重（玩家的、社区的、程序附带的 `guides/` 依次优先），被别的攻略 `基于` 的不再用。改 `comp_id` 的归一化会改掉所有编号，等于让全网攻略换名：不要改。
 - 社区数据是带签名的条目组成的集合（`taverncompass/commons/`，只用标准库，浮窗和节点共用；协议见 `docs/protocol.md`，设计取舍见 `docs/decentralization.md`）。各处的结果必须一致：凡是二选一都留编号小的，`check` 只看条目本身和收到的日期；判定有效性的代码（签名、正文规则、合并规则）一改，旧副本和新副本就会分叉，所以要改就提升条目版本 `v`。对局用每局推出的一次性钥匙签名（`Identity.for_game`），不要改成主钥匙：那会让一个玩家的所有对局可被关联。
-- 统计和攻略评级在 `ItemStore` 和 `ratings.py` 里算，浮窗用自己的副本加本机对局算（`Sync.write_ratings`），不用节点算的数。评级按第 6、8、10、12 回合的阵容认流派，和同一回合还活着的人比；不要改回按终局阵容排：终局阵容只看得到活到最后的人，越晚成型的流派越虚高（`tests/test_ratings.py`，`docs/comp-rating.md`）。同一 `基于` 链是一条线，共用一个评级，浮窗只用每条线一个版本（`best_versions`）。管理（`hide`、`block`）只管本机的副本，不传播删除。
+- 统计和攻略评级在 `ItemStore` 和 `ratings.py` 里算，浮窗用自己的副本加本机对局算（`Sync.write_ratings`），不用节点算的数。评级按第 6、8、10、12 回合的阵容认流派，和同一回合还活着的人比，不按终局阵容排：终局阵容只看得到活到最后的人，越晚成型的流派越虚高（`tests/test_ratings.py`，`docs/comp-rating.md`）。同一 `基于` 链是一条线，共用一个评级，浮窗只用每条线一个版本（`best_versions`）。管理（`hide`、`block`）只管本机的副本，不传播删除。
+- **真实对局进训练**全在程序里完成，不靠开发脚本：浮窗存下每局的匿名日志，同步线程用 `trace.py` 提取决策轨迹，开了上传就作为 `trace` 条目传给节点；训练端 `ai/tcai/pull.py` 从节点拉，`tcai.human` 经 bgsim 的 `replay` 核对后转成样本。改了 `trace.from_log` 的输出就加大 `trace.VERSION`：浮窗更新后会用存着的日志重新提取、重新上传。
 - 浮窗端（`share.py`）的同步线程总在跑（算统计、写社区攻略），只在 `config.json` 写了 `nodes` 时联网（另两处联网：悬停卡名时从 HearthstoneJSON 下卡图，`cardart.py`；自动更新，`update.py`。都可以在菜单里关）；上传默认关，`--share-preview` 打印将要上传的内容。测试里用 `items.DIFFICULTY` 降低工作量。
-- 仓库的 `guides/` 是种子攻略（CC0）：`匿名.txt` 是一位玩家自拟的 17 个流派，`Claude.txt` 是 2 个按卡牌文本、对照实战前三名阵容写的，`推演.txt` 是 10 篇用 `tools/complab.py` 推演改的新版本（`基于` 原篇，评级都是“待验证”）。推演的机器人打不好靠发动循环的流派（亡灵挤爆、刀剑收藏家海盗、进击野猪），这些不按推演改；它按手牌顺序摆站位，卡单顺序会改变结果（吞噬恶魔里邪火咒龙排第一和第三差一倍），比较卡单时固定顺序。只按卡牌文本空想的流派（2026-12-16 删掉的 4 个）在实战阵容里一次都没出现过：新写的先拿 `tools/` 外的对局数据对一遍，与玩家攻略重复的不写。
+- 仓库的 `guides/` 是种子攻略（CC0）：`匿名.txt` 是一位玩家自拟的 17 个流派，`Claude.txt` 是 2 个按卡牌文本、对照实战前三名阵容写的，`推演.txt` 是 10 篇用 `tools/complab.py` 推演改的新版本（`基于` 原篇，评级都是“待验证”）。推演的机器人打不好靠发动循环的流派（亡灵挤爆、刀剑收藏家海盗、进击野猪），这些不按推演改；它按手牌顺序摆站位，卡单顺序会改变结果（吞噬恶魔里邪火咒龙排第一和第三差一倍），比较卡单时固定顺序。只按卡牌文本空想的流派试过 4 个，在实战阵容里一次都没出现过：新写的先拿 `tools/` 外的对局数据对一遍，与玩家攻略重复的不写。
 
 ## 待做（按价值排序）
 

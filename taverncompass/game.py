@@ -42,6 +42,7 @@ COMBAT_KEYWORDS = ("DIVINE_SHIELD", "TAUNT", "REBORN", "POISONOUS", "VENOMOUS", 
 EXTRA_TYPES = ("BATTLEGROUND_TRINKET", "BATTLEGROUND_QUEST_REWARD", "BATTLEGROUND_SPELL", "SPELL")  # held by a side
 SPELL_TYPES = ("BATTLEGROUND_SPELL", "SPELL")
 TECH_UP = "TB_BaconShopTechUp0"  # the upgrade button, N the tier it goes to; its COST is the price now
+DRAG_BUY = "TB_BaconShop_DragBuy"  # one per Tavern card (_Spell for spells): tag 2442 is the card, COST its price
 
 
 def _play_minions(game: Game) -> list:
@@ -604,9 +605,11 @@ class Tracker:
                        and ctrl is not None and e.tag("CONTROLLER") == ctrl),
                       key=lambda e: int(e.tag("ZONE_POSITION", "0") or 0))
 
-    def recruit_snapshot(self) -> dict | None:
+    def recruit_snapshot(self, ids: dict | None = None) -> dict | None:
         """Our shop phase as the advisor's engine takes it (sim/src/recruit.rs Snapshot), or None
-        outside one. Only what the game shows us: the others' boards are those we last fought."""
+        outside one. Only what the game shows us: the others' boards are those we last fought.
+        `ids`, if given, gets the entity ids behind the board, hand, shop and choice lists (trace.py
+        maps the player's actions onto them)."""
         game, bg = self.parser.game, self.game
         if game is None or bg is None or bg.finished or not bg.hero_card or not self._shop_phase(game):
             return None
@@ -630,9 +633,15 @@ class Tracker:
         pos = lambda e: int(e.tag("ZONE_POSITION", "0") or 0)  # noqa: E731
         hand = sorted((e for e in self._minions.values() if e.tag("ZONE") == "HAND" and e.tag("CONTROLLER") == pid), key=pos)
         shop = sorted((e for e in self._minions.values() if e.tag("ZONE") == "PLAY" and e.tag("CONTROLLER") != pid), key=pos)
+        if ids is not None:
+            ids.update(board=[e.id for e in _play_minions(game) if e.tag("CONTROLLER") == pid],
+                       hand=[e.id for e in hand], shop=[e.id for e in shop], choice=[])
         held = [e for e in game.in_play.values() if e.tag("CONTROLLER") == pid]
         powers = [e for e in held if e.tag("CARDTYPE") == "HERO_POWER"]
         up = next((e for e in held if e.card_id.startswith(TECH_UP)), None)
+        reroll = next((e for e in held if e.card_id.startswith(REROLL)), None)
+        # What each Tavern card costs now: the COST of the drag-to-buy helper whose tag 2442 names it
+        price = {e.tag("2442"): _num(e, "COST") for e in held if e.card_id.startswith(DRAG_BUY)}
         opponents = []
         for seat, o in sorted(bg.opponents.items()):
             seen = bg.opponent_side(seat)
@@ -643,10 +652,14 @@ class Tracker:
         last = bg.turns.get(bg.turn - 1)
         n = lambda tag: _num(pe, tag)  # noqa: E731
         snap = {"turn": bg.turn, "tribes": bg.lobby_races, "me": me,
-                "hand": [card(e) for e in hand], "shop": [dict(card(e), frozen=e.tag("FROZEN") == "1") for e in shop],
+                "hand": [card(e) for e in hand],
+                "shop": [dict(card(e), frozen=e.tag("FROZEN") == "1", **({"cost": price[str(e.id)]} if str(e.id) in price else {}))
+                         for e in shop],
                 "gold": max(0, n("RESOURCES") + n("TEMP_RESOURCES") - n("RESOURCES_USED")),
                 "upgrade": _num(up, "COST") if up is not None else None,
-                "free_refreshes": n("BACON_FREE_REFRESH_COUNT"), "gold_next": n("BACON_PLAYER_EXTRA_GOLD_NEXT_TURN"),
+                # some free refreshes (Quick Look's) are counted on the Refresh button, not on us
+                "free_refreshes": max(n("BACON_FREE_REFRESH_COUNT"), _num(reroll, "BACON_FREE_REFRESH_COUNT") if reroll else 0),
+                "gold_next": n("BACON_PLAYER_EXTRA_GOLD_NEXT_TURN"),
                 "max_gold": n("3148"),
                 "power_uses": {e.card_id: max(_num(e, "HEROPOWER_ACTIVATIONS_THIS_TURN"), _num(e, "EXHAUSTED"))
                                for e in powers},
@@ -673,6 +686,8 @@ class Tracker:
                 snap["choice"] = {"kind": "timewarp", "options": [card(e) for e in opts],
                                   "costs": [_num(e, "COST") for e in opts]}
                 snap["chronum"] = max(0, n("BACON_ALT_TAVERN_COIN") - spent)
+            if ids is not None and "choice" in snap:
+                ids["choice"] = list(o.entity_ids)
         return snap
 
     def _damage_cap(self, ge):

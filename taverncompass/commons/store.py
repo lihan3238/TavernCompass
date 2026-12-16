@@ -41,6 +41,8 @@ CREATE TABLE IF NOT EXISTS games (id TEXT PRIMARY KEY, author TEXT NOT NULL, lob
     build TEXT NOT NULL, mode TEXT NOT NULL, hero TEXT NOT NULL, place INTEGER NOT NULL, board TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS games_mine ON games(author, lobby);
 CREATE INDEX IF NOT EXISTS games_seat ON games(lobby, hero, place);
+CREATE TABLE IF NOT EXISTS traces (id TEXT PRIMARY KEY, author TEXT NOT NULL, lobby TEXT NOT NULL, v INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS traces_mine ON traces(author, lobby, v);
 CREATE TABLE IF NOT EXISTS hero_offers (game TEXT NOT NULL, hero TEXT NOT NULL, picked INTEGER NOT NULL,
     locked INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS hero_offers_game ON hero_offers(game);
@@ -58,8 +60,8 @@ CREATE TABLE IF NOT EXISTS pushed (id TEXT NOT NULL, peer TEXT NOT NULL, PRIMARY
 CREATE TABLE IF NOT EXISTS peer_buckets (peer TEXT NOT NULL, bucket TEXT NOT NULL, hash TEXT NOT NULL,
     PRIMARY KEY (peer, bucket));
 """
-CAPS = {"game": 60, "guide": 50, "like": 300, "retract": 100}  # per author and day (a soft bound: keys are free)
-GAME_DAYS = 180  # games older than this are dropped: statistics follow the current seasons
+CAPS = {"game": 60, "trace": 60, "guide": 50, "like": 300, "retract": 100}  # per author and day (a soft bound: keys are free)
+GAME_DAYS = 180  # games and traces older than this are dropped: statistics follow the current seasons
 MIN_GAMES = 300  # below this the latest build's stats also take in earlier builds
 # One row per game seat (lobby, hero, place): two players claiming the same seat count once
 SEATS = "SELECT MIN(id) FROM games GROUP BY lobby, hero, place"
@@ -146,7 +148,7 @@ class ItemStore:
         if c.kind != "retract" and q("SELECT 1 FROM retracts WHERE target = ? AND author = ?",
                                      (c.id, c.author)).fetchone():
             return self._refuse(c, "retracted")
-        if c.kind == "game" and c.day < (date.today() - timedelta(days=GAME_DAYS)).isoformat():
+        if c.kind in ("game", "trace") and c.day < (date.today() - timedelta(days=GAME_DAYS)).isoformat():
             return self._refuse(c, "old")
         rival = self._rival(c)
         if rival is not None:
@@ -162,6 +164,8 @@ class ItemStore:
             for o in f["options"]:
                 b = it.base_hero_id(o)
                 q("INSERT INTO hero_offers VALUES (?,?,?,?)", (c.id, b, int(b == f["hero"]), int(o in f["locked"])))
+        elif c.kind == "trace":
+            q("INSERT INTO traces VALUES (?,?,?,?)", (c.id, c.author, f["lobby"], f["v"]))
         elif c.kind == "guide":
             comp = f["comp"]
             q("INSERT INTO guides VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -184,6 +188,8 @@ class ItemStore:
         f, q = c.facts, self.db.execute
         if c.kind == "game":
             row = q("SELECT id FROM games WHERE author = ? AND lobby = ?", (c.author, f["lobby"])).fetchone()
+        elif c.kind == "trace":
+            row = q("SELECT id FROM traces WHERE author = ? AND lobby = ? AND v = ?", (c.author, f["lobby"], f["v"])).fetchone()
         elif c.kind == "guide":
             row = q("SELECT id FROM guides WHERE author = ? AND cid = ?", (c.author, f["cid"])).fetchone()
         elif c.kind == "like":
@@ -240,13 +246,14 @@ class ItemStore:
         return len(ids)
 
     def prune(self, today: date | None = None) -> int:
-        """Drop games older than GAME_DAYS (and forget having refused them)."""
+        """Drop games and traces older than GAME_DAYS (and forget having refused them)."""
         cut = ((today or date.today()) - timedelta(days=GAME_DAYS)).isoformat()
         with self.lock:
-            ids = [r[0] for r in self.db.execute("SELECT id FROM items WHERE kind = 'game' AND day < ?", (cut,))]
+            ids = [r[0] for r in self.db.execute("SELECT id FROM items WHERE kind IN ('game', 'trace') AND day < ?",
+                                                 (cut,))]
             for iid in ids:
                 self._evict(iid, "old")
-            self.db.execute("DELETE FROM refused WHERE kind = 'game' AND day < ?", (cut,))
+            self.db.execute("DELETE FROM refused WHERE kind IN ('game', 'trace') AND day < ?", (cut,))
             self.db.commit()
         return len(ids)
 

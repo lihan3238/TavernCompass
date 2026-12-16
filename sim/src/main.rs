@@ -23,6 +23,8 @@
 //!          "unmatched": [cards whose shown numbers no counter reproduces]}. Damage is uncapped
 //! (tier + surviving minion tiers); the caller applies the early-game cap.
 //! Side a is "us": win means a won.
+//! Other requests: `infer` and `advise` (below), `replay` (replay.rs: a player's recorded decisions
+//! as training samples).
 
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
@@ -35,6 +37,7 @@ use serde_json::{Value, json};
 mod advise;
 mod net;
 mod recruit;
+mod replay;
 mod side;
 use net::Net;
 use side::{SideIn, blank_game, set_side};
@@ -244,6 +247,8 @@ fn handle(nets: &mut Nets, line: &str) -> Value {
             infer(nets, &v).unwrap_or_else(|e| json!({"error": e}))
         } else if v.get("advise").is_some() {
             advise(nets, &v).unwrap_or_else(|e| json!({"error": e}))
+        } else if v.get("replay").is_some() {
+            replay::replay(&v)
         } else {
             match serde_json::from_value::<Request>(v.clone()) {
                 Ok(req) => answer(req),

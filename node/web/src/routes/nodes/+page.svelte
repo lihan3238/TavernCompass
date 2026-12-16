@@ -30,7 +30,7 @@
 <div class="panel tiles">
 	<Stat label="对局" value={count(t.games)} />
 	<Stat label="攻略" value={count(t.guides)} />
-	<Stat label="条目" value={count(t.items)} sub="对局 攻略 赞 撤回" />
+	<Stat label="条目" value={count(t.items)} sub="对局 轨迹 攻略 赞 撤回" />
 	<Stat label="关注的节点" value={t.peers} />
 </div>
 

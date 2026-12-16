@@ -1,0 +1,247 @@
+//! A player's recorded decisions (taverncompass/trace.py) replayed in the engine, as training
+//! samples for the advisor's network (ai/tcai/human.py).
+//!
+//! Each decision is the recruit snapshot just before it, the action in the snapshot's terms, and
+//! the snapshot after it (the next decision's, in the same turn). The snapshot becomes an engine
+//! game (recruit.rs); the action becomes engine actions: one, or a few when the game took the
+//! whole of it at once (a spell and its target, a Choose One and its mode). Each engine action
+//! is a sample: the observation and the network's mask before it (ai/arena's `net_mask`) and the
+//! action's index. A decision is kept when every action is legal and, if the outcome does not
+//! depend on the random generator, the engine's board, hand, Gold and tier after it are the
+//! log's. Otherwise it is dropped, with the reason.
+
+use hsbg_engine::Game;
+use hsbg_engine::actions::{A_CANCEL, A_END, A_FREEZE, A_MOVE, A_REFRESH, A_UPGRADE, Action, N_ACTIONS};
+use hsbg_engine::cards::{CardId, db};
+use hsbg_engine::obs::observe;
+use hsbg_engine::rng::Rng;
+use hsbg_engine::state::{Item, Pending};
+use hsbg_engine::types::Kw;
+use serde_json::{Value, json};
+
+use crate::recruit::{Built, Snapshot, build};
+
+/// What the network may choose (ai/arena `net_mask`): no moves, no backing out of a target.
+fn net_mask(g: &Game) -> Vec<bool> {
+    let full = g.legal_mask(0);
+    let mut m = full.clone();
+    m[A_MOVE..].iter_mut().for_each(|x| *x = false);
+    m[A_CANCEL] = false;
+    if m.iter().any(|&x| x) { m } else { full }
+}
+
+/// What the after check compares: board (card, attack, health, golden) in order, hand cards
+/// (with a minion's stats; in any order: cards an action makes arrive in the engine's order), Gold,
+/// tier.
+type View = (Vec<(CardId, i32, i32, bool)>, Vec<(CardId, i32, i32)>, i32, u8);
+
+fn view(g: &Game) -> View {
+    let pl = &g.players[0];
+    let mut hand: Vec<_> = pl
+        .hand
+        .iter()
+        .map(|h| match &h.item {
+            Item::Minion(m) => (m.card, m.atk, m.hp),
+            Item::Spell { card, .. } => (*card, 0, 0),
+        })
+        .collect();
+    hand.sort_by_key(|h| (h.0.0, h.1, h.2));
+    (pl.board.iter().map(|m| (m.card, m.atk, m.hp, m.golden)).collect(), hand, pl.gold, pl.tier)
+}
+
+fn differs(a: &View, b: &View) -> Option<&'static str> {
+    if a.0 != b.0 {
+        Some("after: board")
+    } else if a.1 != b.1 {
+        Some("after: hand")
+    } else if a.2 != b.2 {
+        Some("after: gold")
+    } else if a.3 != b.3 {
+        Some("after: tier")
+    } else {
+        None
+    }
+}
+
+/// The engine's index of the snapshot's element `i` (`ix`: the snapshot index of each engine one).
+fn engine_index(ix: &[usize], a: &Value, key: &str) -> Option<usize> {
+    let i = a[key].as_u64()? as usize;
+    ix.iter().position(|&j| j == i)
+}
+
+/// The entity a target names, in the game as built.
+fn target_eid(b: &Built, t: &Value) -> Option<u32> {
+    let pl = &b.game.players[0];
+    let i = t["i"].as_u64()? as usize;
+    match t["z"].as_str()? {
+        "board" => pl.board.get(b.board_ix.iter().position(|&j| j == i)?).map(|m| m.eid),
+        "shop" => pl.shop.get(b.shop_ix.iter().position(|&j| j == i)?).map(|s| s.sid),
+        "hand" => pl.hand.get(b.hand_ix.iter().position(|&j| j == i)?).map(|h| h.hid),
+        _ => None,
+    }
+}
+
+/// The ways the action can be done in the engine, each a first action (later ones come from
+/// what the engine then asks: `finish`), the likeliest first.
+fn candidates(b: &Built, a: &Value) -> Result<Vec<usize>, &'static str> {
+    let pl = &b.game.players[0];
+    let one = |x: Action| Ok(vec![x.encode()]);
+    let missing = "not in the engine's state";
+    match a["k"].as_str().unwrap_or("") {
+        "end" => Ok(vec![A_END]),
+        "refresh" => Ok(vec![A_REFRESH]),
+        "freeze" => Ok(vec![A_FREEZE]),
+        "upgrade" => Ok(vec![A_UPGRADE]),
+        "buy" => one(Action::Buy(engine_index(&b.shop_ix, a, "i").ok_or(missing)?)),
+        "sell" => one(Action::Sell(engine_index(&b.board_ix, a, "i").ok_or(missing)?)),
+        "activate" => one(Action::Activate(engine_index(&b.board_ix, a, "i").ok_or(missing)?)),
+        "choose" => one(Action::Choose(a["i"].as_u64().ok_or("an offer the state does not show")? as usize)),
+        "power" => {
+            let card = a["card"].as_str().unwrap_or("");
+            let slot = pl.powers.iter().position(|h| db().get(h.card).id == card).ok_or("hero power not in the engine's state")?;
+            one(Action::HeroPower(slot))
+        }
+        "play" => {
+            let h = engine_index(&b.hand_ix, a, "i").ok_or(missing)?;
+            let Some(Item::Minion(m)) = pl.hand.get(h).map(|x| &x.item) else {
+                return one(Action::Play { hand: h, pos: 0 });
+            };
+            // Where the snapshot puts it, among the engine's board (cards it lacks left out).
+            let p = a["pos"].as_u64().unwrap_or(b.board_len as u64) as usize;
+            let pos = b.board_ix.iter().filter(|&&j| j < p).count();
+            let mut out = vec![Action::Play { hand: h, pos }.encode()];
+            if m.has(Kw::MAGNETIC) {
+                // Magnetized: onto the target, or onto the minion it was put left of.
+                let host = match a.get("target") {
+                    Some(t) => target_eid(b, t).and_then(|e| pl.board.iter().position(|x| x.eid == e)),
+                    None => (pos < pl.board.len()).then_some(pos),
+                };
+                if let Some(board) = host {
+                    out.push(Action::Magnetize { hand: h, board }.encode());
+                }
+            }
+            Ok(out)
+        }
+        "move" => Err("a move"),
+        _ => Err("an action the trace could not place"),
+    }
+}
+
+/// One way of doing the action, from its first engine action: the samples (observation, mask,
+/// index) and the game after it.
+struct Done {
+    steps: Vec<(hsbg_engine::obs::Observation, Vec<bool>, usize)>,
+    game: Game,
+}
+
+fn finish(b: &Built, a: &Value, first: usize, seed: u64) -> Result<Done, &'static str> {
+    let mut g = b.game.clone();
+    g.rng = Rng::new(seed);
+    let target = a.get("target").and_then(|t| target_eid(b, t));
+    let (mut sub, mut aim) = (a["sub"].as_u64().map(|s| s as usize), target);
+    let mut steps = vec![];
+    let mut next = Some(first);
+    while let Some(x) = next {
+        let mask = net_mask(&g);
+        if !mask[x] {
+            return Err("illegal in the engine");
+        }
+        steps.push((observe(&g, 0), mask, x));
+        if g.apply_index(0, x).is_err() {
+            return Err("refused by the engine");
+        }
+        // What the engine asks next as part of this action: the Choose One mode, the target.
+        next = match g.players[0].pending.last() {
+            Some(Pending::ChooseOne { .. }) => match sub.take() {
+                Some(s) => Some(Action::Choose(s).encode()),
+                None => return Err("the engine asks for a mode"),
+            },
+            Some(Pending::Target { options, .. }) => match aim.take() {
+                Some(e) => Some(Action::Choose(options.iter().position(|&o| o == e).ok_or("target not offered")?).encode()),
+                None => return Err("the engine asks for a target"),
+            },
+            _ => None,
+        };
+    }
+    Ok(Done { steps, game: g })
+}
+
+/// Whether the engine has every card of our board, hand and Tavern (the opponents' may lack some).
+fn complete(b: &Built, s: &Snapshot) -> bool {
+    b.board_ix.len() == s.me.minions.len().min(7) && b.hand_ix.len() == s.hand.len() && b.shop_ix.len() == s.shop.len().min(b.game.cfg.shop_max_cards)
+}
+
+fn hex(v: &[half::f16]) -> String {
+    v.iter().flat_map(|x| x.to_le_bytes()).map(|b| format!("{b:02x}")).collect()
+}
+
+fn one(item: &Value, seed: u64) -> Value {
+    let drop = |r: &str| json!({"drop": r});
+    let Ok(snap) = serde_json::from_value::<Snapshot>(item["state"].clone()) else { return drop("bad state") };
+    let b = match build(&snap, seed) {
+        Ok(b) => b,
+        Err(_) => return drop("state not buildable"),
+    };
+    if !complete(&b, &snap) {
+        return json!({"drop": "card unknown to the engine", "unknown": b.unknown});
+    }
+    let a = &item["action"];
+    let firsts = match candidates(&b, a) {
+        Ok(c) => c,
+        Err(r) => return drop(r),
+    };
+    // The log's state after, as the engine has it (None: no check).
+    let after = item.get("after").filter(|v| !v.is_null()).and_then(|v| serde_json::from_value::<Snapshot>(v.clone()).ok());
+    let after = after.and_then(|s| build(&s, seed).ok().filter(|x| complete(x, &s))).map(|x| view(&x.game));
+    let mut first_err = None;
+    let mut detail = Value::Null;
+    for &x in &firsts {
+        let done = match finish(&b, a, x, seed ^ 0x5EED) {
+            Ok(d) => d,
+            Err(r) => {
+                first_err.get_or_insert(r);
+                continue;
+            }
+        };
+        // Deterministic: another seed ends the same way. Only then can the log say it is right.
+        let same = finish(&b, a, x, seed ^ 0xD1CE).is_ok_and(|d| view(&d.game) == view(&done.game));
+        // The log's Timewarped Tavern opens before the turn's start (Gold, start-of-turn effects),
+        // which come between the pick and the next state: nothing to compare with.
+        let timewarp = matches!(b.game.players[0].pending.last(), Some(Pending::Timewarp { .. }));
+        let checked = same && after.is_some() && !timewarp;
+        if checked && let Some(r) = differs(&view(&done.game), after.as_ref().unwrap()) {
+            if first_err.is_none() {
+                detail = json!({"engine": show(&view(&done.game)), "log": show(after.as_ref().unwrap())});
+            }
+            first_err.get_or_insert(r);
+            continue;
+        }
+        let steps: Vec<Value> = done
+            .steps
+            .iter()
+            .map(|(o, m, i)| {
+                let f: Vec<half::f16> = o.floats.iter().map(|&v| half::f16::from_f32(v)).collect();
+                json!({"a": i, "f": hex(&f), "c": o.cards, "m": m.iter().map(|&x| if x { '1' } else { '0' }).collect::<String>()})
+            })
+            .collect();
+        return json!({"steps": steps, "checked": checked});
+    }
+    json!({"drop": first_err.unwrap_or("no way to do it"), "detail": detail})
+}
+
+/// A view as text, for the reasons a check failed.
+fn show(v: &View) -> Value {
+    let id = |c: CardId| db().get(c).id.clone();
+    json!({"board": v.0.iter().map(|m| format!("{} {}/{}{}", id(m.0), m.1, m.2, if m.3 { " G" } else { "" })).collect::<Vec<_>>(),
+           "hand": v.1.iter().map(|h| format!("{} {}/{}", id(h.0), h.1, h.2)).collect::<Vec<_>>(), "gold": v.2, "tier": v.3})
+}
+
+/// `{"replay": [{"state": SNAPSHOT, "action": ACTION, "after": SNAPSHOT|null}, ...], "seed": 1}`:
+/// per decision {"steps": [{"a": index, "f": f16 floats as hex, "c": cards, "m": mask as 0/1}],
+/// "checked": bool} or {"drop": reason}.
+pub fn replay(v: &Value) -> Value {
+    let seed = v["seed"].as_u64().unwrap_or(1);
+    let items = v["replay"].as_array().map(|a| a.as_slice()).unwrap_or(&[]);
+    debug_assert_eq!(N_ACTIONS, 245);
+    json!(items.iter().map(|x| one(x, seed)).collect::<Vec<_>>())
+}

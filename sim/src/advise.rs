@@ -12,7 +12,7 @@
 
 use std::time::Instant;
 
-use hsbg_engine::actions::{A_END, A_MOVE, Action, N_BOARD};
+use hsbg_engine::actions::{A_CANCEL, A_END, A_MOVE, Action, N_BOARD};
 use hsbg_engine::obs::observe;
 use hsbg_engine::Game;
 use hsbg_engine::rng::Rng;
@@ -51,13 +51,14 @@ fn random_outcome(a: usize) -> bool {
     )
 }
 
-/// The legal actions of seat 0 without Move (board order is advised apart).
+/// The legal actions of seat 0 without Move (board order is advised apart) and without Cancel,
+/// as ai/arena trains the network.
 fn legal(g: &Game) -> Vec<bool> {
     let mut m = g.legal_mask(0);
-    if m[..A_MOVE].iter().any(|&x| x) {
-        m[A_MOVE..].iter_mut().for_each(|x| *x = false);
-    }
-    m
+    let full = m.clone();
+    m[A_MOVE..].iter_mut().for_each(|x| *x = false);
+    m[A_CANCEL] = false;
+    if m.iter().any(|&x| x) { m } else { full }
 }
 
 fn best_legal(logits: &[f32], mask: &[bool]) -> Option<usize> {

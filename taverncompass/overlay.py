@@ -144,8 +144,7 @@ class Overlay:
         win.attributes("-topmost", True)
         win.attributes("-alpha", self.alpha)
         win.configure(bg=BG, highlightthickness=1, highlightbackground=BORDER, highlightcolor=BORDER)
-        # Default: bottom-left, below HDT's left panel and above the player name. HDT's own
-        # panels take the top-right corner, the right edge and the top centre.
+        # Where the player dragged it; else here until window.place puts it beside the game (layout.spot)
         sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
         dx, dy = default_pos or (int(sw * 0.004), int(sh * 0.755))
         x, y = config.get(key + "x", dx), config.get(key + "y", dy)
