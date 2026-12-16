@@ -1,7 +1,8 @@
-"""A mirror of the overlay's signed releases, so overlays that reach this node download updates
-from it instead of GitHub (slow from some networks). The overlay checks the signature and hash
-itself (taverncompass.update): a mirror can withhold a release, not alter one. This one checks
-them too, so it never serves a broken download."""
+"""A mirror of the overlay's signed releases (the manifest, the update and the full download for new
+players), so overlays and players that reach this node download them from it instead of GitHub
+(slow from some networks). The overlay checks the signature and hashes itself
+(taverncompass.update): a mirror can withhold a release, not alter one. This one checks them too,
+so it never serves a broken download."""
 from __future__ import annotations
 
 import hashlib
@@ -26,30 +27,48 @@ class Mirror:
         except (OSError, ValueError):
             return None
 
+    @staticmethod
+    def files(rel: dict) -> dict[str, dict]:
+        """The zips a manifest names (the update and the full download), by name."""
+        return {f["file"]: f for f in (rel, rel.get("full")) if f}
+
     def file(self, name: str) -> Path | None:
-        """The mirrored file called `name`: the manifest, or the zip it names."""
+        """The mirrored file called `name`: the manifest, or a zip it names."""
         rel = self.current()
-        if rel and name in ("latest.json", rel["file"]):
+        if rel and (name == "latest.json" or name in self.files(rel)):
             return self.dir / name
         return None
 
+    def _have(self, f: dict) -> bool:
+        try:
+            data = (self.dir / f["file"]).read_bytes()
+        except OSError:
+            return False
+        return len(data) == f["size"] and hashlib.sha256(data).hexdigest() == f["sha256"]
+
     def refresh(self) -> str | None:
-        """Fetch the newest release if it is not here yet; returns its version."""
+        """Fetch the newest release, and whatever of it is not here yet; returns its version."""
         raw = update.fetch(UPSTREAM + "/latest/download/latest.json", 1 << 16, "node")
         rel = update.manifest_body(json.loads(raw))
-        have = self.current()
-        if rel is None or (have and have["version"] == rel["version"]):
+        if rel is None:
             return None
-        data = update.fetch(f"{UPSTREAM}/download/v{rel['version']}/{rel['file']}", rel["size"], "node")
-        if len(data) != rel["size"] or hashlib.sha256(data).hexdigest() != rel["sha256"]:
-            raise ValueError(f"release {rel['version']} does not match its manifest")
+        have, files = self.current(), self.files(rel)
+        if have and have["version"] == rel["version"] and all(map(self._have, files.values())):
+            return None
         self.dir.mkdir(parents=True, exist_ok=True)
-        for old in self.dir.glob("*.zip"):
-            old.unlink()
-        (self.dir / (rel["file"] + ".tmp")).write_bytes(data)
-        (self.dir / (rel["file"] + ".tmp")).replace(self.dir / rel["file"])
+        for name, f in files.items():
+            if self._have(f):
+                continue
+            data = update.fetch(f"{UPSTREAM}/download/v{rel['version']}/{name}", f["size"], "node")
+            if len(data) != f["size"] or hashlib.sha256(data).hexdigest() != f["sha256"]:
+                raise ValueError(f"release {rel['version']}: {name} does not match its manifest")
+            (self.dir / (name + ".tmp")).write_bytes(data)
+            (self.dir / (name + ".tmp")).replace(self.dir / name)
         (self.dir / "latest.json.tmp").write_bytes(raw)
-        (self.dir / "latest.json.tmp").replace(self.dir / "latest.json")  # last: it names the zip
+        (self.dir / "latest.json.tmp").replace(self.dir / "latest.json")  # once what it names is here
+        for old in self.dir.glob("*.zip"):
+            if old.name not in files:
+                old.unlink()
         return rel["version"]
 
     def loop(self):

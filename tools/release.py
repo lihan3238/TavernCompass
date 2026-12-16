@@ -4,10 +4,15 @@ Releases page, where installed overlays fetch it (taverncompass/update.py).
 
   tools/release.py [--out DIR] [--publish]
 
-The zip holds the committed program files of HEAD (never the working tree), BUILD (the version:
-UTC date and time), the Windows simulator with its NOTICE and, when there is one, the advisor's
-network (ai/advisor.safetensors, from ai/tcai/export.py). latest.json is signed with the
-release key: hex in TC_RELEASE_KEY, or the file TC_RELEASE_KEY_FILE
+A release is two zips and latest.json, the manifest naming both:
+- TavernCompass-<version>-update.zip, what installed overlays update to: the committed program
+  files of HEAD (never the working tree), BUILD (the version: UTC date and time), the Windows
+  simulator with its NOTICE and, when there is one, the advisor's network (ai/advisor.safetensors,
+  from ai/tcai/export.py).
+- TavernCompass-<version>.zip, the download for new players: the same in a folder TavernCompass/,
+  with the Windows Python runtime (tools/runtime.py) in runtime/<id>/ and the boot that starts it
+  (酒馆罗盘.exe), so nothing else needs installing. Overlays fetch it only when the runtime changes.
+latest.json is signed with the release key: hex in TC_RELEASE_KEY, or the file TC_RELEASE_KEY_FILE
 (default ~/.local/share/taverncompass/release.key). --publish requires the public branch to hold
 exactly HEAD's tree (push it first), so a release is always the public source.
 """
@@ -28,10 +33,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tools"))
+import runtime  # noqa: E402
 from taverncompass import update  # noqa: E402
 from taverncompass.commons import ed25519  # noqa: E402
 
-FILES = ["taverncompass", "guides", "TavernCompass.pyw", "run.bat", "run-console.bat", "README.md", "LICENSE"]
+FILES = ["taverncompass", "guides", "TavernCompass.pyw", "run-console.bat", "README.md", "LICENSE"]
 SIM = ROOT / "sim/target/x86_64-pc-windows-gnu/release/bgsim.exe"
 NET = ROOT / "ai/advisor.safetensors"
 REPO = "lihan3238/TavernCompass"
@@ -48,24 +55,42 @@ def release_key() -> bytes:
     return bytes.fromhex(path.read_text().strip())
 
 
-def build_zip(version: str) -> bytes:
+def program(version: str) -> dict[str, bytes]:
+    """The program folder's files, by path."""
     tree = subprocess.run(["git", "archive", "--format=tar", "HEAD", *FILES], cwd=ROOT, check=True,
                           capture_output=True).stdout
+    out = {}
+    with tarfile.open(fileobj=io.BytesIO(tree)) as t:
+        for m in t.getmembers():
+            if m.isfile():
+                out[m.name] = t.extractfile(m).read()
+    out["BUILD"] = (version + "\n").encode()
+    out["bgsim.exe"] = SIM.read_bytes()
+    out["NOTICE.txt"] = (ROOT / "sim/NOTICE.txt").read_bytes()
+    if NET.is_file():  # an installed copy keeps the one it has when a release comes without
+        out[NET.name] = NET.read_bytes()
+    return out
+
+
+def zip_of(files: dict[str, bytes], folder: str = "") -> bytes:
     out = io.BytesIO()
     stamp = time.gmtime()[:6]
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-        with tarfile.open(fileobj=io.BytesIO(tree)) as t:
-            for m in t.getmembers():
-                if m.isfile():
-                    info = zipfile.ZipInfo(m.name, stamp)
-                    info.compress_type = zipfile.ZIP_DEFLATED
-                    z.writestr(info, t.extractfile(m).read())
-        z.writestr(zipfile.ZipInfo("BUILD", stamp), version + "\n")
-        z.write(SIM, "bgsim.exe")
-        z.write(ROOT / "sim/NOTICE.txt", "NOTICE.txt")
-        if NET.is_file():  # an installed copy keeps the one it has when a release comes without
-            z.write(NET, NET.name)
+    with zipfile.ZipFile(out, "w") as z:
+        for name, data in files.items():
+            info = zipfile.ZipInfo(folder + name, stamp)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o644 << 16
+            z.writestr(info, data, compresslevel=9)
     return out.getvalue()
+
+
+def full(prog: dict[str, bytes], rid: str, rfiles: dict[str, bytes]) -> bytes:
+    """The download for new players: the program, the runtime and the boot, in one folder."""
+    files = dict(prog)
+    files.update({f"{update.RUNTIMES}/{rid}/{p}": b for p, b in sorted(rfiles.items())})
+    files[f"{update.RUNTIMES}/current"] = rid.encode()
+    files.update(runtime.boot_files(rid, rfiles))
+    return zip_of(files, update.FOLDER + "/")
 
 
 def main() -> int:
@@ -75,7 +100,7 @@ def main() -> int:
     ap.add_argument("--no-build", action="store_true", help="use the simulator already built")
     args = ap.parse_args()
 
-    if git("status", "--porcelain", "--", *FILES, "sim"):
+    if git("status", "--porcelain", "--", *FILES, "sim", "tools/boot.py", "tools/runtime.py"):
         print("uncommitted changes in the program files: commit them first", file=sys.stderr)
         return 1
     if args.publish and git("rev-parse", "public^{tree}") != git("rev-parse", "HEAD^{tree}"):
@@ -85,10 +110,14 @@ def main() -> int:
         subprocess.run(["cargo", "build", "--release", "--target", "x86_64-pc-windows-gnu"], cwd=ROOT / "sim",
                        check=True)
     version = time.strftime("%Y%m%d.%H%M", time.gmtime())
-    data = build_zip(version)
-    name = f"TavernCompass-{version}.zip"
-    body = json.dumps({"version": version, "file": name, "size": len(data),
-                       "sha256": hashlib.sha256(data).hexdigest(), "python": "3.12"}, separators=(",", ":"))
+    rid, rfiles = runtime.build()
+    prog = program(version)
+    data, everything = zip_of(prog), full(prog, rid, rfiles)
+    name, full_name = f"TavernCompass-{version}-update.zip", f"TavernCompass-{version}.zip"
+    body = json.dumps({"version": version, "file": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+                       "python": "3.12", "runtime": rid,
+                       "full": {"file": full_name, "size": len(everything),
+                                "sha256": hashlib.sha256(everything).hexdigest()}}, separators=(",", ":"))
     secret = release_key()
     if ed25519.public_key(secret).hex() not in update.RELEASE_KEYS:
         print("this key is not one the overlay trusts (update.RELEASE_KEYS)", file=sys.stderr)
@@ -97,16 +126,23 @@ def main() -> int:
 
     rel = update.manifest_body(manifest)  # what an installed overlay will do with it
     with tempfile.TemporaryDirectory() as d:
-        update.unpack(data, rel, Path(d))
+        update.unpack(data, rel, Path(d) / "a")
+        update.unpack(everything, rel, Path(d) / "b", full=True)
+        with zipfile.ZipFile(io.BytesIO(everything)) as z:
+            if f"{update.RUNTIMES}/{rid}/pythonw.exe" not in update.entries(z, update.FOLDER):
+                raise SystemExit("the full download lacks its runtime")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / name).write_bytes(data)
+    (out / full_name).write_bytes(everything)
     (out / "latest.json").write_text(json.dumps(manifest), encoding="utf-8")
-    print(f"{out / name}  {len(data) / 1e6:.1f} MB  version {version}")
+    print(f"version {version}, runtime {rid}\n{out / full_name}  {len(everything) / 1e6:.1f} MB  (new players)\n"
+          f"{out / name}  {len(data) / 1e6:.1f} MB  (updates)")
 
     if args.publish:
         notes = git("log", "-1", "--format=%s", "public")
-        subprocess.run(["gh", "release", "create", "v" + version, str(out / name), str(out / "latest.json"),
+        subprocess.run(["gh", "release", "create", "v" + version, str(out / full_name), str(out / name),
+                        str(out / "latest.json"),
                         "-R", REPO, "--target", git("rev-parse", "public"), "--title", version, "--notes", notes],
                        check=True)
         print("published v" + version)

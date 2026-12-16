@@ -46,7 +46,8 @@ fn view(g: &Game) -> View {
         })
         .collect();
     hand.sort_by_key(|h| (h.0.0, h.1, h.2));
-    (pl.board.iter().map(|m| (m.card, m.atk, m.hp, m.golden)).collect(), hand, pl.gold, pl.tier)
+    // A minion made Golden in place keeps its card in the log (Eyes of the Earth Mother).
+    (pl.board.iter().map(|m| (db().normal_of(m.card), m.atk, m.hp, m.golden)).collect(), hand, pl.gold, pl.tier)
 }
 
 fn differs(a: &View, b: &View) -> Option<&'static str> {
@@ -203,8 +204,10 @@ fn one(item: &Value, seed: u64) -> Value {
                 continue;
             }
         };
-        // Deterministic: another seed ends the same way. Only then can the log say it is right.
-        let same = finish(&b, a, x, seed ^ 0xD1CE).is_ok_and(|d| view(&d.game) == view(&done.game));
+        // Deterministic: other seeds end the same way. Only then can the log say it is right.
+        let same = [0xD1CE, 0xB0A7, 0xC0DE]
+            .iter()
+            .all(|k| finish(&b, a, x, seed ^ k).is_ok_and(|d| view(&d.game) == view(&done.game)));
         // The log's Timewarped Tavern opens before the turn's start (Gold, start-of-turn effects),
         // which come between the pick and the next state: nothing to compare with.
         let timewarp = matches!(b.game.players[0].pending.last(), Some(Pending::Timewarp { .. }));

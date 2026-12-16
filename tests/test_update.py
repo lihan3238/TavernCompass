@@ -2,6 +2,8 @@ import hashlib
 import importlib.util
 import io
 import json
+import shutil
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -28,9 +30,29 @@ def release_zip(version: str, extra: dict | None = None) -> bytes:
     return out.getvalue()
 
 
-def manifest(version: str, data: bytes, secret=SECRET, **over) -> dict:
-    body = {"version": version, "file": f"TavernCompass-{version}.zip", "size": len(data),
+def full_zip(version: str, rid: str, pythonw: bytes = b"pythonw") -> bytes:
+    """A full download: the program and runtime rid in TavernCompass/, and the boot."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        with zipfile.ZipFile(io.BytesIO(release_zip(version))) as prog:
+            for name in prog.namelist():
+                z.writestr("TavernCompass/" + name, prog.read(name))
+        for name, data in {"pythonw.exe": pythonw, "python314.dll": b"dll", "vcruntime140.dll": b"vc",
+                           "python314.zip": b"stdlib", "tkinter/__init__.py": b""}.items():
+            z.writestr(f"TavernCompass/runtime/{rid}/{name}", data)
+        z.writestr("TavernCompass/runtime/current", rid)
+        z.writestr("TavernCompass/酒馆罗盘.exe", pythonw)
+    return out.getvalue()
+
+
+def manifest(version: str, data: bytes, secret=SECRET, full: bytes | None = None, rid: str | None = None,
+             **over) -> dict:
+    body = {"version": version, "file": f"TavernCompass-{version}-update.zip", "size": len(data),
             "sha256": hashlib.sha256(data).hexdigest(), "python": "3.12", **over}
+    if full is not None:
+        body["full"] = {"file": f"TavernCompass-{version}.zip", "size": len(full),
+                        "sha256": hashlib.sha256(full).hexdigest()}
+        body["runtime"] = rid
     text = json.dumps(body)
     return {"body": text, "sig": ed25519.sign(secret, text.encode()).hex()}
 
@@ -40,7 +62,7 @@ def load_launcher(root: Path):
     spec = importlib.util.spec_from_loader("tc_launcher", loader)
     mod = importlib.util.module_from_spec(spec)
     loader.exec_module(mod)
-    mod.ROOT, mod.UPD = root, root / ".update"
+    mod.ROOT, mod.UPD, mod.RT = root, root / ".update", root / "runtime"
     return mod
 
 
@@ -55,6 +77,20 @@ class ManifestTest(unittest.TestCase):
         self.assertIsNone(update.manifest_body(manifest("20261217.0100", data, secret=bytes(32)), keys=(KEY,)))
         self.assertIsNone(update.manifest_body({"body": "{}"}, keys=(KEY,)))
         self.assertIsNone(update.manifest_body(manifest("1", data, file="../x.zip"), keys=(KEY,)))
+
+    def test_a_runtime_comes_with_the_full_download(self):
+        data, full = release_zip("20261217.0100"), full_zip("20261217.0100", "3.14.11-abc")
+        rel = update.manifest_body(manifest("20261217.0100", data, full=full, rid="3.14.11-abc"), keys=(KEY,))
+        self.assertEqual((rel["runtime"], rel["full"]["size"]), ("3.14.11-abc", len(full)))
+        for rid in ("..", "../x", "a/b", "a\\b", "", ".hidden"):  # it names a folder
+            self.assertIsNone(update.manifest_body(manifest("1", data, full=full, rid=rid), keys=(KEY,)), rid)
+        self.assertIsNone(update.manifest_body(manifest("1", data, runtime="3.14.11-abc"), keys=(KEY,)))  # no full
+        broken = manifest("1", data, full=full, rid="x")
+        body = json.loads(broken["body"])
+        for bad in ({"file": "a/b.zip"}, {"size": update.MAX_FULL + 1}, {"sha256": "00"}):
+            text = json.dumps(dict(body, full={**body["full"], **bad}))
+            self.assertIsNone(update.manifest_body({"body": text, "sig": ed25519.sign(SECRET, text.encode()).hex()},
+                                                   keys=(KEY,)), bad)
 
     def test_versions_compare_as_numbers(self):
         self.assertLess(update.version_key("20261216.959"), update.version_key("20261216.1000"))
@@ -94,7 +130,7 @@ class UnpackTest(unittest.TestCase):
             with mock.patch.object(update, "fetch", fetch), mock.patch.object(update, "RELEASE_KEYS", (KEY,)):
                 self.assertEqual(u.check(), "20261217.0100")
                 self.assertEqual(fetched, ["https://bg.lihan3238.com/api/v2/release/latest.json",  # the public node first
-                                           "https://bg.lihan3238.com/api/v2/release/TavernCompass-20261217.0100.zip"])
+                                           "https://bg.lihan3238.com/api/v2/release/TavernCompass-20261217.0100-update.zip"])
                 self.assertEqual(update.Updater({}, root=root).ready, "20261217.0100")
                 (root / ".update/bad").write_text("20261217.0100\n")
                 self.assertIsNone(update.Updater({}, root=root).check())
@@ -103,6 +139,106 @@ class UnpackTest(unittest.TestCase):
             (root / ".git").mkdir()
             self.assertFalse(update.Updater({}, root=root).enabled)
             self.assertFalse(update.Updater({"auto_update": False}, root=root).enabled)
+
+
+class RuntimeUpdateTest(unittest.TestCase):
+    """On Windows a release also names the Python runtime it bundles; it comes in the full download."""
+    V, RID = "20261217.0100", "3.14.11-abc"
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.root = Path(self.dir.name)
+        (self.root / "BUILD").write_text("20261216.0000")
+        self.data, self.full = release_zip(self.V), full_zip(self.V, self.RID)
+        self.serve = {"latest.json": json.dumps(manifest(self.V, self.data, full=self.full, rid=self.RID)).encode(),
+                      f"TavernCompass-{self.V}-update.zip": self.data, f"TavernCompass-{self.V}.zip": self.full}
+        self.fetched, self.smoked = [], []
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def check(self, smoke=None, runtimes=True):
+        def fetch(url, limit, version):
+            self.fetched.append(url.rsplit("/", 1)[1])
+            return self.serve[url.rsplit("/", 1)[1]]
+
+        def smoke_test(folder):
+            self.smoked.append(folder.name)
+            self.assertTrue((folder / "pythonw.exe").is_file())  # run where it is unpacked, beside its place
+            return smoke
+        u = update.Updater({"nodes": []}, root=self.root, runtimes=runtimes)
+        with mock.patch.object(update, "fetch", fetch), mock.patch.object(update, "RELEASE_KEYS", (KEY,)), \
+                mock.patch.object(update, "smoke_test", smoke_test):
+            return u.check(), u
+
+    def test_a_new_runtime_comes_with_its_program(self):
+        got, u = self.check()
+        self.assertEqual(got, self.V)
+        self.assertEqual(self.fetched, ["latest.json", f"TavernCompass-{self.V}.zip"])  # not the update as well
+        self.assertEqual(self.smoked, [self.RID + ".tmp"])
+        self.assertEqual((self.root / f"runtime/{self.RID}/pythonw.exe").read_bytes(), b"pythonw")
+        self.assertEqual((self.root / "runtime/ready").read_text(), self.RID)
+        self.assertFalse((self.root / f"runtime/{self.RID}.tmp").exists())
+        self.assertEqual((self.root / ".update/ready").read_text(), self.V)
+        self.assertEqual(sorted(p.name for p in (self.root / f".update/{self.V}").iterdir()),
+                         ["BUILD", "TavernCompass.pyw", "taverncompass"])  # the program only
+        self.assertEqual(update.Updater({}, root=self.root).ready, self.V)
+        (self.root / ".update/ready").unlink()
+        self.fetched.clear()
+        self.assertEqual(self.check()[0], self.V)
+        self.assertEqual(self.fetched, ["latest.json", f"TavernCompass-{self.V}-update.zip"])  # the runtime waits already
+
+    def test_an_installed_version_still_gets_its_runtime(self):
+        (self.root / "BUILD").write_text(self.V)  # updated by an overlay on a Python of its own
+        got, u = self.check()
+        self.assertEqual((got, u.ready), (self.RID, self.RID))
+        self.assertFalse((self.root / ".update/ready").exists())
+        self.assertEqual(update.Updater({}, root=self.root).ready, self.RID)  # the window restarts for it
+
+    def test_the_runtime_in_use_is_not_fetched_again(self):
+        (self.root / f"runtime/{self.RID}").mkdir(parents=True)
+        (self.root / f"runtime/{self.RID}/pythonw.exe").write_bytes(b"pythonw")
+        (self.root / "runtime/current").write_text(self.RID)
+        self.assertEqual(self.check()[0], self.V)
+        self.assertEqual(self.fetched, ["latest.json", f"TavernCompass-{self.V}-update.zip"])
+        self.assertEqual(self.smoked, [])
+
+    def test_a_download_that_does_not_match_is_refused(self):
+        self.serve[f"TavernCompass-{self.V}.zip"] = full_zip(self.V, self.RID, pythonw=b"tampered")
+        self.assertIsNone(self.check()[0])
+        self.assertEqual(self.smoked, [])
+        self.assertFalse((self.root / f"runtime/{self.RID}").exists())
+        self.assertFalse((self.root / f"runtime/{self.RID}.tmp").exists())
+        self.assertFalse((self.root / "runtime/ready").exists())
+        self.assertFalse((self.root / "runtime/bad").exists())  # another mirror may have the right one
+        self.assertFalse((self.root / ".update/ready").exists())
+
+    def test_a_runtime_that_does_not_run_is_never_fetched_again(self):
+        got, u = self.check(smoke="exit 1: ImportError")
+        self.assertEqual(got, self.V)  # the update still comes
+        self.assertEqual(self.fetched[-1], f"TavernCompass-{self.V}-update.zip")
+        self.assertEqual((self.root / "runtime/bad").read_text().split(), [self.RID])
+        self.assertFalse((self.root / f"runtime/{self.RID}").exists())
+        self.assertFalse((self.root / f"runtime/{self.RID}.tmp").exists())
+        self.assertFalse((self.root / "runtime/ready").exists())
+        self.fetched.clear()
+        (self.root / ".update/ready").unlink()
+        self.check()
+        self.assertNotIn(f"TavernCompass-{self.V}.zip", self.fetched)
+
+    def test_the_runtime_brings_a_python_new_enough(self):
+        self.serve["latest.json"] = json.dumps(manifest(self.V, self.data, full=self.full, rid=self.RID,
+                                                        python="99.0")).encode()
+        self.assertIsNone(self.check(runtimes=False)[0])  # no runtime to bring (not Windows): too old
+        self.assertEqual(self.check()[0], self.V)
+
+    def test_a_trial_that_passes_keeps_both(self):
+        (self.root / ".update").mkdir()
+        (self.root / "runtime").mkdir()
+        for p in (".update/trial", "runtime/trial"):
+            (self.root / p).write_text("x")
+        update.Updater({}, root=self.root).trial_passed()
+        self.assertFalse((self.root / ".update/trial").exists() or (self.root / "runtime/trial").exists())
 
 
 class LauncherTest(unittest.TestCase):
@@ -158,6 +294,146 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual((self.root / "BUILD").read_text(), "20261216.0000")
         self.assertEqual((self.root / ".update/ready").read_text(), "20261217.0100")
         self.assertTrue((self.root / ".update/20261217.0100/taverncompass/app.py").exists())
+
+
+class RuntimeLauncherTest(unittest.TestCase):
+    """Which runtime the launcher runs on, and the boot it keeps in step with it."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.root = Path(self.dir.name)
+        (self.root / "taverncompass").mkdir()
+        (self.root / "taverncompass/app.py").write_text("# app\n")
+        (self.root / "BUILD").write_text("20261216.0000")
+        self.a = self.runtime("A")
+        (self.root / "runtime/current").write_text("A")
+        self.launcher = load_launcher(self.root)
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def runtime(self, rid: str) -> str:
+        d = self.root / "runtime" / rid
+        d.mkdir(parents=True)
+        for name in ("pythonw.exe", "python314.dll", "python3.dll", "vcruntime140.dll"):
+            (d / name).write_bytes(f"{name} of {rid}".encode())
+        return str(d / "pythonw.exe")
+
+    def start(self, exe: str, came_from=None, back=None):
+        with mock.patch.object(sys, "executable", exe):
+            return self.launcher.runtime_start(came_from, back)
+
+    def booted(self) -> str:
+        """Which runtime the boot in the program folder starts."""
+        exe = (self.root / "酒馆罗盘.exe").read_bytes().decode()
+        self.assertEqual((self.root / "python314.dll").read_bytes().decode(), exe.replace("pythonw.exe", "python314.dll"))
+        rid = exe.rsplit(" ", 1)[1]
+        self.assertEqual((self.root / "python314._pth").read_text(), self.launcher.boot_pth(rid, "python314"))
+        return rid
+
+    def test_another_python_starts_again_on_the_runtime(self):
+        self.assertEqual(self.start(sys.executable), self.a)
+        with mock.patch.object(sys, "executable", "/their/pythonw.exe"), \
+                mock.patch.object(self.launcher.subprocess, "Popen") as popen, self.assertRaises(SystemExit):
+            self.launcher.prepare(None, ["--trace", "t.jsonl"], self.root)
+        argv = popen.call_args.args[0]
+        self.assertEqual(argv[:4], [self.a, str(self.root / "TavernCompass.pyw"), "--trace", "t.jsonl"])
+        self.assertEqual(argv[4:7], ["--from", "/their/pythonw.exe", "--after"])
+        self.assertIsNone(self.start(self.a))  # there already
+        self.assertEqual(self.booted(), "A")
+
+    def test_a_staged_runtime_goes_in_use_on_trial_and_back_when_it_fails(self):
+        self.assertIsNone(self.start(self.a))
+        self.assertEqual(self.booted(), "A")
+        b = self.runtime("B")
+        (self.root / "runtime/ready").write_text("B")  # by update.py
+        self.assertEqual(self.start(self.a), b)  # restarted by the overlay to apply it
+        self.assertIsNone(self.start(b, came_from=self.a))
+        self.assertEqual((self.root / "runtime/current").read_text(), "B")
+        self.assertEqual((self.root / "runtime/trial").read_text(), self.a)
+        self.assertFalse((self.root / "runtime/ready").exists())
+        self.assertEqual(self.booted(), "B")
+        self.assertTrue(Path(self.a).is_file())  # kept until B has passed its trial
+        self.assertIsNone(self.start(b))
+
+        self.assertEqual(self.launcher.roll_back_runtime(), ("B", self.a))
+        self.assertEqual((self.root / "runtime/current").read_text(), "A")
+        self.assertEqual((self.root / "runtime/bad").read_text().split(), ["B"])
+        self.assertFalse((self.root / "runtime/trial").exists())
+        self.assertEqual(self.start(b), self.a)
+        self.assertIsNone(self.start(self.a))
+        self.assertEqual(self.booted(), "A")
+        self.assertFalse((self.root / "runtime/B").exists())
+        self.runtime("B")
+        (self.root / "runtime/ready").write_text("B")  # a bad runtime never goes in use again
+        self.assertEqual(self.launcher.wanted_runtime(), "A")
+
+    def test_a_start_after_both_died_on_trial_goes_back_to_both(self):
+        b = self.runtime("B")
+        (self.root / "runtime/ready").write_text("B")
+        self.start(b, came_from=self.a)
+        (self.root / ".update/previous/taverncompass").mkdir(parents=True)  # what apply_staged replaced
+        (self.root / ".update/previous/taverncompass/app.py").write_text("# old\n")
+        (self.root / ".update/previous/BUILD").write_text("20261215.0000")
+        (self.root / ".update/trial").write_text("20261216.0000")
+        with mock.patch.object(sys, "executable", b), mock.patch.object(self.launcher.subprocess, "Popen") as popen, \
+                self.assertRaises(SystemExit):
+            self.launcher.prepare(None, [], self.root)
+        self.assertEqual(popen.call_args.args[0][0], self.a)
+        self.assertEqual((self.root / "taverncompass/app.py").read_text(), "# old\n")
+        self.assertEqual((self.root / ".update/bad").read_text().split(), ["20261216.0000"])
+        self.assertFalse((self.root / "runtime/bad").exists())  # the new version takes the blame
+        self.assertEqual((self.root / "runtime/current").read_text(), "A")
+
+    def test_a_new_version_on_trial_too_takes_the_blame(self):
+        b = self.runtime("B")
+        (self.root / "runtime/ready").write_text("B")
+        self.start(b, came_from=self.a)
+        self.assertEqual(self.launcher.roll_back_runtime(blame=False), ("B", self.a))
+        self.assertFalse((self.root / "runtime/bad").exists())
+
+    def test_a_runtime_that_passed_its_trial_replaces_the_old_one(self):
+        b = self.runtime("B")
+        (self.root / "runtime/ready").write_text("B")
+        (self.root / "runtime/A.tmp").mkdir()  # a download cut short
+        self.start(b, came_from=self.a)
+        (self.root / "runtime/trial").unlink()  # update.Updater.trial_passed
+        self.assertIsNone(self.start(b))
+        self.assertEqual(sorted(p.name for p in (self.root / "runtime").iterdir()), ["B", "current"])
+
+    def test_from_a_python_of_their_own_and_back(self):
+        """An install from before the runtime: update.py fetched one; if it fails, back to theirs."""
+        (self.root / "runtime/current").unlink()
+        shutil.rmtree(self.root / "runtime/A")
+        b = self.runtime("B")
+        (self.root / "runtime/ready").write_text("B")
+        theirs = sys.executable  # a file that exists
+        self.assertEqual(self.start(theirs), b)
+        self.assertIsNone(self.start(b, came_from=theirs))
+        self.assertEqual((self.root / "runtime/trial").read_text(), theirs)
+        self.assertEqual(self.booted(), "B")
+        failed, back = self.launcher.roll_back_runtime()
+        self.assertEqual((failed, back), ("B", theirs))
+        self.assertFalse((self.root / "runtime/current").exists())
+        self.assertEqual(self.start(b, back=back), theirs)
+        self.assertIsNone(self.start(theirs))
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["BUILD", "runtime", "taverncompass"])  # no boot
+        self.assertEqual(sorted(p.name for p in (self.root / "runtime").iterdir()), ["bad"])
+
+    def test_the_boot_follows_a_new_python_version(self):
+        (self.root / "python313.dll").write_bytes(b"old")
+        (self.root / "python313._pth").write_text("old")
+        self.start(self.a)
+        self.assertEqual(sorted(p.name for p in self.root.glob("python3*")), ["python314._pth", "python314.dll"])
+
+    def test_the_boot_runs_the_way_tools_runtime_builds_it(self):
+        sys.path.insert(0, str(LAUNCHER.parent / "tools"))
+        try:
+            import runtime
+        finally:
+            sys.path.remove(str(LAUNCHER.parent / "tools"))
+        self.assertEqual(runtime.boot_pth("3.14.11-abc"), self.launcher.boot_pth("3.14.11-abc", runtime.TAG))
+        self.assertEqual(runtime.BOOT_EXE, self.launcher.BOOT)
 
 
 if __name__ == "__main__":

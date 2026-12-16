@@ -134,8 +134,8 @@
 **数据包**：同一套条目写成文件，每行一个 JSON，文件名以 `.gz` 结尾时压缩。可以在群里发，或者用 U 盘拷。
 
 ```sh
-python -m taverncompass --export-items 社区.jsonl.gz   # 浮窗：导出本机的集合
-python -m taverncompass --import-items 社区.jsonl.gz   # 浮窗：导入（逐条校验）
+run-console.bat --export-items 社区.jsonl.gz   # 浮窗（在它的文件夹里）：导出本机的集合
+run-console.bat --import-items 社区.jsonl.gz   # 浮窗：导入（逐条校验）
 python -m compassnode export 社区.jsonl.gz             # 节点
 python -m compassnode load 社区.jsonl.gz
 ```
@@ -154,7 +154,7 @@ python -m compassnode load 社区.jsonl.gz
 | `POST /api/v2/items` | `{"items": [...]}`（最多 100 个）→ `{"new", "known", "refused", "invalid", "errors"}`。同一地址每天最多 5000 条，按地址计数只在内存里 |
 | `GET /api/v2/stats/heroes` | 英雄统计（格式见下文），给不存整个集合的客户端 |
 | `GET /api/v2/guides` | 每条攻略线上实战最好、还没过期的那个版本，带全文 |
-| `GET /api/v2/release/latest.json`、`GET /api/v2/release/<文件>` | 浮窗最新发布的镜像：签名的清单和它指的压缩包，节点每小时从 GitHub 取一次。浮窗先问节点再问 GitHub，自己核对签名和哈希，所以节点只能不给某个版本，改不了它。没有镜像时是 404 |
+| `GET /api/v2/release/latest.json`、`GET /api/v2/release/<文件>` | 浮窗最新发布的镜像：签名的清单和它指的两个压缩包（已装浮窗用的更新包，新玩家下载的带 Python 运行环境的完整包），节点每小时从 GitHub 取一次。浮窗先问节点再问 GitHub，自己核对签名和哈希，所以节点只能不给某个版本，改不了它。没有镜像时是 404 |
 | `POST /api/v2/check` | 网页发布表单的实时核对：`{"text", "author", "license"}` → 解析结果、对不上的名字、完整度 |
 
 浮窗不用 `stats/heroes` 和 `guides` 这两个接口：它用自己的集合计算英雄统计和攻略排名，所以不必相信任何一个节点算的数。

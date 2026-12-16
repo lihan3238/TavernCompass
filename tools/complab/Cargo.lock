@@ -14,7 +14,7 @@ dependencies = [
 [[package]]
 name = "hsbg-engine"
 version = "1.0.0"
-source = "git+https://github.com/lihan3238/HSBRSIM?rev=22757a67dde13fed37e7e0dc0b758c10c78a3f56#22757a67dde13fed37e7e0dc0b758c10c78a3f56"
+source = "git+https://github.com/lihan3238/HSBRSIM?rev=ddab77eeacf3f638d964157035d7ff3226ff9975#ddab77eeacf3f638d964157035d7ff3226ff9975"
 dependencies = [
  "serde",
  "serde_json",

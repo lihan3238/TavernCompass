@@ -45,7 +45,7 @@
 - **本局推演**：有网络文件时，右边竖条的流派攻略换成本局自己的打法：每回合开始时，网络从你现在的局面在模拟引擎里自己打 16 局到终局（对手由引擎的机器人打，它们没交过手的这几回合按机器人的打法补上），看打进前四的那些局最后的阵容：主要种族、核心卡里你已有的和还缺的、刷一次见到缺的卡的概率、一般第几回合成型。商店里有还缺的核心卡时，卡单里亮起黄底，商店卡上标“核心”；商店里的辅助卡用金色字。每次推演单核要几秒，在战斗动画演完之前就开始算。想看手写的攻略，在右键菜单里选“用攻略代替推演”。
 - **卡图**：鼠标停在浮窗里的卡名上，旁边显示这张卡的图。第一次用到某张卡时从 HearthstoneJSON 下载，存进 `%APPDATA%\TavernCompass\cards\`；不想联网可以在右键菜单里关掉。
 
-两局之间：对局总结（含分数变化，不需要 HDT）、逐回合复盘、本次会话的战绩；用 `python -m taverncompass --stats` 可以看你自己的长期统计。
+两局之间：对局总结（含分数变化，不需要 HDT）、逐回合复盘、本次会话的战绩；在程序文件夹里运行 `run-console.bat --stats` 可以看你自己的长期统计。
 
 ## 出牌 AI（训练中）
 
@@ -77,7 +77,7 @@
 {"nodes": ["https://bg.lihan3238.com", "https://另一个社区站"]}
 ```
 
-**你打的对局默认匿名上传**，算进英雄统计和攻略评级，也给出牌 AI 学习；不想上传，在右键菜单里选“停止上传我的对局”。上传的是匿名记录，不带昵称、账号和具体时间，每局用一把新密钥签名，别人没法把你的几局对到同一个人；每局还会上传这局的操作记录（决策轨迹：每一步的局面和你的操作，给出牌建议的网络学习用，见 [docs/protocol.md](docs/protocol.md)）；为此浮窗把每局匿名化的日志存在 `%APPDATA%\TavernCompass\logs\`（最多 300 MB，`config.json` 写 `"keep_logs": false` 就不存）。想看会传什么，用 `python -m taverncompass --share-preview`。连不上社区站时，也可以用数据包交换：`--export-items 文件` 导出，`--import-items 文件` 导入。
+**你打的对局默认匿名上传**，算进英雄统计和攻略评级，也给出牌 AI 学习；不想上传，在右键菜单里选“停止上传我的对局”。上传的是匿名记录，不带昵称、账号和具体时间，每局用一把新密钥签名，别人没法把你的几局对到同一个人；每局还会上传这局的操作记录（决策轨迹：每一步的局面和你的操作，给出牌建议的网络学习用，见 [docs/protocol.md](docs/protocol.md)）；为此浮窗把每局匿名化的日志存在 `%APPDATA%\TavernCompass\logs\`（最多 300 MB，`config.json` 写 `"keep_logs": false` 就不存）。想看会传什么，在程序文件夹里运行 `run-console.bat --share-preview`。连不上社区站时，也可以用数据包交换：`run-console.bat --export-items 文件` 导出，`--import-items 文件` 导入。
 
 - 协议和上传的字段：[docs/protocol.md](docs/protocol.md)
 - 为什么这样设计：[docs/decentralization.md](docs/decentralization.md)
@@ -93,11 +93,19 @@
 
 ## 安装
 
-1. 安装 [Python](https://www.python.org/downloads/windows/) 3.12 或更高版本（Windows 版安装包），不需要其他依赖。
-2. 在社区站 [bg.lihan3238.com](https://bg.lihan3238.com) 点“下载浮窗”，或者从本仓库的 [Releases](https://github.com/lihan3238/TavernCompass/releases)（发布页）下载最新的 `TavernCompass-版本号.zip`，解压到一个你有写权限的目录（不要放在 `Program Files` 里）。压缩包里已经带了战斗模拟程序 `bgsim.exe`。
-3. 双击 `TavernCompass.pyw` 启动。出了问题，看 `%APPDATA%\TavernCompass\error.log`。
+不用装 Python，也不用管理员权限：
 
-**自动更新**：浮窗每 6 小时查一次有没有新版本。有的话在后台下载，核对发布签名（Ed25519，一种数字签名算法：只有发布者的私钥能签，改过一个字节都通不过）和文件哈希，解压到程序目录下的 `.update\`。等到没在打对局、炉石也不在前台时，浮窗自己重启换上新版，不打扰你。新版本启动失败，或者在头 3 分钟里崩溃，会自动换回旧版，之后也不再装那个版本。新版本先从你连的社区站找（社区站镜像了发布页），再找 GitHub 的发布页。只发送这两个请求和程序版本号。不想自动更新，在右键菜单里关掉。直接从源码（git 仓库）运行时不会自动更新。
+1. 在社区站 [bg.lihan3238.com](https://bg.lihan3238.com) 点“下载浮窗”，或者从本仓库的 [Releases](https://github.com/lihan3238/TavernCompass/releases)（发布页）下载 `TavernCompass-版本号.zip`（约 19 MB）。名字里带 `-update` 的小压缩包是给已经装好的浮窗自动更新用的，不用下它。
+2. 解压到一个你有写权限的地方，比如 `D:\`（不要放在 `Program Files` 里）。解压出来是一个 `TavernCompass` 文件夹：浮窗、战斗模拟程序 `bgsim.exe` 和浮窗要用的 Python（一种编程语言，浮窗用它写成）都在里面。浮窗只往这个文件夹和 `%APPDATA%\TavernCompass` 里写东西，不改注册表，也不改系统设置。
+3. 打开 `TavernCompass` 文件夹，双击 `酒馆罗盘.exe` 启动。想放到桌面上：右键它，选“发送到”→“桌面快捷方式”。出了问题，看 `%APPDATA%\TavernCompass\error.log`。
+
+`酒馆罗盘.exe` 就是 Python 官方的 `pythonw.exe`（带 Python 软件基金会的数字签名）换了个名字，它只做一件事：用 `runtime` 文件夹里的 Python 把浮窗启动起来。
+
+以前按旧说明自己装了 Python 的，什么都不用做：浮窗自动更新以后，会在后台下载自带的 Python，下次重启时换上。之后双击 `TavernCompass.pyw` 或 `酒馆罗盘.exe` 都行，电脑上的 Python 浮窗不再需要。
+
+命令行功能（看长期统计、预览上传的内容、导出导入数据）用文件夹里的 `run-console.bat`：在这个文件夹里打开命令行，运行 `run-console.bat --stats` 之类；不带参数双击它，会在控制台里打印浮窗解析到的事件，排查问题用。
+
+**自动更新**：浮窗每 6 小时查一次有没有新版本。有的话在后台下载，核对发布签名（Ed25519，一种数字签名算法：只有发布者的私钥能签，改过一个字节都通不过）和文件哈希，解压到程序目录下的 `.update\`。平时只下载程序本身（约 2 MB）；浮窗用的 Python 很少变，只有它变了才下载完整的压缩包，先在后台试运行一遍再用。等到没在打对局、炉石也不在前台时，浮窗自己重启换上新版，不打扰你。新版本（或新的 Python）启动失败，或者在头 3 分钟里崩溃，会自动换回旧的，之后也不再装那个版本。新版本先从你连的社区站找（社区站镜像了发布页），再找 GitHub 的发布页。只发送这两个请求和程序版本号。不想自动更新，在右键菜单里关掉。直接从源码（git 仓库）运行时不会自动更新，要自己装 Python 3.12 或更高版本。
 
 炉石要开着日志：在 `%LOCALAPPDATA%\Blizzard\Hearthstone\log.config` 的 `[Power]` 段里，写上 `LogLevel=1`、`FilePrinting=True`、`Verbose=True`；再在炉石安装目录的 `client.config` 里写上 `[Log]` 和 `FileSizeLimit.Int=-1`，否则日志写到 10 MB 就停（常常在对局中间）。浮窗启动时会自己写好这两处（和 HDT、Firestone 一样，只改这几项）；写的时候炉石开着的话，重启一次炉石才生效，浮窗会提示。炉石装在需要管理员权限的目录、写不进去时，浮窗会告诉你要手动改哪里。
 

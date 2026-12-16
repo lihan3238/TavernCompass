@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use hsbg_engine::cards::{CardKind, db};
-use hsbg_engine::engine::Phase;
+use hsbg_engine::engine::{Phase, Place};
 use hsbg_engine::state::{DeityState, HandCard, Item, Minion, Pending, Scouted, ShopSlot};
 use hsbg_engine::types::Races;
 use hsbg_engine::{Game, RulesConfig};
@@ -88,6 +88,9 @@ pub struct Snapshot {
     pub upgrade: Option<i32>,
     #[serde(default)]
     pub free_refreshes: i32,
+    /// Fodders the next Refresh brings.
+    #[serde(default)]
+    pub fodder: u8,
     #[serde(default)]
     pub gold_next: i32,
     /// The Gold refill cap, when something raised it.
@@ -133,7 +136,7 @@ pub struct Built {
 }
 
 /// A hand or Tavern card. None: the engine does not have it.
-fn item_of(g: &mut Game, p: usize, v: &Value, unknown: &mut Vec<String>, unmatched: &mut Vec<String>) -> Option<Item> {
+fn item_of(g: &mut Game, p: usize, v: &Value, place: Place, unknown: &mut Vec<String>, unmatched: &mut Vec<String>) -> Option<Item> {
     let card = v["card"].as_str().unwrap_or("");
     if v["spell"].as_bool().unwrap_or(false) {
         let c = find(card, unknown)?;
@@ -141,7 +144,7 @@ fn item_of(g: &mut Game, p: usize, v: &Value, unknown: &mut Vec<String>, unmatch
             .then(|| Item::Spell { card: c, data: v["data"].as_i64().unwrap_or(0) as i32 });
     }
     let m: MinionIn = serde_json::from_value(v.clone()).ok()?;
-    build_minion(g, p, &m, unknown, unmatched).map(Item::Minion)
+    build_minion(g, p, &m, place, unknown, unmatched).map(Item::Minion)
 }
 
 fn hand_card(hid: u32, item: Item) -> HandCard {
@@ -183,7 +186,7 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
     take_copies(&mut g, &mut board);
     g.players[0].board = board;
     for (i, v) in s.hand.iter().enumerate() {
-        if let Some(mut item) = item_of(&mut g, 0, v, &mut unknown, &mut unmatched) {
+        if let Some(mut item) = item_of(&mut g, 0, v, Place::Hand, &mut unknown, &mut unmatched) {
             hand_ix.push(i);
             let hid = match &mut item {
                 Item::Minion(m) => {
@@ -196,7 +199,7 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
         }
     }
     for (i, v) in s.shop.iter().enumerate().take(g.cfg.shop_max_cards) {
-        if let Some(mut item) = item_of(&mut g, 0, v, &mut unknown, &mut unmatched) {
+        if let Some(mut item) = item_of(&mut g, 0, v, Place::Tavern, &mut unknown, &mut unmatched) {
             shop_ix.push(i);
             let sid = match &mut item {
                 Item::Minion(m) => {
@@ -229,6 +232,7 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
         let pl = &mut g.players[0];
         pl.gold = s.gold.max(0);
         pl.free_refreshes = s.free_refreshes.max(0);
+        pl.fodder_queue = if s.fodder > 0 { vec![s.fodder] } else { Vec::new() };
         pl.gold_next_turn = s.gold_next.max(0);
         pl.max_gold_bonus = (s.max_gold - refill_cap).max(0);
         let tag = |k: &str| s.me.player.get(k).copied().unwrap_or(0).max(0);
@@ -236,6 +240,8 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
         pl.stats.tavern_elemental_hp = tag("BACON_ELEMENTAL_BUFFHEALTHVALUE");
         (pl.stats.won_last, pl.stats.lost_last, pl.stats.tied_last) = (s.result == "W", s.result == "L", s.result == "T");
     }
+    // The Tavern Elementals' bonus is in their logged stats too.
+    g.adopt_bonuses(0);
     // The prices the game shows: the engine's adjusted to them.
     if let Some(u) = s.upgrade {
         let d = u - g.upgrade_price(0);
@@ -258,7 +264,7 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
         let k = i + 1;
         seats.push(o.seat);
         let mut board: Vec<Minion> =
-            o.board.iter().take(7).filter_map(|m| build_minion(&mut g, k, m, &mut unknown, &mut unmatched)).collect();
+            o.board.iter().take(7).filter_map(|m| build_minion(&mut g, k, m, Place::Board, &mut unknown, &mut unmatched)).collect();
         take_copies(&mut g, &mut board);
         let pl = &mut g.players[k];
         pl.hero = (!o.hero.is_empty()).then(|| find(&o.hero, &mut unknown)).flatten();
@@ -301,7 +307,7 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
     if let Some(c) = &s.choice {
         let mut items = vec![];
         for v in &c.options {
-            items.push(item_of(&mut g, 0, v, &mut unknown, &mut unmatched).ok_or_else(|| format!("choice option {} unknown", v["card"]))?);
+            items.push(item_of(&mut g, 0, v, Place::Hand, &mut unknown, &mut unmatched).ok_or_else(|| format!("choice option {} unknown", v["card"]))?);
         }
         let pending = match c.kind.as_str() {
             "timewarp" => Pending::Timewarp {

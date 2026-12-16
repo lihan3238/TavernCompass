@@ -99,7 +99,8 @@ def _minion_input(e, ench=()) -> dict:
          "max_hp": _num(e, "HEALTH"), "golden": _golden(e), "tier": _num(e, "TECH_LEVEL"),
          "kw": {k: int(v) for k in COMBAT_KEYWORDS if (v := e.tag(k, "0")).isdigit() and v != "0"}}
     data = [_num(e, f"TAG_SCRIPT_DATA_NUM_{i}") for i in (1, 2, 3, 4)]
-    if any(data):
+    # A number that went down to 0 is still shown (Malchezaar's "0 left")
+    if any(e.tag(f"TAG_SCRIPT_DATA_NUM_{i}") is not None for i in (1, 2, 3, 4)):
         m["data"] = data
     if ench:
         m["ench"] = [x.card_id for x in ench]
@@ -659,6 +660,8 @@ class Tracker:
                 "upgrade": _num(up, "COST") if up is not None else None,
                 # some free refreshes (Quick Look's) are counted on the Refresh button, not on us
                 "free_refreshes": max(n("BACON_FREE_REFRESH_COUNT"), _num(reroll, "BACON_FREE_REFRESH_COUNT") if reroll else 0),
+                # Fodders the next Refresh brings (Timewarped Terrorguard), shown on the button
+                "fodder": _num(reroll, "BACON_FODDER_TOOLTIP") if reroll else 0,
                 "gold_next": n("BACON_PLAYER_EXTRA_GOLD_NEXT_TURN"),
                 "max_gold": n("3148"),
                 "power_uses": {e.card_id: max(_num(e, "HEROPOWER_ACTIVATIONS_THIS_TURN"), _num(e, "EXHAUSTED"))

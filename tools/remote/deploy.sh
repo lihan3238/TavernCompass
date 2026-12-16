@@ -8,7 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 HOST=${TC_HOST:?set TC_HOST to the ssh alias of the Windows machine (see tools/remote/README.md)}
 quiet() { grep -av -i "post-quantum\|store now\|openssh.com/pq" || true; }
-FILES=(taverncompass guides TavernCompass.pyw run.bat run-console.bat README.md LICENSE)
+FILES=(taverncompass guides TavernCompass.pyw run-console.bat README.md LICENSE)
 # A deployed build is newer than any release so far, so the updater leaves it alone; what it had
 # staged or on trial (.update) is dropped, or the launcher would put it back over this copy.
 build=$(mktemp -d) && trap 'rm -rf "$build"' EXIT

@@ -41,7 +41,7 @@ from .logparse import REF_RE
 from .share import lobby_id
 from .sim import side_input
 
-VERSION = 1
+VERSION = 2
 OPTION_RE = re.compile(r"^option (\d+) type=\w+ mainEntity=(.*?) error=")
 SENT_RE = re.compile(r"^selectedOption=(\d+) selectedSubOption=(-?\d+) selectedTarget=(\d+) selectedPosition=(\d+)")
 CHOICE_SENT_RE = re.compile(r"^id=(\d+) ChoiceType=(\w+)")

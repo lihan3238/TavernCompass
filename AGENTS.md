@@ -68,7 +68,7 @@
 - **动画对齐**：战斗开始时 `Session` 拿那一刻的副本显示，并用真实阵容请求"本场"模拟；直到画面时钟到下一回合或 `STEP=FINAL_GAMEOVER` 才切回现状，结束面板也等最后一场演完；最多等 `SCREEN_WAIT`。没有 PowerTaskList 行时（夹具、回放）不等。
 - 数据库按 `PRAGMA user_version` 迁移：改表时改 `SCHEMA`、加大 `SCHEMA_VERSION`，在 `MIGRATIONS` 末尾加从上一版升级的 SQL。
 - 面板内容没变时不重绘。窗口不抢焦点，只在炉石在前台时显示，叠放顺序固定（`window` 里的 `stack`）。
-- **发布与自动更新**：`tools/release.py` 用已提交的文件打包并签名（私钥不进仓库，公钥在 `update.RELEASE_KEYS`）。浮窗只装签名对、比自己的 `BUILD` 新的版本。替换和回滚由 `TavernCompass.pyw` 在导入本包之前做，所以启动器只用标准库、不导入本包。`deploy.sh` 写入当时的 `BUILD` 并清掉 `.update`。
+- **发布与自动更新**：`tools/release.py` 用已提交的文件打包并签名（私钥不进仓库，公钥在 `update.RELEASE_KEYS`），出两个包：只有程序的更新包，和给新玩家的完整包（再加 `tools/runtime.py` 做的 Windows Python `runtime/<编号>/` 和双击用的 `酒馆罗盘.exe`）。更新包只能有旧版 `update.TOP` 认的顶层项、清单的 `python` 留在 3.12：自己装 Python 的旧浮窗靠它升级，再自己取运行环境。浮窗只装签名对、比自己的 `BUILD` 新的版本；运行环境编号变了才下完整包，在那里跑通 `update.SMOKE` 才用。`酒馆罗盘.exe` 是运行环境里 Python 官方签名的 `pythonw.exe` 的副本（`tools/boot.py` 是它的 `sitecustomize.py`），不要换成自己编译的 exe：没签名会被 SmartScreen 拦。替换、换运行环境、回滚和让 `酒馆罗盘.exe` 跟上运行环境都由 `TavernCompass.pyw` 在导入本包之前做，所以启动器只用标准库、不导入本包。`deploy.sh` 写入当时的 `BUILD` 并清掉 `.update`，不动 `runtime/`：部署的副本和玩家一样从发布页取运行环境。
 - 卡牌表 `taverncompass/data/bg_cards.json` 由 `tools/make_cards.py` 从 HearthstoneJSON 的 zhCN `cards.json` 生成，新补丁加卡后重新生成。
 
 ## 界面原则
@@ -83,7 +83,7 @@
 
 ## 战斗模拟
 
-- 引擎是 HSBRSIM 的 `rust/`（AutoTavern 引擎的 MIT 分支，卡牌数据与国服 37.2.0.258741 一致），用我们的 fork（lihan3238/HSBRSIM），按 Cargo git 依赖固定在提交 `22757a6`，不拷进仓库。`sim/`、`tools/complab`、`ai/arena` 固定同一个提交：顾问网络读的卡牌编号和观测由它定，三处一起改，改了要重新训练。引擎的错误改在 fork 上并向上游提 PR（已提：Gallo13th/HSBRSIM#2 随从数相同时先攻随机，#3 星元自动机 +4/+2、邪恶仪式召唤一个骷髅）。发布的 exe 旁边放 `NOTICE.txt`（MIT 要求）。`sim/` 是薄壳 `bgsim`（协议和输入映射写在 `sim/src/main.rs` 开头）；伤害上限、致命和伤害区间在 Python 端（`sim.odds`）。Windows 版 `cargo build --release --target x86_64-pc-windows-gnu`；拉依赖慢就设 `CARGO_NET_GIT_FETCH_WITH_CLI=true`。
+- 引擎是 HSBRSIM 的 `rust/`（AutoTavern 引擎的 MIT 分支），用我们的 fork（lihan3238/HSBRSIM）的 `tc-pin` 分支（卡牌数据换成了正式服现行平衡，HearthstoneJSON 260263），按 Cargo git 依赖固定在提交 `ddab77e`，不拷进仓库。`sim/`、`tools/complab`、`ai/arena` 固定同一个提交：顾问网络读的卡牌编号和观测由它定，三处一起改，改了要重新训练。引擎的错误改在 fork 上，每个修复一个分支并向上游提 PR（Gallo13th/HSBRSIM#2–#9），`tc-pin` 合并全部修复。发布的 exe 旁边放 `NOTICE.txt`（MIT 要求）。`sim/` 是薄壳 `bgsim`（协议和输入映射写在 `sim/src/main.rs` 开头）；伤害上限、致命和伤害区间在 Python 端（`sim.odds`）。Windows 版 `cargo build --release --target x86_64-pc-windows-gnu`；拉依赖慢就设 `CARGO_NET_GIT_FETCH_WITH_CLI=true`。
 - 两种用法（`sim.OddsWorker`，后台线程，只算最新一次）：战斗动画中用当场真实阵容；买牌阶段用你现在的阵容对下个对手上次交手时的阵容，只在那阵容不超过 2 回合时（`SIM_MAX_AGE`：更旧的阵容 11 场里 5 场说必胜实际输了）。
 - 刷新概率（`pool.py`，攻略块的“刷一次”）：卡池份数按 hearthstone.wiki.gg（设计师 2024 年的推文：随从 1–7 级每种 15/15/13/11/9/7/5 份，金色占 3 份；商店 1 级 3 个随从，2、4、6 级各加 1），减去看得到的（自己的场面和手牌、对手上次的阵容），按不放回抽样算。看不到的被拿走的份数会让真实概率更低：算出的是上限。
 - 准确率看 `tools/simeval.py`（开战时真实阵容：最可能的结果约九成猜对）；没猜对的多是按印刷数值跑的卡（`simeval` 末尾列出）。

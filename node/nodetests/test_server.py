@@ -151,19 +151,35 @@ class NodeTest(LowWork):
     def test_release_mirror(self):
         from unittest import mock
         from taverncompass import update
-        from tests.test_update import KEY, manifest, release_zip
-        data = release_zip("20261217.0100")
-        upstream = {"latest.json": json.dumps(manifest("20261217.0100", data)).encode(),
-                    "TavernCompass-20261217.0100.zip": data}
+        from tests.test_update import KEY, full_zip, manifest, release_zip
+
+        def release(v):
+            data, full = release_zip(v), full_zip(v, "3.14.11-abc")
+            return {"latest.json": json.dumps(manifest(v, data, full=full, rid="3.14.11-abc")).encode(),
+                    f"TavernCompass-{v}-update.zip": data, f"TavernCompass-{v}.zip": full}
+        upstream = release("20261217.0100")
+        fetched = []
+
+        def fetch(url, limit, v):
+            fetched.append(url.rsplit("/", 1)[1])
+            return upstream[url.rsplit("/", 1)[1]]
         self.assertEqual(self.client.get("/api/v2/release/latest.json").status_code, 404)
-        with mock.patch.object(update, "fetch", lambda url, limit, v: upstream[url.rsplit("/", 1)[1]]), \
-                mock.patch.object(update, "RELEASE_KEYS", (KEY,)):
+        with mock.patch.object(update, "fetch", fetch), mock.patch.object(update, "RELEASE_KEYS", (KEY,)):
             self.assertEqual(self.app.mirror.refresh(), "20261217.0100")
             self.assertIsNone(self.app.mirror.refresh())  # already here
-            r = self.client.get("/api/v2/release/latest.json")
-            self.assertEqual((r.content, r.headers["cache-control"]), (upstream["latest.json"], "public, max-age=300"))
-            r = self.client.get("/api/v2/release/TavernCompass-20261217.0100.zip")
-            self.assertEqual((r.content, r.headers["cache-control"]), (data, self.app.FOREVER))  # its name has the version
+            self.assertEqual(fetched.count("TavernCompass-20261217.0100.zip"), 1)
+            for name, data in upstream.items():  # the manifest, the update and the full download for new players
+                r = self.client.get(f"/api/v2/release/{name}")
+                self.assertEqual(r.content, data)
+                self.assertEqual(r.headers["cache-control"],  # a zip's name has the version: it never changes
+                                 "public, max-age=300" if name == "latest.json" else self.app.FOREVER)
+            (self.app.mirror.dir / "TavernCompass-20261217.0100.zip").unlink()  # mirrored before there was one
+            self.assertEqual(self.app.mirror.refresh(), "20261217.0100")
+            upstream = release("20261218.0100")
+            self.assertEqual(self.app.mirror.refresh(), "20261218.0100")
+        self.assertEqual(sorted(p.name for p in self.app.mirror.dir.iterdir()),
+                         ["TavernCompass-20261218.0100-update.zip", "TavernCompass-20261218.0100.zip", "latest.json"])
+        self.assertEqual(self.client.get("/api/v2/release/TavernCompass-20261217.0100.zip").status_code, 404)
         self.assertEqual(self.client.get("/api/v2/release/app.py").status_code, 404)
 
     def test_cache_headers(self):

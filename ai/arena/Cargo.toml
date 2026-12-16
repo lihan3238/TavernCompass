@@ -13,7 +13,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 # The same engine revision as tools/complab (our fork with the fixes offered upstream).
-hsbg-engine = { git = "https://github.com/lihan3238/HSBRSIM", rev = "22757a67dde13fed37e7e0dc0b758c10c78a3f56" }
+hsbg-engine = { git = "https://github.com/lihan3238/HSBRSIM", rev = "ddab77eeacf3f638d964157035d7ff3226ff9975" }
 pyo3 = { version = "0.29.2", features = ["extension-module", "abi3-py312"] }
 rayon = "1.11"
 half = "2"

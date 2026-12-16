@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use hsbg_engine::actions::Action;
 use hsbg_engine::cards::{CardId, CardKind, db};
+use hsbg_engine::engine::{Place, apply_bonuses_at};
 use hsbg_engine::script::{Shown, script};
 use hsbg_engine::state::{DeityState, HandCard, HeroPowerState, Item, Minion};
 use hsbg_engine::types::Kw;
@@ -208,21 +209,37 @@ const AIMED: [(&str, &str); 1] = [("BG25_HERO_103p", "BG25_HERO_103pe")];
 /// Dancin' Deryl's power and the enchantment of each hat it gave.
 const HATS: (&str, &str) = ("TB_BaconShop_HP_042", "TB_BaconShop_HP_042e");
 
-/// Search the counter that makes the card show the logged numbers (`data`). None: no counter
+/// Search the counter that makes the card show the logged numbers (`data`). The engine's `shown`
+/// follows the card text, the log the card's own slots, which can differ (Sky Admiral Rogers logs
+/// only the Gold left, Colossus the bonus and then the damage): in order first, then a counter
+/// whose numbers are all logged, then one that shows every nonzero logged number. `set` puts the
+/// value tried where the card keeps it (its counter, or a Mission's progress). None: no value
 /// does, or the card shows nothing that changes.
-fn counter_for(g: &mut Game, p: usize, x: &Minion, data: &[i32]) -> Option<i32> {
+fn counter_for(g: &mut Game, p: usize, x: &Minion, data: &[i32], set: fn(&mut Minion, i32)) -> Option<i32> {
     let f = script(x.card).and_then(|s| s.shown)?;
+    let logged: Vec<i32> = data.iter().copied().filter(|d| *d != 0).collect();
+    // Every number of `a` in `b`, each used once.
+    let within = |a: &[i32], b: &[i32]| {
+        let mut b = b.to_vec();
+        a.iter().all(|v| b.iter().position(|w| w == v).map(|i| b.swap_remove(i)).is_some())
+    };
     let mut m = x.clone();
     g.with_recruit(p, |c| {
-        (0..=2000).find(|&k| {
-            m.counter = k;
-            let v = f(c, &Shown { side: 0, card: m.card, golden: m.golden, minion: Some(&m), data: 0 });
-            !v.is_empty() && v.iter().zip(data).all(|(a, b)| a == b) && v.len().min(data.len()) > 0
-        })
+        let mut find = |ok: &dyn Fn(&[i32]) -> bool| {
+            (0..=2000).find(|&k| {
+                set(&mut m, k);
+                let v = f(c, &Shown { side: 0, card: m.card, golden: m.golden, minion: Some(&m), data: 0 });
+                !v.is_empty() && ok(&v)
+            })
+        };
+        find(&|v| v.iter().zip(data).all(|(a, b)| a == b) && v.len().min(data.len()) > 0)
+            .or_else(|| find(&|v| within(v, data)))
+            .or_else(|| find(&|v| within(&logged, v)))
     })
 }
 
-pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, unknown: &mut Vec<String>, unmatched: &mut Vec<String>) -> Option<Minion> {
+/// The minion `m` describes, for player `p`'s `place` (Board also for one summoned in combat).
+pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, place: Place, unknown: &mut Vec<String>, unmatched: &mut Vec<String>) -> Option<Minion> {
     let card = find(&m.card, unknown)?;
     let mut x = g.with_recruit(p, |c| c.new_minion(0, card));
     for (i, e) in m.ench.iter().enumerate() {
@@ -236,15 +253,24 @@ pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, unknown: &mut Vec<Stri
             x.attach(a, 0);
         }
     }
-    if m.data.iter().any(|d| *d != 0) {
-        match counter_for(g, p, &x, &m.data) {
+    if !m.data.is_empty() {
+        let progress = |g: &mut Game, x: &mut Minion| {
+            let k = counter_for(g, p, x, &m.data, |m, k| m.mission_progress = k)?;
+            x.mission_progress = k;
+            x.mission_done = k >= g.with_recruit(p, |c| c.mission_goal_of(x.card));
+            Some(k)
+        };
+        match counter_for(g, p, &x, &m.data, |m, k| m.counter = k) {
             Some(k) => x.counter = k,
+            None if db().get(x.card).mission && progress(g, &mut x).is_some() => {}
             None if script(x.card).is_some_and(|s| s.shown.is_some()) && !unmatched.contains(&m.card) => {
                 unmatched.push(m.card.clone())
             }
             None => {}
         }
     }
+    // The logged stats include the player's "this game" bonuses (its Dark Gifts' too): applied.
+    apply_bonuses_at(&g.cfg, &g.players[p], place, &mut x);
     x.atk = m.atk;
     x.hp = m.hp;
     x.max_hp = m.max_hp.unwrap_or(m.hp).max(m.hp);
@@ -331,10 +357,16 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
     st.automatons_summoned = tag("AUTOMATONS");
     st.undead_atk = tag("UNDEAD_ATK");
     st.undead_hp = tag("UNDEAD_HP");
+    // "Improve your future Ballers" is the player's: each Baller shows what it gives now.
+    let baller = |m: &&MinionIn| ["BG31_816", "BG31_818"].contains(&m.card.trim_end_matches("_G"));
+    if let Some(m) = s.minions.iter().chain(&s.hand).find(baller) {
+        let g = if m.golden || m.card.ends_with("_G") { 2 } else { 1 };
+        st.baller_bonus = (m.data.iter().copied().max().unwrap_or(0) / g - 1).max(0);
+    }
     let built: Vec<(&MinionIn, Minion)> = s
         .minions
         .iter()
-        .filter_map(|m| build_minion(g, p, m, unknown, unmatched).map(|x| (m, x)))
+        .filter_map(|m| build_minion(g, p, m, Place::Board, unknown, unmatched).map(|x| (m, x)))
         .take(7)
         .collect();
     for (power, mark) in AIMED {
@@ -354,7 +386,7 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
     }
     g.players[p].board = built.into_iter().map(|(_, x)| x).collect();
     for m in s.hand.iter().take(10) {
-        if let Some(x) = build_minion(g, p, m, unknown, unmatched) {
+        if let Some(x) = build_minion(g, p, m, Place::Hand, unknown, unmatched) {
             g.players[p].hand.push(HandCard {
                 hid: x.eid,
                 item: Item::Minion(x),
@@ -372,7 +404,7 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
     }
     // The engine keeps a loaded minion as "owed" to the power's Start of Combat.
     for m in &s.loaded {
-        if let (Some(power), Some(x)) = (find(&m.power, unknown), build_minion(g, p, m, unknown, unmatched)) {
+        if let (Some(power), Some(x)) = (find(&m.power, unknown), build_minion(g, p, m, Place::Board, unknown, unmatched)) {
             g.players[p].owed.push((power, x, true));
         }
     }

@@ -46,8 +46,8 @@
 			<li>
 				<h3>装上浮窗</h3>
 				<p>
-					酒馆罗盘是国服酒馆战棋的开源浮窗（Windows）：致命提醒、战斗模拟、对手阵容、流派攻略提示。先装 Python
-					3.12 以上，解压后双击 <code>TavernCompass.pyw</code>。
+					酒馆罗盘是国服酒馆战棋的开源浮窗（Windows）：致命提醒、战斗模拟、对手阵容、流派攻略提示。下载后解压，
+					双击文件夹里的 <code>酒馆罗盘.exe</code>，不用另装 Python。
 				</p>
 				<p class="row">
 					<Download release={data.release} gold /><a class="link" href={RELEASES}>GitHub 发布页</a>
@@ -74,7 +74,7 @@
 					学习。上传的记录不带昵称、账号和具体时间，
 					每局用一把新密钥签名，别人没法把你的几局连到一起。不想上传，在浮窗上点右键，选“停止上传我的对局”。
 				</p>
-				<p class="faint">想先看会传什么：<code>python -m taverncompass --share-preview</code></p>
+				<p class="faint">想先看会传什么：在浮窗的文件夹里运行 <code>run-console.bat --share-preview</code></p>
 			</li>
 			<li>
 				<h3>写攻略</h3>

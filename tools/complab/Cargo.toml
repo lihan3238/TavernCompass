@@ -8,9 +8,8 @@ publish = false
 description = "Grows comps in simulated games and measures them against real boards (dev tool, not shipped)"
 
 [dependencies]
-# HSBRSIM's engine (MIT) with the two fixes offered upstream (Gallo13th/HSBRSIM#2, #3): the
-# first attacker on equal boards, and the server's hotfixed Automaton and Unholy Ritual numbers.
-hsbg-engine = { git = "https://github.com/lihan3238/HSBRSIM", rev = "22757a67dde13fed37e7e0dc0b758c10c78a3f56" }
+# HSBRSIM's engine (MIT): the same revision as sim/ (our fork's tc-pin branch).
+hsbg-engine = { git = "https://github.com/lihan3238/HSBRSIM", rev = "ddab77eeacf3f638d964157035d7ff3226ff9975" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

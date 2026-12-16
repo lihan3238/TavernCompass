@@ -203,8 +203,8 @@ async def api_announce(request: Request):
 
 @app.get("/api/v2/release/{name}")
 def api_release(name: str):
-    """The overlay's newest release, mirrored (release.py): latest.json and the zip it names (its
-    name carries the version, so it never changes)."""
+    """The overlay's newest release, mirrored (release.py): latest.json and the zips it names (their
+    names carry the version, so they never change)."""
     path = mirror.file(name)
     if path is None:
         raise HTTPException(404)
