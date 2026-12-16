@@ -27,8 +27,10 @@
 ## 安装
 
 1. 安装 [Python](https://www.python.org/downloads/windows/) 3.12 或更高版本（Windows 版安装包），不需要其他依赖。
-2. 下载本仓库并解压。要用战斗模拟，还要把 `bgsim.exe` 放进解压出的目录：从本仓库的 Releases（发布页）下载，或者用 `sim/` 自己编译。
+2. 从本仓库的 [Releases](https://github.com/lihan3238/TavernCompass/releases)（发布页）下载最新的 `TavernCompass-版本号.zip`，解压到一个你有写权限的目录（不要放在 `Program Files` 里）。压缩包里已经带了战斗模拟程序 `bgsim.exe`。
 3. 双击 `TavernCompass.pyw` 启动。出了问题，看 `%APPDATA%\TavernCompass\error.log`。
+
+**自动更新**：浮窗每 6 小时查一次有没有新版本。有的话在后台下载，核对发布签名（Ed25519，一种数字签名算法：只有发布者的私钥能签，改过一个字节都通不过）和文件哈希，解压到程序目录下的 `.update\`。等到没在打对局、炉石也不在前台时，浮窗自己重启换上新版，不打扰你。新版本启动失败，或者在头 3 分钟里崩溃，会自动换回旧版，之后也不再装那个版本。新版本先从你设置的社区节点找，再找 GitHub 的发布页。只发送这两个请求和程序版本号。不想自动更新，在右键菜单里关掉。直接从源码（git 仓库）运行时不会自动更新。
 
 炉石要开着日志：在 `%LOCALAPPDATA%\Blizzard\Hearthstone\log.config` 的 `[Power]` 段里，写上 `LogLevel=1`、`FilePrinting=True`、`Verbose=True`；再在炉石安装目录的 `client.config` 里写上 `[Log]` 和 `FileSizeLimit.Int=-1`，否则日志写到 10 MB 就停（常常在对局中间）。装过 HDT（Hearthstone Deck Tracker，炉石记牌器）的电脑已经配好；没配好时，浮窗会提示。
 

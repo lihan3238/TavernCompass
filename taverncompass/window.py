@@ -14,7 +14,7 @@ WINDOW_KEYS = ("", "lobby_", "tiers_", "banner_", "guide_", "hover_")
 LAYOUT = 2  # windows placed by layout.spot; positions saved before it belong to another design
 
 
-def run_window(session: Session, tail: Tail | None, cfg: dict):
+def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None):
     import tkinter as tk
 
     from . import cardart, memory
@@ -80,6 +80,10 @@ def run_window(session: Session, tail: Tail | None, cfg: dict):
         cfg["share_enabled"] = not cfg.get("share_enabled", False)
         save_config(cfg)
 
+    def toggle_update():
+        cfg["auto_update"] = not cfg.get("auto_update", True)
+        save_config(cfg)
+
     def menu():
         items = [("局内隐藏全体对手" if cfg.get("show_lobby", False) else "局内显示全体对手", toggle_lobby),
                  ("隐藏战斗模拟条" if cfg.get("show_fight", True) else "显示战斗模拟条", toggle_fight),
@@ -90,6 +94,8 @@ def run_window(session: Session, tail: Tail | None, cfg: dict):
                  ("不读游戏内存" if cfg.get("read_memory", True) else "读游戏内存（种族、分数）", toggle_memory)]
         if cfg.get("nodes"):
             items.append(("停止上传对局到社区" if cfg.get("share_enabled") else "上传对局到社区（匿名）", toggle_share))
+        if updater is not None and not (updater.root / ".git").exists():
+            items.append(("关闭自动更新" if cfg.get("auto_update", True) else "打开自动更新", toggle_update))
         items.append(("复位所有浮窗位置", reset_positions))
         return items
 
@@ -237,6 +243,12 @@ def run_window(session: Session, tail: Tail | None, cfg: dict):
     def visibility():
         try:
             show_windows()
+            # A new version waits: restart into it while nobody looks (no game, Hearthstone not in front).
+            if updater is not None and updater.ready and updater.enabled and fg.hearthstone_rect() is None \
+                    and session.idle():
+                updater.restart()
+                root.destroy()
+                return
         except Exception:  # keep the loop alive; the error goes to error.log
             import traceback
             traceback.print_exc()

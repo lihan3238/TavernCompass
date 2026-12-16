@@ -142,8 +142,10 @@ def main(argv=None):
             return 2
         run_headless(session, tail, args.seconds)
     else:
+        from .update import Updater, file_log
         from .window import run_window
-        run_window(session, tail, cfg)
+        updater = Updater(cfg, log=file_log(APP_DIR / "update.log")).start()
+        run_window(session, tail, cfg, updater)
     return 0
 
 

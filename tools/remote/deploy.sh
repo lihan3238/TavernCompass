@@ -9,12 +9,16 @@ cd "$(dirname "$0")/../.."
 HOST=${TC_HOST:?set TC_HOST to the ssh alias of the Windows machine (see tools/remote/README.md)}
 quiet() { grep -av -i "post-quantum\|store now\|openssh.com/pq" || true; }
 FILES=(taverncompass guides TavernCompass.pyw run.bat run-console.bat README.md LICENSE)
+# A deployed build is newer than any release so far, so the updater leaves it alone; what it had
+# staged or on trial (.update) is dropped, or the launcher would put it back over this copy.
+build=$(mktemp -d) && trap 'rm -rf "$build"' EXIT
+date -u +%Y%m%d.%H%M > "$build/BUILD"
 sim_exe=sim/target/x86_64-pc-windows-gnu/release/bgsim.exe
 if [[ $HOST == local ]]; then  # the Windows this WSL runs on: copy directly, start in this desktop session
     . tools/remote/local.sh
     dest="$(win_env USERPROFILE)/TavernCompass"
-    mkdir -p "$dest" && rm -rf "$dest/taverncompass" "$dest/guides"
-    tar cf - --exclude=__pycache__ "${FILES[@]}" | tar xf - -C "$dest"
+    mkdir -p "$dest" && rm -rf "$dest/taverncompass" "$dest/guides" "$dest/.update"
+    tar cf - --exclude=__pycache__ "${FILES[@]}" -C "$build" BUILD | tar xf - -C "$dest"
     if [[ -f "$sim_exe" ]] && ! cmp -s "$sim_exe" "$dest/bgsim.exe"; then
         (cd /mnt/c && "$WIN/taskkill.exe" /im bgsim.exe /f) >/dev/null 2>&1 || true
         cp "$sim_exe" sim/NOTICE.txt "$dest/"
@@ -23,8 +27,8 @@ if [[ $HOST == local ]]; then  # the Windows this WSL runs on: copy directly, st
     [[ "${1:-}" == "--restart" ]] && win_ps tools/remote/restart.ps1 '$local = $true' | grep -av "CLIXML\|<Objs"
     exit 0
 fi
-tar czf - --exclude=__pycache__ "${FILES[@]}" \
-    | ssh -o BatchMode=yes "$HOST" 'cd /d "%USERPROFILE%" & (if not exist TavernCompass mkdir TavernCompass) & (if exist TavernCompass\taverncompass rmdir /s /q TavernCompass\taverncompass) & (if exist TavernCompass\guides rmdir /s /q TavernCompass\guides) & tar -xzf - -C TavernCompass' 2>&1 | quiet
+tar czf - --exclude=__pycache__ "${FILES[@]}" -C "$build" BUILD \
+    | ssh -o BatchMode=yes "$HOST" 'cd /d "%USERPROFILE%" & (if not exist TavernCompass mkdir TavernCompass) & (if exist TavernCompass\taverncompass rmdir /s /q TavernCompass\taverncompass) & (if exist TavernCompass\guides rmdir /s /q TavernCompass\guides) & (if exist TavernCompass\.update rmdir /s /q TavernCompass\.update) & tar -xzf - -C TavernCompass' 2>&1 | quiet
 ssh -o BatchMode=yes "$HOST" 'if not exist "%USERPROFILE%\TavernCompass\taverncompass\app.py" exit 1' >/dev/null 2>&1 \
     || { echo "package did not arrive on $HOST" >&2; exit 1; }
 # The combat simulator (sim/, built with: cd sim && cargo build --release --target x86_64-pc-windows-gnu).

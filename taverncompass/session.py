@@ -322,6 +322,11 @@ class Session:
         if self.live:
             self._trace_panel(None)
 
+    def idle(self) -> bool:
+        """No game is going on (or the screen still showing one): the overlay may restart."""
+        g = self.tracker.game
+        return self.live and self._held is None and (g is None or g.finished or g.interrupted)
+
     def caught_up(self) -> None:
         if self.live:
             return

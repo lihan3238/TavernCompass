@@ -9,6 +9,11 @@ node/.venv/
 sim/target/
 tools/complab/target/
 
+# Release builds and what an installed copy keeps beside itself (tools/release.py, update.py)
+dist/
+/BUILD
+/.update/
+
 # Runtime data: never commit games, traces or logs
 *.sqlite
 *.sqlite-journal
