@@ -3,8 +3,8 @@
 The overlay keeps its own copy of the commons (commons.sqlite) and computes the community hero
 statistics and guide rankings from it, so it needs no particular server: any node that answers,
 or a bundle file, brings new items. It talks to the public node unless config.json lists others
-or none (right-click menu), and sends games only when the player turned uploading on (right-click
-menu). A game record holds no player name,
+or none (right-click menu), and sends games and their traces unless the player turned uploading off
+(right-click menu). A game record holds no player name,
 account id or time of day (`game_record`), and each game is signed by a key of its own
 (`Identity.for_game`), so a player's games cannot be linked to each other.
 """

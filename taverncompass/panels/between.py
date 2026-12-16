@@ -7,10 +7,10 @@ from .base import Cell, Panel, fmt_delta, place_style, record_text, result_text,
 
 
 def waiting(status: str, problem: str | None = None, rating: int | None = None, guides=None,
-            session=(), ratings=(), shown: str | None = None) -> Panel:
+            session=(), ratings=(), shown: str | None = None, notice=()) -> Panel:
     """Between games: the current session (store.Store.session), newest first; a click on a game
-    spells out its final board (`shown`: that game's seed)."""
-    rows = [[Cell(problem, "bad")]] if problem else []
+    spells out its final board (`shown`: that game's seed). `notice`: one-time hints."""
+    rows = ([[Cell(problem, "bad")]] if problem else []) + [[Cell(n, "gold")] for n in notice]
     trend = f" {sparkline(ratings)}" if len(ratings) >= 2 else ""
     rows.append([Cell("等待对局")] + ([Cell(f"分数 {rating}{trend}", "dim")] if rating else []))
     if session:

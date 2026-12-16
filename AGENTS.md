@@ -4,7 +4,7 @@
 
 ## 硬约束
 
-- **只读日志、本机文件和游戏内存，不写内存，不注入，不干预客户端的连接。** 对局状态来自 `Power.log`。内存只用 `memory.py` 读（进程只开 `PROCESS_VM_READ`），只读游戏界面上显示、日志里没有的：本局 5 个种族、局末分数；像 Firestone 那样不读游戏不给玩家看的（比如 `m_raceCounts`）。加读别的东西前先确认游戏界面上显示它。玩家关掉读内存（`read_memory`）时，分数只来自 HDT 写的 `%APPDATA%\HearthstoneDeckTracker\BgsLastGames.xml`。
+- **只读日志、本机文件和游戏内存，不写内存，不注入，不干预客户端的连接。** 唯一写的是炉石的日志设置：启动时像 HDT 和 Firestone 一样，把 `log.config` 的 `[Power]` 和 `client.config` 的 `[Log] FileSizeLimit.Int=-1` 写好，只改这几个键（`logwatch.fix_log_config`，用户 2026-12-17 同意）。对局状态来自 `Power.log`。内存只用 `memory.py` 读（进程只开 `PROCESS_VM_READ`），只读游戏界面上显示、日志里没有的：本局 5 个种族、局末分数；像 Firestone 那样不读游戏不给玩家看的（比如 `m_raceCounts`）。加读别的东西前先确认游戏界面上显示它。玩家关掉读内存（`read_memory`）时，分数只来自 HDT 写的 `%APPDATA%\HearthstoneDeckTracker\BgsLastGames.xml`。
 - **不用未授权的统计**：HSReplay 和 Firestone 的数据（static.zerotoheroes.com）条款要求书面许可，炉石盒子没有接口。全局英雄、饰品、流派统计只来自玩家自己的 `hero_stats.json`（格式见 README）或社区节点；其余统计只用本机战绩。
 - **参考项目**（浅克隆到临时目录读，不放进本仓库，不运行里面的代码，不照抄无许可或 GPL 代码）：
   - Firestone（Zero-to-Heroes/firestone）无许可证，只读思路；它的日志转事件层 hs-game-converter-csharp-port 是 MIT；模拟器 `@firestone-hs/simulate-bgs-battle` 保留所有权利。
@@ -97,7 +97,7 @@
 - 社区数据是带签名的条目组成的集合（`taverncompass/commons/`，只用标准库，浮窗和节点共用；协议见 `docs/protocol.md`，设计取舍见 `docs/decentralization.md`）。各处的结果必须一致：凡是二选一都留编号小的，`check` 只看条目本身和收到的日期；判定有效性的代码（签名、正文规则、合并规则）一改，旧副本和新副本就会分叉，所以要改就提升条目版本 `v`。对局用每局推出的一次性钥匙签名（`Identity.for_game`），不要改成主钥匙：那会让一个玩家的所有对局可被关联。
 - 统计和攻略评级在 `ItemStore` 和 `ratings.py` 里算，浮窗用自己的副本加本机对局算（`Sync.write_ratings`），不用节点算的数。评级按第 6、8、10、12 回合的阵容认流派，和同一回合还活着的人比，不按终局阵容排：终局阵容只看得到活到最后的人，越晚成型的流派越虚高（`tests/test_ratings.py`，`docs/comp-rating.md`）。同一 `基于` 链是一条线，共用一个评级，浮窗只用每条线一个版本（`best_versions`）。管理（`hide`、`block`）只管本机的副本，不传播删除。
 - **真实对局进训练**全在程序里完成，不靠开发脚本：浮窗存下每局的匿名日志，同步线程用 `trace.py` 提取决策轨迹，开了上传就作为 `trace` 条目传给节点；训练端 `ai/tcai/pull.py` 从节点拉，`tcai.human` 经 bgsim 的 `replay` 核对后转成样本。改了 `trace.from_log` 的输出就加大 `trace.VERSION`：浮窗更新后会用存着的日志重新提取、重新上传。
-- 浮窗端（`share.py`）的同步线程总在跑（算统计、写社区攻略），默认连项目的公共节点 https://bg.lihan3238.com（`config.DEFAULT_NODES`，跑在维护者的服务器上，经 Cloudflare），`config.json` 的 `nodes` 写了就用它，写空表就不联网，菜单里的“断开社区站”就是写空表（另两处联网：悬停卡名时从 HearthstoneJSON 下卡图，`cardart.py`；自动更新，`update.py`。都可以在菜单里关）；上传默认关，`--share-preview` 打印将要上传的内容。测试里用 `items.DIFFICULTY` 降低工作量。
+- 浮窗端（`share.py`）的同步线程总在跑（算统计、写社区攻略），默认连项目的公共节点 https://bg.lihan3238.com（`config.DEFAULT_NODES`，跑在维护者的服务器上，经 Cloudflare），`config.json` 的 `nodes` 写了就用它，写空表就不联网，菜单里的“断开社区站”就是写空表（另两处联网：悬停卡名时从 HearthstoneJSON 下卡图，`cardart.py`；自动更新，`update.py`。都可以在菜单里关）；上传默认开（`share_enabled`，用户 2026-12-17 定的：各客户端的对局都作为数据来源），配置里还没有这个键时，空闲面板提示一次并写进配置；`--share-preview` 打印将要上传的内容。测试里用 `items.DIFFICULTY` 降低工作量。
 - 仓库的 `guides/` 是种子攻略（CC0）：`匿名.txt` 是一位玩家自拟的 17 个流派，`Claude.txt` 是 2 个按卡牌文本、对照实战前三名阵容写的，`推演.txt` 是 10 篇用 `tools/complab.py` 推演改的新版本（`基于` 原篇，评级都是“待验证”）。推演的机器人打不好靠发动循环的流派（亡灵挤爆、刀剑收藏家海盗、进击野猪），这些不按推演改；它按手牌顺序摆站位，卡单顺序会改变结果（吞噬恶魔里邪火咒龙排第一和第三差一倍），比较卡单时固定顺序。只按卡牌文本空想的流派试过 4 个，在实战阵容里一次都没出现过：新写的先拿 `tools/` 外的对局数据对一遍，与玩家攻略重复的不写。
 
 ## 待做（按价值排序）

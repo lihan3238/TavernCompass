@@ -28,7 +28,8 @@ class Session:
     GUIDE_CHECK = 10.0  # seconds between looks at the guides folder (edited by hand, rarely)
 
     def __init__(self, store: Store, stats, record=True, trace_path=None, problem=None, hdt: HdtResults | None = None,
-                 guides: GuideBook | None = None, odds=None, memory=None, advisor=None, planner=None, keeper=None):
+                 guides: GuideBook | None = None, odds=None, memory=None, advisor=None, planner=None, keeper=None,
+                 notice=()):
         self.tracker = Tracker()
         self.keeper = keeper  # gamelog.Keeper, or None: finished games' logs are not kept
         self.memory = memory  # memory.Watcher, or None: not reading the game's memory
@@ -56,6 +57,7 @@ class Session:
         self.record = record
         self.hdt = hdt
         self.problem = problem
+        self.notice = list(notice)  # one-time hints on the idle panel, gone when a game starts
         self.live = False  # False while catching up on the existing log at start
         self._pending: dict[str, tuple] = {}  # seed -> (game, give-up time): rating not known yet
         self._shown_end = None  # the game whose end panel is showing
@@ -210,7 +212,7 @@ class Session:
         if rating is None and self.memory is not None:
             rating = next(iter(self.store.ratings(1)), None)
         return between.waiting(self.stats.status(), self.problem, rating, self.guides,
-                               self.store.session(time.time()), self.store.ratings(20), self._game_shown)
+                               self.store.session(time.time()), self.store.ratings(20), self._game_shown, self.notice)
 
     def _matches(self, g):
         if self.guides is None:
@@ -451,6 +453,7 @@ class Session:
                 self._record(g)
             return
         if isinstance(e, ev.GameStarted):
+            self.notice = []
             p = base.Panel("waiting", "观战 新对局" if g.spectated else "新对局",
                            rows=[[base.Cell("等待选择英雄…")]] + ([[base.Cell("别人的对局，不记录战绩", "dim")]] if g.spectated else []))
         elif isinstance(e, ev.HeroOffered) or (isinstance(e, ev.RacesChanged) and not g.hero_card and g.hero_offer):

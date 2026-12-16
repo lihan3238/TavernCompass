@@ -87,7 +87,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None):
         place_all()
 
     def toggle_share():
-        cfg["share_enabled"] = not cfg.get("share_enabled", False)
+        cfg["share_enabled"] = not cfg.get("share_enabled", True)
         save_config(cfg)
 
     def toggle_community():
@@ -122,7 +122,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None):
                   toggle_memory)]
         items.append(("断开社区站" if nodes(cfg) else "连接社区站（攻略、统计、更新）", toggle_community))
         if nodes(cfg):
-            items.append(("停止上传我的对局" if cfg.get("share_enabled") else "匿名上传我的对局", toggle_share))
+            items.append(("停止上传我的对局" if cfg.get("share_enabled", True) else "匿名上传我的对局", toggle_share))
         if updater is not None and not (updater.root / ".git").exists():
             items.append(("关闭自动更新" if cfg.get("auto_update", True) else "打开自动更新", toggle_update))
         items.append(("把所有浮窗放回原位", reset_positions))

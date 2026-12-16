@@ -108,6 +108,70 @@ def _ini(path: Path) -> dict | None:
     return out
 
 
+LOG_CONFIG = {"Power": {"LogLevel": "1", "FilePrinting": "True", "Verbose": "True"}}  # log.config
+CLIENT_CONFIG = {"Log": {"FileSizeLimit.Int": "-1"}}  # client.config in the game's folder
+
+
+def _set_ini(path: Path, want: dict) -> bool:
+    """Put want's {section: {key: value}} into an ini-style file and keep every other line;
+    True when the file had to change."""
+    have = _ini(path) or {}
+    if all(have.get(s, {}).get(k, "").lower() == v.lower() for s, keys in want.items() for k, v in keys.items()):
+        return False
+    try:
+        with open(path, encoding="utf-8-sig", newline="") as f:  # keep the file's own line ends
+            text = f.read()
+    except FileNotFoundError:
+        text = ""
+    nl = "\n" if "\n" in text and "\r\n" not in text else "\r\n"  # the game's own files use CRLF
+    out, section, done = [], None, {s: set() for s in want}
+
+    def finish(sec):  # the section's wanted keys it did not have, at its end
+        if sec in want:
+            out.extend(f"{k}={v}" for k, v in want[sec].items() if k not in done[sec])
+            done[sec].update(want[sec])
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("[") and line.endswith("]"):
+            finish(section)
+            section = line[1:-1]
+        elif section in want and "=" in line and line.split("=", 1)[0].strip() in want[section]:
+            k = line.split("=", 1)[0].strip()
+            if k in done[section]:
+                continue  # a repeated key: the game would read either
+            done[section].add(k)
+            raw = f"{k}={want[section][k]}"
+        out.append(raw)
+    finish(section)
+    for sec, keys in want.items():
+        if not done[sec]:
+            out += [f"[{sec}]"] + [f"{k}={v}" for k, v in keys.items()]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(nl.join(out) + nl, encoding="utf-8", newline="")
+    tmp.replace(path)
+    return True
+
+
+def fix_log_config(hs_dir: Path | None = None) -> list[Path]:
+    """Turn on the logging the overlay reads, as HDT and Firestone do: [Power] in log.config and
+    no size limit in client.config. Only those keys change. Returns the files written; one it may
+    not write (no rights to the game's folder) stays as it is, and log_config_problem says so."""
+    targets = []
+    if os.environ.get("LOCALAPPDATA"):
+        targets.append((Path(os.environ["LOCALAPPDATA"]) / "Blizzard" / "Hearthstone" / "log.config", LOG_CONFIG))
+    if hs_dir is not None:
+        targets.append((Path(hs_dir) / "client.config", CLIENT_CONFIG))
+    written = []
+    for path, want in targets:
+        try:
+            if _set_ini(path, want):
+                written.append(path)
+        except OSError:
+            pass
+    return written
+
+
 def log_config_problem(hs_dir: Path | None = None) -> str | None:
     """Hearthstone writes Power.log only if log.config enables it, and stops writing it at about
     10 MB (often mid-game) unless client.config in the game's folder lifts the limit. HDT and
@@ -119,8 +183,7 @@ def log_config_problem(hs_dir: Path | None = None) -> str | None:
         if conf is None:
             return f"炉石没开日志，浮窗读不到对局：缺少 {path}，写法见 README 的“安装”，写好后重启炉石"
         power = conf.get("Power", {})
-        want = {"LogLevel": "1", "FilePrinting": "True", "Verbose": "True"}
-        if any(power.get(k, "").lower() != v.lower() for k, v in want.items()):
+        if any(power.get(k, "").lower() != v.lower() for k, v in LOG_CONFIG["Power"].items()):
             return "炉石日志没开全：log.config 的 [Power] 要写 LogLevel=1、FilePrinting=True、Verbose=True，写好后重启炉石"
     if hs_dir is not None and (_ini(Path(hs_dir) / "client.config") or {}).get("Log", {}).get("FileSizeLimit.Int") != "-1":
         return (f"炉石日志写到 10 MB 就停，浮窗会在对局中途卡住：在 {Path(hs_dir) / 'client.config'} 里写 [Log] 和"

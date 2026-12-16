@@ -15,11 +15,11 @@ import sys
 import time
 from pathlib import Path
 
-from .config import APP_DIR, COMMUNITY_STATS, COMP_RATINGS, LOGS_DIR, load_config, nodes
+from .config import APP_DIR, COMMUNITY_STATS, COMP_RATINGS, LOGS_DIR, load_config, nodes, save_config
 from .gamelog import Keeper
 from .guides import GuideBook
 from .hdt import HdtResults
-from .logwatch import Tail, find_hs_dir, log_config_problem
+from .logwatch import Tail, find_hs_dir, fix_log_config, log_config_problem
 from .report import print_stats
 from .session import Session
 from .stats import ChainStats, JsonFileStats
@@ -86,8 +86,8 @@ def main(argv=None):
                                                             for lobby, _, data in traces], ensure_ascii=False, indent=1))
         print(f"上面是还没上传的 {len(rows)} 局对局记录和 {len(traces)} 局操作记录（给出牌 AI 学习用）："
               "不带昵称、账号和具体时间，每局用一把新密钥签名", file=sys.stderr)
-        if not cfg.get("share_enabled"):
-            print("上传没打开：要上传，在浮窗上点右键，选“匿名上传我的对局”", file=sys.stderr)
+        if not cfg.get("share_enabled", True):
+            print("上传已关闭：要上传，在浮窗上点右键，选“匿名上传我的对局”", file=sys.stderr)
         return 0
     if args.import_items or args.export_items:
         from .commons.store import ItemStore
@@ -128,6 +128,7 @@ def main(argv=None):
 
     lower_priority()
     hs = find_hs_dir(args.hs_dir or cfg.get("hs_dir"))
+    written = fix_log_config(hs)  # as HDT and Firestone do; a running game reads them at its next start
     problem = log_config_problem(hs) or (None if hs else "找不到炉石的安装目录：在 %APPDATA%\\TavernCompass\\config.json"
                                                        ' 里写炉石所在的文件夹，比如 "hs_dir": "D:/Hearthstone"')
     from .sim import EXE, NET, AdviceWorker, OddsWorker, PlanWorker, Simulator
@@ -138,15 +139,23 @@ def main(argv=None):
     advisor = AdviceWorker(Simulator(sim_exe), net) if networked else None
     planner = PlanWorker(Simulator(sim_exe), net) if networked else None
     from . import memory
+    notice = []  # shown on the idle panel until the first game starts
+    if written and memory.IS_WIN and memory.find_pid():
+        notice.append("重启一次炉石，浮窗才能读到对局" if any(p.name == "log.config" for p in written)
+                      else "重启一次炉石，日志才不会在对局中途停")
+    if "share_enabled" not in cfg and nodes(cfg):  # uploading is on unless turned off: say so once
+        notice.append("对局匿名上传到社区站  右键可关")
+        cfg["share_enabled"] = True
+        save_config(cfg)
     watcher = memory.Watcher().start() if memory.IS_WIN and cfg.get("read_memory", True) else None
     session = Session(store, stats, trace_path=args.trace, problem=problem, hdt=HdtResults(cfg.get("hdt_results")),
                       guides=guides, odds=odds, memory=watcher, advisor=advisor, planner=planner,
-                      keeper=Keeper(APP_DIR / LOGS_DIR) if cfg.get("keep_logs", True) else None)
+                      keeper=Keeper(APP_DIR / LOGS_DIR) if cfg.get("keep_logs", True) else None, notice=notice)
     tail = Tail(hs) if hs else None
     from .guides import COMMUNITY_DIR
     from .share import Sync
     Sync(APP_DIR, lambda: nodes(cfg), APP_DIR / COMMUNITY_STATS,
-         enabled=lambda: bool(nodes(cfg) and cfg.get("share_enabled")), guides_dir=guide_dir / COMMUNITY_DIR,
+         enabled=lambda: bool(nodes(cfg) and cfg.get("share_enabled", True)), guides_dir=guide_dir / COMMUNITY_DIR,
          log=lambda m: print(m, file=sys.stderr),
          book=GuideBook(guide_dir, builtin=builtin, ratings_path=APP_DIR / COMP_RATINGS)).start()
     if args.headless:

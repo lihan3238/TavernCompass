@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from taverncompass.game import Tracker
-from taverncompass.logwatch import Tail, log_config_problem
+from taverncompass.logwatch import Tail, fix_log_config, log_config_problem
 
 from .helpers import FOLDER, fixture_bytes, replay, summarize
 
@@ -219,6 +219,27 @@ class LogConfigTest(unittest.TestCase):
                 (hs / "client.config").write_text("[Log]\nFileSizeLimit.Int=-1")  # what HDT writes
                 self.assertIsNone(log_config_problem(hs))
                 self.assertIsNone(log_config_problem())  # the game folder unknown: that is reported apart
+            finally:
+                if old is None:
+                    del os.environ["LOCALAPPDATA"]
+                else:
+                    os.environ["LOCALAPPDATA"] = old
+
+    def test_written_like_hdt_and_other_lines_kept(self):
+        with tempfile.TemporaryDirectory() as d:
+            local, hs = Path(d) / "local", Path(d) / "hs"
+            conf = local / "Blizzard" / "Hearthstone" / "log.config"
+            conf.parent.mkdir(parents=True)
+            hs.mkdir()
+            conf.write_text("[Zone]\r\nLogLevel=1\r\n[Power]\r\nLogLevel=1\r\nVerbose=False\r\n", newline="")
+            old = os.environ.get("LOCALAPPDATA")
+            os.environ["LOCALAPPDATA"] = str(local)
+            try:
+                self.assertEqual(fix_log_config(hs), [conf, hs / "client.config"])
+                self.assertIsNone(log_config_problem(hs))
+                self.assertEqual(conf.read_bytes(), b"[Zone]\r\nLogLevel=1\r\n[Power]\r\nLogLevel=1\r\nVerbose=True\r\n"
+                                                    b"FilePrinting=True\r\n")
+                self.assertEqual(fix_log_config(hs), [])  # nothing left to change: nothing written
             finally:
                 if old is None:
                     del os.environ["LOCALAPPDATA"]
