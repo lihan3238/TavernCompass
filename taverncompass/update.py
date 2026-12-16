@@ -185,7 +185,9 @@ class Updater:
         for murl, base in sources(self.cfg.get("nodes")):
             try:
                 rel = manifest_body(json.loads(fetch(murl, 1 << 16, self.version)))
-            except Exception:
+            except Exception as e:
+                if getattr(e, "code", None) != 404:  # a node without releases says 404
+                    self._log(f"{murl}: {e!r}")
                 continue
             if rel is None or version_key(rel["version"]) <= version_key(self.version) or rel["version"] in bad:
                 continue

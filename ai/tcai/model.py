@@ -1,0 +1,130 @@
+"""Policy and value network over the engine's observation, read as a set of entities.
+
+Tokens: the player (global features, hero, hero powers, Deity, the source of a pending choice),
+everything else they own (Quests, Rewards, Secrets, trinkets, summed), 7 board minions,
+10 hand items, 8 shop items, 16 choice options, 7 opponents (their public summary plus their
+last seen board, pooled). Each token slot has its own learned embedding, so board position 3 is
+not board position 4. The encoder is a current LLM-style block (RMSNorm, QK-norm attention,
+SwiGLU, no biases). The policy is read off the tokens the actions point at (buy shop slot i
+from shop token i, play hand item h at position p from hand token h, ...). Heads: policy,
+value (a distribution over the eight placements), and an auxiliary one: the damage this
+seat takes in this turn's combat (a dense signal next to the one placement at the end).
+"""
+from __future__ import annotations
+
+import torch
+from torch import nn
+import torch.nn.functional as F
+
+UTILITY = torch.linspace(1.0, -1.0, 8)  # 1st .. 8th
+DAMAGE_BINS = 6  # 0, 1-3, 4-6, 7-10, 11-15, 16+ (arena.rs: damage_bin)
+N_TOKENS = 2 + 7 + 10 + 8 + 16 + 7
+
+
+def symlog(x):
+    return torch.sign(x) * torch.log1p(x.abs())
+
+
+class Block(nn.Module):
+    def __init__(self, d, heads):
+        super().__init__()
+        self.heads = heads
+        self.n1, self.n2 = nn.RMSNorm(d), nn.RMSNorm(d)
+        self.qkv = nn.Linear(d, 3 * d, bias=False)
+        self.qn, self.kn = nn.RMSNorm(d // heads), nn.RMSNorm(d // heads)
+        self.out = nn.Linear(d, d, bias=False)
+        hidden = 8 * d // 3
+        self.up = nn.Linear(d, 2 * hidden, bias=False)
+        self.down = nn.Linear(hidden, d, bias=False)
+
+    def forward(self, x, keep):
+        B, T, D = x.shape
+        q, k, v = self.qkv(self.n1(x)).view(B, T, 3, self.heads, D // self.heads).unbind(2)
+        q, k, v = self.qn(q).transpose(1, 2), self.kn(k).transpose(1, 2), v.transpose(1, 2)
+        a = F.scaled_dot_product_attention(q, k, v, attn_mask=keep[:, None, None, :])
+        x = x + self.out(a.transpose(1, 2).reshape(B, T, D))
+        g, u = self.up(self.n2(x)).chunk(2, -1)
+        return x + self.down(F.silu(g) * u)
+
+
+class Net(nn.Module):
+    def __init__(self, L: dict, d: int = 256, layers: int = 6, heads: int = 8, text=None):
+        super().__init__()
+        g_in = L["GLOBAL_F"] + L["N_QUESTS"] * L["QUEST_F"] + L["PENDING_KINDS"]
+        self.card = nn.Embedding(L["N_CARDS"], d, padding_idx=0)
+        # A card's text embedding (cardtext.py), projected, is its prior; the id embedding learns the rest.
+        self.register_buffer("text", torch.as_tensor(text, dtype=torch.float32) if text is not None else torch.zeros(L["N_CARDS"], 1))
+        self.text_proj = nn.Linear(self.text.shape[1], d, bias=False)
+        if text is not None:
+            nn.init.normal_(self.card.weight, std=0.002)
+        self.glob = nn.Linear(g_in, d)
+        self.minion = nn.Linear(L["MINION_F"], d)
+        self.item = nn.Linear(L["ITEM_F"], d)
+        self.opp = nn.Linear(L["OPP_F"], d)
+        self.opp_board = nn.Sequential(nn.Linear(L["MINION_F"], d), nn.SiLU(), nn.Linear(d, d))
+        self.slot = nn.Parameter(torch.randn(N_TOKENS, d) * 0.02)
+        self.blocks = nn.ModuleList(Block(d, heads) for _ in range(layers))
+        self.norm = nn.RMSNorm(d)
+        self.fixed = nn.Linear(d, 8)  # end turn, refresh, freeze, upgrade, 2 hero powers, Dark Gift, cancel
+        self.buy = nn.Linear(d, 1)
+        self.board_act = nn.Linear(d, 2)  # sell, activate
+        self.choose = nn.Linear(d, 1)
+        self.play = nn.Linear(d, 8)  # 8 positions
+        self.mag_h, self.mag_b = nn.Linear(d, d, bias=False), nn.Linear(d, d, bias=False)
+        self.value = nn.Sequential(nn.Linear(d, d), nn.SiLU(), nn.Linear(d, 8))
+        self.damage = nn.Sequential(nn.Linear(d, d), nn.SiLU(), nn.Linear(d, DAMAGE_BINS))
+
+        # Where each segment sits in the flat observation (obs.rs writes them in this order).
+        f, c = 0, 0
+        self.fs = {}
+        for name, n in (("glob", g_in), ("board", 7 * L["MINION_F"]), ("hand", 10 * L["ITEM_F"]),
+                        ("shop", 8 * L["ITEM_F"]), ("choice", 16 * L["ITEM_F"]), ("opp", 7 * L["OPP_F"]),
+                        ("opp_board", 49 * L["MINION_F"])):
+            self.fs[name] = (f, f + n)
+            f += n
+        self.cs = {}
+        for name, n in (("player", 1 + L["N_POWERS"] + 2), ("owned", 3 * L["N_QUESTS"] + L["N_SECRETS"]),
+                        ("board", 7), ("hand", 10), ("shop", 8), ("choice", 16), ("trinkets", 8), ("opp", 7),
+                        ("opp_board", 49)):
+            self.cs[name] = (c, c + n)
+            c += n
+
+    def forward(self, floats, cards):
+        """floats [B, OBS_FLOATS], cards [B, OBS_CARDS] (long) -> policy logits [B, 245],
+        value logits [B, 8], damage logits [B, DAMAGE_BINS]."""
+        B = floats.shape[0]
+        x = symlog(floats)
+        seg = lambda n: x[:, self.fs[n][0]:self.fs[n][1]]  # noqa: E731
+        cid = lambda n: cards[:, self.cs[n][0]:self.cs[n][1]]  # noqa: E731
+        emb = lambda i: self.card(i) + self.text_proj(self.text[i])  # noqa: E731
+        player = self.glob(seg("glob")) + emb(cid("player")).sum(1)
+        owned = emb(cid("owned")).sum(1) + emb(cid("trinkets")).sum(1)
+        board = self.minion(seg("board").view(B, 7, -1)) + emb(cid("board"))
+        hand = self.item(seg("hand").view(B, 10, -1)) + emb(cid("hand"))
+        shop = self.item(seg("shop").view(B, 8, -1)) + emb(cid("shop"))
+        choice = self.item(seg("choice").view(B, 16, -1)) + emb(cid("choice"))
+        ob = self.opp_board(seg("opp_board").view(B, 7, 7, -1)) + emb(cid("opp_board")).view(B, 7, 7, -1)
+        ob_present = (cid("opp_board").view(B, 7, 7) > 0).unsqueeze(-1)
+        opp = self.opp(seg("opp").view(B, 7, -1)) + emb(cid("opp")) + (ob * ob_present).sum(2) / 7
+        h = torch.cat([player[:, None], owned[:, None], board, hand, shop, choice, opp], 1) + self.slot
+        keep = torch.cat([torch.ones(B, 2, dtype=torch.bool, device=cards.device),
+                          cards[:, self.cs["board"][0]:self.cs["choice"][1]] > 0, cid("opp") > 0], 1)
+        for blk in self.blocks:
+            h = blk(h, keep)
+        h = self.norm(h)
+        g, bd, hd, sh, ch = h[:, 0], h[:, 2:9], h[:, 9:19], h[:, 19:27], h[:, 27:43]
+        ba = self.board_act(bd)
+        logits = torch.cat([
+            self.fixed(g),
+            self.buy(sh).squeeze(-1),
+            ba[..., 0], ba[..., 1],
+            self.choose(ch).squeeze(-1),
+            self.play(hd).flatten(1),
+            torch.einsum("bhd,bkd->bhk", self.mag_h(hd), self.mag_b(bd)).flatten(1) / hd.shape[-1] ** 0.5,
+            torch.zeros(B, 49, device=h.device, dtype=h.dtype),  # moves: never chosen
+        ], 1)
+        return logits, self.value(g), self.damage(g)
+
+
+def expected_utility(value_logits):
+    return F.softmax(value_logits.float(), -1) @ UTILITY.to(value_logits.device)

@@ -1,5 +1,5 @@
 """Community node: signed items pushed by overlays, statistics, guides and their revisions,
-likes, replication between nodes. Run from the repository root:
+likes, the web app's data and pages, replication between nodes. Run from the repository root:
 PYTHONPATH=. node/.venv/bin/python -m unittest discover -s node/nodetests -t node"""
 import importlib
 import importlib.util
@@ -57,10 +57,21 @@ def node(path):
 
 
 def publish(client, text=GUIDE, author="测试", license="CC0 1.0"):
-    r = client.post("/guides", data={"author": author, "text": text, "license": license, "agree": "yes"},
-                    follow_redirects=False)
-    assert r.status_code == 303, r.text
-    return r.headers["location"].rsplit("/", 1)[1]
+    r = client.post("/api/v2/web/guides", json={"author": author, "text": text, "license": license, "agree": True})
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def like(client, gid):
+    return client.post(f"/api/v2/web/guides/{gid}/like", json={})
+
+
+def guide(client, gid):
+    return client.get(f"/api/v2/web/guides/{gid}").json()
+
+
+def listed(client, **params):
+    return [g["name"] for g in client.get("/api/v2/web/guides", params=params).json()["guides"]]
 
 
 class ClientPeer(sync.Peer):
@@ -109,6 +120,22 @@ class NodeTest(LowWork):
     def push(self, items, client=None):
         return (client or self.client).post("/api/v2/items", json={"items": items})
 
+    def test_release_mirror(self):
+        from unittest import mock
+        from taverncompass import update
+        from tests.test_update import KEY, manifest, release_zip
+        data = release_zip("20261217.0100")
+        upstream = {"latest.json": json.dumps(manifest("20261217.0100", data)).encode(),
+                    "TavernCompass-20261217.0100.zip": data}
+        self.assertEqual(self.client.get("/api/v2/release/latest.json").status_code, 404)
+        with mock.patch.object(update, "fetch", lambda url, limit, v: upstream[url.rsplit("/", 1)[1]]), \
+                mock.patch.object(update, "RELEASE_KEYS", (KEY,)):
+            self.assertEqual(self.app.mirror.refresh(), "20261217.0100")
+            self.assertIsNone(self.app.mirror.refresh())  # already here
+            self.assertEqual(self.client.get("/api/v2/release/latest.json").content, upstream["latest.json"])
+            self.assertEqual(self.client.get("/api/v2/release/TavernCompass-20261217.0100.zip").content, data)
+        self.assertEqual(self.client.get("/api/v2/release/app.py").status_code, 404)
+
     def test_record_is_anonymous(self):
         r = self.records[0]
         self.assertEqual(r["lobby"], lobby_id("1474019145"))
@@ -134,9 +161,14 @@ class NodeTest(LowWork):
         self.assertIn("社区统计 · 2 局", s["source"])
         picked = heroes[base_hero_id(self.records[1]["hero"])]
         self.assertEqual((picked["pick_rate"], picked["offered"]), (1.0, 1))
-        page = self.client.get("/").text
-        self.assertIn("厨师曲奇", page)
-        self.assertIn("1.00", page)
+        web = self.client.get("/api/v2/web/heroes").json()
+        rows = {h["name"]: h for h in web["heroes"]}
+        cookie = rows["厨师曲奇"]
+        self.assertEqual((cookie["games"], cookie["avg_place"], cookie["places"]), (1, 1.0, [1, 0, 0, 0, 0, 0, 0, 0]))
+        lo, hi = cookie["interval"]
+        self.assertTrue(lo < 1.0 < hi)  # one game says little: the interval is wide
+        self.assertEqual(web["games"], 2)
+        self.assertEqual(self.client.get("/api/v2/web/site").json()["totals"]["games"], 2)
 
     def test_bad_items(self):
         good = self.items()[0]
@@ -156,13 +188,15 @@ class NodeTest(LowWork):
 
     def test_guides_publish_like_rank(self):
         gid = publish(self.client)
-        page = self.client.get(f"/guides/{gid}").text
-        self.assertIn("机械圣盾", page)
-        self.assertIn("赞 0", page)
-        self.assertIn("基于此修改", page)
-        self.client.post(f"/guides/{gid}/like")
-        self.client.post(f"/guides/{gid}/like")  # once per visitor
-        self.assertIn("已赞 1", self.client.get(f"/guides/{gid}").text)
+        g = guide(self.client, gid)
+        self.assertEqual((g["name"], g["likes"], g["liked"], g["author"], g["license"]),
+                         ("机械圣盾", 0, False, "测试", "CC0 1.0"))
+        self.assertEqual(g["core"][0], ["拔线机", 1])  # by tier
+        self.assertEqual(len(g["key"]), 8)  # keys are shown short
+        self.assertEqual(like(self.client, gid).json(), {"likes": 1, "liked": True})
+        self.assertEqual(like(self.client, gid).json()["likes"], 1)  # once per visitor
+        self.assertTrue(guide(self.client, gid)["liked"])
+        self.assertFalse(guide(TestClient(self.app.app), gid)["liked"])  # another visitor
         text = self.client.get(f"/guides/{gid}.txt").text
         self.assertTrue(text.startswith("作者：测试\n许可：CC0 1.0\n流派：机械圣盾"))  # author and license travel in it
         from taverncompass.guides import parse
@@ -176,43 +210,131 @@ class NodeTest(LowWork):
         self.assertEqual((g["final_games"], g["final_avg"]), (1, 1.0))
         self.assertGreaterEqual(g["games"], 1)  # followed it at a landmark turn
         self.assertIsNone(g["tier"])  # far too few games for a tier
-        self.assertIn("机械圣盾", self.client.get("/guides?tribe=MECHANICAL").text)
-        self.assertNotIn("机械圣盾", self.client.get("/guides?tribe=UNDEAD").text)
-        self.assertIn("机械圣盾", self.client.get("/guides?q=偏折").text)
-        self.assertNotIn("机械圣盾", self.client.get("/guides?q=鱼人").text)
+        self.assertEqual(listed(self.client, tribe="MECHANICAL"), ["机械圣盾"])
+        self.assertEqual(listed(self.client, tribe="UNDEAD"), [])
+        self.assertEqual(listed(self.client, tribe="NONE"), [])
+        self.assertEqual(listed(self.client, q="偏折"), ["机械圣盾"])  # a card name
+        self.assertEqual(listed(self.client, q="测试"), ["机械圣盾"])  # the author
+        self.assertEqual(listed(self.client, q="鱼人"), [])
+        web = self.client.get("/api/v2/web/guides").json()
+        self.assertEqual(web["tribes"], [{"key": "MECHANICAL", "zh": "机械"}])
+        self.assertEqual(sum(web["guides"][0]["places"]), web["guides"][0]["games"])  # its followers' places
+
+    def test_ratings_by_turn_add_up(self):
+        """The detail page splits a line's rating by landmark turn: the parts give back the rating."""
+        from taverncompass import ratings
+        gid = publish(self.client)
+        self.push(self.items())
+        g = guide(self.client, gid)
+        self.assertEqual([r["turn"] for r in g["turns"]], list(ratings.LANDMARKS))
+        self.assertGreaterEqual(g["games"], 1)
+        self.assertEqual(sum(r["games"] for r in g["turns"]), g["games"])
+        d = self.app.db.line_details()[g["root"]]
+        sw, swr = sum(t[1] for t in d["turns"].values()), sum(t[3] for t in d["turns"].values())
+        self.assertAlmostEqual(swr / (sw + ratings.PRIOR), g["delta"], places=3)
+        self.assertEqual(sum(d["final_places"]), g["final_games"])
+        self.assertEqual(g["final_places"][0], 1)  # game 2 completed it and won
+        for r in g["turns"]:
+            if r["games"]:
+                lo, hi = r["interval"]
+                self.assertTrue(lo <= r["mean"] <= hi)
 
     def test_guide_rules(self):
         cases = [({"author": "x", "text": GUIDE, "license": "CC0 1.0"}, "请确认"),
-                 ({"author": "", "text": GUIDE, "license": "CC0 1.0", "agree": "yes"}, "作者"),
-                 ({"author": "x", "text": GUIDE, "license": "随便", "agree": "yes"}, "许可"),
-                 ({"author": "x", "text": GUIDE.replace("拔线机", "不存在的卡"), "license": "CC0 1.0", "agree": "yes"},
+                 ({"author": "x", "text": GUIDE, "license": "CC0 1.0", "agree": "yes"}, "请确认"),  # true, not truthy
+                 ({"author": "", "text": GUIDE, "license": "CC0 1.0", "agree": True}, "作者"),
+                 ({"author": "x", "text": GUIDE, "license": "随便", "agree": True}, "许可"),
+                 ({"author": "x", "text": GUIDE.replace("拔线机", "不存在的卡"), "license": "CC0 1.0", "agree": True},
                   "不存在的卡"),
                  ({"author": "x", "text": GUIDE + "\n" + GUIDE.replace("机械圣盾", "二"), "license": "CC0 1.0",
-                   "agree": "yes"}, "一个流派")]
+                   "agree": True}, "一个流派")]
         for data, msg in cases:
-            r = self.client.post("/guides", data=data)
+            r = self.client.post("/api/v2/web/guides", json=data)
             self.assertEqual(r.status_code, 422, msg)
-            self.assertIn(msg, r.text)
+            self.assertIn(msg, r.json()["error"])
         publish(self.client)
-        r = self.client.post("/guides", data={"author": "测试", "text": GUIDE, "license": "CC0 1.0", "agree": "yes"})
-        self.assertIn("一模一样", r.text)
+        r = self.client.post("/api/v2/web/guides",
+                             json={"author": "测试", "text": GUIDE, "license": "CC0 1.0", "agree": True})
+        self.assertIn("一模一样", r.json()["error"])
+        # another site's plain form cannot post for a visitor: only JSON is taken
+        form = {"author": "x", "text": GUIDE, "license": "CC0 1.0", "agree": "true"}
+        self.assertEqual(self.client.post("/api/v2/web/guides", data=form).status_code, 415)
+        gid = self.app.db.guides()[0]["id"]
+        self.assertEqual(self.client.post(f"/api/v2/web/guides/{gid}/like", content=b"{}",
+                                          headers={"content-type": "text/plain"}).status_code, 415)
+        self.assertEqual(like(self.client, "nope").status_code, 404)
+
+    def test_parallel_requests(self):
+        """The app asks for several things at once; the store's one SQLite connection must not mix them up."""
+        from concurrent.futures import ThreadPoolExecutor
+        publish(self.client)
+        self.push(self.items())
+        paths = ["/api/v2/web/site", "/api/v2/web/heroes", "/api/v2/web/guides", "/api/v2/web/cards",
+                 "/api/v2/stats/heroes", "/api/v2/buckets"] * 8
+        with ThreadPoolExecutor(12) as pool:
+            codes = list(pool.map(lambda path: TestClient(self.app.app).get(path).status_code, paths))
+        self.assertEqual(set(codes), {200})
+
+    def test_rate_limits(self):
+        limits = dict(self.app.PER_ADDRESS_DAY)
+        self.app.PER_ADDRESS_DAY.update(guide=2, like=1)
+        try:
+            gid = publish(self.client)
+            publish(self.client, GUIDE.replace("机械圣盾", "二"))
+            r = self.client.post("/api/v2/web/guides", json={"author": "x", "text": GUIDE.replace("机械圣盾", "三"),
+                                                              "license": "CC0 1.0", "agree": True})
+            self.assertEqual((r.status_code, r.json()["detail"]), (429, "今天从这个地址发得太多了"))
+            self.assertEqual(like(self.client, gid).status_code, 200)
+            self.assertEqual(like(TestClient(self.app.app), gid).status_code, 429)  # a new visitor, same address
+            self.assertEqual(len(self.app.db.guides()), 2)
+        finally:
+            self.app.PER_ADDRESS_DAY.update(limits)
+
+    def test_pages_are_the_app(self):
+        """Every page path serves the app's shell; the app reads its data from /api/v2/web/."""
+        gid = publish(self.client)
+        shell = (Path(self.app.STATIC) / "index.html").read_text(encoding="utf-8")
+        self.assertIn("/_app/immutable/", shell)
+        for path in ["/", "/guides", "/guides?tribe=MECHANICAL", "/guides/new", f"/guides/new?base={gid}",
+                     f"/guides/{gid}", "/cards", "/cards?tier=3", "/cards/偏折机器人", "/nodes"]:
+            r = self.client.get(path)
+            self.assertEqual((r.status_code, r.text), (200, shell), path)
+            self.assertEqual(r.headers["cache-control"], "no-cache")
+        for path in ["/guides/ffffffffffff", "/cards/没有这张"]:  # the app shows its not-found page
+            r = self.client.get(path)
+            self.assertEqual((r.status_code, r.text), (404, shell), path)
+        self.assertEqual(self.client.get("/guides/ffffffffffff.txt").status_code, 404)
+        self.assertEqual(self.client.get("/somewhere").status_code, 404)
+        asset = next(p for p in (Path(self.app.STATIC) / "_app" / "immutable" / "entry").iterdir())
+        r = self.client.get(f"/_app/immutable/entry/{asset.name}")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("immutable", r.headers["cache-control"])
+        self.assertEqual(self.client.get("/favicon.svg").status_code, 200)
+        self.assertNotIn("http", shell.replace("http-equiv", ""))  # nothing from another site
 
     def test_revisions_form_one_line(self):
         first = publish(self.client, author="甲")
-        form = self.client.get(f"/guides/new?base={first}").text
+        form = self.client.get(f"/api/v2/web/guides/{first}/draft").json()["text"]
         self.assertIn(f"基于：{first}", form)
         self.assertNotIn("作者：甲", form)  # the reviser signs their own
+        self.assertNotIn("许可", form)
         better = publish(self.client, GUIDE.replace("要点：保圣盾", "要点：保圣盾，先拿偏折") + f"基于：{first}\n", author="乙")
         self.assertEqual(len(self.client.get("/api/v2/guides").json()["guides"]), 1)  # overlays get one per line
         lines = {g["id"]: g for g in self.app.db.guides()}
         self.assertEqual((lines[better]["root"], lines[better]["versions"], lines[better]["parent"]), (first, 2, first))
-        page = self.client.get(f"/guides/{better}").text
-        self.assertIn("基于 <a href", page)
-        self.assertIn("2 个版本", page)
-        self.client.post(f"/guides/{better}/like")
+        g = guide(self.client, better)
+        self.assertEqual(g["parent"], {"id": first, "name": "机械圣盾", "author": "甲"})
+        self.assertEqual((g["versions"], [v["id"] for v in g["line"]]), (2, [first, better]))  # oldest first
+        self.assertEqual(g["line"][1]["parent"], first)
+        self.assertEqual(guide(self.client, first)["line"], g["line"])  # one line, one rating
+        like(self.client, better)
         self.assertEqual(self.client.get("/api/v2/guides").json()["guides"][0]["id"], better)  # the liked one leads
-        self.assertIn("显示同一流派的所有版本", self.client.get("/guides").text)
-        self.assertEqual(self.client.get("/guides?all=1").text.count("机械圣盾"), 2)
+        self.assertEqual(guide(self.client, first)["best"], better)
+        self.assertEqual(listed(self.client), ["机械圣盾"])  # one per line
+        self.assertEqual(listed(self.client, all=1), ["机械圣盾", "机械圣盾"])
+        self.assertEqual([g["likes"] for g in self.client.get("/api/v2/web/guides",
+                                                                params={"all": 1, "sort": "likes"}).json()["guides"]],
+                         [1, 0])
 
     def test_owner_imports_a_whole_file(self):
         many = "作者：甲\n许可：CC0 1.0\n\n" + "".join(GUIDE.replace("机械圣盾", f"变体{i}") for i in range(12))
@@ -264,16 +386,23 @@ class NodeTest(LowWork):
                                                       "license": "CC0 1.0"}).json()
         self.assertEqual(bad["unknown"], ["拔线鸡"])
         self.assertIn("对不上", bad["error"])
-        self.assertIn("还没有对局数据", self.client.get("/cards").text)
+        self.assertEqual(self.client.get("/api/v2/web/cards").json(), {"boards": 0, "builds": [], "cards": []})
         publish(self.client)
         self.push(self.items())
-        page = self.client.get("/cards").text
-        self.assertIn("统计 2 局", page)
-        self.assertIn("/cards/偏折机器人", page)
-        one = self.client.get("/cards/偏折机器人").text
-        self.assertIn("常一起出现", one)
-        self.assertIn("机械圣盾", one)  # the guide that uses it
-        self.assertEqual(self.client.get("/cards/没有这张").status_code, 404)
+        web = self.client.get("/api/v2/web/cards").json()
+        self.assertEqual(web["boards"], 2)
+        rows = {c["name"]: c for c in web["cards"]}
+        self.assertEqual((rows["偏折机器人"]["boards"], rows["偏折机器人"]["places"][0]), (1, 1))
+        self.assertEqual({c["tier"] for c in self.client.get("/api/v2/web/cards?tier=3").json()["cards"]}, {3})
+        one = self.client.get("/api/v2/web/cards/偏折机器人").json()
+        self.assertEqual((one["tier"], one["tribes"]), (3, [{"key": "MECHANICAL", "zh": "机械"}]))
+        self.assertTrue(one["together"])
+        self.assertEqual([(g["name"], g["role"]) for g in one["guides"]], [("机械圣盾", "core")])  # the guide that uses it
+        self.assertEqual(self.client.get("/api/v2/web/cards/没有这张").status_code, 404)
+        pool = self.client.get("/api/v2/web/pool").json()
+        self.assertIn(["偏折机器人", 3, ["机械"]], pool["cards"])
+        self.assertIn("厨师曲奇", pool["heroes"])
+        self.assertEqual(self.client.get("/api/v2/web/nodes").json()["peers"], [])
 
 
 class ReplicationTest(LowWork):
@@ -300,7 +429,7 @@ class ReplicationTest(LowWork):
         self.ca.post("/api/v2/items", json={"items": [
             it.make(player.for_game(r["lobby"]), "game", r, day=r["day"]) for r in self.records]})
         gid = publish(self.ca)
-        self.ca.post(f"/guides/{gid}/like")
+        like(self.ca, gid)
         a = ClientPeer(self.ca, "http://a")
         got = sync.pull(self.b.db, a)
         self.assertEqual(got, {"new": 4})
@@ -311,7 +440,7 @@ class ReplicationTest(LowWork):
         self.assertEqual(self.cb.get("/api/v2/buckets").json(), self.ca.get("/api/v2/buckets").json())
 
         # a like made on B reaches A too
-        self.cb.post(f"/guides/{gid}/like")
+        like(self.cb, gid)
         self.assertEqual(sync.pull(self.a.db, ClientPeer(self.cb, "http://b")), {"new": 1})
         self.assertEqual(self.ca.get("/api/v2/guides").json()["guides"][0]["likes"], 2)
 

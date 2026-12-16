@@ -71,22 +71,40 @@ def bucket_hash(ids) -> str:
 
 class ItemStore:
     def __init__(self, path):
-        self.db = sqlite3.connect(str(path), check_same_thread=False)
+        self.path = str(path)
+        self._local = threading.local()
+        self._conns: list[sqlite3.Connection] = []
+        self.lock = threading.RLock()  # one writer at a time; readers use their own connections
+        self._cache: dict[tuple, tuple] = {}  # (name, connection) -> (data_version, value)
+        self.db.execute("PRAGMA journal_mode = WAL")
         self.db.executescript(SCHEMA)
-        self.lock = threading.RLock()  # one writer; FastAPI runs sync endpoints in a thread pool
-        self._cache: dict[str, tuple] = {}  # name -> (data_version, value)
+
+    @property
+    def db(self) -> sqlite3.Connection:
+        """This thread's connection (FastAPI runs sync endpoints in a thread pool; queries that
+        interleave on one connection return wrong rows)."""
+        c = getattr(self._local, "db", None)
+        if c is None:
+            c = self._local.db = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
+            self._conns.append(c)
+        return c
 
     def close(self):
-        self.db.close()
+        for c in self._conns:
+            c.close()
+        self._conns.clear()
+        self._local = threading.local()
 
     def _cached(self, name: str, make):
-        """Results that hold until the database changes (other processes write too)."""
-        version = (self.db.execute("PRAGMA data_version").fetchone()[0], self.db.total_changes)
-        hit = self._cache.get(name)
+        """Results that hold until the database changes (other processes write too). A data
+        version means something only on its own connection, so each connection has its own."""
+        db = self.db
+        version = (db.execute("PRAGMA data_version").fetchone()[0], db.total_changes)
+        hit = self._cache.get((name, id(db)))
         if hit is not None and hit[0] == version:
             return hit[1]
         value = make()
-        self._cache[name] = (version, value)
+        self._cache[(name, id(db))] = (version, value)
         return value
 
     def meta(self, key: str, make=None) -> str | None:

@@ -10,6 +10,10 @@
 
 节点是一个进程加一个 SQLite 数据库文件，用 FastAPI（Python 网页框架）写成，一台很小的服务器就够用。
 
+网页是一个单页应用（SPA，浏览器里只加载一次、之后换页不再整页刷新的网页）：源码在 `node/web`，构建结果提交在 `node/compassnode/static`，所以只跑节点不需要 Node.js（JavaScript 运行环境）。节点对每个页面路径都返回同一个外壳，数据从 `/api/v2/web/` 取（见 [protocol.md](../docs/protocol.md) 的“网页”一节）。网页不向别的网站发任何请求：没有外部脚本、字体和图片，也没有卡图。
+
+前端选型：SvelteKit 3（Svelte 官方的网页应用框架；Svelte 5 用 runes 写响应式状态，组件编译成原生 JavaScript，不带虚拟 DOM 运行时）、Vite 8（前端构建工具）、TypeScript 6（带类型检查的 JavaScript）、Tailwind CSS 4（按类名写样式的 CSS 工具）。全站的脚本 gzip 压缩后共 74 KB，手机上也快；图表是几个手写的 SVG（矢量图）组件，几种小图不值得再引一个图表库。
+
 ## 运行
 
 用 Docker（容器运行工具）。要在仓库根目录构建，因为节点要用浮窗的卡牌表和攻略解析：
@@ -39,6 +43,7 @@ COMPASSNODE_DB=/path/compassnode.sqlite PYTHONPATH=.:node node/.venv/bin/uvicorn
 | `COMPASSNODE_DB` | `compassnode.sqlite`（镜像里是 `/data/compassnode.sqlite`） | 数据库文件 |
 | `COMPASSNODE_NAME` | 酒馆罗盘社区 | 网页上显示的名字 |
 | `COMPASSNODE_PEERS` | 空 | 要关注的节点地址，用逗号隔开。每 10 分钟复制一次 |
+| `COMPASSNODE_RELEASES` | 浮窗的 GitHub 发布页 | 镜像浮窗更新的来源，每小时取一次，存在数据库旁边的 `release/`；空值不镜像 |
 
 新节点关注一个已有的节点后，第一次复制就会拿到它的全部数据。
 
@@ -73,3 +78,15 @@ docker exec compassnode python -m compassnode import 作者名 /tmp/g.txt
 uv pip install --python node/.venv/bin/python -r node/requirements-dev.txt
 PYTHONPATH=. node/.venv/bin/python -m unittest discover -s node/nodetests -t node
 ```
+
+网页（需要 Node.js 22.17 以上和 pnpm 12，pnpm 是 Node.js 的包管理工具）：
+
+```sh
+cd node/web
+pnpm install
+COMPASSNODE_URL=http://127.0.0.1:8000 pnpm dev   # 开发服务器，接口转给这个节点
+pnpm check && pnpm lint                          # 类型检查，格式和代码检查
+pnpm build                                       # 写到 node/compassnode/static
+```
+
+`pnpm check` 用 svelte-check（Svelte 的类型检查工具），`pnpm lint` 用 Prettier（代码格式化工具）和 ESLint（JavaScript 代码检查工具）。改了 `node/web` 就重新 `pnpm build`，把 `node/compassnode/static` 和源码一起提交。同样的源码构建出的文件逐字节相同（版本号取源码的哈希），所以没改源码时重新构建不会产生改动。Docker 镜像总是从源码重新构建网页，不用提交的那份。

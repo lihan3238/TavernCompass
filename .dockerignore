@@ -13,3 +13,5 @@ guides
 *.jsonl
 AGENTS.local.md
 CLAUDE.local.md
+**/node_modules
+node/web/.svelte-kit

@@ -23,6 +23,7 @@
 ## 检查
 
 - `python3 -m unittest discover -s tests -t .` 和 `python3 -m pyflakes taverncompass tests node/compassnode node/nodetests tools/*.py tools/remote/*.py` 都要过；改了 `node/` 或 `share.py` 还要过 `PYTHONPATH=. node/.venv/bin/python -m unittest discover -s node/nodetests -t node`（虚拟环境按 `node/requirements-dev.txt` 用 uv 建）。
+- 节点网页的源码在 `node/web`（SvelteKit），改了要在那里过 `pnpm check` 和 `pnpm lint`，再 `pnpm build`，把生成的 `node/compassnode/static` 和源码一起提交：不跑 Docker 的站长只用提交的这份。
 - 动了解析或状态的改动，用改前改后的代码跑同一批日志比对输出（战斗输入、回合记录、名次、对手）。
 - Windows 上才有的代码路径（`IS_WIN` 分支、窗口句柄）Linux 测试跑不到：这类改动在 Linux 上至少要让同一段 Python 逻辑执行一遍（例如 `overlay.restack` 在平台判断前先读窗口状态），在 Windows 上跑起来后马上看 `%APPDATA%\TavernCompass\error.log`。Tk 回调里的异常不会让程序退出，但会让那个 `after` 循环停掉，所以循环体都包在 try 里再重新排程。
 - 新情形（Duos、投降、英雄重随、观战等）先用 `make_fixture.py` 把那局做成匿名夹具，再加测试。

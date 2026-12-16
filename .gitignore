@@ -42,3 +42,7 @@ CLAUDE.local.md
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Training (ai/)
+ai/arena/target/
+ai/runs/
