@@ -158,13 +158,23 @@ fn find(id: &str, unknown: &mut Vec<String>) -> Option<CardId> {
 }
 
 /// The card an enchantment comes from, if its effect should come along: "BG32_172e" is the
-/// Magnetic Automaton on a host, "BG34_Giant_677_Ge" a golden one, "..._000t7e2" a Dark Gift.
+/// Magnetic Automaton on a host, "BG34_Giant_677_Ge" a golden one, "..._000t7e2" a Dark Gift,
+/// "BG37_900e" the Deathrattle an Unholy Ritual gave (one each: they stack, though the engine's
+/// spell attaches one only). Battlecruiser Upgrades go by their numbers (`upgrades`).
 fn attachment(ench: &str) -> Option<CardId> {
     let base = ench.trim_end_matches(|c: char| c.is_ascii_digit()).strip_suffix('e')?;
     let c = db().find(base)?;
     let d = db().get(c);
-    (d.kind == CardKind::DarkGift || (d.kind == CardKind::Minion && d.kw.has(Kw::MAGNETIC))).then_some(c)
+    let deathrattle = d.kind == CardKind::TavernSpell && !base.starts_with("BG31_HERO_801pt")
+        && script(c).is_some_and(|s| s.deathrattle.is_some());
+    (d.kind == CardKind::DarkGift || (d.kind == CardKind::Minion && d.kw.has(Kw::MAGNETIC)) || deathrattle).then_some(c)
 }
+
+/// Enchantments whose engine card does more than the game does now, and how many of them one
+/// engine card stands for. Unholy Ritual summons one Skeleton (a hotfix: one excess summon per
+/// Ritual in the log), the engine's two: half as many, rounded up. Drop an entry when the engine
+/// has the game's number.
+const PER_ENGINE_CARD: [(&str, usize); 1] = [("BG37_900e", 2)];
 
 /// Jim Raynor's Battlecruiser carries one enchantment per Upgrade family, its number what the
 /// family does now ("BG31_HERO_801ptce" 3: Yamato Cannon deals 3 at Start of Combat). The engine
@@ -195,6 +205,16 @@ fn upgrades(ench: &str, total: i32) -> Vec<CardId> {
     out
 }
 
+/// A power the log shows as the choice made with it, which the engine keeps as the counter of
+/// the plain power: Bru'kan's "BG22_HERO_001p_t4" is the Lightning Invocation chosen for the
+/// next combat (Elements 1-4: Earth, Fire, Water, Lightning).
+fn chosen_power(id: &str) -> (&str, i32) {
+    match id.strip_prefix("BG22_HERO_001p_t").and_then(|k| k.parse::<i32>().ok()) {
+        Some(k) if (1..=4).contains(&k) => ("BG22_HERO_001p", k),
+        _ => (id, 0),
+    }
+}
+
 /// Hero powers aimed at a friendly minion in the shop whose Start of Combat acts on it, with the
 /// enchantment that marks that minion in the log. The engine keeps the target's entity id in the
 /// power's counter (Teron Gorefiend: destroy it, then resummon a copy).
@@ -217,8 +237,12 @@ fn counter_for(g: &mut Game, p: usize, x: &Minion, data: &[i32]) -> Option<i32> 
 fn build_minion(g: &mut Game, p: usize, m: &MinionIn, unknown: &mut Vec<String>, unmatched: &mut Vec<String>) -> Option<Minion> {
     let card = find(&m.card, unknown)?;
     let mut x = g.with_recruit(p, |c| c.new_minion(0, card));
+    let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
     for (i, e) in m.ench.iter().enumerate() {
-        if let Some(a) = attachment(e) {
+        let k = seen.entry(e.as_str()).or_default();
+        *k += 1;
+        let per = PER_ENGINE_CARD.iter().find(|(id, _)| id == e).map_or(1, |(_, n)| *n);
+        if let Some(a) = attachment(e).filter(|_| (*k - 1) % per == 0) {
             x.attach(a, 0);
         }
         for a in upgrades(e, m.ench_data.get(i).copied().unwrap_or(0)) {
@@ -263,8 +287,12 @@ fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, unmat
         }
     }
     for (slot, hp) in s.powers.iter().enumerate() {
-        if let Some(c) = find(hp, unknown) {
+        let (id, choice) = chosen_power(hp);
+        if let Some(c) = find(id, unknown) {
             g.players[p].set_hero_power(slot, c);
+            if let Some(h) = g.players[p].power_of_mut(c).filter(|_| choice != 0) {
+                h.counter = choice;
+            }
         }
     }
     g.players[p].tier = s.tier.clamp(1, 7);

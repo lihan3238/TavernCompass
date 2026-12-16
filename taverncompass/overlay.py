@@ -5,7 +5,7 @@ import sys
 import tkinter as tk
 from tkinter import font as tkfont
 
-from .panels.base import Panel
+from .panels.base import SEP, Panel
 
 COLORS = {"": "#e8e6e3", "bold": "#e8e6e3", "dim": "#8b93a1", "gold": "#e0b252", "good": "#6fcf97", "bad": "#eb6f6f",
           "hot": "#f2c45a", "alert": "#ff8a80", "win": "#7ee2a8"}
@@ -337,16 +337,29 @@ class Overlay:
         return True
 
     # --- content ------------------------------------------------------------------------
-    def _cell(self, text, style, row, col, font, columnspan=1, action=""):
+    def _cell(self, text, style, row, col, font, columnspan=1, action="", parts=()):
+        if parts:  # one line in pieces styled apart (a card in the shop lit up among the others)
+            box = tk.Frame(self.body, bg=BG)
+            box.grid(row=row, column=col, columnspan=columnspan, sticky="w", padx=(0, 10))
+            self._bind(box, action)
+            gap = font.measure(SEP)
+            for i, p in enumerate(parts):
+                self._label(box, p.text, p.style, font, action).pack(
+                    side="left", padx=(gap if i else 0, 0), pady=1 if p.style in CHIP else 0)
+            return
+        self._label(self.body, text, style, font, action).grid(
+            row=row, column=col, columnspan=columnspan, sticky="w", padx=(0, 10), pady=1 if style in CHIP else 0)
+
+    def _label(self, parent, text, style, font, action) -> tk.Label:
         chip = CHIP.get(style)
-        lab = tk.Label(self.body, text=text, bg=chip[0] if chip else BG, fg=COLORS.get(style, COLORS[""]), font=font,
+        lab = tk.Label(parent, text=text, bg=chip[0] if chip else BG, fg=COLORS.get(style, COLORS[""]), font=font,
                        anchor="w", padx=4 if chip else 0, cursor="hand2" if action else "")
-        lab.grid(row=row, column=col, columnspan=columnspan, sticky="w", padx=(0, 10), pady=1 if chip else 0)
         self._bind(lab, action)
         if chip and (style, text) not in self._seen:  # new on the screen: blink to catch the eye
             self._blink(lab, chip, BLINKS)
         if chip:
             self._now_seen.add((style, text))
+        return lab
 
     def _blink(self, lab, chip, left):
         if left <= 0:
@@ -458,7 +471,7 @@ class Overlay:
                 else:
                     font = self.bold if cell.style == "bold" else self.font
                 span = width - c if c == len(row) - 1 else 1  # last cell takes the remaining columns
-                self._cell(cell.text, cell.style, r, c, font, span, cell.action)
+                self._cell(cell.text, cell.style, r, c, font, span, cell.action, cell.parts)
             r += 1
         for cell in panel.footer:
             self._cell(cell.text, cell.style, r, 0, self.small, width)

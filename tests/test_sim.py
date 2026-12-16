@@ -356,6 +356,49 @@ class BgsimTest(unittest.TestCase):
         finally:
             sim.close()
 
+    def test_brukan_element(self):
+        """Bru'kan's power shows the Element chosen ("_t4": Lightning, 1 damage to 5 random enemy
+        minions at Start of Combat). Our three big minions tied with seven small ones: a tie only
+        once the Lightning has hit them, not the sure win of a power that does nothing."""
+        from taverncompass.sim import Simulator
+
+        def m(card, atk, hp, tier, **kw):
+            return {"card": card, "atk": atk, "hp": hp, "max_hp": hp, "tier": tier, "kw": kw}
+        us = {"hero": "BG22_HERO_201", "powers": ["BG22_HERO_201p"], "tier": 6, "health": 27,
+              "minions": [m("BG37_016", 10, 10, 4, DEATHRATTLE=1), m("BG37_888", 17, 17, 6, WINDFURY=1),
+                          m("BG37_Giant_911", 11, 12, 3)]}
+        them = {"hero": "BG22_HERO_001", "powers": ["BG22_HERO_001p_t4"], "tier": 4, "health": 30,
+                "minions": [m("BG37_400", 4, 4, 1), m("BGS_004", 9, 10, 1), m("BG26_174", 6, 9, 2),
+                            m("BG27_556", 4, 5, 3), m("BG34_Giant_584", 6, 8, 3, TAUNT=1, DEATHRATTLE=1),
+                            m("BGS_004", 3, 4, 1), m("BG31_149", 4, 3, 1, REBORN=1)]}
+        sim = Simulator(BGSIM)
+        try:
+            self.assertEqual(sim.run(us, dict(them, powers=[]), 1000, 1, False, 7)["win"], 1000)
+            ans = sim.run(us, them, 1000, 1, False, 7)
+            self.assertEqual(ans["loss"], 0)
+            self.assertGreater(ans["tie"], 100)
+        finally:
+            sim.close()
+
+    def test_unholy_rituals_stack(self):
+        """Each Unholy Ritual on an Undead is its own enchantment and Deathrattle (a Deathly Striker
+        carried ten), and summons one Skeleton (the engine's two: half as many go in). Our 1/1 with
+        four of them leaves four Skeletons, enough for a 1/4; with two, two are not."""
+        from taverncompass.sim import Simulator
+        them = {"hero": "BG21_HERO_030", "tier": 2, "health": 30,
+                "minions": [{"card": "BG22_001t2", "atk": 1, "hp": 4, "max_hp": 4, "tier": 1}]}
+
+        def us(rituals):
+            return {"hero": "BG31_HERO_006", "tier": 2, "health": 30,
+                    "minions": [{"card": "BG25_011", "atk": 1, "hp": 1, "max_hp": 1, "tier": 2,
+                                 "kw": {"DEATHRATTLE": 1}, "ench": ["BG37_900e"] * rituals}]}
+        sim = Simulator(BGSIM)
+        try:
+            self.assertEqual(sim.run(us(2), them, 300, 1, False, 6)["loss"], 300)
+            self.assertEqual(sim.run(us(4), them, 300, 1, False, 6)["win"], 300)
+        finally:
+            sim.close()
+
     def test_trinkets(self):
         """Eternal Portrait gives Eternal Knights Taunt and Reborn at Start of Combat: the knight
         trades with the 1/6 twice and wins."""

@@ -103,15 +103,27 @@ class BookTest(unittest.TestCase):
         g.tier = 2  # every missing one is above tier 2: no odds line
         self.assertNotIn("出货", ingame.guide_block(g, self.book.matches(g.lobby_races, g.owned)).text())
         g.tier = 5
-        self.assertIn("[攻略] 流派 机械发射机  1/4  T1  换 | 商店有 |", text)  # a missing core card is for sale
+
+        def lit(g, pinned=None):  # the cards lit up where the guide lists them: (row label, card, style)
+            p = ingame.guide_block(g, self.book.matches(g.lobby_races, g.owned, pinned=pinned), guide=(pinned, False))
+            return [(r[0].text, x.text, x.style) for r in p.rows for x in r[-1].parts if x.style != r[-1].style]
+        self.assertEqual(lit(g), [("", "⑤报废废铁回收机", "hot")])  # a missing core card is for sale, on its line
         g.shop_slots = list(g.shop)
         self.assertEqual(ingame.shop_marks(g, self.book.matches(g.lobby_races, g.owned)), [(0, 2, "攻略")])
         g.shop = ["拔线机", "小鬼"]  # one we have, not golden yet: a triple is still to come
-        self.assertIn("商店有", ingame.guide_block(g, self.book.matches(g.lobby_races, g.owned)).text())
+        self.assertEqual(lit(g), [("有", "①拔线机", "hot")])
         g.golden = ["拔线机"]  # golden already: nothing to buy, reroll
-        self.assertNotIn("商店有", ingame.guide_block(g, self.book.matches(g.lobby_races, g.owned)).text())
+        self.assertEqual(lit(g), [])
         g.shop, g.golden = ["报废废铁回收机", "小鬼"], []
         self.assertNotIn("辅助", text)  # the support cards only for a comp you picked
+        g.shop = ["吵吵模组", "小鬼"]  # ... or the ones for sale: those stand out less than core cards
+        self.assertEqual(lit(g), [("辅助", "②吵吵模组", "gold")])
+        self.assertNotIn("坎格尔", ingame.guide_block(g, self.book.matches(g.lobby_races, g.owned)).text())
+        mech = self.book.matches(g.lobby_races, g.owned)[0].comp.key
+        self.assertEqual(lit(g, pinned=mech), [("辅助", "②吵吵模组", "gold")])  # picked: the whole list, one lit
+        self.assertIn("坎格尔", ingame.guide_block(g, self.book.matches(g.lobby_races, g.owned, pinned=mech),
+                                                  guide=(mech, False)).text())
+        g.shop = ["报废废铁回收机", "小鬼"]
         self.assertIn("备选 海盗  0/1", text)
         g.shop.append("顶尖大盗")  # the alternate's core card: not this comp's, so not lit up
         self.assertNotIn("顶尖大盗", ingame.guide_block(g, self.book.matches(g.lobby_races, g.owned)).text())

@@ -34,17 +34,21 @@ def guide_rows(game: BgGame, matches, pinned: str | None = None, listing: bool =
         rows += text_rows("", "✓ 自动" if pinned is None else "自动",
                           "gold" if pinned is None else "dim", "guide:auto")
         return rows
-    if wanted_in_shop(game, c):  # buy before you reroll; which one the marks on the cards say
-        rows.append([Cell("商店有", "hot")])
-    rows += card_rows("有", top.have, "good")  # on the board or in hand
-    rows += card_rows("缺", top.missing)
+    # Core cards in the shop still worth buying light up where they are listed: buy before you reroll
+    lit = {n for n in game.shop if wanted(game, c, n)}
+    rows += card_rows("有", top.have, "good", lit)  # on the board or in hand
+    rows += card_rows("缺", top.missing, "", lit)
     p = refresh_any(game, top.missing) if top.missing else 0.0
     if p > 0:  # the missing ones at or below your tier, of this lobby's tribes
         rows += text_rows("刷新", f"{p:.0%} 出货" if p >= 0.01 else "不到 1% 出货")
     # Core cards of tribes this lobby does not have: they cannot come (guessed tribes: may not)
     rows += card_rows("本局没有" if game.races_certain else "可能没有", top.gone, "dim")
+    # Support cards in the shop stand out less than core ones: worth a look, not a sure buy
+    extra = {n for n in game.shop if n in c.extra and n not in game.golden}
     if chosen:  # the full list only for a comp you picked
-        rows += card_rows("辅助", c.extra, "dim")
+        rows += card_rows("辅助", c.extra, "dim", extra, "gold")
+    elif extra:
+        rows += card_rows("辅助", [n for n in c.extra if n in extra], "dim", extra, "gold")
     if c.timing:
         rows += text_rows("成型", c.timing)
     if not chosen and len(matches) > 1:
@@ -56,10 +60,6 @@ def guide_rows(game: BgGame, matches, pinned: str | None = None, listing: bool =
 def wanted(game: BgGame, comp, name: str) -> bool:
     """A core card of the comp you follow that is still worth buying: missing, or not golden yet."""
     return name in comp.core and name not in game.golden
-
-
-def wanted_in_shop(game: BgGame, comp) -> bool:
-    return any(wanted(game, comp, n) for n in game.shop)
 
 
 def damage(tier: int, board, cap: int | None) -> tuple[int, bool]:

@@ -13,6 +13,7 @@ class Cell:
     text: str
     style: str = ""  # "", "dim", "good", "bad", "gold", "bold"; on a chip: "hot" (in the shop now), "alert", "win"
     action: str = ""  # clickable: passed to Session.action, e.g. "tier:3"
+    parts: list = field(default_factory=list)  # [Cell]: `text` in pieces styled apart, SEP between them
 
 
 @dataclass
@@ -76,14 +77,24 @@ LINE_CHARS = 10  # characters a line in the narrow windows beside the play area
 
 def tiered(names) -> list[str]:
     """Card names by tavern tier, each marked with it: "③拔线机"."""
+    return [m for m, _ in tiered_pairs(names)]
+
+
+def tiered_pairs(names) -> list[tuple[str, str]]:
+    """(marked, name) by tavern tier: ("③拔线机", "拔线机")."""
     tiers = cards.tier_by_name()
     marked = [(tiers.get(n, 0), i, n) for i, n in enumerate(names)]
-    return [(TIER_MARK[t - 1] if 1 <= t <= 7 else "") + n for t, _, n in sorted(marked)]
+    return [((TIER_MARK[t - 1] if 1 <= t <= 7 else "") + n, n) for t, _, n in sorted(marked)]
 
 
-def card_rows(label: str, names, style: str = "") -> list:
-    """Cards by tavern tier, as many a line as fit (the windows sit in the strips beside the game)."""
-    return [[Cell(label if i == 0 else "", "dim"), Cell(line, style)] for i, line in enumerate(pack(tiered(names), LINE_CHARS))]
+def card_rows(label: str, names, style: str = "", lit=(), lit_style: str = "hot") -> list:
+    """Cards by tavern tier, as many a line as fit (the windows sit in the strips beside the game).
+    Those in `lit` (in the shop now) stand out in `lit_style`."""
+    rows = []
+    for i, line in enumerate(pack_lines(tiered_pairs(names), LINE_CHARS, text=lambda p: p[0])):
+        parts = [Cell(m, lit_style if n in lit else style) for m, n in line] if any(n in lit for _, n in line) else []
+        rows.append([Cell(label if i == 0 else "", "dim"), Cell(SEP.join(m for m, _ in line), style, parts=parts)])
+    return rows
 
 
 def watched(title: str, game: BgGame) -> str:
@@ -235,11 +246,16 @@ def text_rows(label: str, text: str, style: str = "", tag: str | None = None, la
 
 def pack(names, width: int) -> list[str]:
     """Names joined two spaces apart, as many a line as fit in `width` characters (a long one alone)."""
-    lines, cur = [], ""
-    for n in names:
-        if cur and len(cur) + 2 + len(n) > width:
+    return [SEP.join(line) for line in pack_lines(names, width)]
+
+
+def pack_lines(items, width: int, text=str) -> list[list]:
+    """Items as many a line as fit in `width` characters with SEP between them (a long one alone)."""
+    lines, cur = [], []
+    for x in items:
+        if cur and len(SEP.join(map(text, cur + [x]))) > width:
             lines.append(cur)
-            cur = n
+            cur = [x]
         else:
-            cur = f"{cur}  {n}" if cur else n
+            cur.append(x)
     return lines + ([cur] if cur else [])
