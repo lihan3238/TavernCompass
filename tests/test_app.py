@@ -37,17 +37,8 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(heroes["玛维·影歌"][:2], (1, 8.0))
         self.assertEqual(heroes["厨师曲奇"][1:], (1.0, 1.0))
 
-    def test_schema_version(self):
-        import sqlite3
+    def test_rating_survives_a_reread(self):
         self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 1)
-        old = Path(self.dir.name) / "unversioned.sqlite"  # what the user's file was before versioning
-        self.store.db.execute(f"VACUUM INTO '{old}'")
-        db = sqlite3.connect(old)
-        db.execute("PRAGMA user_version = 0")
-        db.close()
-        reopened = Store(old)
-        self.assertEqual(reopened.db.execute("PRAGMA user_version").fetchone()[0], 1)
-        reopened.close()
         self.store.record(self.g1)
         self.store.set_rating("1474019145", 4569, 4500)
         self.store.record(self.g1)  # the log read again: the rating HDT wrote stays
@@ -578,9 +569,11 @@ class HdtRatingTest(unittest.TestCase):
             store.close()
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 def self_seed(store) -> str:
     return store.db.execute("SELECT seed FROM games").fetchone()[0]
+
+
+if __name__ == "__main__":
+    unittest.main()

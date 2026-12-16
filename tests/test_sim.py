@@ -38,8 +38,7 @@ class OddsTest(unittest.TestCase):
         self.assertEqual(odds(ans, US, THEM, cap=None, ghost=True).lethal_them, 0.0)  # a ghost cannot die
         self.assertEqual((o.dealt, o.taken), ((12, 13), (6, 8)))  # 10th to 90th percentile of each histogram
         self.assertEqual((capped.dealt, capped.taken), ((5, 5), (5, 5)))
-        rows = [[c.text for c in r] for r in ingame.fight_rows(o)]
-        self.assertEqual(rows[:2], [["本场", "胜 50%  平 10%  负 40%"], ["伤害", "赢了打 12–13  输了掉 6–8"]])
+        self.assertEqual((ingame.odds_text(o), ingame.damage_text(o)), ("胜 50%  平 10%  负 40%", "赢了打 12–13  输了掉 6–8"))
 
     def test_rows(self):
         g = ev.BgGame(hero_card="H", turn=7)
@@ -238,7 +237,7 @@ class WorkerTest(unittest.TestCase):
 
 
 class PoolTest(unittest.TestCase):
-    def test_refresh_odds(self):
+    def test_refresh_chance(self):
         from taverncompass import pool
         from taverncompass.events import Minion, Opponent
         g = ev.BgGame(hero_card="H", tier=2)
@@ -250,10 +249,10 @@ class PoolTest(unittest.TestCase):
         g.owned = [name]
         g.opponents = {2: Opponent(player_id=2, board=[Minion("X", name, 1, 1, golden=True)])}
         self.assertEqual(pool.taken(g)[name], 4)  # ours, and a golden one (3 copies)
-        before = pool.refresh_odds(ev.BgGame(hero_card="H", tier=2, confirmed_races=g.confirmed_races), [name])[name]
-        after = pool.refresh_odds(g, [name])[name]
+        before = pool.refresh_any(ev.BgGame(hero_card="H", tier=2, confirmed_races=g.confirmed_races), [name])
+        after = pool.refresh_any(g, [name])
         self.assertTrue(0 < after < before < 1)  # fewer copies left: less likely
-        self.assertEqual(pool.refresh_odds(g, ["没有这张卡"]), {"没有这张卡": 0.0})
+        self.assertEqual(pool.refresh_any(g, ["没有这张卡"]), 0.0)
         # drawn without replacement: 2 wanted copies among 4, a shop of 2 -> 1 - C(2,2)/C(4,2) = 5/6
         self.assertAlmostEqual(pool._none_shown({"a": 1, "b": 1, "c": 2}, ["a", "b"], 2), 1 / 6)
         both = pool.refresh_any(g, [name, next(n for n in offered if n != name)])

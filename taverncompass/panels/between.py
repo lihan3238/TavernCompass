@@ -95,7 +95,7 @@ def review(game: BgGame) -> Panel | None:
 
 
 def game_end(game: BgGame, rating=None, session=(), shown: str | None = None) -> Panel:
-    """rating: (before, after) from HDT, or None while unknown; session: store.Store.session(),
+    """rating: (before, after) read from the game's memory or HDT's file, or None while unknown; session: store.Store.session(),
     listed under the result."""
     if game.completed:
         result = Cell(f"第 {game.placement} 名", place_style(game.placement))

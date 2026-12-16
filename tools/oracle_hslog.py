@@ -44,14 +44,11 @@ def summarize(tree):
                     # made dozens of times in shops and combats and outnumber a real tribe
                     races.setdefault(r, set()).add(pk.card_id)
         elif isinstance(pk, packets.Choices):
-            if pk.player is not None:
-                pass
             ent = lambda e: g.find_entity_by_id(e)
             out["choices"].append({
                 "id": pk.id, "type": ChoiceType(pk.type).name if pk.type is not None else None,
                 "source": ent(pk.source).card_id if pk.source and ent(pk.source) and pk.source != g.id else "",
                 "options": [ent(e).card_id for e in pk.choices],
-                "player": str(pk.player),
             })
         elif isinstance(pk, packets.ChosenEntities):
             for c in out["choices"]:
@@ -67,7 +64,6 @@ def summarize(tree):
     out["races_top5"] = sorted(r for r, _ in sorted(out["race_counts"].items(), key=lambda kv: -kv[1])[:5])
     out["state"] = State(g.tags.get(GameTag.STATE, 0)).name
     out["seed"] = g.tags.get(GameTag.GAME_SEED)
-    out["local_name"] = local.name
     return out
 
 # hslog keeps player identity across games in one file and rejects the PlayerID change

@@ -47,9 +47,6 @@ def summarize(events):
         out.append(item)
     return out
 
-# Two games. In the second, two of the last three players die in the same round (turn 12): at our
-# PLAYSTATE=LOST we hold a provisional 2nd, and right after it the game moves us to 3rd and the
-# other one to 2nd. HDT: 5th, then 3rd.
 # We left from the menu in the shop phase of turn 3 (15:17:14): our player entity gets tag 3479 and
 # our hero place 8, and the client leaves the game: no PLAYSTATE=LOST, no STATE=COMPLETE. The next
 # game's CREATE_GAME follows. No HDT record (it was not running).
@@ -79,5 +76,8 @@ BATTLECRUISER_FOLDER = "Hearthstone_2026_12_16_11_35_11"
 AKAZAMZARAK = Path(__file__).parent / "fixtures" / "bg_akazamzarak_secret.Power.log.gz"
 AKAZAMZARAK_FOLDER = "Hearthstone_2026_12_16_14_37_39"
 
+# Two games. In the second, two of the last three players die in the same round (turn 12): at our
+# PLAYSTATE=LOST we hold a provisional 2nd, and right after it the game moves us to 3rd and the
+# other one to 2nd. HDT: 5th, then 3rd.
 SHARED_ROUND = Path(__file__).parent / "fixtures" / "bg_shared_round.Power.log.gz"
 SHARED_ROUND_FOLDER = "Hearthstone_2026_12_14_23_05_21"

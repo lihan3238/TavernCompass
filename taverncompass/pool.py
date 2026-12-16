@@ -5,7 +5,7 @@ Every player draws from one pool. Each minion has a number of copies set by its 
 minion holds 3); a refresh shows SHOP_MINIONS[tier] minions drawn from the copies left at or
 below your tier, of the lobby's tribes and neutral ones. We see the copies we hold (board, hand)
 and each opponent's board from our last fight with them, so the copies left are an upper bound
-and the odds an estimate: the panels say "约".
+and so are the odds.
 """
 from __future__ import annotations
 
@@ -59,14 +59,7 @@ def _none_shown(left: dict[str, int], names, slots: int) -> float:
     return comb(total - want, slots) / comb(total, slots) if total else 1.0
 
 
-def refresh_odds(game: BgGame, names) -> dict[str, float]:
-    """Chance that one refresh shows at least one copy of each named minion (0 for one above your
-    tier or not in this lobby)."""
-    left = _left(game)
-    slots = SHOP_MINIONS.get(game.tier, 6)
-    return {n: 1 - _none_shown(left, [n], slots) for n in names}
-
-
 def refresh_any(game: BgGame, names) -> float:
-    """Chance that one refresh shows at least one of the named minions."""
+    """Chance that one refresh shows at least one of the named minions (0 for ones above your tier
+    or not in this lobby)."""
     return 1 - _none_shown(_left(game), names, SHOP_MINIONS.get(game.tier, 6))

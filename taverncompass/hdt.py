@@ -37,7 +37,6 @@ def parse_time(s: str) -> float | None:
 class HdtGame:
     start: float
     hero: str
-    placement: int | None
     rating: int | None
     rating_after: int | None
     duos: bool
@@ -72,8 +71,7 @@ class HdtResults:
             start = parse_time(g.get("StartTime", ""))
             if start is None:
                 continue
-            games.append(HdtGame(start, g.get("Hero", ""), _int(g.get("Placemenent") or g.get("Placement")),
-                                 _int(g.get("Rating")), _int(g.get("RatingAfter")),
+            games.append(HdtGame(start, g.get("Hero", ""), _int(g.get("Rating")), _int(g.get("RatingAfter")),
                                  g.get("Duos") == "True", g.get("FriendlyGame") == "True"))
         self.games = games
         return True

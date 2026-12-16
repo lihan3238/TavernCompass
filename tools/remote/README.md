@@ -15,6 +15,8 @@ export TC_HOST=local          # 或者：就在运行这个 WSL 的 Windows 上�
 | `watch.sh` | 每 20 秒检查一次，每有变化打一行：开局、结束（附 HDT 的名次和分数）、`error.log` 增长、浮窗或炉石的进程起停 |
 | `postgame.sh` | 一局结束后，取回日志、HDT 结果和浮窗的 trace，比较本程序、hslog（HearthSim 的日志解析库，用作对照）和 HDT 给出的名次、英雄、终局阵容和分数，再评估模拟准确率；每局的商店抽牌累积到 `~/.local/share/taverncompass/pool-draws.jsonl`，用 `tools/pooleval.py` 检验刷新概率 |
 | `ps.sh 脚本.ps1` | 在那边运行一个 PowerShell 脚本 |
+| `local.sh` | `TC_HOST=local` 时由上面的脚本载入：不走 SSH，直接调用本机 Windows 的程序 |
+| `restart.ps1`、`status.ps1`、`extract.py` | 在 Windows 上运行的部分：重启浮窗、给 `watch.sh` 的一行状态、把最新 `Power.log` 的 GameState 行压缩取回 |
 
 `postgame.sh` 用到的对照环境：
 

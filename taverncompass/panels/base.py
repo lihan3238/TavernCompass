@@ -75,11 +75,6 @@ TIER_MARK = "①②③④⑤⑥⑦"
 LINE_CHARS = 10  # characters a line in the narrow windows beside the play area
 
 
-def tiered(names) -> list[str]:
-    """Card names by tavern tier, each marked with it: "③拔线机"."""
-    return [m for m, _ in tiered_pairs(names)]
-
-
 def tiered_pairs(names) -> list[tuple[str, str]]:
     """(marked, name) by tavern tier: ("③拔线机", "拔线机")."""
     tiers = cards.tier_by_name()

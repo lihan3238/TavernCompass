@@ -338,9 +338,6 @@ class UnseenLoadTest(unittest.TestCase):
         self.assertEqual(start[0].game.combats[1]["result"], "L")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 class MagnetizedTest(unittest.TestCase):
     """A Magnetic minion merged into one of ours (Auto Assembler, as enchantment BG32_172e) is
     still ours: it counts toward a guide's core cards and is out of the pool."""
@@ -356,3 +353,7 @@ class MagnetizedTest(unittest.TestCase):
                  and e.tag("ZONE") in ("PLAY", "HAND")]
         self.assertEqual(loose, [])  # no Auto Assembler minion of ours left
         self.assertIn("自动装配机", t.game.owned)
+
+
+if __name__ == "__main__":
+    unittest.main()

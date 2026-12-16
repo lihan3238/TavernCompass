@@ -3,7 +3,7 @@ and the fight strip shown while a combat is animated."""
 from __future__ import annotations
 
 from .. import cards, ratings
-from ..events import RACE_ZH, BgGame
+from ..events import KEYWORD_ZH, RACE_ZH, BgGame
 from ..pool import refresh_any
 from .base import Cell, Panel, ago_text, board_summary, card_rows, hp_text, pct, race_tabs, text_rows, watched
 
@@ -87,8 +87,7 @@ def damage_rows(game: BgGame) -> list:
     return rows
 
 
-THREATS = (("DIVINE_SHIELD", "圣盾"), ("TAUNT", "嘲讽"), ("REBORN", "复生"), ("VENOMOUS", "烈毒"),
-           ("POISONOUS", "剧毒"), ("WINDFURY", "风怒"))
+THREATS = [(k, KEYWORD_ZH[k]) for k in ("DIVINE_SHIELD", "TAUNT", "REBORN", "VENOMOUS", "POISONOUS", "WINDFURY")]
 
 
 def threat_text(board) -> str:
@@ -168,14 +167,6 @@ def damage_text(o, ghost: bool = False) -> str:
     if o.taken and o.loss >= 0.05:
         parts.append(f"输了掉 {band(o.taken)}")
     return "  ".join(parts)
-
-
-def fight_rows(o) -> list:
-    """The combat being animated, simulated on the real warbands (HDT's Bob's Buddy)."""
-    rows = [[Cell("本场", "dim"), Cell(odds_text(o), odds_style(o) or "bold")]]
-    if damage_text(o):
-        rows.append([Cell("伤害", "dim"), Cell(damage_text(o), "dim")])
-    return rows + [[Cell("")] + r for r in lethal_rows(o)]
 
 
 def counter_rows(game: BgGame) -> list:

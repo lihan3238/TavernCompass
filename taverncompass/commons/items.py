@@ -61,10 +61,6 @@ class Identity:
     def public(self) -> str:
         return ed25519.public_key(self.secret).hex()
 
-    @property
-    def short(self) -> str:
-        return short_key(self.public)
-
     @classmethod
     def new(cls) -> "Identity":
         return cls(ed25519.new_secret())

@@ -21,7 +21,10 @@ def find_hs_dir(configured: str | None = None) -> Path | None:
 
 def newest_launch(hs_dir: Path) -> tuple[str | None, Path | None]:
     """(name of the latest launch's Logs/Hearthstone_<time> folder, its Power.log or None while it
-    has none: the client writes it at the first game)."""
+    has none: the client writes it at the first game).
+
+    Only that folder counts: when the client exits it renames Power.log to Power_old.log, and an
+    older launch's log must not be picked up meanwhile (it would replay an old game as if live)."""
     logs = hs_dir / "Logs"
     try:
         with os.scandir(logs) as it:  # the listing says which entries are folders: no stat per entry
@@ -32,21 +35,6 @@ def newest_launch(hs_dir: Path) -> tuple[str | None, Path | None]:
         return None, None
     p = logs / folders[-1] / "Power.log"
     return folders[-1], (p if p.is_file() else None)
-
-
-def newest_power_log(hs_dir: Path) -> Path | None:
-    """Power.log of the latest launch: the Logs/Hearthstone_<time> folder with the highest name.
-
-    Only that folder counts. Its Power.log appears at the first game, and when the client
-    exits it renames the file to Power_old.log; an older launch's log must not be picked up
-    meanwhile (it would replay an old game as if it were live)."""
-    logs = hs_dir / "Logs"
-    try:
-        folders = sorted(p.name for p in logs.iterdir() if p.is_dir() and p.name.startswith("Hearthstone_"))
-    except OSError:
-        return None
-    p = logs / folders[-1] / "Power.log" if folders else None
-    return p if p is not None and p.is_file() else None
 
 
 class Tail:

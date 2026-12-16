@@ -22,10 +22,13 @@ def run_window(session: Session, tail: Tail | None, cfg: dict):
     from .overlay import CardPopup, ForegroundWatch, Marker, Overlay, char_at, enable_dpi_awareness, restack
 
     enable_dpi_awareness()
-    if cfg.get("layout") != LAYOUT:  # a new layout: windows go to their new places
+    def forget_positions():
         for key in WINDOW_KEYS:
             for k in ("x", "y", "bottom"):
                 cfg.pop(key + k, None)
+
+    if cfg.get("layout") != LAYOUT:  # a new layout: windows go to their new places
+        forget_positions()
         cfg["layout"] = LAYOUT
         save_config(cfg)
     root = tk.Tk()
@@ -67,9 +70,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict):
 
     def reset_positions():
         """A window dragged by mistake: forget every saved position and put the windows back."""
-        for key in WINDOW_KEYS:
-            for k in ("x", "y", "bottom"):
-                cfg.pop(key + k, None)
+        forget_positions()
         save_config(cfg)
         for w in (ov, lobby_win, tiers_win, banner_win, guide_win):
             w.target = None

@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .events import base_hero_id
+from .game import COUNTER_TAGS, PLAYER_ENCHANTS
 
 EXE = "bgsim.exe" if sys.platform == "win32" else "bgsim"
 
@@ -33,9 +34,7 @@ class Odds:
 
 
 # What bgsim maps to the engine's player counters (see Tracker._player_counters and sim/src/main.rs).
-PLAYER_TAGS = ("NUM_SPELLS_PLAYED_THIS_GAME", "3088", "3873", "4639", "2878", "4799", "4768", "3670", "4468", "4469",
-               "TAVERN_SPELL_ATTACK_INCREASE", "TAVERN_SPELL_HEALTH_INCREASE",
-               "BACON_BLOODGEMBUFFATKVALUE", "BACON_BLOODGEMBUFFHEALTHVALUE", "AUTOMATONS", "UNDEAD_ATK", "UNDEAD_HP")
+PLAYER_TAGS = COUNTER_TAGS + tuple(n for names in PLAYER_ENCHANTS.values() for n in names if n)
 
 
 def side_input(side: dict) -> dict:

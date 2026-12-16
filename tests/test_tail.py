@@ -59,22 +59,20 @@ def tailed_events(data: bytes, rng: random.Random, folder_switch_at: int | None 
 
 class NewestLogTest(unittest.TestCase):
     def test_only_the_latest_launch(self):
-        from taverncompass.logwatch import newest_power_log
+        from taverncompass.logwatch import newest_launch
         with tempfile.TemporaryDirectory() as d:
             logs = Path(d) / "Logs"
             old = logs / "Hearthstone_2026_12_14_13_38_13" / "Power.log"
             old.parent.mkdir(parents=True)
             old.write_bytes(b"x")
-            self.assertEqual(newest_power_log(Path(d)), old)
+            self.assertEqual(newest_launch(Path(d)), (old.parent.name, old))
             new = logs / "Hearthstone_2026_12_14_15_01_35"
             new.mkdir()
-            self.assertIsNone(newest_power_log(Path(d)))  # new launch, no game yet
+            self.assertEqual(newest_launch(Path(d)), (new.name, None))  # new launch, no game yet
             (new / "Power.log").write_bytes(b"")
-            self.assertEqual(newest_power_log(Path(d)), new / "Power.log")
+            self.assertEqual(newest_launch(Path(d)), (new.name, new / "Power.log"))
             os.rename(new / "Power.log", new / "Power_old.log")  # what the client does on exit
-            later = time.time() + 5
-            os.utime(old, (later, later))
-            self.assertIsNone(newest_power_log(Path(d)))
+            self.assertEqual(newest_launch(Path(d)), (new.name, None))  # not the older launch's log
 
     def test_tail_keeps_its_game_when_the_log_is_renamed(self):
         with tempfile.TemporaryDirectory() as d:
@@ -197,8 +195,6 @@ class InterruptedGameTest(unittest.TestCase):
 
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class LogConfigTest(unittest.TestCase):
@@ -228,3 +224,7 @@ class LogConfigTest(unittest.TestCase):
                     del os.environ["LOCALAPPDATA"]
                 else:
                     os.environ["LOCALAPPDATA"] = old
+
+
+if __name__ == "__main__":
+    unittest.main()

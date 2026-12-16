@@ -82,7 +82,6 @@ class Store:
         fresh = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'games'").fetchone() is None
         self.db.executescript(SCHEMA)
         self._migrate(SCHEMA_VERSION if fresh else self.db.execute("PRAGMA user_version").fetchone()[0])
-        self.changes = 0  # counts writes that change results, so callers can cache what they read
 
     def _migrate(self, v: int):
         """Bring a file at version v to SCHEMA_VERSION (PRAGMA user_version)."""
@@ -122,7 +121,6 @@ class Store:
         }
         self.db.execute(f"INSERT OR REPLACE INTO games ({', '.join(row)}) VALUES ({', '.join(':' + k for k in row)})", row)
         self.db.commit()
-        self.changes += 1
         return old is None
 
     def unshared(self, settled_before: float) -> list[sqlite3.Row]:
@@ -154,7 +152,6 @@ class Store:
     def set_rating(self, seed: str, before: int | None, after: int | None) -> None:
         self.db.execute("UPDATE games SET rating_before = ?, rating_after = ? WHERE seed = ?", (before, after, seed))
         self.db.commit()
-        self.changes += 1
 
     def rating_of(self, seed: str):
         return self.db.execute("SELECT rating_before, rating_after FROM games WHERE seed = ?", (seed,)).fetchone()

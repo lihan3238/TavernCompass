@@ -7,16 +7,15 @@ node/.venv/
 
 # Rust build output (the simulator)
 sim/target/
+tools/complab/target/
 
-# Runtime data: never commit games, tokens, traces or logs
+# Runtime data: never commit games, traces or logs
 *.sqlite
 *.sqlite-journal
 *.sqlite-wal
 *.sqlite-shm
 trace*.jsonl
 error*.log
-node_tokens.json
-share_token*.txt
 community_stats.json
 hero_stats.json
 config.json
