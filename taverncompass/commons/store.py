@@ -387,8 +387,8 @@ class ItemStore:
         builds = self.builds_for_stats()
         heroes = self.hero_stats(builds)
         n = sum(h.get("games", 0) for h in heroes.values())
-        more = f"（最新版本样本不足，含之前 {len(builds) - 1} 个版本）" if len(builds) > 1 else ""
-        return {"source": f"社区统计 · {n} 局{more}", "updated": date.today().isoformat(), "builds": builds,
+        more = " 含旧版本" if len(builds) > 1 else ""  # the newest build alone has too few games
+        return {"source": f"社区统计 {n} 局{more}", "updated": date.today().isoformat(), "builds": builds,
                 "heroes": heroes}
 
     def totals(self) -> dict:

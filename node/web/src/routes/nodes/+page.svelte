@@ -1,93 +1,141 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { count } from '#lib/format.ts';
+	import Download from '#lib/components/Download.svelte';
 	import Stat from '#lib/components/Stat.svelte';
+	import { DEFAULT_SITE, NODE_README, PROTOCOL, RELEASES } from '#lib/links.ts';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
 	const t = $derived(data.nodes.totals);
 	const origin = $derived(page.url.origin);
+	const isDefault = $derived(origin === DEFAULT_SITE);
 
+	// For people writing their own client; the formats are in docs/protocol.md.
 	const API: [string, string][] = [
-		['GET /api/v2/node', '概况和关注的节点'],
-		['GET /api/v2/buckets', '按种类和日期分桶：条数和编号哈希'],
-		['POST /api/v2/ids', '桶里的编号'],
+		['GET /api/v2/node', '站名、数据量、同步的社区站'],
+		['GET /api/v2/buckets', '按种类和日期分组的条数和编号哈希（同步用）'],
+		['POST /api/v2/ids', '某几组里的条目编号'],
 		['POST /api/v2/items/get', '按编号取条目'],
-		['POST /api/v2/items', '提交签过名的条目'],
-		['GET /api/v2/guides', '每条攻略线最好的版本，带全文'],
-		['GET /api/v2/stats/heroes', '英雄统计']
+		['POST /api/v2/items', '提交签了名的条目'],
+		['GET /api/v2/guides', '每篇攻略实战最好的版本，带全文'],
+		['GET /api/v2/stats/heroes', '英雄统计（hero_stats.json 的格式）'],
+		['GET /api/v2/release/latest.json', '浮窗最新版本的镜像']
 	];
 </script>
 
-<svelte:head><title>节点与数据 · {data.site.name}</title></svelte:head>
+<svelte:head><title>关于本站 · {data.site.name}</title></svelte:head>
 
 <section class="head">
-	<p class="eyebrow">去中心化</p>
-	<h1>节点与数据</h1>
-	<p class="sub">没有中心服务器 每条数据都带作者签名 谁转手都改不了</p>
+	<p class="eyebrow">关于本站</p>
+	<h1>{data.site.name}</h1>
+	<p class="sub">酒馆罗盘浮窗的社区站：玩家写的流派攻略，按真实对局算出的攻略评级，英雄和卡牌统计</p>
 </section>
 
 <div class="panel tiles">
-	<Stat label="对局" value={count(t.games)} />
+	<Stat label="对局" value={count(t.games)} sub="玩家匿名上传" />
 	<Stat label="攻略" value={count(t.guides)} />
-	<Stat label="条目" value={count(t.items)} sub="对局 轨迹 攻略 赞 撤回" />
-	<Stat label="关注的节点" value={t.peers} />
+	<Stat label="同步的社区站" value={t.peers} />
 </div>
 
 <div class="cols">
 	<section class="panel block">
-		<h2 class="section-title">关注的节点</h2>
+		<h2 class="section-title">怎么参与</h2>
+		<ol class="steps">
+			<li>
+				<h3>装上浮窗</h3>
+				<p>
+					酒馆罗盘是国服酒馆战棋的开源浮窗（Windows）：致命提醒、战斗模拟、对手阵容、流派攻略提示。先装 Python
+					3.12 以上，解压后双击 <code>TavernCompass.pyw</code>。
+				</p>
+				<p class="row">
+					<Download release={data.release} gold /><a class="link" href={RELEASES}>GitHub 发布页</a>
+				</p>
+			</li>
+			<li>
+				<h3>连上本站</h3>
+				{#if isDefault}
+					<p>浮窗默认就连本站，社区攻略和统计会自动同步过来。不想连，在浮窗的右键菜单里关掉。</p>
+				{:else}
+					<p>
+						浮窗默认连 <a class="link" href={DEFAULT_SITE}>
+							{DEFAULT_SITE.replace('https://', '')}
+						</a>。要同时连本站，在
+						<code>%APPDATA%\TavernCompass\config.json</code> 里写：
+					</p>
+					<pre><code>"nodes": ["{DEFAULT_SITE}", "{origin}"]</code></pre>
+				{/if}
+			</li>
+			<li>
+				<h3>上传你的对局 <span class="faint">可选</span></h3>
+				<p>
+					上传默认关闭。在浮窗上点右键，选“匿名上传我的对局”，你打的每一局就会算进英雄统计和攻略评级，也帮出牌
+					AI 学习。上传的记录不带昵称、账号和具体时间，每局用一把新密钥签名，别人没法把你的几局连到一起。
+				</p>
+				<p class="faint">想先看会传什么：<code>python -m taverncompass --share-preview</code></p>
+			</li>
+			<li>
+				<h3>写攻略</h3>
+				<p>
+					点右上角“<a class="link" href="/guides/new">
+						发布攻略
+					</a>”，或在别人的攻略上点“改进这篇”。攻略会传到所有社区站和浮窗，评级看走这个流派的人实际打到第几名。
+				</p>
+			</li>
+		</ol>
+	</section>
+
+	<section class="panel block">
+		<h2 class="section-title">数据归谁</h2>
+		<ul class="how dots">
+			<li>没有中心服务器：每个社区站都存着一份完整数据，每个浮窗也存着攻略和对局，互相同步，只补自己缺的</li>
+			<li>每条数据都带发布者的数字签名，改一个字签名就对不上：谁转手都改不了，也冒充不了别人</li>
+			<li>本站关了，数据还在别的社区站和每个玩家的电脑上</li>
+			<li>站长只能在自己的站上下架攻略、屏蔽捣乱的人，删不掉别处的副本</li>
+		</ul>
+
+		<h2 class="section-title gap">同步的社区站</h2>
 		{#if data.nodes.peers.length}
 			<table class="pt">
-				<thead><tr><th>节点</th><th>上次</th><th>状态</th></tr></thead>
+				<thead><tr><th>社区站</th><th>上次同步</th><th>状态</th></tr></thead>
 				<tbody>
 					{#each data.nodes.peers as p (p.url)}
 						<tr>
 							<td class="url">{p.url}</td>
 							<td class="num faint">{p.checked ?? '—'}</td>
 							<td>
-								{#if p.error}<span class="bad" title={p.error}>出错</span>{:else if p.checked}<span
+								{#if p.error}<span class="bad" title={p.error}>连不上</span>{:else if p.checked}<span
 										class="ok"
 									>
 										正常
-									</span>{:else}<span class="faint">未同步</span>{/if}
+									</span>{:else}<span class="faint">还没同步</span>{/if}
 							</td>
 						</tr>
 					{/each}
 				</tbody>
 			</table>
 		{:else}
-			<p class="faint">还没有 站长用 <code>COMPASSNODE_PEERS</code> 设置</p>
+			<p class="faint">本站还没有和别的社区站同步</p>
 		{/if}
 
-		<h2 class="section-title gap">怎么用</h2>
-		<ul class="how dots">
-			<li>每个节点、每个浮窗都存一份完整数据 互相比对只补缺的 逐条重新核对签名</li>
-			<li>一个节点关了 数据还在别的节点和每个玩家电脑上</li>
-			<li>站长下架、屏蔽只影响本节点</li>
-		</ul>
-	</section>
-
-	<section class="panel block">
-		<h2 class="section-title">上传对局</h2>
-		<p class="lead">浮窗 <code>config.json</code>：</p>
-		<pre><code>"nodes": ["{origin}"]</code></pre>
-		<p class="lead">右键菜单打开“上传对局到社区” 先看要传什么：</p>
-		<pre><code>python -m taverncompass --share-preview</code></pre>
-
-		<h2 class="section-title gap">开一个节点</h2>
+		<h2 class="section-title gap">自己开一个社区站</h2>
+		<p class="lead">
+			任何人都能开，一台小服务器就够。开起来以后和本站互相同步，第一次同步就会拿到本站的全部数据。
+		</p>
 		<pre><code
 				>docker build -f node/Dockerfile -t compassnode .
 docker run -d -p 127.0.0.1:8000:8000 -v compassnode-data:/data \
   -e COMPASSNODE_PEERS={origin} compassnode</code
 			></pre>
-		<p class="faint">详见仓库 <code>node/README.md</code></p>
+		<p class="faint">
+			在 TavernCompass 源码的根目录里运行 详见 <a class="link" href={NODE_README}>开站说明</a>
+		</p>
 	</section>
 </div>
 
-<section class="panel block api">
-	<h2 class="section-title">开放数据</h2>
-	<p class="faint">格式见仓库 <code>docs/protocol.md</code></p>
+<details class="panel block api">
+	<summary>给开发者：开放接口</summary>
+	<p class="faint">数据格式见 <a class="link" href={PROTOCOL}>docs/protocol.md</a></p>
 	<dl>
 		{#each API as [path, what] (path)}
 			<div>
@@ -96,7 +144,7 @@ docker run -d -p 127.0.0.1:8000:8000 -v compassnode-data:/data \
 			</div>
 		{/each}
 	</dl>
-</section>
+</details>
 
 <style>
 	.head {
@@ -116,7 +164,7 @@ docker run -d -p 127.0.0.1:8000:8000 -v compassnode-data:/data \
 	}
 	.tiles {
 		display: grid;
-		grid-template-columns: repeat(4, 1fr);
+		grid-template-columns: repeat(3, 1fr);
 		gap: 1rem;
 		padding: 0.9rem 1.2rem;
 		margin-bottom: 1rem;
@@ -192,8 +240,63 @@ docker run -d -p 127.0.0.1:8000:8000 -v compassnode-data:/data \
 		font-size: 13px;
 		line-height: 1.6;
 	}
+	.steps {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		counter-reset: step;
+		display: grid;
+		gap: 1.1rem;
+	}
+	.steps li {
+		counter-increment: step;
+		position: relative;
+		padding-left: 2.1rem;
+		color: var(--color-dim);
+		font-size: 13.5px;
+	}
+	.steps li::before {
+		content: counter(step);
+		position: absolute;
+		left: 0;
+		top: 0.1rem;
+		width: 1.45rem;
+		height: 1.45rem;
+		border-radius: 50%;
+		display: grid;
+		place-items: center;
+		font-size: 12.5px;
+		font-weight: 700;
+		color: var(--color-gold);
+		border: 1px solid var(--color-gold-soft);
+	}
+	.steps h3 {
+		margin: 0 0 0.25rem;
+		font-size: 15px;
+		color: var(--color-ink);
+	}
+	.steps p {
+		margin: 0 0 0.45rem;
+	}
+	.steps pre {
+		margin-bottom: 0.3rem;
+	}
+	.row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem 1rem;
+	}
 	.api {
 		margin-top: 1rem;
+	}
+	.api summary {
+		cursor: pointer;
+		font-weight: 600;
+		color: var(--color-dim);
+	}
+	.api[open] summary {
+		margin-bottom: 0.6rem;
 	}
 	.api dl {
 		margin: 0.6rem 0 0;

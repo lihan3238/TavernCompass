@@ -519,7 +519,7 @@ class Overlay:
                 for w in self.body.grid_slaves(row=g):
                     w.grid_remove()
         arrow = "▼" if self._page < self._pages - 1 else "▲"
-        self._cell(f"{arrow} 第 {self._page + 1}/{self._pages} 页 · 点击翻页", "dim", r, 0, self.small, width, PAGE)
+        self._cell(f"{arrow} 第 {self._page + 1}/{self._pages} 页  点击翻页", "dim", r, 0, self.small, width, PAGE)
 
     def render(self, panel: Panel):
         if self._panel is None or panel.title != self._panel.title:

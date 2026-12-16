@@ -1,4 +1,4 @@
-import { get } from '#lib/api.ts';
+import { get, release } from '#lib/api.ts';
 import type { Site } from '#lib/types.ts';
 import type { LayoutLoad } from './$types';
 
@@ -7,4 +7,7 @@ import type { LayoutLoad } from './$types';
 export const ssr = false;
 export const prerender = false;
 
-export const load: LayoutLoad = async ({ fetch }) => ({ site: await get<Site>(fetch, 'site') });
+export const load: LayoutLoad = async ({ fetch }) => {
+	const [site, rel] = await Promise.all([get<Site>(fetch, 'site'), release(fetch)]);
+	return { site, release: rel };
+};

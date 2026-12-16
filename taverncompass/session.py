@@ -28,7 +28,7 @@ class Session:
     GUIDE_CHECK = 10.0  # seconds between looks at the guides folder (edited by hand, rarely)
 
     def __init__(self, store: Store, stats, record=True, trace_path=None, problem=None, hdt: HdtResults | None = None,
-                 guides: GuideBook | None = None, odds=None, memory=None, advisor=None, keeper=None):
+                 guides: GuideBook | None = None, odds=None, memory=None, advisor=None, planner=None, keeper=None):
         self.tracker = Tracker()
         self.keeper = keeper  # gamelog.Keeper, or None: finished games' logs are not kept
         self.memory = memory  # memory.Watcher, or None: not reading the game's memory
@@ -42,6 +42,11 @@ class Session:
         self.advise_on = True  # the player wants the advice (config "advise")
         self._advice_key = None  # the recruit snapshot asked about
         self._advice = None  # (the advisor's answer, fresh): fresh False while a newer one is coming
+        self.planner = planner  # sim.PlanWorker, or None: the guides fill the right strip
+        self.plan_on = True  # the player wants the plan in the guide's place (config "plan")
+        self._plan_key = None  # what the last plan request was made for (see _request_plan)
+        self._plan_seen = None  # the recruit snapshot at the last poll, until it is asked about
+        self._plans = []  # (key, answer) of the last two plans: a combat on screen shows the one before
         self.guides = guides
         self._guides_checked = 0.0
         if guides is not None:
@@ -110,6 +115,7 @@ class Session:
         for e in self.tracker.feed_lines(lines):
             self._handle(e)
         self._request_advice()
+        self._request_plan()
 
     def close(self) -> None:
         for e in self.tracker.close():
@@ -141,6 +147,15 @@ class Session:
             done = self.advisor.result()
             if done is not None and done[0] == self._advice_key and self._advice != (done[1], True):
                 self._advice = (done[1], True)
+                self.refresh()
+        if self.planner is not None:
+            done = self.planner.result()
+            if done is not None and done[1] is not None and all(done is not p for p in self._plans):
+                self._plans = self._plans[-1:] + [done]
+                a = done[1]
+                self._trace({"event": "Plan", "seed": done[0][0], "turn": done[0][1], "places": a.get("places"),
+                             "top4": a.get("top4"), "core": a.get("core"), "tribes": a.get("tribes"),
+                             "complete": a.get("complete"), "ms": a.get("ms")})  # for evaluation, not shown
                 self.refresh()
         if self.memory is not None:
             self._read_memory()
@@ -225,18 +240,35 @@ class Session:
                 self._trace_panel(None, "Redraw")  # odds came in, a click, an edited guide
 
     def _in_game(self, g):
-        """The shop phase: the left strip (returned), the guide and the banner."""
+        """The shop phase: the left strip (returned), the guide (or the plan) and the banner."""
         self._request_odds(g)
         odds = self._odds_shown if self.odds is not None and self._odds_key is not None else None
-        matches = self._matches(g)
-        self._set_side(ingame.guide_block(g, matches, (self._guide_pin, self._guide_list)), ingame.banner(g, odds=odds))
+        guide, marks, follow = self._guide(g)
+        self._set_side(guide, ingame.banner(g, odds=odds))
         buy = ingame.advice_marks(g, self._advice)
         taken = {m[0] for m in buy}
-        self._set_marks([("shop", *m) for m in buy + [m for m in ingame.shop_marks(g, matches, self._guide_pin)
-                                                      if m[0] not in taken]])
+        self._set_marks([("shop", *m) for m in buy + [m for m in marks if m[0] not in taken]])
+        return ingame.left_block(g, ingame.fresh(g, odds), comp=follow, advice=self._advice)
+
+    def _guide(self, g):
+        """The right strip, the shop marks that go with it, and the comp followed: this game's plan
+        when the network is there and the player wants it (until it fails), else the closest
+        hand-written comp."""
+        if self.planner is not None and self.plan_on and (self._plan_of(g) is not None or not self.planner.error):
+            plan = self._plan_of(g)
+            return (ingame.plan_block(g, plan), ingame.plan_marks(g, plan),
+                    ingame.plan_comp(plan) if plan is not None else None)
+        matches = self._matches(g)
         top = matches[0] if matches else None
         follow = top.comp if top is not None and (top.have or top.comp.key == self._guide_pin) else None
-        return ingame.left_block(g, ingame.fresh(g, odds), comp=follow, advice=self._advice)
+        return (ingame.guide_block(g, matches, (self._guide_pin, self._guide_list)),
+                ingame.shop_marks(g, matches, self._guide_pin), follow)
+
+    def _plan_of(self, g):
+        """The latest plan made for this game by its turn: a combat still on screen does not show the
+        plan made after it (from the health it left)."""
+        return next((answer for key, answer in reversed(self._plans) if key[0] == g.game_seed and key[1] <= g.turn),
+                    None)
 
     def _set_marks(self, marks: list):
         if marks != self.marks:
@@ -295,11 +327,36 @@ class Session:
                 self._advice = (self._advice[0], False)
                 self.refresh()
 
+    def set_plan(self, on: bool):
+        self.plan_on = on
+        self._request_plan()
+        self.refresh()
+
+    def _request_plan(self):
+        """Ask for this game's plan once a turn, as soon as the log is in its shop phase (12-45 s
+        before the screen, which still animates the combat), and again if the hero or the known
+        tribes change. The phase begins with a burst of lines a poll can split (Gold, then the
+        Tavern card by card, over up to 0.6 s): asked once the Tavern is there and the snapshot is
+        the same as at the poll before."""
+        g = self.tracker.game
+        if (self.planner is None or not self.plan_on or not self.live or g is None or g.finished or g.won_already
+                or not g.hero_card):
+            return
+        key = (g.game_seed, g.turn, g.hero_card, tuple(sorted(g.confirmed_races | g.declared_races)))
+        if key == self._plan_key:
+            return
+        snap = self.tracker.recruit_snapshot()
+        seen = json.dumps(snap, sort_keys=True) if snap is not None and snap["shop"] else None
+        if seen is not None and seen == self._plan_seen:
+            self._plan_key = key
+            self.planner.want(key, snap)
+        self._plan_seen = seen
+
     def _fight_panel(self):
         """A combat being animated: the game as it began, its odds in the banner."""
         g = self._held
         pending = self._fight_key is not None and self._fight_odds is None
-        self._set_side(ingame.guide_block(g, self._matches(g), (self._guide_pin, self._guide_list)),
+        self._set_side(self._guide(g)[0],
                        ingame.banner(g, in_fight=True, fight_odds=self._fight_odds, fight_pending=pending,
                                      strip=self.odds_strip and self.odds is not None))
         self._set_marks([])  # no shop in a combat
@@ -374,6 +431,7 @@ class Session:
                      "secs": round(time.monotonic() - self._catchup["started"], 3)})
         self._trace_panel(None)
         self._request_advice()
+        self._request_plan()
 
     # --- events -> panels ---------------------------------------------------------------
     def _handle(self, e: ev.Event):
@@ -393,7 +451,7 @@ class Session:
                 self._record(g)
             return
         if isinstance(e, ev.GameStarted):
-            p = base.Panel("waiting", "观战 · 新对局" if g.spectated else "酒馆战棋 · 新对局",
+            p = base.Panel("waiting", "观战 新对局" if g.spectated else "新对局",
                            rows=[[base.Cell("等待选择英雄…")]] + ([[base.Cell("别人的对局，不记录战绩", "dim")]] if g.spectated else []))
         elif isinstance(e, ev.HeroOffered) or (isinstance(e, ev.RacesChanged) and not g.hero_card and g.hero_offer):
             p = self._hero_panel(g)

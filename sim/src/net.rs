@@ -104,8 +104,34 @@ fn rmsnorm_inplace(x: &mut [f32], w: &[f32]) {
     }
 }
 
+/// A dot product in eight independent sums, which the compiler vectorizes (one running sum it
+/// may not reorder).
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    let ((xa, ta), (xb, tb)) = (a.as_chunks::<8>(), b.as_chunks::<8>());
+    let mut acc = [0.0f32; 8];
+    for (x, y) in xa.iter().zip(xb) {
+        for ((s, p), q) in acc.iter_mut().zip(x).zip(y) {
+            *s += p * q;
+        }
+    }
+    acc.iter().sum::<f32>() + ta.iter().zip(tb).map(|(x, y)| x * y).sum::<f32>()
+}
+
+/// e^x, here rather than the C library's expf: the Windows build's (mingw) takes 15 times as long
+/// as glibc's, and was most of that build's forward pass. Reduced to e^r·2^k with |r| <= ln2/2
+/// (k rounded by adding 1.5·2^23), e^r by its Taylor series to r^6: within about an ulp.
+fn exp(x: f32) -> f32 {
+    const ROUND: f32 = 12_582_912.0;
+    let x = x.clamp(-87.0, 88.0);
+    let t = x * std::f32::consts::LOG2_E + ROUND;
+    let k = t - ROUND;
+    let r = x - k * 0.693_145_75 - k * 1.428_606_8e-6; // ln 2 in two parts
+    let p = 1.0 + r * (1.0 + r * (0.5 + r * (1.0 / 6.0 + r * (1.0 / 24.0 + r * (1.0 / 120.0 + r * (1.0 / 720.0))))));
+    f32::from_bits(((t.to_bits() as i32 - ROUND.to_bits() as i32 + 127) << 23) as u32) * p
+}
+
 fn silu(x: f32) -> f32 {
-    x / (1.0 + (-x).exp())
+    x / (1.0 + exp(-x))
 }
 
 fn symlog(x: f32) -> f32 {
@@ -441,14 +467,14 @@ impl Net {
                                 continue;
                             }
                             let kj = (start[s] + j) * 3 * d + d + hd * dh;
-                            let sc = qkv[qi..qi + dh].iter().zip(&qkv[kj..kj + dh]).map(|(a, b)| a * b).sum::<f32>() * scale;
+                            let sc = dot(&qkv[qi..qi + dh], &qkv[kj..kj + dh]) * scale;
                             scores[j] = sc;
                             mx = mx.max(sc);
                         }
                         let mut z = 0.0;
                         for j in 0..n {
                             if keeps[s][j] {
-                                scores[j] = (scores[j] - mx).exp();
+                                scores[j] = exp(scores[j] - mx);
                                 z += scores[j];
                             }
                         }
@@ -458,8 +484,8 @@ impl Net {
                             if keeps[s][j] {
                                 let p = scores[j] / z;
                                 let vj = (start[s] + j) * 3 * d + 2 * d + hd * dh;
-                                for k in 0..dh {
-                                    att[o + k] += p * qkv[vj + k];
+                                for (a, v) in att[o..o + dh].iter_mut().zip(&qkv[vj..vj + dh]) {
+                                    *a += p * v;
                                 }
                             }
                         }
@@ -505,7 +531,7 @@ impl Net {
             let mut places = [0.0f32; 8];
             let mut z = 0.0;
             for (p, l) in places.iter_mut().zip(lg) {
-                *p = (l - mx).exp();
+                *p = exp(l - mx);
                 z += *p;
             }
             places.iter_mut().for_each(|p| *p /= z);

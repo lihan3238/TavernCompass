@@ -1,6 +1,7 @@
 // Calls to this node's API. Every request goes to the same origin: the page makes no
 // third-party requests.
 import { error } from '@sveltejs/kit';
+import type { Release } from '#lib/types.ts';
 
 type Fetch = typeof fetch;
 
@@ -10,7 +11,7 @@ export async function get<T>(f: Fetch, path: string): Promise<T> {
 	try {
 		r = await f(`/api/v2/web/${path}`, { headers: { accept: 'application/json' } });
 	} catch {
-		error(503, '连不上节点');
+		error(503, '连不上本站，请稍后再试');
 	}
 	if (!r.ok) error(r.status, await detail(r));
 	return (await r.json()) as T;
@@ -33,6 +34,22 @@ export async function post<T>(
 		data = { error: `出错了（${r.status}）` } as T & { error?: string };
 	}
 	return { ok: r.ok, status: r.status, data };
+}
+
+/** The overlay's newest release as this site mirrors it (GET /api/v2/release/latest.json), or
+ * null when it mirrors none. The overlay checks the signature itself; the page only needs the
+ * file name to link to. */
+export async function release(f: Fetch): Promise<Release | null> {
+	try {
+		const r = await f('/api/v2/release/latest.json', { headers: { accept: 'application/json' } });
+		if (!r.ok) return null;
+		const body = JSON.parse((await r.json()).body);
+		if (typeof body.version !== 'string' || typeof body.file !== 'string' || /[/\\]/.test(body.file))
+			return null;
+		return { version: body.version, file: body.file, size: Number(body.size) || 0 };
+	} catch {
+		return null;
+	}
 }
 
 async function detail(r: Response): Promise<string> {

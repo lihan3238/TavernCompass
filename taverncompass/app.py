@@ -15,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-from .config import APP_DIR, COMMUNITY_STATS, COMP_RATINGS, LOGS_DIR, load_config
+from .config import APP_DIR, COMMUNITY_STATS, COMP_RATINGS, LOGS_DIR, load_config, nodes
 from .gamelog import Keeper
 from .guides import GuideBook
 from .hdt import HdtResults
@@ -84,17 +84,21 @@ def main(argv=None):
         traces = store.unshared_traces()
         print(json.dumps([game_record(r) for r in rows] + [{"lobby": lobby, "trace": json.loads(data)}
                                                             for lobby, _, data in traces], ensure_ascii=False, indent=1))
-        print(f"共 {len(rows)} 局、{len(traces)} 份决策轨迹待上传"
-              + ("" if cfg.get("share_enabled") else "（上传未开启：右键菜单打开）"), file=sys.stderr)
+        print(f"上面是还没上传的 {len(rows)} 局对局记录和 {len(traces)} 局操作记录（给出牌 AI 学习用）："
+              "不带昵称、账号和具体时间，每局用一把新密钥签名", file=sys.stderr)
+        if not cfg.get("share_enabled"):
+            print("上传没打开：要上传，在浮窗上点右键，选“匿名上传我的对局”", file=sys.stderr)
         return 0
     if args.import_items or args.export_items:
         from .commons.store import ItemStore
         from .commons.sync import export_bundle, import_bundle
         commons = ItemStore(APP_DIR / "commons.sqlite")
         if args.export_items:
-            print(f"wrote {export_bundle(commons, Path(args.export_items))} items")
+            print(f"导出了 {export_bundle(commons, Path(args.export_items))} 条社区数据到 {args.export_items}")
         else:
-            print(dict(import_bundle(commons, Path(args.import_items))), "(the overlay uses them within a minute)")
+            got = import_bundle(commons, Path(args.import_items))
+            print(f"新加 {got['new']} 条，已有 {got['known']} 条，不收 {got['refused'] + got['invalid']} 条；"
+                  "开着的浮窗一分钟内会用上")
         return 0
     stats = ChainStats([JsonFileStats(Path(cfg.get("stats_file", APP_DIR / "hero_stats.json"))),
                         JsonFileStats(APP_DIR / COMMUNITY_STATS)])
@@ -124,22 +128,25 @@ def main(argv=None):
 
     lower_priority()
     hs = find_hs_dir(args.hs_dir or cfg.get("hs_dir"))
-    problem = log_config_problem(hs) or (None if hs else "找不到炉石安装目录：在 config.json 里设置 hs_dir")
-    from .sim import EXE, NET, AdviceWorker, OddsWorker, Simulator
+    problem = log_config_problem(hs) or (None if hs else "找不到炉石的安装目录：在 %APPDATA%\\TavernCompass\\config.json"
+                                                       ' 里写炉石所在的文件夹，比如 "hs_dir": "D:/Hearthstone"')
+    from .sim import EXE, NET, AdviceWorker, OddsWorker, PlanWorker, Simulator
     sim_exe = Path(__file__).resolve().parent.parent / EXE  # deploy.sh puts it beside the package
     odds = OddsWorker(Simulator(sim_exe)) if cfg.get("simulate", True) and sim_exe.is_file() else None
     net = sim_exe.parent / NET
-    advisor = AdviceWorker(Simulator(sim_exe), net) if sim_exe.is_file() and net.is_file() else None
+    networked = sim_exe.is_file() and net.is_file()
+    advisor = AdviceWorker(Simulator(sim_exe), net) if networked else None
+    planner = PlanWorker(Simulator(sim_exe), net) if networked else None
     from . import memory
     watcher = memory.Watcher().start() if memory.IS_WIN and cfg.get("read_memory", True) else None
     session = Session(store, stats, trace_path=args.trace, problem=problem, hdt=HdtResults(cfg.get("hdt_results")),
-                      guides=guides, odds=odds, memory=watcher, advisor=advisor,
+                      guides=guides, odds=odds, memory=watcher, advisor=advisor, planner=planner,
                       keeper=Keeper(APP_DIR / LOGS_DIR) if cfg.get("keep_logs", True) else None)
     tail = Tail(hs) if hs else None
     from .guides import COMMUNITY_DIR
     from .share import Sync
-    Sync(APP_DIR, cfg.get("nodes") or [], APP_DIR / COMMUNITY_STATS,
-         enabled=lambda: bool(cfg.get("nodes") and cfg.get("share_enabled")), guides_dir=guide_dir / COMMUNITY_DIR,
+    Sync(APP_DIR, lambda: nodes(cfg), APP_DIR / COMMUNITY_STATS,
+         enabled=lambda: bool(nodes(cfg) and cfg.get("share_enabled")), guides_dir=guide_dir / COMMUNITY_DIR,
          log=lambda m: print(m, file=sys.stderr),
          book=GuideBook(guide_dir, builtin=builtin, ratings_path=APP_DIR / COMP_RATINGS)).start()
     if args.headless:

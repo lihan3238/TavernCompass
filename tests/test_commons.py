@@ -283,7 +283,7 @@ class OverlaySyncTest(unittest.TestCase):
             s.round(games, commons, ident, now=time.time() + SETTLE + 20)  # nothing new: nothing extracted again
             self.assertEqual(commons.db.execute("SELECT COUNT(*) FROM traces").fetchone()[0], 2)
             self.assertEqual([p.name for p in (d / "社区").glob("*.txt")], [node.guides()[0]["id"] + ".txt"])
-            self.assertIn("社区统计 · 2 局", (d / "community_stats.json").read_text(encoding="utf-8"))
+            self.assertIn("社区统计 2 局", (d / "community_stats.json").read_text(encoding="utf-8"))
             self.assertEqual(game_item(ident, row), game_item(ident, row))  # signing again gives the same item
             games.close()
 

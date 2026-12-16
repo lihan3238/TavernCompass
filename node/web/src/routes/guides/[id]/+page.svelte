@@ -8,6 +8,7 @@
 	import RatingBadge from '#lib/components/RatingBadge.svelte';
 	import SampleMeter from '#lib/components/SampleMeter.svelte';
 	import TurnPlot from '#lib/components/TurnPlot.svelte';
+	import { COMP_RATING } from '#lib/links.ts';
 	import type { Version } from '#lib/types.ts';
 	import type { PageData } from './$types';
 
@@ -49,14 +50,14 @@
 <svelte:head><title>{g.name} · {data.site.name}</title></svelte:head>
 
 <nav class="crumb" aria-label="位置">
-	<a href="/guides">流派</a><span aria-hidden="true">/</span><span>{g.name}</span>
+	<a href="/guides">流派攻略</a><span aria-hidden="true">/</span><span>{g.name}</span>
 </nav>
 
 <header class="gh">
 	<div class="title">
 		<h1>{g.name}</h1>
 		<RatingBadge tier={g.tier} firm={g.firm} games={g.games} large />
-		{#if g.expired}<span class="chip expired">过期</span>{/if}
+		{#if g.expired}<span class="chip expired" title="有核心卡已经不在卡池里">过期</span>{/if}
 	</div>
 	<p class="tags">
 		{#each g.tribes as t (t.key)}<a class="chip" href="/guides?tribe={t.key}">{t.zh}</a>{:else}<a
@@ -66,12 +67,12 @@
 				中立
 			</a>{/each}
 		{#if g.season}<span class="chip">赛季 {g.season}</span>{/if}
-		{#if g.author_rating}<span class="chip" title="作者自评">作者评 {g.author_rating}</span>{/if}
+		{#if g.author_rating}<span class="chip" title="作者自己写的评级">作者评 {g.author_rating}</span>{/if}
 	</p>
 	<dl class="meta">
 		<div>
 			<dt>作者</dt>
-			<dd>{g.author} <code title="作者钥匙前 8 位">{g.key}</code></dd>
+			<dd>{g.author} <code title="作者识别码：同名的作者靠它区分，别人冒充不了">{g.key}</code></dd>
 		</div>
 		<div>
 			<dt>日期</dt>
@@ -83,11 +84,11 @@
 		</div>
 		<div>
 			<dt>编号</dt>
-			<dd><code>{g.id}</code></dd>
+			<dd><code title="攻略编号：内容改一个字就会变">{g.id}</code></dd>
 		</div>
 		{#if g.parent}
 			<div>
-				<dt>基于</dt>
+				<dt>改自</dt>
 				<dd><a class="link" href="/guides/{g.parent.id}">{g.parent.name}</a> {g.parent.author}</dd>
 			</div>
 		{/if}
@@ -111,20 +112,20 @@
 			</svg>
 			{liked ? '已赞' : '赞'} <span class="num">{likes}</span>
 		</button>
-		<a class="btn" href="/guides/new?base={g.id}">基于此修改</a>
-		<a class="btn" href="/guides/{g.id}.txt" download="guide-{g.id}.txt" data-sveltekit-reload>下载</a>
+		<a class="btn" href="/guides/new?base={g.id}">改进这篇</a>
+		<a class="btn" href="/guides/{g.id}.txt" download="guide-{g.id}.txt" data-sveltekit-reload>下载文件</a>
 		<button type="button" class="btn" onclick={copy}>{copied ? '已复制' : '复制原文'}</button>
 		{#if note}<span class="note">{note}</span>{/if}
 	</div>
 	{#if g.best !== g.id}
 		{@const best = g.line.find((v) => v.id === g.best)}
 		<p class="notice">
-			这条线浮窗用 <a class="link" href="/guides/{g.best}">{best?.name ?? g.best}</a>
+			这篇有实战更好的版本，浮窗用的是 <a class="link" href="/guides/{g.best}">{best?.name ?? g.best}</a>
 			<span class="faint">{best?.author}</span>
 		</p>
 	{/if}
 	{#if g.expired}
-		<p class="notice bad">已出卡池：{g.gone.join('、')} 可以基于此修改出新赛季的版本</p>
+		<p class="notice bad">这些卡已经不在卡池里：{g.gone.join('、')} 可以点“改进这篇”写新赛季的版本</p>
 	{/if}
 </header>
 
@@ -169,7 +170,7 @@
 		{/if}
 
 		<details class="panel block raw">
-			<summary>原文 <span class="faint">放进浮窗的 guides 文件夹就能用</span></summary>
+			<summary>原文 <span class="faint">浮窗连着社区站时会自动同步，不用手动下载</span></summary>
 			<pre>{g.text}</pre>
 		</details>
 	</div>
@@ -179,22 +180,24 @@
 			<h2 class="section-title">实战</h2>
 			{#if g.tier}
 				<p class="lead">
-					比同回合活着的人
-					<b class="num" style:color="var(--color-{g.tier.toLowerCase()})">{signed(g.delta)}</b>
+					比同一回合还活着的人平均{g.delta > 0 ? '差' : '好'}
+					<b class="num" style:color="var(--color-{g.tier.toLowerCase()})">{Math.abs(g.delta).toFixed(2)}</b>
 					名
 				</p>
 				<DeltaGauge delta={g.delta} tier={g.tier} />
 			{:else}
-				<p class="lead"><b class="thin">数据不足</b>{g.games} 人走过 有效 15 局给初步评级</p>
+				<p class="lead"><b class="thin">数据不足</b>{g.games} 人走过 有效局数到 15 给初步评级</p>
 			{/if}
 			<SampleMeter n={g.n_eff} />
 
 			<div class="chart">
-				<ChartFrame title="几回合走上" note="名次差  95% 区间">
+				<ChartFrame title="第几回合走上的" note="比同回合活着的人 负数是更好">
 					<TurnPlot rows={g.turns} />
 					{#snippet table()}
 						<table>
-							<thead><tr><th>回合</th><th>人</th><th>有效</th><th>名次差</th><th>区间</th></tr></thead>
+							<thead>
+								<tr><th>回合</th><th>人数</th><th>有效局数</th><th>名次差</th><th>可能范围</th></tr>
+							</thead>
 							<tbody>
 								{#each g.turns as r (r.turn)}
 									<tr>
@@ -233,7 +236,7 @@
 			</div>
 
 			<div class="final">
-				<h3>成型以后 <span class="faint">终局六成核心卡</span></h3>
+				<h3>成型以后 <span class="faint">终局凑齐六成核心卡的对局</span></h3>
 				{#if g.final_games}
 					<p class="num">
 						<b>{g.final_games}</b> 局 均 <b>{g.final_avg?.toFixed(2)}</b> 名 前四 <b>{pct(g.final_top4)}</b>
@@ -245,7 +248,7 @@
 
 			{#if g.suggest.length}
 				<div class="final">
-					<h3>前四常带 <span class="faint">攻略没写</span></h3>
+					<h3>前四常带 <span class="faint">攻略里没写的卡</span></h3>
 					<div class="chips">
 						{#each g.suggest as [name, tier] (name)}<CardChip {name} {tier} />{/each}
 					</div>
@@ -255,15 +258,18 @@
 			<details class="how">
 				<summary>怎么算</summary>
 				<ul class="dots">
-					<li>第 6、8、10、12 回合阵容有 2 张以上核心卡：算走这个流派</li>
-					<li>名次和同回合还活着的人比 修正英雄强弱</li>
-					<li>评级向 0 收缩（先放 40 局平均） 近两周权重高</li>
+					<li>第 6、8、10、12 回合场上有 2 张以上核心卡，就算在走这个流派</li>
+					<li>名次和同一回合还活着的人比，并扣掉英雄强弱的影响</li>
+					<li>
+						局数少时评级往中间靠（先当作有 40 局不好不坏的对局）；有效局数按时间折算，两周前的一局算半局
+					</li>
+					<li><a class="link" href={COMP_RATING}>完整算法</a></li>
 				</ul>
 			</details>
 		</section>
 
 		<section class="panel block">
-			<h2 class="section-title">版本 <span class="faint num">{g.line.length}</span></h2>
+			<h2 class="section-title">各个版本 <span class="faint num">{g.line.length}</span></h2>
 			{#snippet tree(parent: string)}
 				<ol class="tree">
 					{#each children[parent] ?? [] as v (v.id)}
@@ -272,7 +278,7 @@
 								<a href="/guides/{v.id}" aria-current={v.id === g.id ? 'page' : undefined}>{v.name}</a>
 								<span class="vm">
 									{v.author} <span class="num">{v.day.slice(5)}</span> <span class="num">♥ {v.likes}</span>
-									{#if v.id === g.best}<span class="best">浮窗用</span>{/if}
+									{#if v.id === g.best}<span class="best" title="实战最好的一版，浮窗用它">浮窗用</span>{/if}
 									{#if v.expired}<span class="gone">过期</span>{/if}
 								</span>
 							</div>
@@ -282,7 +288,7 @@
 				</ol>
 			{/snippet}
 			{@render tree('')}
-			<a class="btn small" href="/guides/new?base={g.id}">基于此修改</a>
+			<a class="btn small" href="/guides/new?base={g.id}">改进这篇</a>
 		</section>
 	</aside>
 </div>

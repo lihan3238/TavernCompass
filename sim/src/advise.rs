@@ -36,7 +36,7 @@ pub struct Budget {
 /// (candidates kept, copies of each, actions looked ahead after it) per round.
 const ROUNDS: [(usize, usize, usize); 4] = [(16, 1, 0), (8, 2, 1), (4, 3, 3), (2, 4, 6)];
 
-fn mix(a: u64, b: u64) -> u64 {
+pub(crate) fn mix(a: u64, b: u64) -> u64 {
     let mut z = a ^ b.wrapping_mul(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -53,7 +53,7 @@ fn random_outcome(a: usize) -> bool {
 
 /// The legal actions of seat 0 without Move (board order is advised apart) and without Cancel,
 /// as ai/arena trains the network.
-fn legal(g: &Game) -> Vec<bool> {
+pub(crate) fn legal(g: &Game) -> Vec<bool> {
     let mut m = g.legal_mask(0);
     let full = m.clone();
     m[A_MOVE..].iter_mut().for_each(|x| *x = false);

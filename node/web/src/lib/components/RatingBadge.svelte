@@ -18,15 +18,15 @@
 			class="rb"
 			class:large
 			style:--c="var(--color-{tier.toLowerCase()})"
-			title={firm ? `实战 ${tier}  ${games} 局` : `初步 ${tier}  ${games} 局`}
+			title={firm ? `实战评级 ${tier}  ${games} 局` : `初步评级 ${tier}  ${games} 局 对局再多些才定级`}
 		>
 			<i aria-hidden="true"></i>{tierText(tier, firm)}
 		</span>
 	{:else}
-		<span class="rb thin" class:large title="有效样本不到 15 局，不定级">
+		<span class="rb thin" class:large title="有效局数不到 15，还没有实战评级">
 			数据不足<span class="n">{games} 局</span>
 		</span>
-		{#if author && !large}<span class="author" title="作者自评">作者 {author}</span>{/if}
+		{#if author && !large}<span class="author" title="作者自己写的评级">作者评 {author}</span>{/if}
 	{/if}
 </span>
 

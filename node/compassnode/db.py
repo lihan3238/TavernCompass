@@ -29,7 +29,7 @@ class Db(ItemStore):
             raise Rejected("一模一样的攻略已经有了")
         _, status = self.add(it.make(ident, "guide", {"text": full}))
         if status != "new":
-            raise Rejected("没能保存：这把钥匙今天发得太多了，或者被本节点屏蔽了")
+            raise Rejected("没能保存：你今天发得太多了，或者被本站屏蔽了")
         return c.id
 
     def import_guides(self, author: str, text: str) -> list[tuple[str, str]]:

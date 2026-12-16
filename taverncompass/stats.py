@@ -87,5 +87,5 @@ class JsonFileStats:
         self._load()
         if not self._data:  # nothing to say, unless the file is there but broken
             return self._meta.get("source", "") if "格式错误" in self._meta.get("source", "") else ""
-        return f"{self._meta.get('source', '外部数据')} · {self._meta.get('updated', '')}"
+        return f"{self._meta.get('source', '外部数据')}  {self._meta.get('updated', '')}".strip()
 

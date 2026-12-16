@@ -93,7 +93,8 @@ class UnpackTest(unittest.TestCase):
                 return m if url.endswith("latest.json") else data
             with mock.patch.object(update, "fetch", fetch), mock.patch.object(update, "RELEASE_KEYS", (KEY,)):
                 self.assertEqual(u.check(), "20261217.0100")
-                self.assertTrue(fetched[-1].endswith("/download/v20261217.0100/TavernCompass-20261217.0100.zip"))
+                self.assertEqual(fetched, ["https://bg.lihan3238.com/api/v2/release/latest.json",  # the public node first
+                                           "https://bg.lihan3238.com/api/v2/release/TavernCompass-20261217.0100.zip"])
                 self.assertEqual(update.Updater({}, root=root).ready, "20261217.0100")
                 (root / ".update/bad").write_text("20261217.0100\n")
                 self.assertIsNone(update.Updater({}, root=root).check())

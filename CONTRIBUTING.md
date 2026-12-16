@@ -2,13 +2,13 @@
 
 ## 攻略
 
-- 在任意社区节点上发布，或者给仓库的 `guides/` 提 PR（Pull Request，合并请求），格式见 [docs/guide-format.md](docs/guide-format.md)。
+- 在任意社区站（比如 [bg.lihan3238.com](https://bg.lihan3238.com)）上点“发布攻略”，或者给仓库的 `guides/` 提 PR（Pull Request，合并请求），格式见 [docs/guide-format.md](docs/guide-format.md)。
 - 只发布自己写的。改进别人的攻略时写上 `基于：原编号`，并确认原攻略的许可允许修改。
 - 随仓库发布的攻略只收 CC0（放弃全部权利）。还没实战检验过的流派，评级写“待验证”。
 
-## 节点
+## 社区站
 
-见 [node/README.md](node/README.md)。
+自己开一个社区站，见 [node/README.md](node/README.md)。
 
 ## 代码
 

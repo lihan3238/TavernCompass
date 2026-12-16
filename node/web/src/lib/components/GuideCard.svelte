@@ -23,7 +23,7 @@
 		<span class="num" title="点赞">♥ {g.likes}</span>
 		{#if g.versions > 1}<span class="num">{g.versions} 版</span>{/if}
 		{#if role}<span class="role">{role === 'core' ? '核心' : '辅助'}</span>{/if}
-		{#if g.expired}<span class="gone">过期</span>{/if}
+		{#if g.expired}<span class="gone" title="有核心卡已经不在卡池里">过期</span>{/if}
 	</p>
 	<div class="cards">
 		{#each g.core as [name, tier] (name)}<CardChip {name} {tier} />{/each}
@@ -34,10 +34,12 @@
 			<span class="num"><b>{followers}</b> 人</span>
 			<span class="num">前四 <b>{pct(sum(g.places.slice(0, 4)) / followers)}</b></span>
 		{:else}
-			<span class="faint">还没人走</span>
+			<span class="faint">还没人走过</span>
 		{/if}
 		{#if g.final_games}
-			<span class="num final">成型 {g.final_games} 局 均 <b>{g.final_avg?.toFixed(1)}</b></span>
+			<span class="num final" title="终局凑齐六成核心卡的对局和它们的平均名次">
+				成型 {g.final_games} 局 均第 <b>{g.final_avg?.toFixed(1)}</b> 名
+			</span>
 		{/if}
 	</footer>
 </article>

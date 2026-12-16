@@ -4,6 +4,7 @@
 	import { SORTS } from '#lib/format.ts';
 	import Empty from '#lib/components/Empty.svelte';
 	import GuideCard from '#lib/components/GuideCard.svelte';
+	import { COMP_RATING } from '#lib/links.ts';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -32,11 +33,11 @@
 
 <section class="head">
 	<div>
-		<p class="eyebrow">流派攻略</p>
-		<h1>流派</h1>
+		<p class="eyebrow">玩家写的</p>
+		<h1>流派攻略</h1>
 		<p class="sub spaced num">
-			<span>{data.list.guides.length} 篇{data.filters.all ? '（含旧版本）' : ''}</span>
-			<span>有评级 {rated}</span>
+			<span>{data.list.guides.length} 篇{data.filters.all ? '（含所有修改版）' : ''}</span>
+			<span>有实战评级 {rated}</span>
 			<span>数据不足 {data.list.guides.length - rated}</span>
 		</p>
 	</div>
@@ -70,7 +71,7 @@
 				checked={data.filters.all}
 				onchange={(e) => set({ all: e.currentTarget.checked ? '1' : '' })}
 			/>
-			所有版本
+			列出所有修改版
 		</label>
 	</div>
 	<div class="tribes" role="group" aria-label="种族">
@@ -101,10 +102,14 @@
 <details class="how">
 	<summary>评级怎么算</summary>
 	<ul class="dots">
-		<li>第 6、8、10、12 回合阵容有 2 张以上核心卡：算走这个流派</li>
-		<li>和同一回合还活着的人比名次 负数更好</li>
-		<li>样本少向 0 收缩 有效 15 局给初步评级（带 ?） 50 局定级</li>
-		<li>同一条“基于”链共用评级 默认只列最好的版本</li>
+		<li>第 6、8、10、12 回合场上有这篇的 2 张以上核心卡，就算这个玩家在走这个流派</li>
+		<li>拿他的最终名次和同一回合还活着的人比：比他们平均好几名，负数是更好</li>
+		<li>
+			局数少时评级往中间靠，免得几局运气好就排到前面；有效局数（两周前的一局算半局）到 15 给初步评级（带
+			?），到 50 定级
+		</li>
+		<li>一篇攻略和它的修改版共用一个评级，默认只列其中最好的那版</li>
+		<li><a class="link" href={COMP_RATING}>完整算法</a></li>
 	</ul>
 </details>
 

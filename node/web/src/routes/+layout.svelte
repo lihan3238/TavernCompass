@@ -2,7 +2,9 @@
 	import '../app.css';
 	import { onNavigate } from '$app/navigation';
 	import { navigating, page } from '$app/state';
+	import Download from '#lib/components/Download.svelte';
 	import Logo from '#lib/components/Logo.svelte';
+	import { REPO } from '#lib/links.ts';
 	import type { Snippet } from 'svelte';
 	import type { LayoutData } from './$types';
 
@@ -12,7 +14,7 @@
 		['/', '英雄'],
 		['/guides', '流派'],
 		['/cards', '卡牌'],
-		['/nodes', '节点']
+		['/nodes', '关于']
 	];
 	// A cross-fade between pages (not between filters of one page), where the browser has it.
 	onNavigate((nav) => {
@@ -42,7 +44,7 @@
 			<Logo size={32} />
 			<span class="nm">
 				<span class="site">{data.site.name}</span>
-				<span class="sub">酒馆罗盘 TavernCompass</span>
+				<span class="sub">酒馆战棋攻略与统计</span>
 			</span>
 		</a>
 		<nav aria-label="页面">
@@ -50,13 +52,16 @@
 				<a {href} aria-current={here(href) ? 'page' : undefined}>{label}</a>
 			{/each}
 		</nav>
-		<a
-			href="/guides/new"
-			class="btn btn-gold publish"
-			aria-current={page.url.pathname === '/guides/new' ? 'page' : undefined}
-		>
-			发布攻略
-		</a>
+		<div class="acts">
+			<span class="get"><Download release={data.release} version={false} /></span>
+			<a
+				href="/guides/new"
+				class="btn btn-gold publish"
+				aria-current={page.url.pathname === '/guides/new' ? 'page' : undefined}
+			>
+				发布攻略
+			</a>
+		</div>
 	</div>
 </header>
 
@@ -65,6 +70,14 @@
 </main>
 
 <footer class="foot">
+	<p>
+		<a class="link" href="/nodes">关于本站</a><a class="link" href={REPO}>浮窗源码</a><a
+			class="link"
+			href="/guides/new"
+		>
+			发布攻略
+		</a>
+	</p>
 	<p>攻略版权归作者 按其所选许可公开</p>
 	<p>卡牌名称与数据 © Blizzard Entertainment 本站与暴雪、网易无关</p>
 </footer>
@@ -163,8 +176,11 @@
 		background: var(--color-gold);
 		box-shadow: 0 0 12px rgb(230 180 80 / 0.6);
 	}
-	.publish {
+	.acts {
 		margin-left: auto;
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
 	}
 	main {
 		max-width: 1200px;
@@ -199,6 +215,9 @@
 			padding: 0.5rem 0.9rem 0;
 		}
 		.sub {
+			display: none;
+		}
+		.get {
 			display: none;
 		}
 		.publish {

@@ -43,7 +43,7 @@
 	<h1>卡牌</h1>
 	<p class="sub spaced num">
 		<span>{count(data.list.boards)} 局终局阵容</span>
-		{#if data.list.builds.length}<span>版本 {data.list.builds.join('、')}</span>{/if}
+		{#if data.list.builds.length}<span>游戏版本 {data.list.builds.join('、')}</span>{/if}
 	</p>
 </section>
 
@@ -90,7 +90,9 @@
 							</button>
 						</th>
 						{#if k === 'avg_place'}<th class="plot">
-								<span>1</span><span>均值与 95% 区间</span><span>8</span>
+								<span>1</span><span title="95% 置信区间：真实的平均名次大概率在这个范围里，局数越少越宽">
+									平均名次和可能范围
+								</span><span>8</span>
 							</th>{/if}
 					{/each}
 					<th class="dist">分布</th>
@@ -120,7 +122,7 @@
 	{#if all.length > rows.length}
 		<button type="button" class="btn showall" onclick={() => (more = true)}>显示全部 {all.length}</button>
 	{/if}
-	<p class="foot-note">终局阵容里有它的对局 一局只算一次</p>
+	<p class="foot-note">出现：终局阵容里有这张卡的对局数 一局只算一次</p>
 {:else}
 	<div class="panel">
 		<Empty title="还没有对局数据" />

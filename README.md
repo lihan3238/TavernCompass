@@ -11,7 +11,7 @@
 [![许可](https://img.shields.io/github/license/lihan3238/TavernCompass?label=%E8%AE%B8%E5%8F%AF)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/lihan3238/TavernCompass?style=social)](https://github.com/lihan3238/TavernCompass/stargazers)
 
-[下载](https://github.com/lihan3238/TavernCompass/releases/latest) · [功能](#功能) · [出牌 AI](#出牌-ai训练中) · [社区](#社区没有中心服务器) · [安装](#安装) · [参与](CONTRIBUTING.md)
+[下载](https://github.com/lihan3238/TavernCompass/releases/latest) · [社区站](https://bg.lihan3238.com) · [功能](#功能) · [出牌 AI](#出牌-ai训练中) · [社区](#社区没有中心服务器) · [安装](#安装) · [参与](CONTRIBUTING.md)
 
 </div>
 
@@ -19,7 +19,7 @@
 
 <sub>示意图：深色的是浮窗，彩色框是游戏自己的界面区域，浮窗只占游戏画面两边的空白竖条和顶部正中。图由 `tools/preview.py` 用测试对局生成，不是真实截图；左上的“建议”来自还在训练的网络，发布的程序还没带网络。</sub>
 
-> An open-source Hearthstone Battlegrounds overlay for Windows, built for the Chinese (NetEase) client: lethal warnings, combat simulation, opponents' boards, comp guides, and a move advisor trained on real games (AlphaZero-style search over the real game engine, self-play plus players' opt-in decision traces). It reads the game's own log, and from memory, read-only, just the lobby's tribes and the rating: no writing, no injection. Guides and anonymous results are signed items that every overlay keeps and checks itself; community nodes only relay them, so nothing depends on a central server. UI and docs are in Chinese.
+> An open-source Hearthstone Battlegrounds overlay for Windows, built for the Chinese (NetEase) client: lethal warnings, combat simulation, opponents' boards, comp guides, and a move advisor trained on real games (AlphaZero-style search over the real game engine, self-play plus players' opt-in decision traces). It reads the game's own log, and from memory, read-only, just the lobby's tribes and the rating: no writing, no injection. Guides and anonymous results are signed items that every overlay keeps and checks itself; community sites such as [bg.lihan3238.com](https://bg.lihan3238.com) only relay them, so nothing depends on a central server. UI and docs are in Chinese.
 
 ## 为什么用它
 
@@ -42,6 +42,7 @@
 - **选英雄**：给出统计数据和攻略推荐。本局的 5 个种族从游戏内存里读出，不用自己点。
 - **时空扭曲**：标出每个选项和你场面的契合程度，以及你跟的攻略推荐了哪些。
 - **出牌建议**：买牌阶段给出下一步（买哪张、打出放第几位、卖哪个、升本、刷新、冻结、选哪个），要买的那张商店卡上也做标记。见下面的“出牌 AI”。
+- **本局推演**：有网络文件时，右边竖条的流派攻略换成本局自己的打法：每回合开始时，网络从你现在的局面在模拟引擎里自己打 16 局到终局（对手由引擎的机器人打，它们没交过手的这几回合按机器人的打法补上），看打进前四的那些局最后的阵容：主要种族、核心卡里你已有的和还缺的、刷一次见到缺的卡的概率、一般第几回合成型。商店里有还缺的核心卡时，卡单里亮起黄底，商店卡上标“核心”；商店里的辅助卡用金色字。每次推演单核要几秒，在战斗动画演完之前就开始算。想看手写的攻略，在右键菜单里选“用攻略代替推演”。
 - **卡图**：鼠标停在浮窗里的卡名上，旁边显示这张卡的图。第一次用到某张卡时从 HearthstoneJSON 下载，存进 `%APPDATA%\TavernCompass\cards\`；不想联网可以在右键菜单里关掉。
 
 两局之间：对局总结（含分数变化，不需要 HDT）、逐回合复盘、本次会话的战绩；用 `python -m taverncompass --stats` 可以看你自己的长期统计。
@@ -52,48 +53,51 @@
 
 - **在真实的游戏引擎里想几步**：每次给建议前，用网络在模拟引擎里推演候选动作，挑最好的，不是查表；只用你看得到的信息，对手的阵容是上次交手时的。
 - **自己和自己打**：先模仿引擎自带的机器人入门，再自我对弈、和过去的自己对打，不断变强。
-- **从玩家的真实对局里学**：开了上传的浮窗，每局结束后自动把这局的决策轨迹（每一步的局面和你的操作，匿名）传给社区节点；训练端从所有节点收集，在引擎里逐步核对后用来训练。你打得越多，它越懂真实的大厅。
+- **从玩家的真实对局里学**：开了上传的浮窗，每局结束后自动把这局的操作记录（每一步的局面和你的操作，匿名）传给社区站；训练端从各个社区站收集，在引擎里逐步核对后用来训练。你打得越多，它越懂真实的大厅。
 - **随自动更新送达**：网络达标后放进发布包，浮窗自动装上；没有网络文件时不给建议，右键菜单里也可以关掉。
 
 现在还在训练，还没有发布网络。代码在 [`ai/`](ai/README.md)。
 
 ## 社区：没有中心服务器
 
-![社区节点的流派页](docs/images/community.png)
+![社区站的流派页](docs/images/community.png)
 
-社区数据（匿名对局、攻略、赞、决策轨迹）没有中心服务器：每条都带作者的签名，每个浮窗都存一份完整的副本，自己算统计和攻略排名。节点是一个小网站，任何人都能开，用来交换数据，也可以在上面：
+社区站 [bg.lihan3238.com](https://bg.lihan3238.com) 是一个网站，上面可以：
 
-- 发布攻略，也可以在别人的攻略基础上改进；
+- 发布流派攻略，也可以在别人的攻略基础上改进；
 - 看攻略的实战评级：在第 6、8、10、12 回合走上这个流派的玩家，比同一回合还活着的人平均好多少名（[docs/comp-rating.md](docs/comp-rating.md)）；
-- 看英雄和卡牌的统计。
+- 看英雄和卡牌的统计；
+- 下载浮窗（它镜像了 GitHub 的发布页，GitHub 打不开时用它）。
 
-要连上节点，在 `%APPDATA%\TavernCompass\config.json` 里写上节点地址，写几个都行：
+浮窗默认连这个社区站：社区攻略和统计自动同步过来，新版本也先从这里下载。不想连，在右键菜单里关掉。
+
+社区数据（匿名对局、攻略、赞、操作记录）不归任何人：每条都带发布者的数字签名（只有发布者手里的密钥能签，内容改一个字签名就对不上），每个社区站都存一份完整副本，每个浮窗也存着攻略和对局，自己算统计和攻略排名，不用相信哪个网站算的数。社区站任何人都能开，开了以后互相同步；一个站关了，数据还在别的站和每个玩家的电脑上。想多连几个社区站，在 `%APPDATA%\TavernCompass\config.json` 里写上地址，写几个都行：
 
 ```json
-{"nodes": ["https://节点地址"]}
+{"nodes": ["https://bg.lihan3238.com", "https://另一个社区站"]}
 ```
 
-连上后，浮窗会同步社区数据。**上传默认关闭**，在右键菜单里打开。上传的是匿名记录，不带昵称、账号和具体时间，每局用单独的钥匙签名，别人无法把你的几局串起来；开了上传，每局还会上传这局的决策轨迹（每一步的局面和你的操作，给出牌建议的网络学习用，见 [docs/protocol.md](docs/protocol.md)）；为此浮窗把每局匿名化的日志存在 `%APPDATA%\TavernCompass\logs\`（最多 300 MB，`config.json` 写 `"keep_logs": false` 就不存）。打开前，可以先用 `python -m taverncompass --share-preview` 看会传什么。没有节点时，也可以用数据包交换：`--export-items 文件` 导出，`--import-items 文件` 导入。
+**上传默认关闭**，在右键菜单里选“匿名上传我的对局”打开。上传的是匿名记录，不带昵称、账号和具体时间，每局用一把新密钥签名，别人没法把你的几局对到同一个人；开了上传，每局还会上传这局的操作记录（决策轨迹：每一步的局面和你的操作，给出牌建议的网络学习用，见 [docs/protocol.md](docs/protocol.md)）；为此浮窗把每局匿名化的日志存在 `%APPDATA%\TavernCompass\logs\`（最多 300 MB，`config.json` 写 `"keep_logs": false` 就不存）。打开前，可以先用 `python -m taverncompass --share-preview` 看会传什么。连不上社区站时，也可以用数据包交换：`--export-items 文件` 导出，`--import-items 文件` 导入。
 
 - 协议和上传的字段：[docs/protocol.md](docs/protocol.md)
 - 为什么这样设计：[docs/decentralization.md](docs/decentralization.md)
-- 自己开节点：[node/README.md](node/README.md)
+- 自己开社区站：[node/README.md](node/README.md)
 
 ### 流派攻略
 
 攻略是纯文本文件，格式见 [docs/guide-format.md](docs/guide-format.md)。浮窗从三个地方读攻略：
 
 - 你自己放进 `%APPDATA%\TavernCompass\guides\` 的；
-- 从社区节点同步来的；
+- 从社区站同步来的；
 - 程序附带的种子攻略（`guides/`）。
 
 ## 安装
 
 1. 安装 [Python](https://www.python.org/downloads/windows/) 3.12 或更高版本（Windows 版安装包），不需要其他依赖。
-2. 从本仓库的 [Releases](https://github.com/lihan3238/TavernCompass/releases)（发布页）下载最新的 `TavernCompass-版本号.zip`，解压到一个你有写权限的目录（不要放在 `Program Files` 里）。压缩包里已经带了战斗模拟程序 `bgsim.exe`。
+2. 在社区站 [bg.lihan3238.com](https://bg.lihan3238.com) 点“下载浮窗”，或者从本仓库的 [Releases](https://github.com/lihan3238/TavernCompass/releases)（发布页）下载最新的 `TavernCompass-版本号.zip`，解压到一个你有写权限的目录（不要放在 `Program Files` 里）。压缩包里已经带了战斗模拟程序 `bgsim.exe`。
 3. 双击 `TavernCompass.pyw` 启动。出了问题，看 `%APPDATA%\TavernCompass\error.log`。
 
-**自动更新**：浮窗每 6 小时查一次有没有新版本。有的话在后台下载，核对发布签名（Ed25519，一种数字签名算法：只有发布者的私钥能签，改过一个字节都通不过）和文件哈希，解压到程序目录下的 `.update\`。等到没在打对局、炉石也不在前台时，浮窗自己重启换上新版，不打扰你。新版本启动失败，或者在头 3 分钟里崩溃，会自动换回旧版，之后也不再装那个版本。新版本先从你设置的社区节点找，再找 GitHub 的发布页。只发送这两个请求和程序版本号。不想自动更新，在右键菜单里关掉。直接从源码（git 仓库）运行时不会自动更新。
+**自动更新**：浮窗每 6 小时查一次有没有新版本。有的话在后台下载，核对发布签名（Ed25519，一种数字签名算法：只有发布者的私钥能签，改过一个字节都通不过）和文件哈希，解压到程序目录下的 `.update\`。等到没在打对局、炉石也不在前台时，浮窗自己重启换上新版，不打扰你。新版本启动失败，或者在头 3 分钟里崩溃，会自动换回旧版，之后也不再装那个版本。新版本先从你连的社区站找（社区站镜像了发布页），再找 GitHub 的发布页。只发送这两个请求和程序版本号。不想自动更新，在右键菜单里关掉。直接从源码（git 仓库）运行时不会自动更新。
 
 炉石要开着日志：在 `%LOCALAPPDATA%\Blizzard\Hearthstone\log.config` 的 `[Power]` 段里，写上 `LogLevel=1`、`FilePrinting=True`、`Verbose=True`；再在炉石安装目录的 `client.config` 里写上 `[Log]` 和 `FileSizeLimit.Int=-1`，否则日志写到 10 MB 就停（常常在对局中间）。装过 HDT（Hearthstone Deck Tracker，炉石记牌器）的电脑已经配好；没配好时，浮窗会提示。
 
@@ -104,12 +108,12 @@
 ## 已知限制
 
 - 炉石升级 Unity 版本后，读内存可能失效（`error.log` 里会写），要等更新；这期间种族要点选。
-- 模拟还没算饰品、任务奖励和异常规则；出牌建议推演时也不知道这些。
+- 模拟还没算饰品、任务奖励和异常规则；出牌建议和本局推演也不知道这些。
 - 双人模式还没有实测。
 
 ## 参与
 
-欢迎写攻略、开节点、写代码，见 [CONTRIBUTING.md](CONTRIBUTING.md)。报告问题时请附上 `error.log`，不要贴原始的 `Power.log`：里面有你的 BattleTag（暴雪账号昵称）。
+欢迎写攻略、开社区站、写代码，见 [CONTRIBUTING.md](CONTRIBUTING.md)。报告问题时请附上 `error.log`，不要贴原始的 `Power.log`：里面有你的 BattleTag（暴雪账号昵称）。
 
 ## 许可
 

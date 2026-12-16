@@ -2,8 +2,9 @@
 
 The overlay keeps its own copy of the commons (commons.sqlite) and computes the community hero
 statistics and guide rankings from it, so it needs no particular server: any node that answers,
-or a bundle file, brings new items. It sends only when config.json lists nodes, and sends games
-only when the player turned uploading on (right-click menu). A game record holds no player name,
+or a bundle file, brings new items. It talks to the public node unless config.json lists others
+or none (right-click menu), and sends games only when the player turned uploading on (right-click
+menu). A game record holds no player name,
 account id or time of day (`game_record`), and each game is signed by a key of its own
 (`Identity.for_game`), so a player's games cannot be linked to each other.
 """
@@ -99,10 +100,11 @@ class Sync(threading.Thread):
     """Background thread: signs settled games (when uploading is on), pulls from and pushes to the
     nodes, and writes the community stats file and guide folder from the local commons."""
 
-    def __init__(self, app_dir: Path, nodes: list[str], stats_path: Path, enabled, guides_dir: Path | None = None,
+    def __init__(self, app_dir: Path, nodes, stats_path: Path, enabled, guides_dir: Path | None = None,
                  log=print, book=None):
         super().__init__(daemon=True, name="taverncompass-sync")
-        self.app_dir, self.nodes, self.stats_path = Path(app_dir), list(nodes), Path(stats_path)
+        self.app_dir, self.stats_path = Path(app_dir), Path(stats_path)
+        self._nodes = nodes  # a list, or () -> list re-read each round (the menu can switch it)
         self.guides_dir = Path(guides_dir) if guides_dir else None  # community guides land here, one file each
         self.book = book  # guides.GuideBook of this thread's own, with ratings_path: the comps to rate
         self._rated = None  # (commons items, own games, guide files) when the ratings were last written
@@ -185,11 +187,15 @@ class Sync(threading.Thread):
         tmp.write_text(json.dumps({cid: r.as_dict() for cid, r in rated.items()}, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, path)
 
+    @property
+    def nodes(self) -> list[str]:
+        return list(self._nodes() if callable(self._nodes) else self._nodes)
+
     def exchange(self, commons: ItemStore) -> None:
         """Pull from every listed node, push our own items to those that answered; when none of
         them answers, try the nodes they told us about before (peer exchange)."""
-        answered, failed = [], []
-        for url in self.nodes:
+        answered, failed, listed = [], [], self.nodes
+        for url in listed:
             try:
                 sync.sync_with(commons, url, PULL_KINDS)
                 answered.append(url)
@@ -197,7 +203,7 @@ class Sync(threading.Thread):
                 failed.append(f"{url}: {type(e).__name__}")
         if not answered:
             for p in commons.peers():
-                if p["url"] not in self.nodes:
+                if p["url"] not in listed:
                     try:
                         sync.sync_with(commons, p["url"], PULL_KINDS)
                         answered.append(p["url"])

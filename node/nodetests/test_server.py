@@ -158,7 +158,7 @@ class NodeTest(LowWork):
         for hero, place in {self.records[0]["hero"]: 8.0, self.records[1]["hero"]: 1.0}.items():
             self.assertEqual(heroes[base_hero_id(hero)]["games"], 1)
             self.assertEqual(heroes[base_hero_id(hero)]["avg_place"], place)
-        self.assertIn("社区统计 · 2 局", s["source"])
+        self.assertIn("社区统计 2 局", s["source"])
         picked = heroes[base_hero_id(self.records[1]["hero"])]
         self.assertEqual((picked["pick_rate"], picked["offered"]), (1.0, 1))
         web = self.client.get("/api/v2/web/heroes").json()
@@ -283,7 +283,7 @@ class NodeTest(LowWork):
             publish(self.client, GUIDE.replace("机械圣盾", "二"))
             r = self.client.post("/api/v2/web/guides", json={"author": "x", "text": GUIDE.replace("机械圣盾", "三"),
                                                               "license": "CC0 1.0", "agree": True})
-            self.assertEqual((r.status_code, r.json()["detail"]), (429, "今天从这个地址发得太多了"))
+            self.assertEqual((r.status_code, r.json()["detail"]), (429, "今天发得太多了，明天再来"))
             self.assertEqual(like(self.client, gid).status_code, 200)
             self.assertEqual(like(TestClient(self.app.app), gid).status_code, 429)  # a new visitor, same address
             self.assertEqual(len(self.app.db.guides()), 2)
@@ -434,7 +434,7 @@ class ReplicationTest(LowWork):
         got = sync.pull(self.b.db, a)
         self.assertEqual(got, {"new": 4})
         self.assertEqual(sync.pull(self.b.db, a), {})  # nothing new since
-        self.assertEqual(self.cb.get("/api/v2/stats/heroes").json()["source"], "社区统计 · 2 局")
+        self.assertEqual(self.cb.get("/api/v2/stats/heroes").json()["source"], "社区统计 2 局")
         g = self.cb.get("/api/v2/guides").json()["guides"][0]
         self.assertEqual((g["id"], g["likes"], g["final_games"]), (gid, 1, 1))
         self.assertEqual(self.cb.get("/api/v2/buckets").json(), self.ca.get("/api/v2/buckets").json())
@@ -505,7 +505,7 @@ class SyncEndToEndTest(LowWork):
                 self.assertEqual(app.db.totals()["games"], 2)
 
                 stats = ChainStats([JsonFileStats(d / "hero_stats.json"), JsonFileStats(d / "community_stats.json")])
-                self.assertIn("社区统计 · 2 局", stats.status())
+                self.assertIn("社区统计 2 局", stats.status())
 
                 from taverncompass.guides import GuideBook
                 (d / "guides" / "mine.txt").write_text((d / "guides" / "社区" / f"{gid}.txt").read_text(encoding="utf-8"),

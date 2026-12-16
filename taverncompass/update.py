@@ -26,6 +26,7 @@ import zipfile
 from pathlib import Path
 
 from .commons import ed25519
+from .config import nodes
 
 RELEASE_KEYS = ("5e7144a72baf3fa80375316b9b413e4b1417540f2fc7e84f706a5e07173bae8c",)  # tools/release.py signs with its secret half
 REPO = "https://github.com/lihan3238/TavernCompass/releases"
@@ -182,7 +183,7 @@ class Updater:
     def check(self) -> str | None:
         """Look for a newer release and stage it; returns the version staged."""
         bad = self._bad()
-        for murl, base in sources(self.cfg.get("nodes")):
+        for murl, base in sources(nodes(self.cfg)):
             try:
                 rel = manifest_body(json.loads(fetch(murl, 1 << 16, self.version)))
             except Exception as e:

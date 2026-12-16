@@ -3,7 +3,8 @@
 A request is two sides as Tracker._snapshot_combat records them; the answer counts wins, ties
 and losses over n simulated fights and the damage of each. `Odds` turns that into what the
 overlay shows, with the early-game damage cap and both heroes' health applied. The same helper
-answers the advisor (AdviceWorker) with the network's weights beside it (NET; ai/tcai/export.py).
+answers the advisor (AdviceWorker) and the plan (PlanWorker) with the network's weights beside it
+(NET; ai/tcai/export.py).
 """
 from __future__ import annotations
 
@@ -191,23 +192,28 @@ class OddsWorker:
                 self._running = False
 
 
-class AdviceWorker:
-    """The advisor off the UI thread (sim/src/advise.rs: the network in bgsim, searching in the
-    engine), in a bgsim process of its own so that combat odds never wait for it. Only the latest
-    recruit snapshot (Tracker.recruit_snapshot) matters."""
+class LatestWorker:
+    """One kind of bgsim request off the UI thread, in a bgsim process of its own so that the
+    others never wait for it. Only the latest request matters: one that comes while another runs
+    replaces the waiting one. Subclasses say what to ask (`request`)."""
 
-    def __init__(self, sim: Simulator, net: Path, ms: int = 400):
-        self.sim, self.net, self.ms = sim, str(net), ms
-        self._want = None  # (key, snapshot)
+    name = "bgsim"
+
+    def __init__(self, sim: Simulator):
+        self.sim = sim
+        self._want = None  # (key, payload)
         self._done: tuple | None = None  # (key, answer or None)
         self._running = False
         self._cv = threading.Condition()
         self.error = ""
-        threading.Thread(target=self._loop, daemon=True, name="advisor").start()
+        threading.Thread(target=self._loop, daemon=True, name=self.name).start()
 
-    def want(self, key, snapshot: dict):
+    def request(self, payload) -> dict:
+        raise NotImplementedError
+
+    def want(self, key, payload):
         with self._cv:
-            self._want = (key, snapshot)
+            self._want = (key, payload)
             self._cv.notify()
 
     def result(self):
@@ -223,11 +229,11 @@ class AdviceWorker:
             with self._cv:
                 while self._want is None:
                     self._cv.wait()
-                key, snap = self._want
+                key, payload = self._want
                 self._want = None
                 self._running = True
             try:
-                ans = self.sim.ask({"advise": snap, "net": self.net, "ms": self.ms, "seed": 1})
+                ans = self.sim.ask(self.request(payload))
                 self.error = ans.get("error", "")
                 ans = None if self.error else ans
             except (RuntimeError, OSError) as e:
@@ -235,3 +241,32 @@ class AdviceWorker:
             with self._cv:
                 self._done = (key, ans)
                 self._running = False
+
+
+class AdviceWorker(LatestWorker):
+    """The advisor (sim/src/advise.rs: the network in bgsim, searching in the engine) for a recruit
+    snapshot (Tracker.recruit_snapshot)."""
+
+    name = "advisor"
+
+    def __init__(self, sim: Simulator, net: Path, ms: int = 400):
+        self.net, self.ms = str(net), ms
+        super().__init__(sim)
+
+    def request(self, snap: dict) -> dict:
+        return {"advise": snap, "net": self.net, "ms": self.ms, "seed": 1}
+
+
+class PlanWorker(LatestWorker):
+    """This game's plan (sim/src/plan.rs): the network's own rollouts from a recruit snapshot to
+    the end of the game. Its cost (about half a second a rollout on one core) is hidden when it is
+    asked as the log reaches the shop phase: the client animates the combat for 12-45 s more."""
+
+    name = "planner"
+
+    def __init__(self, sim: Simulator, net: Path, rollouts: int = 16, ms: int = 15000):
+        self.net, self.rollouts, self.ms = str(net), rollouts, ms
+        super().__init__(sim)
+
+    def request(self, snap: dict) -> dict:
+        return {"plan": snap, "net": self.net, "rollouts": self.rollouts, "ms": self.ms, "seed": 1}

@@ -12,7 +12,7 @@
 
 <div class="sm">
 	<div class="row">
-		<span>有效样本</span>
+		<span title="按时间折算的局数：两周前的一局算半局">有效局数</span>
 		<span class="v">
 			<b>{shown}</b>{#if goal}<span class="of">/ {goal}</span>{/if}<span class="of"> 局 </span>
 		</span>
@@ -23,7 +23,7 @@
 		aria-valuemin="0"
 		aria-valuemax={MAX}
 		aria-valuenow={Math.min(n, MAX)}
-		aria-label="有效样本"
+		aria-label="有效局数"
 	>
 		<div class="bar" style:width="{fill * 100}%"></div>
 		<i style:left="{(PRELIM / MAX) * 100}%" title="15 局：初步评级"></i>

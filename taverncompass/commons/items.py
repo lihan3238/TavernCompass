@@ -232,7 +232,7 @@ def check_guide(text) -> Comp:
     if not isinstance(text, str):
         raise Rejected("bad guide")
     if len(text.encode()) > MAX_BODY["guide"] - 64:
-        raise Rejected("攻略太长（最多 8 KB）")
+        raise Rejected("攻略太长：最多 8 KB，约 2700 个汉字")
     comps = parse_guide(text)
     if len(comps) != 1:
         raise Rejected("一篇只能写一个流派（以“流派：”开头）")

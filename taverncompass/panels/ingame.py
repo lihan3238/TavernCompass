@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .. import cards, ratings
 from ..events import KEYWORD_ZH, RACE_ZH, BgGame
+from ..guides import Comp
 from ..pool import refresh_any
 from .base import Cell, Panel, ago_text, board_summary, card_rows, hp_text, pct, race_tabs, text_rows, watched
 
@@ -55,6 +56,64 @@ def guide_rows(game: BgGame, matches, pinned: str | None = None, listing: bool =
         m = matches[1]
         rows += text_rows("备选", f"{m.comp.name}  {len(m.have)}/{m.core}", "dim", f"guide:pick:{m.comp.key}")
     return rows
+
+
+# A supporting card of the plan: on this share of the good rollouts' final boards (not a core one).
+PLAN_SUPPORT = 0.25
+
+
+def plan_comp(plan: dict) -> Comp:
+    """The plan (sim/src/plan.rs) as a comp, for what reads one (wanted, timewarp_rows): its core
+    cards, the supporting ones, its main tribes, by name."""
+    def names(ids):
+        return [n for n in map(cards.name_of, ids) if n]
+    core = plan.get("core", [])
+    support = [c["card"] for c in plan.get("cards", []) if c["card"] not in core and c["share"] >= PLAN_SUPPORT]
+    return Comp(name="推演", tribes=[t for t, m in plan.get("tribes", []) if m >= 1.5], core=names(core),
+                extra=names(support))
+
+
+def plan_tribes(plan: dict) -> str:
+    """e.g. "龙×3 机械×2": the tribes a good final board has two or more of, with how many."""
+    main = [(t, m) for t, m in plan.get("tribes", []) if m >= 1.5][:2]
+    return " ".join(f"{RACE_ZH.get(t, t)}×{round(m)}" for t, m in main) or "混合"
+
+
+def plan_rows(game: BgGame, plan: dict | None) -> list:
+    """This game's plan from the network's rollouts (None: still rolling out): the tribes its good
+    rollouts end with, its core cards owned and missing (those in the shop lit: buy before you
+    refresh), supporting cards in the shop, and the turn its core is usually together by. How often
+    the rollouts reach the top four stays out: a prediction, and unreliable early."""
+    if plan is None:
+        return [[Cell("推演中…", "dim")]]
+    comp = plan_comp(plan)
+    rows = text_rows("流派", plan_tribes(plan), "bold")
+    lit = {n for n in game.shop if wanted(game, comp, n)}
+    missing = [n for n in comp.core if n not in game.owned]
+    rows += card_rows("有", [n for n in comp.core if n in game.owned], "good", lit)
+    rows += card_rows("缺", missing, "", lit)
+    p = refresh_any(game, missing) if missing else 0.0
+    if p > 0:
+        rows += text_rows("刷新", f"{p:.0%} 出货" if p >= 0.01 else "不到 1% 出货")
+    extra = {n for n in game.shop if n in comp.extra and n not in game.golden}
+    if extra:
+        rows += card_rows("辅助", [n for n in comp.extra if n in extra], "dim", extra, "gold")
+    if (plan.get("complete") or 0) > game.turn:
+        rows += text_rows("成型", f"第 {plan['complete']} 回合")
+    return rows
+
+
+def plan_block(game: BgGame, plan: dict | None) -> Panel:
+    """The right strip with a network beside bgsim: the plan in the guide's place."""
+    return Panel("guide", "推演", rows=plan_rows(game, plan), compact=True)
+
+
+def plan_marks(game: BgGame, plan: dict | None) -> list[tuple[int, int, str]]:
+    """(slot, slots, label) for each shop card the plan still wants (see `wanted`)."""
+    if plan is None or not game.shop_slots:
+        return []
+    comp, n = plan_comp(plan), len(game.shop_slots)
+    return [(k, n, "核心") for k, name in enumerate(game.shop_slots) if wanted(game, comp, name)]
 
 
 def wanted(game: BgGame, comp, name: str) -> bool:

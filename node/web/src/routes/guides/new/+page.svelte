@@ -4,6 +4,7 @@
 	import { untrack } from 'svelte';
 	import { post } from '#lib/api.ts';
 	import TierPip from '#lib/components/TierPip.svelte';
+	import { GUIDE_FORMAT } from '#lib/links.ts';
 	import type { Check } from '#lib/types.ts';
 	import type { PageData } from './$types';
 
@@ -18,6 +19,12 @@
 成型：7 回合 5 本
 要点：……`;
 	const KEY = 'compass-publish';
+	// What each license lets others do, in a player's words.
+	const LICENSE_ZH: Record<string, string> = {
+		'CC0 1.0': '放弃版权，任何人可以随意使用和修改',
+		'CC BY 4.0': '可以转载和修改，但要署你的名',
+		'CC BY-SA 4.0': '可以转载和修改，要署你的名，改后的版本也用这个许可'
+	};
 	const saved = browser ? JSON.parse(localStorage.getItem(KEY) ?? '{}') : {};
 
 	let author = $state<string>(saved.author ?? '');
@@ -111,13 +118,19 @@
 <svelte:head><title>发布攻略 · {data.site.name}</title></svelte:head>
 
 <section class="head">
-	<p class="eyebrow">发布</p>
-	<h1>{data.base ? '基于此修改' : '发布流派攻略'}</h1>
+	<p class="eyebrow">写攻略</p>
+	<h1>{data.base ? '改进这篇攻略' : '发布流派攻略'}</h1>
 	{#if data.base}
-		<p class="sub">基于 <a class="link" href="/guides/{data.base}">{data.baseName}</a> {data.baseAuthor}</p>
+		<p class="sub">
+			改自 <a class="link" href="/guides/{data.base}">{data.baseName}</a>
+			{data.baseAuthor} 原作者的署名会保留
+		</p>
 	{:else}
-		<p class="sub">一篇一个流派 格式同浮窗的攻略文件 只发自己写的</p>
+		<p class="sub">
+			一篇写一个流派 每行写“项目：内容” 只发自己写的 <a class="link" href={GUIDE_FORMAT}>格式说明</a>
+		</p>
 	{/if}
+	<p class="sub">发出去以后，所有社区站和每个连着社区站的浮窗都会收到；浮窗会在对局里按它提示你缺哪张卡</p>
 </section>
 
 <div class="cols">
@@ -128,10 +141,11 @@
 				<input class="field" bind:value={author} maxlength="40" autocomplete="nickname" />
 			</label>
 			<label>
-				<span class="lab">许可</span>
+				<span class="lab">许可 <span class="faint">别人可以怎么用</span></span>
 				<select class="field" bind:value={license}>
 					{#each data.site.licenses as l (l)}<option>{l}</option>{/each}
 				</select>
+				{#if LICENSE_ZH[license]}<span class="faint">{LICENSE_ZH[license]}</span>{/if}
 			</label>
 		</div>
 
@@ -178,23 +192,23 @@
 
 		<label class="agree">
 			<input type="checkbox" bind:checked={agree} />
-			<span>是我自己写的（或基于允许修改的攻略改的），同意按所选许可公开</span>
+			<span>是我自己写的（或改自许可允许修改的攻略），同意按所选许可公开</span>
 		</label>
 		{#if error}<p class="err" role="alert">{error}</p>{/if}
 		<div class="submit">
-			<button class="btn btn-gold" disabled={busy || !text.trim()}>{busy ? '签名中…' : '发布'}</button>
+			<button class="btn btn-gold" disabled={busy || !text.trim()}>{busy ? '发布中…' : '发布'}</button>
 			{#if check}<span class="status" class:err={!!check.error} class:ok={!check.error}>
 					{check.error || '可以发布'}
 				</span>{/if}
-			<span class="faint sign">由本节点用你浏览器里的钥匙签名</span>
+			<span class="faint sign">作者身份记在这个浏览器里，换浏览器或清掉本站的 cookie 就算另一位作者</span>
 		</div>
 	</form>
 
 	<aside class="side">
 		<section class="panel block" aria-live="polite">
-			<h2 class="section-title">核对</h2>
+			<h2 class="section-title">检查</h2>
 			{#if !check}
-				<p class="faint">输入后在这里核对卡名</p>
+				<p class="faint">写正文时，这里会检查每个卡名能不能认出来</p>
 			{:else}
 				{#if check.error}
 					<p class="err">{check.error}</p>
@@ -226,7 +240,7 @@
 					<p class="plain">{check.heroes.join('、')}</p>
 				{/if}
 				{#if check.unknown?.length}
-					<h3 class="bad">对不上</h3>
+					<h3 class="bad">认不出的名字</h3>
 					<div class="chips">
 						{#each check.unknown as n (n)}<span class="chip unknown">{n}</span>{/each}
 					</div>
@@ -285,6 +299,7 @@
 	.two {
 		display: grid;
 		grid-template-columns: 1fr 1fr;
+		align-items: start;
 		gap: 0.8rem;
 	}
 	label {
@@ -368,8 +383,9 @@
 	}
 	.submit {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.9rem;
+		gap: 0.5rem 0.9rem;
 	}
 	.status {
 		display: none;
@@ -486,9 +502,6 @@
 		}
 		.status {
 			display: inline;
-		}
-		.sign {
-			display: none;
 		}
 	}
 </style>

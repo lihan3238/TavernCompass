@@ -7,7 +7,8 @@ display (WSLg works). Chinese text uses Microsoft YaHei from the Windows fonts f
 is there, at 125% scaling (a common 1080p desktop setting), so sizes match the real overlay:
   python3 tools/preview.py OUT_DIR [--guides DIR] [--advisor NET] [--readme]
 The README's picture: python3 tools/preview.py OUT_DIR --guides guides --readme
---advisor: the advice of a network (ai/tcai/export.py) from the built bgsim at each shop moment.
+--advisor: the advice and the plan of a network (ai/tcai/export.py) from the built bgsim at each shop
+moment.
 """
 import argparse
 import os
@@ -134,11 +135,12 @@ def main():
     g2 = [i for i, line in enumerate(lines) if "CREATE_GAME" in line][1]
     store = Store(tmp / "games.sqlite")
     guides = GuideBook(Path(args.guides)) if args.guides else None
-    advisor = None
+    advisor = planner = None
     if args.advisor:
-        from taverncompass.sim import AdviceWorker, Simulator
+        from taverncompass.sim import AdviceWorker, PlanWorker, Simulator
         advisor = AdviceWorker(Simulator(ROOT / "sim/target/release/bgsim"), Path(args.advisor).resolve())
-    s = Session(store, JsonFileStats(tmp / "none.json"), guides=guides, advisor=advisor)
+        planner = PlanWorker(Simulator(ROOT / "sim/target/release/bgsim"), Path(args.advisor).resolve())
+    s = Session(store, JsonFileStats(tmp / "none.json"), guides=guides, advisor=advisor, planner=planner)
     s.set_log_path("Hearthstone_2026_12_14_11_13_03")
     s.feed(lines[:g2])  # game 1: recorded, so game 2 has history to show
 
@@ -159,8 +161,9 @@ def main():
         if advisor is not None:  # what the live overlay asks once it has caught up with the log
             import time
             s.live = True
-            s.set_advise(True)
-            while advisor.pending():
+            s.feed([])
+            s.feed([])  # a second poll: the plan is asked once the snapshot holds still
+            while advisor.pending() or planner.pending():
                 time.sleep(0.01)
             s.tick()
             s.live = False

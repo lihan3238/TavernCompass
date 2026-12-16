@@ -117,11 +117,12 @@ def log_config_problem(hs_dir: Path | None = None) -> str | None:
         path = Path(base) / "Blizzard" / "Hearthstone" / "log.config"
         conf = _ini(path)
         if conf is None:
-            return f"缺少 {path}：炉石不会写 Power.log"
+            return f"炉石没开日志，浮窗读不到对局：缺少 {path}，写法见 README 的“安装”，写好后重启炉石"
         power = conf.get("Power", {})
         want = {"LogLevel": "1", "FilePrinting": "True", "Verbose": "True"}
         if any(power.get(k, "").lower() != v.lower() for k, v in want.items()):
-            return "log.config 的 [Power] 需要 LogLevel=1、FilePrinting=True、Verbose=True（改完重启炉石）"
+            return "炉石日志没开全：log.config 的 [Power] 要写 LogLevel=1、FilePrinting=True、Verbose=True，写好后重启炉石"
     if hs_dir is not None and (_ini(Path(hs_dir) / "client.config") or {}).get("Log", {}).get("FileSizeLimit.Int") != "-1":
-        return f"炉石日志写到 10 MB 就停：在 {Path(hs_dir) / 'client.config'} 写 [Log] 和 FileSizeLimit.Int=-1（改完重启炉石）"
+        return (f"炉石日志写到 10 MB 就停，浮窗会在对局中途卡住：在 {Path(hs_dir) / 'client.config'} 里写 [Log] 和"
+                " FileSizeLimit.Int=-1，写好后重启炉石")
     return None

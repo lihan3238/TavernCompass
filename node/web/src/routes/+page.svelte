@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { count, pct, place, THIN } from '#lib/format.ts';
+	import Download from '#lib/components/Download.svelte';
 	import Empty from '#lib/components/Empty.svelte';
 	import GuideCard from '#lib/components/GuideCard.svelte';
 	import PlaceBars from '#lib/components/PlaceBars.svelte';
@@ -15,7 +16,7 @@
 		['avg_place', '平均名次'],
 		['top4', '前四'],
 		['first', '吃鸡'],
-		['pick_rate', '选取'],
+		['pick_rate', '选取率'],
 		['games', '局数']
 	];
 	const MINS = [0, THIN, 20];
@@ -50,15 +51,38 @@
 	const ariaSort = (k: Key) => (key === k ? (asc ? 'ascending' : 'descending') : undefined);
 </script>
 
-<svelte:head><title>英雄 · {data.site.name}</title></svelte:head>
+<svelte:head><title>{data.site.name} · 酒馆战棋攻略与统计</title></svelte:head>
+
+<section class="intro panel">
+	<div class="pitch">
+		<h1>酒馆战棋的流派攻略和真实对局统计</h1>
+		<ul class="dots">
+			<li>攻略由玩家来写、互相改进，评级看走这个流派的人实际打到第几名</li>
+			<li>英雄和卡牌的名次统计，来自玩家用酒馆罗盘浮窗匿名上传的国服对局</li>
+			<li>
+				数据不归任何公司：每条都带发布者的数字签名，谁转手都改不了，每个社区站和浮窗都存着一份 <a
+					class="link"
+					href="/nodes"
+				>
+					详细
+				</a>
+			</li>
+		</ul>
+	</div>
+	<div class="cta">
+		<Download release={data.release} gold />
+		<a class="btn" href="/guides">看流派攻略</a>
+		<p class="faint">浮窗：致命提醒、战斗模拟、对手阵容、攻略提示<br />Windows 版 免费开源</p>
+	</div>
+</section>
 
 <section class="head">
 	<div>
 		<p class="eyebrow">社区统计</p>
-		<h1>英雄</h1>
+		<h2 class="h1">英雄</h2>
 		{#if data.heroes.builds.length > 1}
 			<p class="src spaced num">
-				<span>最新版本样本不足</span><span>含之前 {data.heroes.builds.length - 1} 个版本</span>
+				<span>新版本的对局还少</span><span>也算上了之前 {data.heroes.builds.length - 1} 个版本</span>
 			</p>
 		{/if}
 	</div>
@@ -66,10 +90,14 @@
 		<Stat
 			label="对局"
 			value={count(data.heroes.games)}
-			sub={data.heroes.builds.length ? `版本 ${data.heroes.builds.join('、')}` : ''}
+			sub={data.heroes.builds.length ? `游戏版本 ${data.heroes.builds.join('、')}` : ''}
 		/>
-		<Stat label="英雄" value={heroes.length} sub={heroes.length ? `中位 ${median} 局` : ''} />
-		<Stat label="攻略" value={data.site.totals.guides} sub="{data.site.totals.peers} 个节点同步" />
+		<Stat label="英雄" value={heroes.length} sub={heroes.length ? `中位数 ${median} 局` : ''} />
+		<Stat
+			label="攻略"
+			value={data.site.totals.guides}
+			sub={data.site.totals.peers ? `和 ${data.site.totals.peers} 个社区站同步` : ''}
+		/>
 	</div>
 </section>
 
@@ -106,9 +134,12 @@
 						</th>
 						{#if k === 'avg_place'}
 							<th class="plot">
-								<span class="faint">1</span><span class="faint">均值与 95% 区间</span><span class="faint">
-									8
-								</span>
+								<span class="faint">1</span><span
+									class="faint"
+									title="95% 置信区间：真实的平均名次大概率在这个范围里，局数越少越宽"
+								>
+									平均名次和可能范围
+								</span><span class="faint"> 8 </span>
 							</th>
 							<th class="dist">分布</th>
 						{/if}
@@ -145,7 +176,7 @@
 					<div class="r3 num">
 						<span>前四 <b>{pct(h.top4)}</b></span>
 						<span>吃鸡 <b>{pct(h.first)}</b></span>
-						<span>选取 <b>{pct(h.pick_rate)}</b></span>
+						<span>选取率 <b>{pct(h.pick_rate)}</b></span>
 						<PlaceBars places={h.places} mini label="{h.name}的名次" />
 					</div>
 				</li>
@@ -157,11 +188,16 @@
 	{#if all.length > rows.length}
 		<button type="button" class="btn showall" onclick={() => (more = true)}>显示全部 {all.length}</button>
 	{/if}
-	<p class="foot-note">选取：出现在选项里（未锁定）时被选的比例 同一局传到几个节点只算一次</p>
+	<p class="foot-note">选取率：英雄出现在可选项里时被选的比例，不算没解锁的 同一局不会重复计算</p>
 {:else}
 	<div class="panel">
 		<Empty title="还没有对局数据">
-			浮窗 <code>config.json</code> 写上 <code>"nodes": ["本站地址"]</code>，右键菜单打开“上传对局到社区”
+			装上酒馆罗盘浮窗，在浮窗上点右键打开“匿名上传我的对局”，你打的对局就会算进这里 <a
+				class="link"
+				href="/nodes"
+			>
+				怎么连上本站
+			</a>
 		</Empty>
 	</div>
 {/if}
@@ -169,7 +205,7 @@
 {#if data.guides.length}
 	<section class="more">
 		<div class="mhead">
-			<h2 class="section-title">流派</h2>
+			<h2 class="section-title">流派攻略</h2>
 			<a class="link" href="/guides">全部 {data.site.totals.guides} 篇</a>
 		</div>
 		<div class="grid">
@@ -187,7 +223,46 @@
 		gap: 1rem 2rem;
 		margin-bottom: 1.25rem;
 	}
-	h1 {
+	.intro {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 1rem 2rem;
+		padding: 1.1rem 1.4rem;
+		margin-bottom: 1.75rem;
+	}
+	.pitch {
+		flex: 1 1 520px;
+		min-width: 0;
+	}
+	.intro h1 {
+		margin: 0 0 0.4rem;
+		font-size: 22px;
+		font-weight: 700;
+		letter-spacing: 0.02em;
+		color: var(--color-gold);
+	}
+	.intro ul {
+		margin: 0;
+		display: grid;
+		gap: 0.2rem;
+		color: var(--color-dim);
+		font-size: 14px;
+	}
+	.cta {
+		flex: 0 1 340px;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem;
+	}
+	.cta p {
+		flex-basis: 100%;
+		margin: 0.1rem 0 0;
+		font-size: 12.5px;
+	}
+	.h1 {
 		margin: 0.1rem 0 0.2rem;
 		font-size: 30px;
 		font-weight: 750;
@@ -428,8 +503,11 @@
 			gap: 1rem;
 			grid-template-columns: repeat(3, 1fr);
 		}
-		h1 {
+		.h1 {
 			font-size: 26px;
+		}
+		.intro h1 {
+			font-size: 19px;
 		}
 	}
 </style>

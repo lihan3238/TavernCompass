@@ -24,6 +24,13 @@ export interface Site {
 	licenses: string[];
 }
 
+/** The overlay release this site mirrors (/api/v2/release/latest.json). */
+export interface Release {
+	version: string;
+	file: string;
+	size: number;
+}
+
 export interface Hero {
 	id: string;
 	name: string;

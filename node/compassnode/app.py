@@ -77,7 +77,7 @@ def _spend(request: Request, what: str, n: int = 1) -> None:
     if len(_counts) > 100000:
         _counts.clear()
     if _counts.get(key, 0) + n > PER_ADDRESS_DAY[what]:
-        raise HTTPException(429, "今天从这个地址发得太多了")
+        raise HTTPException(429, "今天发得太多了，明天再来")
     _counts[key] = _counts.get(key, 0) + n
 
 
@@ -174,13 +174,13 @@ async def _json_body(request: Request) -> dict:
     """The body of a web post. Only JSON is taken, so another site's plain form cannot post for a
     visitor (a cross-site JSON post needs a CORS preflight this node never grants)."""
     if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
-        raise HTTPException(415, "只收 JSON")
+        raise HTTPException(415, "请求格式不对：要用 JSON")
     try:
         body = await request.json()
     except ValueError:
         body = None
     if not isinstance(body, dict):
-        raise HTTPException(422, "要一个 JSON 对象")
+        raise HTTPException(422, "请求格式不对：要一个 JSON 对象")
     return body
 
 

@@ -10,6 +10,13 @@ APP_DIR = Path(os.environ.get("APPDATA", Path.home() / ".config")) / "TavernComp
 COMMUNITY_STATS = "community_stats.json"  # written by the community sync (share.Sync)
 COMP_RATINGS = "comp_ratings.json"  # comp id -> its rating learned from games (share.Sync.write_ratings)
 LOGS_DIR = "logs"  # finished games' anonymized logs (gamelog.Keeper), turned into traces (share.Sync)
+DEFAULT_NODES = ["https://bg.lihan3238.com"]  # the project's public community node
+
+
+def nodes(cfg: dict) -> list[str]:
+    """The community nodes: config.json's list when it has one (an empty list: not connected),
+    otherwise the public node."""
+    return list(cfg.get("nodes", DEFAULT_NODES))
 
 
 def load_config() -> dict:

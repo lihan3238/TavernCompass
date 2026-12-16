@@ -18,7 +18,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None):
     import tkinter as tk
 
     from . import cardart, memory
-    from .config import APP_DIR
+    from .config import APP_DIR, nodes
     from .overlay import CardPopup, ForegroundWatch, Marker, Overlay, char_at, enable_dpi_awareness, restack
 
     enable_dpi_awareness()
@@ -73,6 +73,11 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None):
         save_config(cfg)
         session.set_advise(cfg["advise"])
 
+    def toggle_plan():
+        cfg["plan"] = not cfg.get("plan", True)
+        save_config(cfg)
+        session.set_plan(cfg["plan"])
+
     def reset_positions():
         """A window dragged by mistake: forget every saved position and put the windows back."""
         forget_positions()
@@ -85,25 +90,42 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None):
         cfg["share_enabled"] = not cfg.get("share_enabled", False)
         save_config(cfg)
 
+    def toggle_community():
+        """Off keeps a list of the player's own in nodes_off; on brings it back, or the public node."""
+        if nodes(cfg):
+            if "nodes" in cfg:
+                cfg["nodes_off"] = cfg["nodes"]
+            cfg["nodes"] = []
+        else:
+            cfg.pop("nodes", None)
+            if cfg.get("nodes_off"):
+                cfg["nodes"] = cfg["nodes_off"]
+            cfg.pop("nodes_off", None)
+        save_config(cfg)
+
     def toggle_update():
         cfg["auto_update"] = not cfg.get("auto_update", True)
         save_config(cfg)
 
     def menu():
-        items = [("局内隐藏全体对手" if cfg.get("show_lobby", False) else "局内显示全体对手", toggle_lobby),
-                 ("隐藏战斗模拟条" if cfg.get("show_fight", True) else "显示战斗模拟条", toggle_fight),
-                 *([("不给出牌建议" if cfg.get("advise", True) else "给出牌建议", toggle_advice)]
+        items = [("对局中隐藏全体对手" if cfg.get("show_lobby", False) else "对局中显示全体对手", toggle_lobby),
+                 ("隐藏战斗模拟" if cfg.get("show_fight", True) else "显示战斗模拟", toggle_fight),
+                 *([("关闭出牌建议" if cfg.get("advise", True) else "打开出牌建议", toggle_advice)]
                    if session.advisor is not None else []),
+                 *([("用攻略代替推演" if cfg.get("plan", True) else "用推演代替攻略", toggle_plan)]
+                   if session.planner is not None else []),
                  ("隐藏随从表" if cfg.get("show_tiers", False) else "显示随从表", toggle_tiers),
-                 ("悬停排行榜头像时不显示阵容" if cfg.get("hover_boards", True) else "悬停排行榜头像时显示阵容",
+                 ("鼠标指着排行榜头像时不显示阵容" if cfg.get("hover_boards", True) else "鼠标指着排行榜头像时显示阵容",
                   toggle_hover),
-                 ("悬停卡名时不显示卡图" if cfg.get("card_art", True) else "悬停卡名时显示卡图", toggle_art),
-                 ("不读游戏内存" if cfg.get("read_memory", True) else "读游戏内存（种族、分数）", toggle_memory)]
-        if cfg.get("nodes"):
-            items.append(("停止上传对局到社区" if cfg.get("share_enabled") else "上传对局到社区（匿名）", toggle_share))
+                 ("鼠标指着卡名时不显示卡图" if cfg.get("card_art", True) else "鼠标指着卡名时显示卡图", toggle_art),
+                 ("不读游戏内存（种族改为手动点选）" if cfg.get("read_memory", True) else "从游戏内存读种族和分数",
+                  toggle_memory)]
+        items.append(("断开社区站" if nodes(cfg) else "连接社区站（攻略、统计、更新）", toggle_community))
+        if nodes(cfg):
+            items.append(("停止上传我的对局" if cfg.get("share_enabled") else "匿名上传我的对局", toggle_share))
         if updater is not None and not (updater.root / ".git").exists():
             items.append(("关闭自动更新" if cfg.get("auto_update", True) else "打开自动更新", toggle_update))
-        items.append(("复位所有浮窗位置", reset_positions))
+        items.append(("把所有浮窗放回原位", reset_positions))
         return items
 
     toggles = {"win:lobby": toggle_lobby, "win:tiers": toggle_tiers, "win:fight": toggle_fight}
@@ -122,6 +144,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None):
 
     session.odds_strip = cfg.get("show_fight", True)
     session.set_advise(cfg.get("advise", True))
+    session.set_plan(cfg.get("plan", True))
     ov = Overlay(root, cfg, on_move=on_move, menu=menu, on_action=on_action, buttons=buttons)
     # Made now, not when a game starts: a new window could take focus from the game.
     lobby_win = Overlay(tk.Toplevel(root), cfg, key="lobby_", on_move=on_move, menu=menu, on_action=session.action)
