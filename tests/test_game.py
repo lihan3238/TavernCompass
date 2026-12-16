@@ -12,7 +12,7 @@ from taverncompass.panels import between, ingame
 
 from .helpers import (AKAZAMZARAK, AKAZAMZARAK_FOLDER, CONCEDE, CONCEDE_FOLDER, LAST_LEAVES, LAST_LEAVES_FOLDER,
                       RECONNECT, RECONNECT_FOLDER, SHARED_ROUND, SHARED_ROUND_FOLDER, TAVISH, TAVISH_FOLDER,
-                      fixture_bytes, replay, summarize)
+                      FOLDER, fixture_bytes, replay, summarize)
 
 
 class TrackerTest(unittest.TestCase):
@@ -340,3 +340,19 @@ class UnseenLoadTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class MagnetizedTest(unittest.TestCase):
+    """A Magnetic minion merged into one of ours (Auto Assembler, as enchantment BG32_172e) is
+    still ours: it counts toward a guide's core cards and is out of the pool."""
+
+    def test_merged_magnetic_minion_is_owned(self):
+        lines = fixture_bytes().decode("utf-8").splitlines(keepends=True)
+        merged = next(i for i, l in enumerate(lines) if "CardID=BG32_172e" in l and "GameState" in l)
+        t = Tracker()
+        t.set_log_path(FOLDER)
+        t.feed_lines(lines[:merged + 400])
+        pg, pid = t.parser.game, str(t.parser.game.local_player_id)
+        loose = [e for e in pg.entities.values() if e.card_id == "BG32_172" and e.tag("CONTROLLER") == pid
+                 and e.tag("ZONE") in ("PLAY", "HAND")]
+        self.assertEqual(loose, [])  # no Auto Assembler minion of ours left
+        self.assertIn("自动装配机", t.game.owned)

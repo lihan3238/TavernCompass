@@ -126,7 +126,7 @@ class BgGame:
     opponents: dict = field(default_factory=dict)  # PLAYER_ID -> Opponent
     next_opponent: int | None = None  # PLAYER_ID of the next (during combat: current) opponent
     tier_turns: dict = field(default_factory=dict)  # tier -> turn reached
-    owned: list = field(default_factory=list)  # names of our minions in play and hand (shop phase)
+    owned: list = field(default_factory=list)  # names of our minions in play and hand, and Magnetic ones merged in
     golden: list = field(default_factory=list)  # those of them that are golden (tripled)
     shop: list = field(default_factory=list)  # names of the minions in the shop (empty in combat)
     shop_slots: list = field(default_factory=list)  # the shop row left to right: minions and Tavern spells

@@ -81,7 +81,7 @@
 
 ## 战斗模拟
 
-- 引擎是 HSBRSIM 的 `rust/`（AutoTavern 引擎的 MIT 分支，卡牌数据与国服 37.2.0.258741 一致），按 Cargo git 依赖固定在提交 `2bbe81d`，不拷进仓库；发布的 exe 旁边放 `NOTICE.txt`（MIT 要求）。`sim/` 是薄壳 `bgsim`（协议和输入映射写在 `sim/src/main.rs` 开头）；伤害上限、致命和伤害区间在 Python 端（`sim.odds`）。Windows 版 `cargo build --release --target x86_64-pc-windows-gnu`；拉依赖慢就设 `CARGO_NET_GIT_FETCH_WITH_CLI=true`。
+- 引擎是 HSBRSIM 的 `rust/`（AutoTavern 引擎的 MIT 分支，卡牌数据与国服 37.2.0.258741 一致），按 Cargo git 依赖固定在提交 `2bbe81d`，不拷进仓库。引擎的错误改在 fork（lihan3238/HSBRSIM）上并向上游提 PR，等合并后再改固定的提交；在那之前外壳里绕开。已提的：Gallo13th/HSBRSIM#2（随从数相同时先攻随机，外壳绕法是 `main.rs` 的 `raised`）、#3（星元自动机 +4/+2、邪恶仪式召唤一个骷髅，外壳绕法是 `PER_ENGINE_CARD`；星元自动机外壳没绕），合并后删掉对应绕法。发布的 exe 旁边放 `NOTICE.txt`（MIT 要求）。`sim/` 是薄壳 `bgsim`（协议和输入映射写在 `sim/src/main.rs` 开头）；伤害上限、致命和伤害区间在 Python 端（`sim.odds`）。Windows 版 `cargo build --release --target x86_64-pc-windows-gnu`；拉依赖慢就设 `CARGO_NET_GIT_FETCH_WITH_CLI=true`。
 - 两种用法（`sim.OddsWorker`，后台线程，只算最新一次）：战斗动画中用当场真实阵容；买牌阶段用你现在的阵容对下个对手上次交手时的阵容，只在那阵容不超过 2 回合时（`SIM_MAX_AGE`：更旧的阵容 11 场里 5 场说必胜实际输了）。
 - 刷新概率（`pool.py`，攻略块的“刷一次”）：卡池份数按 hearthstone.wiki.gg（设计师 2024 年的推文：随从 1–7 级每种 15/15/13/11/9/7/5 份，金色占 3 份；商店 1 级 3 个随从，2、4、6 级各加 1），减去看得到的（自己的场面和手牌、对手上次的阵容），按不放回抽样算。看不到的被拿走的份数会让真实概率更低，所以写“约”。
 - 准确率看 `tools/simeval.py`（开战时真实阵容：最可能的结果约九成猜对）；没猜对的多是按印刷数值跑的卡（`simeval` 末尾列出）。

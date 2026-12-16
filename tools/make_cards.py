@@ -29,6 +29,8 @@ for c in cards:
         row["tier"] = c["techLevel"]
     if c.get("isBattlegroundsPoolMinion") or c.get("isBattlegroundsPoolSpell"):
         row["pool"] = 1  # in the shop pool this season (tokens, golden copies and time-warp cards are not)
+    if "MAGNETIC" in (c.get("mechanics") or []):
+        row["magnetic"] = 1  # merged into a Mech when played next to one: then an enchantment on it
     if c.get("isBattlegroundsDuosExclusive"):
         row["duos"] = 1  # only in Duos
     out[c["id"]] = row

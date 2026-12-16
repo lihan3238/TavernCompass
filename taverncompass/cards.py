@@ -33,6 +33,11 @@ def name_of(card_id: str) -> str:
     return row["name"] if row else ""
 
 
+def is_magnetic(card_id: str) -> bool:
+    """A Magnetic minion: played next to a Mech it merges into it, as an enchantment "<id>e"."""
+    return bool(_table()[0].get(card_id, {}).get("magnetic"))
+
+
 def tier_of(card_id: str) -> int:
     row = _table()[0].get(card_id)
     return int(row.get("tier", 0)) if row else 0

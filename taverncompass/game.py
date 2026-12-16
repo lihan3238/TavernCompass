@@ -689,10 +689,11 @@ class Tracker:
         return t.isdigit() and int(t) % 2 == 1
 
     def _scan_board(self, game: Game):
-        """Names of our minions (play and hand) and, in the shop phase, of the shop's minions."""
+        """Names of our minions (play and hand, and the Magnetic ones merged into them) and, in the
+        shop phase, of the shop's minions."""
         bg = self.game
         pid, shop_phase = str(game.local_player_id), self._shop_phase(game)
-        owned, golden, shop, board, slots = [], [], [], [], []
+        owned, golden, shop, board, slots, ours = [], [], [], [], [], set()
         for e in sorted(self._minions.values(), key=lambda e: (e.tag("ZONE"), int(e.tag("ZONE_POSITION", "0") or 0))):
             name = e.name or game.card_names.get(e.card_id, "") or cards.name_of(e.card_id)
             if e.tag("CARDTYPE") != "MINION":  # a Tavern spell for sale
@@ -704,9 +705,13 @@ class Tracker:
                     golden.append(name)
                 if e.tag("ZONE") == "PLAY":
                     board.append(self._minion(game, e))
+                    ours.add(str(e.id))
             elif shop_phase and e.tag("ZONE") == "PLAY":
                 shop.append(name)
                 slots.append(name)
+        for e in game.in_play.values():  # a Magnetic minion merged into ours: its enchantment "<card>e"
+            if e.tag("ATTACHED") in ours and e.card_id.endswith("e") and cards.is_magnetic(e.card_id[:-1]):
+                owned.append(cards.name_of(e.card_id[:-1]))
         bg.shop_slots = slots  # the shop row left to right, spells included (where to mark a card)
         hero = self._local_hero(game)
         health, armor = self._hp(hero), (_num(hero, "ARMOR") if hero is not None else 0)
