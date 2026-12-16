@@ -286,6 +286,7 @@ def main():
     ap.add_argument("--gpu-mem", type=float, help="cap on this process's share of GPU memory (a GPU that also runs a game)")
     ap.add_argument("--human", help="real players' decisions (tcai.human's output directory)")
     ap.add_argument("--human-frac", type=float, default=0.1, help="share of each batch from --human")
+    ap.add_argument("--human-value", type=float, default=4.0, help="weight of a real game's sample in the value losses")
     args = ap.parse_args()
 
     run = Path(args.run)
@@ -385,11 +386,17 @@ def main():
             # Value and damage on a random part of the samples: one game's many samples share one
             # placement, and a network shown all of them learns to recognize the game.
             keep = (torch.rand(place.shape[0], device=dev) < (1.0 if teacher else args.value_frac)).float()
+            # Real games (the batch's last h rows) all teach the value, --human-value times as much:
+            # what the value learns from bots and self-play is too hopeful in real lobbies.
+            tw = torch.ones_like(keep)
+            if h:
+                keep[-h:] = args.human_value
+                tw[-h:] = args.human_value
             vl = (F.cross_entropy(v.float(), place, reduction="none") * keep).sum() / keep.sum().clamp(min=1)
             dl = (F.cross_entropy(d.float(), dmg, reduction="none") * keep).sum() / keep.sum().clamp(min=1)
             # TD(lambda) target for the expected utility, on every sample: it differs from position to
             # position within a game, so it cannot be met by recognizing the game.
-            tl = F.mse_loss(expected_utility(v.float()), ret)
+            tl = ((expected_utility(v.float()) - ret) ** 2 * tw).sum() / tw.sum()
             # z-loss (PaLM): keeps the policy's logits from growing without bound on sharp targets.
             loss = pl + vl + args.aux * dl + args.td * tl + 1e-4 * (lse ** 2).mean()
             for o in opts:
