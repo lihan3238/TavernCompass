@@ -4,54 +4,115 @@ publish and improve (docs/protocol.md). The app is built from node/web into stat
 so running a node needs only Python); every page path serves its shell, /api/v2/web/ its data.
 
 Run: uvicorn compassnode.app:app (see node/README.md). Settings come from the environment:
-COMPASSNODE_DB (SQLite file), COMPASSNODE_PEERS (comma-separated node URLs to copy from),
-COMPASSNODE_NAME (shown on the pages), COMPASSNODE_NO_PULL (set: do not copy from peers). No IP
-address or player name is stored.
+COMPASSNODE_DB (SQLite file), COMPASSNODE_PEERS (comma-separated node URLs to copy from; unset:
+the public node), COMPASSNODE_URL (this node's public address, announced to its peers; unset:
+never announced), COMPASSNODE_TRACES (keep | relay | drop, db.py), COMPASSNODE_NAME (shown on the
+pages), COMPASSNODE_NO_PULL (set: do not copy from peers). No IP address or player name is stored.
+
+Every response says how long caches may keep it (CachePolicy), so a CDN in front of a node can
+answer most reads: public reads for a minute, hashed assets and release zips for good, nothing
+that depends on the visitor or changes anything.
 """
 from __future__ import annotations
 
 import hashlib
+import json
 import os
+import sys
 import threading
 import time
+import zlib
 from datetime import date
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import MutableHeaders
 
 from taverncompass import cards
 from taverncompass.commons import items as it
-from taverncompass.commons.sync import USER_AGENT, sync_with
+from taverncompass.commons import sync
+from taverncompass.config import DEFAULT_NODES
 
 from . import views
+from .db import TRACES, Db, Rejected
+from .peers import Busy, Finder, Refused
 from .release import UPSTREAM, Mirror
-from .db import Db, Rejected
 
 DB_PATH = os.environ.get("COMPASSNODE_DB", "compassnode.sqlite")
 NAME = os.environ.get("COMPASSNODE_NAME", "酒馆罗盘社区")
-PEERS = [u.strip() for u in os.environ.get("COMPASSNODE_PEERS", "").split(",") if u.strip()]
+OWN_URL = sync.public_url(os.environ.get("COMPASSNODE_URL", "").strip()) if os.environ.get("COMPASSNODE_URL") else None
+_peers = os.environ.get("COMPASSNODE_PEERS")
+PEERS = [u.strip().rstrip("/") for u in (",".join(DEFAULT_NODES) if _peers is None else _peers).split(",")
+         if u.strip() and u.strip().rstrip("/") != OWN_URL]
 PULL_EVERY = 600  # seconds between rounds of copying from peers
-PER_ADDRESS_DAY = {"push": 5000, "guide": 10, "like": 300}  # per sender address per day (counted in memory only)
+FRESH = 60  # seconds the statistics and listings stand before they are made again (and caches may keep them)
+PER_ADDRESS_DAY = {"push": 5000, "guide": 10, "like": 300, "announce": 20}  # per sender address per day (in memory only)
 COOKIE = "tckey"
 MAX_IDS = 500
+MAX_BODY = 128 << 20  # bytes of a request body, after decompression (100 items of up to 1 MB)
 STATIC = Path(__file__).parent / "static"  # the built web app (node/web)
+SHORT = f"public, max-age={FRESH}"
+FOREVER = "public, max-age=31536000, immutable"
+PRIVATE = "private, no-cache"  # depends on the visitor's cookie: never kept for others
+
+
+class CachePolicy:
+    """Sets Cache-Control on every response that has none: public reads (GET, 200 or 304) may be
+    kept for FRESH seconds by browsers and CDNs, everything else (POSTs, errors) not at all. Also
+    says, per RFC 7694, that request bodies may come gzip-compressed."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        read = scope["method"] in ("GET", "HEAD")
+
+        async def send_with_policy(message):
+            if message["type"] == "http.response.start":
+                message["headers"] = list(message.get("headers", []))
+                headers = MutableHeaders(raw=message["headers"])
+                if "cache-control" not in headers:
+                    headers["Cache-Control"] = SHORT if read and message["status"] in (200, 304) else "no-store"
+                headers["Accept-Encoding"] = "gzip"
+            await send(message)
+
+        await self.app(scope, receive, send_with_policy)
+
 
 app = FastAPI(title=NAME, docs_url=None, redoc_url=None, openapi_url=None)
-app.add_middleware(GZipMiddleware, minimum_size=1000)
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=6)
+app.add_middleware(CachePolicy)
 db = Db(DB_PATH)
+db.fresh_for = FRESH
+db.traces = os.environ.get("COMPASSNODE_TRACES", "keep")
+if db.traces not in TRACES:
+    sys.exit(f"COMPASSNODE_TRACES must be one of {', '.join(TRACES)}")
+if os.environ.get("COMPASSNODE_URL") and OWN_URL is None:
+    print("COMPASSNODE_URL is not an https address of a public host: this node will not announce itself",
+          file=sys.stderr)
+finder = Finder(db, OWN_URL)
 _counts: dict[tuple[str, str, str], int] = {}
 
 
 def _pull_loop():
     while True:
+        db.prune_peers()
         for p in db.peers():
+            if not finder.due(p["url"]):
+                continue
+            peer = sync.Peer(p["url"], guarded=p["auto"])
             try:
-                sync_with(db, p["url"])
+                sync.sync_with(db, peer)
             except Exception:  # a peer that is down only delays its items (the error is in its row)
-                pass
+                finder.failed(p["url"])
+                continue
+            finder.after_pull(peer)
         db.prune()
         time.sleep(PULL_EVERY)
 
@@ -95,20 +156,61 @@ def _with_cookie(resp, ident: it.Identity, new: bool):
     return resp
 
 
+async def _body(request: Request) -> dict:
+    """A JSON object posted by an overlay or a node, plain or gzip-compressed (Content-Encoding)."""
+    raw = await request.body()
+    coding = request.headers.get("content-encoding", "identity").strip().lower()
+    if coding == "gzip":
+        unzip = zlib.decompressobj(31)
+        try:
+            raw = unzip.decompress(raw, MAX_BODY + 1)
+        except zlib.error:
+            raise HTTPException(400, "body: not gzip") from None
+        if unzip.unconsumed_tail or len(raw) > MAX_BODY:
+            raise HTTPException(413, "body too large")
+    elif coding != "identity":
+        raise HTTPException(415, "body: gzip or not compressed")
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        raise HTTPException(422, "body: not JSON") from None
+    if not isinstance(body, dict):
+        raise HTTPException(422, "body: a JSON object")
+    return body
+
+
 # --- API: overlays and other nodes (docs/protocol.md) --------------------------------------------
 @app.get("/api/v2/node")
 def api_node():
-    return {"name": NAME, "software": USER_AGENT, **db.totals(), "peers": [p["url"] for p in db.peers()]}
+    return {"name": NAME, "software": sync.USER_AGENT, "url": OWN_URL, "traces": db.traces, **db.totals(),
+            "peers": finder.listed()}
+
+
+@app.post("/api/v2/announce")
+async def api_announce(request: Request):
+    """A node tells its public address (COMPASSNODE_URL); it is checked before it is followed and listed."""
+    url = (await _body(request)).get("url")
+    if not isinstance(url, str):
+        raise HTTPException(422, "url: the node's https address")
+    _spend(request, "announce")
+    try:
+        return {"status": await run_in_threadpool(finder.admit, url)}
+    except Busy as e:
+        raise HTTPException(429, str(e)) from None
+    except Refused as e:
+        raise HTTPException(422, str(e)) from None
 
 
 @app.get("/api/v2/release/{name}")
 def api_release(name: str):
-    """The overlay's newest release, mirrored (release.py): latest.json and the zip it names."""
+    """The overlay's newest release, mirrored (release.py): latest.json and the zip it names (its
+    name carries the version, so it never changes)."""
     path = mirror.file(name)
     if path is None:
         raise HTTPException(404)
-    return FileResponse(path, media_type="application/json" if name == "latest.json" else "application/zip",
-                        headers={"Cache-Control": "no-cache"})
+    if name == "latest.json":
+        return FileResponse(path, media_type="application/json", headers={"Cache-Control": "public, max-age=300"})
+    return FileResponse(path, media_type="application/zip", headers={"Cache-Control": FOREVER})
 
 
 @app.get("/api/v2/buckets")
@@ -118,7 +220,7 @@ def api_buckets():
 
 @app.post("/api/v2/ids")
 async def api_ids(request: Request):
-    keys = (await request.json()).get("buckets")
+    keys = (await _body(request)).get("buckets")
     if not isinstance(keys, list) or len(keys) > 100:
         raise HTTPException(422, "buckets: a list of at most 100 keys")
     return {"buckets": {k: db.bucket_ids(k) for k in keys if isinstance(k, str)}}
@@ -126,7 +228,7 @@ async def api_ids(request: Request):
 
 @app.post("/api/v2/items/get")
 async def api_get(request: Request):
-    ids = (await request.json()).get("ids")
+    ids = (await _body(request)).get("ids")
     if not isinstance(ids, list) or len(ids) > MAX_IDS:
         raise HTTPException(422, f"ids: a list of at most {MAX_IDS}")
     return {"items": db.get(i for i in ids if isinstance(i, str))}
@@ -135,7 +237,7 @@ async def api_get(request: Request):
 @app.post("/api/v2/items")
 async def api_push(request: Request):
     """Signed items from anyone: each is checked like a copied one."""
-    batch = (await request.json()).get("items")
+    batch = (await _body(request)).get("items")
     if not isinstance(batch, list) or len(batch) > 100:
         raise HTTPException(422, "items: a list of at most 100")
     _spend(request, "push", len(batch))
@@ -207,9 +309,10 @@ def web_guides(tribe: str = "", sort: str = "rank", q: str = "", all: int = 0):
 
 
 @app.get("/api/v2/web/guides/{gid}")
-def web_guide(request: Request, gid: str):
+def web_guide(request: Request, response: Response, gid: str):
     g = _guide(gid)
     ident, new = _visitor(request)
+    response.headers["Cache-Control"] = PRIVATE  # "liked" is this visitor's
     return views.guide(db, g, not new and db.liked(gid, ident.public))
 
 
@@ -266,7 +369,9 @@ def web_pool():
 
 @app.get("/api/v2/web/nodes")
 def web_nodes():
-    return {"totals": db.totals(), "peers": db.peers()}
+    """The peers at public addresses (an owner's own peers inside a private network stay off the page)."""
+    return {"totals": db.totals(), "peers": [{k: p[k] for k in ("url", "checked", "error")} for p in db.peers()
+                                             if sync.public_url(p["url"]) == p["url"]]}
 
 
 # --- pages: every path the app routes serves its shell ---------------------------------------------
@@ -288,7 +393,7 @@ def _shell(status: int = 200):
     """The app's page; it reads the path and asks /api/v2/web/ for the data."""
     if not (STATIC / "index.html").is_file():
         return PlainTextResponse("网页还没有构建：在 node/web 里运行 pnpm build", status_code=503)
-    return FileResponse(STATIC / "index.html", status_code=status, headers={"Cache-Control": "no-cache"})
+    return FileResponse(STATIC / "index.html", status_code=status)
 
 
 @app.get("/favicon.svg", include_in_schema=False)

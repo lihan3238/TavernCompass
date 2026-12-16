@@ -24,11 +24,13 @@ docker build -f node/Dockerfile -t compassnode .
 docker run -d --name compassnode --restart unless-stopped \
   -p 127.0.0.1:8000:8000 -v compassnode-data:/data \
   -e COMPASSNODE_NAME="某某的酒馆罗盘社区" \
-  -e COMPASSNODE_PEERS="https://bg.lihan3238.com" \
+  -e COMPASSNODE_URL="https://你的网址" \
   compassnode
 ```
 
 要对外开放，前面再加一层 HTTPS，比如反向代理（nginx、Caddy）或 Cloudflare Tunnel。社区站放在 Cloudflare 后面时，会用 `CF-Connecting-IP` 区分访问者。这个地址只用来限制每天的提交量，只在内存里计数，不写进数据库；容器也不开访问日志。
+
+写上 `COMPASSNODE_URL` 以后，本站每天向它同步的每个社区站报一次自己的网址；对方回头访问本站、确认是社区站以后，就会从本站同步，并在列表里列出本站，浮窗和别的社区站从这些列表里找到本站，分担同步的流量。地址要是 https 的公网地址；不写就不报，本站照样从别处同步。
 
 不用 Docker 时（需要 [uv](https://docs.astral.sh/uv/)，一个 Python 包管理工具）：
 
@@ -43,10 +45,23 @@ COMPASSNODE_DB=/path/compassnode.sqlite PYTHONPATH=.:node node/.venv/bin/uvicorn
 | --- | --- | --- |
 | `COMPASSNODE_DB` | `compassnode.sqlite`（镜像里是 `/data/compassnode.sqlite`） | 数据库文件 |
 | `COMPASSNODE_NAME` | 酒馆罗盘社区 | 网页上显示的名字 |
-| `COMPASSNODE_PEERS` | 空 | 要关注的社区站地址，用逗号隔开。每 10 分钟复制一次 |
+| `COMPASSNODE_PEERS` | `https://bg.lihan3238.com` | 要关注的社区站地址，用逗号隔开，每 10 分钟复制一次。写成空值就不主动关注任何站 |
+| `COMPASSNODE_URL` | 空 | 本站的公网地址（`https://...`），报给关注的社区站，让别人找到本站。空值不报 |
+| `COMPASSNODE_TRACES` | `keep` | 对局的操作记录（轨迹，训练出牌 AI 用，占数据的大头）：`keep` 存 180 天；`relay` 只存 14 天，够存全量的站复制走；`drop` 不收也不取 |
 | `COMPASSNODE_RELEASES` | 浮窗的 GitHub 发布页 | 镜像浮窗更新的来源，每小时取一次，存在数据库旁边的 `release/`；空值不镜像 |
 
-新社区站关注一个已有的社区站后，第一次复制就会拿到它的全部数据。玩家的浮窗要连你的站，在 `config.json` 的 `nodes` 里写上它的地址（关于页上有现成的一行）。
+新社区站关注一个已有的社区站后，第一次复制就会拿到它的全部数据；写了 `COMPASSNODE_URL` 的，几轮同步之后别的社区站也会关注它。站长不用互相登记：每个站还会试别的站列出的社区站，核对过才关注，自动找到的最多 64 个，7 天连不上就忘掉。玩家的浮窗默认连公共社区站，再从它的列表里随机挑别的社区站同步；要固定连你的站，在 `config.json` 的 `nodes` 里写上它的地址（关于页上有现成的一行）。
+
+存储：每天 1 千个玩家、每人 10 局时，`keep` 的数据库约 16 GB，`drop` 约 7 GB（见 [decentralization.md](../docs/decentralization.md) 的“规模”）。小服务器用 `relay` 或 `drop`。
+
+### 放在 CDN 后面
+
+每个响应都写了 `Cache-Control`（见 [protocol.md](../docs/protocol.md) 的“缓存”）：公开的读取 60 秒，带哈希的网页文件和浮窗压缩包永久，按访问者变的和 `POST` 不缓存。Cloudflare 默认不缓存 JSON 和网页，要加一条缓存规则（Caching → Cache Rules）：
+
+- 条件：主机名是本站，请求方法是 `GET`，路径以 `/api/v2/` 开头，或者是网页的路径（`/`、`/guides`、`/cards`、`/nodes` 及其下的路径）；
+- 动作：Eligible for cache；Edge TTL 选 “Use cache-control header if present, bypass cache if not”，Browser TTL 选 “Respect origin TTL”（都按源站的头）。
+
+这样 `/api/v2/buckets`、`/api/v2/node`、`/api/v2/web/*`、`/api/v2/stats/*`、`/api/v2/guides` 和页面外壳由 Cloudflare 缓存 60 秒，`/api/v2/release/latest.json` 5 分钟，压缩包和 `/_app/immutable/*` 一年；`/api/v2/web/guides/{id}`（`private`）、出错的响应和所有 `POST`（`no-store`）照旧到源站。
 
 ## 管理
 

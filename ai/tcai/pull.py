@@ -4,8 +4,10 @@ game, the newest trace format of each: what tcai.human reads besides kept logs.
 
   python -m tcai.pull NODE_URL [NODE_URL ...]
 
-The nodes they know of (peer exchange) are asked too. nodes.sqlite beside the folder remembers
-what was fetched, so a run only fetches what is new.
+The nodes they know of (peer exchange) are asked too, at public addresses only. A node keeps
+all traces or only the recent ones (its /api/v2/node says which: "traces"), so ask one that keeps
+them all. nodes.sqlite beside the folder remembers what was fetched, so a run only fetches what
+is new.
 """
 import json
 import sys
@@ -25,7 +27,7 @@ def main():
         sync.learn_peers(store, sync.Peer(url))
     for url in dict.fromkeys(nodes + [p["url"] for p in store.peers()]):
         try:
-            print(url, dict(sync.sync_with(store, url, ("trace",))))
+            print(url, dict(sync.sync_with(store, sync.Peer(url, guarded=url not in nodes), ("trace",))))
         except Exception as e:  # an unreachable node: the others still count
             print(url, f"{type(e).__name__}: {e}")
     newest = {}

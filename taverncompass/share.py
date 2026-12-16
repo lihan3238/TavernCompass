@@ -7,16 +7,22 @@ or none (right-click menu), and sends games and their traces unless the player t
 (right-click menu). A game record holds no player name,
 account id or time of day (`game_record`), and each game is signed by a key of its own
 (`Identity.for_game`), so a player's games cannot be linked to each other.
+
+Pulls spread over the community: each time, one node learned by peer exchange is chosen at random,
+and the nodes in config.json are asked only when it fails or lags behind, and at least every
+LISTED_EVERY. The overlay's own items go only to the nodes in config.json (an arbitrary node
+could link one address's games); the nodes copy them to each other.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import os
+import random
 import re
 import threading
 import time
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from . import ratings
@@ -30,7 +36,10 @@ LOBBY_SALT = "taverncompass-lobby-v1:"  # same for everyone: records of one lobb
 GUIDE_FILE = re.compile(r"^[0-9a-f]{12}$")  # community guides are saved as <comp id>.txt
 SETTLE = 900  # seconds after a game ends before it is signed without a rating (HDT was not running)
 ROUND_EVERY = 60
-PULL_EVERY = 1800  # seconds between pulls from the nodes
+PULL_EVERY = 1800  # seconds between pulls from the nodes, give or take JITTER of it
+JITTER = 0.25  # overlays restarted together (an update) drift apart instead of asking at the same moments
+LISTED_EVERY = 6 * 3600  # the nodes in config.json are pulled at least this often: no other node holds us back longer
+BEHIND_DAYS = 1  # a node whose newest bucket is older than ours by more than this lags behind
 PULL_KINDS = ("game", "guide", "like", "retract")  # traces are for training (ai/), not pulled here
 
 
@@ -110,7 +119,10 @@ class Sync(threading.Thread):
         self._rated = None  # (commons items, own games, guide files) when the ratings were last written
         self.enabled = enabled  # () -> bool: re-read each round (the menu can switch it)
         self.log = log
-        self._pulled_at = 0.0
+        self.rng = random.Random()
+        self._due = 0.0  # when the next pull is due
+        self._listed_at = 0.0  # when the nodes in config.json last answered a pull
+        self._said = None  # the last problem logged: each is logged once, not every round
         self._items = -1  # items in the commons when the outputs were last written
 
     def run(self):
@@ -122,8 +134,14 @@ class Sync(threading.Thread):
             try:
                 self.round(games, commons, ident)
             except Exception as e:  # never let the thread die; try again next round
-                self.log(f"sync: {e!r}")
+                self.say(f"sync: {e!r}")
             time.sleep(ROUND_EVERY)
+
+    def say(self, problem: str | None) -> None:
+        """Log a problem once, not every round while it lasts (None: no problem now)."""
+        if problem and problem != self._said:
+            self.log(problem)
+        self._said = problem
 
     def round(self, games, commons: ItemStore, ident: it.Identity, now: float | None = None):
         now = time.time() if now is None else now
@@ -147,10 +165,10 @@ class Sync(threading.Thread):
                     except it.Rejected as e:  # not a game the commons takes (unknown hero, ...)
                         self.log(f"sync: game not shared: {e}")
                 games.set_shared(row["seed"], now)
-        if signed or now - self._pulled_at > PULL_EVERY:
-            if self.nodes:
-                self.exchange(commons)
-            self._pulled_at = now
+        if signed or now >= self._due:
+            if self.nodes:  # none: not connected, to no node at all
+                self.exchange(commons, now)
+            self._due = now + PULL_EVERY * self.rng.uniform(1 - JITTER, 1 + JITTER)
         n = commons.totals()["items"]
         if n and n != self._items:  # an empty commons (no node answered yet) keeps the old files
             self.write_outputs(commons)
@@ -191,34 +209,64 @@ class Sync(threading.Thread):
     def nodes(self) -> list[str]:
         return list(self._nodes() if callable(self._nodes) else self._nodes)
 
-    def exchange(self, commons: ItemStore) -> None:
-        """Pull from every listed node, push our own items to those that answered; when none of
-        them answers, try the nodes they told us about before (peer exchange)."""
-        answered, failed, listed = [], [], self.nodes
-        for url in listed:
+    def pick_peer(self, commons: ItemStore, listed: list[str]) -> str | None:
+        """A node learned by peer exchange, at random: public, and not failed today."""
+        today = date.today().isoformat()
+        urls = [p["url"] for p in commons.peers() if p["url"] not in listed
+                and sync.public_url(p["url"]) == p["url"] and (not p["error"] or p["checked"] != today)]
+        return self.rng.choice(urls) if urls else None
+
+    def exchange(self, commons: ItemStore, now: float | None = None) -> None:
+        """Pull from a node learned by peer exchange; from the nodes in config.json when there is
+        none, it fails or lags behind, or they were last asked LISTED_EVERY ago. Then send our
+        own items to the nodes in config.json."""
+        now = time.time() if now is None else now
+        listed = self.nodes
+        commons.prune_peers()
+        ours = commons.newest_day(PULL_KINDS)
+        answered, failed = [], []
+        url = self.pick_peer(commons, listed)
+        if url is not None:
+            peer = sync.Peer(url, guarded=True)
             try:
-                sync.sync_with(commons, url, PULL_KINDS)
-                answered.append(url)
-            except Exception as e:  # unreachable, refused, not JSON
-                failed.append(f"{url}: {type(e).__name__}")
+                sync.sync_with(commons, peer, PULL_KINDS)
+                if ours and (peer.newest is None or peer.newest < (
+                        date.fromisoformat(ours) - timedelta(days=BEHIND_DAYS)).isoformat()):
+                    commons.peer_checked(url, "behind")  # not tried again today
+                else:
+                    answered.append(peer)
+            except Exception:  # noted in its row: not tried again today
+                pass
+        mine = {}
+        if not answered or now - self._listed_at >= LISTED_EVERY:
+            for u in listed:
+                peer = sync.Peer(u)
+                try:
+                    sync.sync_with(commons, peer, PULL_KINDS)
+                    answered.append(peer)
+                    mine[u] = peer
+                    self._listed_at = now
+                except Exception as e:  # unreachable, refused, not JSON
+                    failed.append(f"{u}: {type(e).__name__}")
+        for peer in answered:
+            sync.learn_peers(commons, peer)  # its /api/v2/node also says whether it takes gzip bodies
+        unsent = []
+        for u in listed:
+            ids = commons.unpushed(u)
+            if not ids:
+                continue
+            peer = mine.get(u) or sync.Peer(u)
+            try:
+                if u not in mine:
+                    sync.learn_peers(commons, peer)
+                sync.push(peer, commons.get(ids))
+                commons.mark_pushed(u, ids)
+            except Exception as e:
+                unsent.append(f"{u}: {type(e).__name__}")
         if not answered:
-            for p in commons.peers():
-                if p["url"] not in listed:
-                    try:
-                        sync.sync_with(commons, p["url"], PULL_KINDS)
-                        answered.append(p["url"])
-                        break
-                    except Exception:
-                        continue
-        for url in answered:
-            peer = sync.Peer(url)
-            sync.learn_peers(commons, peer)
-            mine = commons.unpushed(url)
-            if mine:
-                sync.push(peer, commons.get(mine))
-                commons.mark_pushed(url, mine)
-        if failed and not answered:
-            self.log("sync: no node answered: " + "; ".join(failed))
+            self.say("sync: no node answered: " + "; ".join(failed))
+        else:
+            self.say("sync: could not send to " + "; ".join(unsent) if unsent else None)
 
     def write_outputs(self, commons: ItemStore) -> None:
         stats = commons.stats_file()

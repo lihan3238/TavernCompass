@@ -3,20 +3,34 @@ also keeps, plus what only a node does: publish for web visitors, and keep the o
 
 Nothing here names a person. A web visitor's key lives in their browser's cookie; the node signs
 with it when they publish or like, and does not store it.
+
+Traces (decision traces for training, the bulk of the data) follow the node's policy: keep them
+like games (180 days), relay them (keep RELAY_DAYS, long enough for the nodes that keep them to
+copy them), or drop them (neither take nor fetch them). That only decides what this copy holds,
+as moderation does; what is valid stays the same everywhere.
 """
 from __future__ import annotations
 
 from taverncompass.commons import items as it
-from taverncompass.commons.store import SEATS, ItemStore
+from taverncompass.commons.store import GAME_DAYS, SEATS, ItemStore
 from taverncompass.guides import parse as parse_guide
 from taverncompass.guides import split as split_guides
 
 from . import insight
 
 Rejected = it.Rejected
+TRACES = ("keep", "relay", "drop")
+RELAY_DAYS = 14
 
 
 class Db(ItemStore):
+    traces = "keep"
+
+    def keep_days(self, kind: str) -> int | None:
+        if kind == "trace":
+            return {"keep": GAME_DAYS, "relay": RELAY_DAYS}.get(self.traces, 0)
+        return super().keep_days(kind)
+
     def owner(self) -> it.Identity:
         """The node owner's key: it signs the guides published from the shell (python -m compassnode import)."""
         return it.Identity.from_hex(self.meta("owner_secret", lambda: it.Identity.new().secret.hex()))
@@ -28,6 +42,7 @@ class Db(ItemStore):
         if self.guide_text(c.id) is not None:
             raise Rejected("一模一样的攻略已经有了")
         _, status = self.add(it.make(ident, "guide", {"text": full}))
+        self.invalidate()  # the publisher's next page shows it
         if status != "new":
             raise Rejected("没能保存：你今天发得太多了，或者被本站屏蔽了")
         return c.id
@@ -50,21 +65,25 @@ class Db(ItemStore):
             raise Rejected("没有这篇攻略")
         if self.liked(cid, ident.public):
             return False
-        return self.add(it.make(ident, "like", {"guide": cid}))[1] == "new"
+        new = self.add(it.make(ident, "like", {"guide": cid}))[1] == "new"
+        self.invalidate()
+        return new
 
     # --- what only the pages show ------------------------------------------------------------------
     def hero_places(self, builds: list[str]) -> dict[str, list[int]]:
         """Per base hero, its games by final place 1..8 (the games hero_stats counts)."""
-        out: dict[str, list[int]] = {}
-        if not builds:
+        def make():
+            out: dict[str, list[int]] = {}
+            if not builds:
+                return out
+            q = ",".join("?" * len(builds))
+            for hero, place, n in self.db.execute(
+                    f"SELECT hero, place, COUNT(*) FROM games WHERE mode = 'solo' AND build IN ({q})"
+                    f" AND id IN ({SEATS}) GROUP BY hero, place", builds):
+                if 1 <= place <= 8:
+                    out.setdefault(hero, [0] * 8)[place - 1] = n
             return out
-        q = ",".join("?" * len(builds))
-        for hero, place, n in self.db.execute(
-                f"SELECT hero, place, COUNT(*) FROM games WHERE mode = 'solo' AND build IN ({q})"
-                f" AND id IN ({SEATS}) GROUP BY hero, place", builds):
-            if 1 <= place <= 8:
-                out.setdefault(hero, [0] * 8)[place - 1] = n
-        return out
+        return self._cached("hero_places:" + ",".join(builds), make)
 
     def card_places(self) -> dict[str, list[int]]:
         """Per pool card, the final boards it was on by place 1..8 (the boards card_usage counts)."""
@@ -74,7 +93,7 @@ class Db(ItemStore):
                 for n in names:
                     out.setdefault(n, [0] * 8)[place - 1] += 1
             return out
-        return self._cached("card_places", make)
+        return self._cached("card_places", make, slow=True)
 
     def line_details(self) -> dict[str, dict]:
         """insight.line_details over the guides the ratings use (one comp per text)."""
@@ -85,4 +104,4 @@ class Db(ItemStore):
                 c.id = g["id"]
                 comps.append(c)
             return insight.line_details(self.records(), comps)
-        return self._cached("line_details", make)
+        return self._cached("line_details", make, slow=True)

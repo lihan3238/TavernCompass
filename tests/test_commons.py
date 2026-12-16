@@ -1,5 +1,6 @@
 """The community commons: signatures, items, the store's merge rules, sync and bundles."""
 import os
+import random
 import shutil
 import tempfile
 import time
@@ -14,7 +15,7 @@ from taverncompass.commons import store as st
 from taverncompass.commons import sync
 from taverncompass.commons.store import ItemStore
 from taverncompass.config import LOGS_DIR
-from taverncompass.share import SETTLE, Sync, game_item
+from taverncompass.share import LISTED_EVERY, SETTLE, Sync, game_item
 from taverncompass.store import Store
 
 from .helpers import FIXTURE, replay
@@ -187,12 +188,16 @@ class FakePeer(sync.Peer):
 
     def __init__(self, store: ItemStore, url="http://peer.test"):
         super().__init__(url)
-        self.store, self.fetched, self.tamper = store, 0, False
+        self.store, self.fetched, self.tamper, self.down, self.pulls = store, 0, False, False, 0
 
     def info(self):
-        return {"peers": ["http://other.test", "ftp://nope", self.url]}
+        return {"peers": ["https://other.test", "http://plain.test", "https://10.1.2.3", "https://nas.local",
+                          "https://a.test/path", "ftp://nope", self.url]}
 
     def buckets(self):
+        if self.down:
+            raise OSError("down")
+        self.pulls += 1
         return self.store.buckets()
 
     def ids(self, keys):
@@ -229,7 +234,17 @@ class SyncTest(unittest.TestCase):
         self.src.add(it.make(self.me, "guide", {"text": guide_text(7)}))
         self.assertEqual(sync.pull(self.dst, peer)["new"], 1)
         self.assertEqual(peer.fetched, 5)
-        self.assertEqual(sync.learn_peers(self.dst, peer), ["http://other.test"])
+        self.assertEqual(sync.learn_peers(self.dst, peer), ["https://other.test"])  # public https nodes only
+        self.assertEqual([(p["url"], p["auto"]) for p in self.dst.peers()], [("https://other.test", True)])
+
+    def test_found_nodes_that_stay_down_are_forgotten(self):
+        self.dst.add_peer("https://mine.test")
+        self.dst.add_peer("https://found.test", auto=True)
+        self.dst.peer_checked("https://found.test", "URLError: down")
+        self.dst.peer_checked("https://mine.test", "URLError: down")
+        self.assertEqual(self.dst.prune_peers(date.today() + timedelta(days=st.PEER_DAYS - 1)), [])
+        self.assertEqual(self.dst.prune_peers(date.today() + timedelta(days=st.PEER_DAYS + 1)), ["https://found.test"])
+        self.assertEqual([p["url"] for p in self.dst.peers()], ["https://mine.test"])  # the owner's stay
 
     def test_altered_items_are_refused(self):
         peer = FakePeer(self.src)
@@ -266,7 +281,7 @@ class OverlaySyncTest(unittest.TestCase):
                      guides_dir=d / "社区", log=lambda m: None)
             peer = FakePeer(node, "http://node.test")
             real = sync.Peer
-            sync.Peer = lambda url, timeout=20: peer
+            sync.Peer = lambda url, **kw: peer
             try:
                 s.round(games, commons, ident, now=time.time() + SETTLE + 10)
             finally:
@@ -286,6 +301,94 @@ class OverlaySyncTest(unittest.TestCase):
             self.assertIn("社区统计 2 局", (d / "community_stats.json").read_text(encoding="utf-8"))
             self.assertEqual(game_item(ident, row), game_item(ident, row))  # signing again gives the same item
             games.close()
+
+
+class OverlayPeersTest(unittest.TestCase):
+    """Which nodes an overlay pulls from (spread over the nodes it learned of) and sends to (only
+    the nodes in config.json)."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        d = Path(self.dir.name)
+        self.nodes, self.tried = {}, []
+        for name in ("listed", "a", "b"):
+            store = ItemStore(d / f"{name}.sqlite")
+            store.add(it.make(it.Identity.new(), "guide", {"text": guide_text(len(self.nodes))}))
+            self.nodes[f"https://{name}.test"] = FakePeer(store, f"https://{name}.test")
+        self.commons = ItemStore(d / "commons.sqlite")
+        self.commons.add(it.make(it.Identity.new(), "guide", {"text": guide_text(9)}))  # our own: to send
+        for url in ("https://a.test", "https://b.test"):
+            self.commons.add_peer(url, auto=True)
+        self.log = []
+        self.sync = Sync(d, ["https://listed.test"], d / "stats.json", enabled=lambda: False, log=self.log.append)
+        self.sync.rng = random.Random(3)
+        self.real = sync.Peer
+        sync.Peer = self.peer
+
+    def peer(self, url, **kw):
+        self.tried.append(url)
+        if url not in self.nodes:  # learned from a node's list: not up
+            self.nodes[url] = FakePeer(ItemStore(Path(self.dir.name) / "empty.sqlite"), url)
+            self.nodes[url].down = True
+        return self.nodes[url]
+
+    def tearDown(self):
+        sync.Peer = self.real
+        for p in self.nodes.values():
+            p.store.close()
+        self.commons.close()
+        self.dir.cleanup()
+
+    def pulls(self):
+        return {u: p.pulls for u, p in self.nodes.items() if p.pulls}
+
+    def test_pulls_spread_over_learned_nodes(self):
+        for p in self.nodes.values():
+            p.info = lambda: {"peers": []}
+        now = time.time()
+        self.sync._listed_at = now  # the listed node answered a moment ago
+        self.sync.exchange(self.commons, now)
+        (first,) = self.pulls()
+        self.assertIn(first, ("https://a.test", "https://b.test"))
+        self.assertEqual(self.nodes["https://listed.test"].store.totals()["guides"], 2)  # our item went there
+        self.assertEqual(self.nodes[first].store.totals()["guides"], 1)  # and nowhere else
+        self.assertEqual(self.commons.totals()["guides"], 2)  # what the learned node has came down
+        for i in range(1, 8):
+            self.sync.exchange(self.commons, now + i)
+        self.assertEqual(set(self.pulls()), {"https://a.test", "https://b.test"})  # they take turns
+        self.sync.exchange(self.commons, now + LISTED_EVERY)
+        self.assertEqual(self.pulls()["https://listed.test"], 1)  # the listed node is still asked now and then
+        self.assertEqual(self.log, [])
+
+    def test_falls_back_when_a_learned_node_fails_or_lags(self):
+        now = time.time()
+        self.sync._listed_at = now
+        self.nodes["https://a.test"].down = True
+        old = (date.today() - timedelta(days=5)).isoformat()
+        self.nodes["https://b.test"].store.close()
+        self.nodes["https://b.test"].store = ItemStore(Path(self.dir.name) / "old.sqlite")
+        self.nodes["https://b.test"].store.add(it.make(it.Identity.new(), "guide", {"text": guide_text(5)}, day=old))
+        self.sync.exchange(self.commons, now)
+        self.sync.exchange(self.commons, now + 1)
+        self.assertEqual(self.pulls().get("https://listed.test"), 2)  # neither learned node would do
+        self.assertEqual({p["url"]: p["error"] for p in self.commons.peers()}["https://b.test"], "behind")
+        self.sync.exchange(self.commons, now + 2)
+        self.assertEqual(self.tried.count("https://a.test") + self.tried.count("https://b.test"), 2)  # not again today
+        self.assertEqual(self.log, [])
+
+        for p in self.nodes.values():  # all down: said once, not every round
+            p.down = True
+        for i in range(3):
+            self.sync.exchange(self.commons, now + 10 + i)
+        self.assertEqual(len(self.log), 1)
+        self.assertIn("no node answered", self.log[0])
+
+    def test_disconnected_asks_no_node(self):
+        self.sync._nodes = []
+        games = Store(Path(self.dir.name) / "games.sqlite")
+        self.sync.round(games, self.commons, it.Identity.new(), now=time.time())
+        self.assertEqual(self.tried, [])
+        games.close()
 
 
 if __name__ == "__main__":

@@ -1,19 +1,29 @@
 """Community node: signed items pushed by overlays, statistics, guides and their revisions,
 likes, the web app's data and pages, replication between nodes. Run from the repository root:
 PYTHONPATH=. node/.venv/bin/python -m unittest discover -s node/nodetests -t node"""
+import contextlib
+import gzip
+import http.server
 import importlib
 import importlib.util
+import io
 import json
+import socket
+import threading
+import time
 import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "node")]
 os.environ["COMPASSNODE_NO_PULL"] = "1"  # tests pull by hand
+os.environ["COMPASSNODE_PEERS"] = ""  # not the public node
 
+import uvicorn  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from taverncompass import events as ev  # noqa: E402
@@ -48,11 +58,13 @@ def records():
 
 
 def node(path):
-    """A node of its own: a separate instance of the app module on its own database."""
+    """A node of its own: a separate instance of the app module on its own database. Its results
+    are made again whenever the data changes (a running node keeps them FRESH seconds)."""
     os.environ["COMPASSNODE_DB"] = str(path)
     spec = importlib.util.find_spec("compassnode.app")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    mod.db.fresh_for = 0
     return mod
 
 
@@ -85,6 +97,22 @@ class ClientPeer(sync.Peer):
         r = self.client.post(API + path, json=body) if body is not None else self.client.get(API + path)
         r.raise_for_status()
         return r.json()
+
+
+@contextlib.contextmanager
+def running(app):
+    """An ASGI app served over HTTP on a free local port; yields the port."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", access_log=False))
+    threading.Thread(target=server.run, daemon=True).start()
+    while not server.started:
+        time.sleep(0.05)
+    try:
+        yield port
+    finally:
+        server.should_exit = True
 
 
 class LowWork(unittest.TestCase):
@@ -132,9 +160,84 @@ class NodeTest(LowWork):
                 mock.patch.object(update, "RELEASE_KEYS", (KEY,)):
             self.assertEqual(self.app.mirror.refresh(), "20261217.0100")
             self.assertIsNone(self.app.mirror.refresh())  # already here
-            self.assertEqual(self.client.get("/api/v2/release/latest.json").content, upstream["latest.json"])
-            self.assertEqual(self.client.get("/api/v2/release/TavernCompass-20261217.0100.zip").content, data)
+            r = self.client.get("/api/v2/release/latest.json")
+            self.assertEqual((r.content, r.headers["cache-control"]), (upstream["latest.json"], "public, max-age=300"))
+            r = self.client.get("/api/v2/release/TavernCompass-20261217.0100.zip")
+            self.assertEqual((r.content, r.headers["cache-control"]), (data, self.app.FOREVER))  # its name has the version
         self.assertEqual(self.client.get("/api/v2/release/app.py").status_code, 404)
+
+    def test_cache_headers(self):
+        """Public reads may be kept FRESH seconds by browsers and CDNs; what depends on the visitor
+        or changes something is never kept."""
+        gid = publish(self.client)
+        for path in ["/api/v2/node", "/api/v2/buckets", "/api/v2/stats/heroes", "/api/v2/guides", "/api/v2/web/site",
+                     "/api/v2/web/guides", f"/api/v2/web/guides/{gid}/draft", "/api/v2/web/cards", "/", f"/guides/{gid}"]:
+            self.assertEqual(self.client.get(path).headers["cache-control"], self.app.SHORT, path)
+        self.assertEqual(self.client.get(f"/api/v2/web/guides/{gid}").headers["cache-control"], self.app.PRIVATE)  # "liked"
+        for r in [self.push([]), like(self.client, gid), self.client.get("/api/v2/web/guides/ffffffffffff"),
+                  self.client.get("/guides/ffffffffffff")]:
+            self.assertEqual(r.headers["cache-control"], "no-store")
+        self.assertEqual(self.client.get("/api/v2/node").headers["accept-encoding"], "gzip")  # RFC 7694
+
+    def test_gzip_bodies(self):
+        """Overlays and nodes send large bodies compressed once the node has said it takes them."""
+        body = gzip.compress(json.dumps({"items": self.items()}).encode())
+        r = self.client.post("/api/v2/items", content=body,
+                             headers={"content-type": "application/json", "content-encoding": "gzip"})
+        self.assertEqual(r.json()["new"], 2)
+        bomb = gzip.compress(b"[" + b" " * (self.app.MAX_BODY + 10) + b"]")
+        r = self.client.post("/api/v2/items", content=bomb, headers={"content-encoding": "gzip"})
+        self.assertEqual(r.status_code, 413)
+        sent = []
+
+        class Answer(io.BytesIO):
+            headers = {"Accept-Encoding": "gzip"}
+
+        class Opener:
+            def open(self, req, timeout):
+                sent.append(req)
+                return Answer(b'{"new": 2}')
+
+        peer = sync.Peer("http://node")
+        with mock.patch.object(sync, "_OPENER", Opener()):
+            peer.info()  # the node says it takes gzip bodies
+            peer.push(self.items())
+        self.assertEqual([r.get_header("Content-encoding") for r in sent], [None, "gzip"])
+        self.assertEqual(len(json.loads(gzip.decompress(sent[1].data))["items"]), 2)
+
+    def test_results_stand_a_while_on_a_busy_node(self):
+        """A running node makes its statistics again at most every FRESH seconds, however often
+        items arrive; what a visitor does on its pages shows at once."""
+        self.app.db.fresh_for = self.app.FRESH
+        self.assertEqual(self.client.get("/api/v2/node").json()["games"], 0)
+        self.push(self.items())
+        self.assertEqual(self.client.get("/api/v2/node").json()["games"], 0)
+        gid = publish(self.client)
+        self.assertEqual(guide(self.client, gid)["id"], gid)
+        self.assertEqual(self.client.get("/api/v2/node").json()["games"], 2)
+
+    def test_trace_policy(self):
+        """keep: traces like games; relay: RELAY_DAYS of them; drop: none. The node says which."""
+        from datetime import date, timedelta
+        db = self.app.db
+        today = date.today()
+
+        def trace(days_ago):
+            lobby, day = "%016x" % days_ago, (today - timedelta(days=days_ago)).isoformat()
+            return it.make(it.Identity.new().for_game(lobby), "trace", {"lobby": lobby, "trace": {"v": 1}}, day=day)
+
+        self.assertEqual(self.push([trace(0), trace(30)]).json()["new"], 2)
+        db.traces = "relay"
+        self.assertEqual(self.push([trace(1), trace(31)]).json()["new"], 1)  # older than RELAY_DAYS: not taken
+        self.assertEqual(db.prune(), 1)  # the one from 30 days ago
+        self.assertEqual(sorted(k for k in db.buckets() if k.startswith("trace/")),
+                         [f"trace/{today - timedelta(days=1)}", f"trace/{today}"])
+        self.assertEqual(self.client.get("/api/v2/node").json()["traces"], "relay")
+        db.traces = "drop"
+        self.assertEqual(self.push([trace(2)]).json()["new"], 0)
+        self.assertEqual(db.prune(), 2)
+        self.assertFalse(db.keeps("trace", today.isoformat()))  # not fetched from peers either
+        self.assertEqual(db.totals()["items"], 0)
 
     def test_record_is_anonymous(self):
         r = self.records[0]
@@ -299,7 +402,7 @@ class NodeTest(LowWork):
                      f"/guides/{gid}", "/cards", "/cards?tier=3", "/cards/偏折机器人", "/nodes"]:
             r = self.client.get(path)
             self.assertEqual((r.status_code, r.text), (200, shell), path)
-            self.assertEqual(r.headers["cache-control"], "no-cache")
+            self.assertEqual(r.headers["cache-control"], self.app.SHORT)
         for path in ["/guides/ffffffffffff", "/cards/没有这张"]:  # the app shows its not-found page
             r = self.client.get(path)
             self.assertEqual((r.status_code, r.text), (404, shell), path)
@@ -445,10 +548,87 @@ class ReplicationTest(LowWork):
         self.assertEqual(self.ca.get("/api/v2/guides").json()["guides"][0]["likes"], 2)
 
         self.b.db.add_peer("http://a")
-        self.assertEqual(self.cb.get("/api/v2/node").json()["peers"], ["http://a"])
+        self.b.db.add_peer("https://c.example")
+        self.b.db.peer_checked("https://c.example", None)
+        # others see only the public nodes that answer
+        self.assertEqual(self.cb.get("/api/v2/node").json()["peers"], ["https://c.example"])
+        self.assertEqual([p["url"] for p in self.cb.get("/api/v2/web/nodes").json()["peers"]], ["https://c.example"])
         self.assertEqual(self.b.db.forget_peer("http://a"), 4)
         self.assertEqual(self.b.db.totals()["games"], 0)
         self.assertEqual(self.cb.get("/api/v2/guides").json()["guides"], [])
+
+
+class AnnounceTest(LowWork):
+    """Nodes find each other: a node tells the nodes it pulls from its public address; they check
+    it before they follow and list it."""
+
+    def setUp(self):
+        super().setUp()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.b = node(Path(self.tmp.name) / "b.sqlite")
+        self.cb = TestClient(self.b.app)
+
+    def tearDown(self):
+        sync.ALLOW_LOCAL = False
+        self.b.db.close()
+        self.tmp.cleanup()
+        super().tearDown()
+
+    def announce(self, url):
+        return self.cb.post("/api/v2/announce", json={"url": url})
+
+    def test_refused(self):
+        for url in ["http://bg.example.com", "https://10.0.0.5", "https://[::1]:8000", "https://localhost:8000",
+                    "https://nas.local", "https://bg.example.com/x", "https://user@bg.example.com"]:
+            self.assertEqual(self.announce(url).status_code, 422, url)
+        inside = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.20", 443))]
+        with mock.patch.object(sync.socket, "getaddrinfo", lambda *a, **k: inside):  # a public name that points inside
+            r = self.announce("https://inside.example.com")
+        self.assertEqual((r.status_code, r.json()["detail"]), (422, "no answer: OSError"))
+
+        sync.ALLOW_LOCAL = True  # from here on, servers on this machine stand for public ones
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            dead = s.getsockname()[1]
+        self.assertIn("no answer", self.announce(f"http://127.0.0.1:{dead}").json()["detail"])
+
+        class Other(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = json.dumps({"software": "nginx"}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        other = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Other)
+        threading.Thread(target=other.serve_forever, daemon=True).start()
+        try:
+            r = self.announce(f"http://127.0.0.1:{other.server_address[1]}")
+        finally:
+            other.shutdown()
+            other.server_close()
+        self.assertEqual(r.json()["detail"], "not a TavernCompass node of this protocol")
+        self.assertEqual(self.b.db.peers(), [])
+
+    def test_found_listed_and_pulled(self):
+        sync.ALLOW_LOCAL = True
+        a = node(Path(self.tmp.name) / "a.sqlite")
+        try:
+            with running(a.app) as port:
+                own = a.finder.own = f"http://127.0.0.1:{port}"  # COMPASSNODE_URL
+                b = ClientPeer(self.cb, "http://b")
+                sync.sync_with(a.db, b)
+                a.finder.after_pull(b)  # A tells B its address; B asks A's /api/v2/node, then follows it
+                self.assertEqual([(p["url"], p["auto"]) for p in self.b.db.peers()], [(own, True)])
+                self.assertEqual(self.cb.get("/api/v2/node").json()["peers"], [own])  # and lists it
+                self.assertEqual(self.announce(own).json(), {"status": "known"})
+                publish(TestClient(a.app))
+                self.assertEqual(sync.sync_with(self.b.db, sync.Peer(own, guarded=True)), {"new": 1})
+        finally:
+            a.db.close()
 
 
 class SyncEndToEndTest(LowWork):

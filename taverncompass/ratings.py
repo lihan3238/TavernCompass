@@ -111,6 +111,19 @@ def _boards(raw) -> dict:
     return out
 
 
+def rated_part(record: dict) -> dict:
+    """The fields of a game record that seats_of reads: what a store keeps in memory for the ratings
+    (a record's turn log and picks are most of it)."""
+    if not isinstance(record, dict):
+        return record
+    out = {k: record[k] for k in ("mode", "lobby", "place", "hero", "final_board", "build", "day", "turns",
+                                  "my_boards") if k in record}
+    lobby = record.get("lobby_heroes")
+    out["lobby_heroes"] = [{k: o.get(k) for k in ("place", "hero", "dead_turn", "boards")} if isinstance(o, dict) else o
+                           for o in lobby] if isinstance(lobby, list) else lobby
+    return out
+
+
 def seats_of(record: dict) -> list[Seat]:
     """The players of one solo game record: the uploader and the lobby around them. Empty when the
     record is not plausible (two players on one settled place, more than 7 minions on a board)."""

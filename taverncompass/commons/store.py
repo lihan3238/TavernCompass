@@ -13,6 +13,12 @@ refused, so syncing does not fetch them again.
 
 Sync compares buckets (kind, day) by a hash of their ids, then fetches only missing ids, the
 way BitTorrent compares piece hashes (sync.py).
+
+Item bodies are kept zlib-compressed (a trace shrinks about eightfold). Derived results (stats,
+rankings, the bucket listing) are cached until the data changes. A store that serves many readers
+while items keep arriving (a node) sets `fresh_for`: a result then stands that many seconds (the
+slow ones, rankings and card statistics, SLOW times as long) and is made again in the background
+while the last one is still served.
 """
 from __future__ import annotations
 
@@ -20,6 +26,8 @@ import hashlib
 import json
 import sqlite3
 import threading
+import time
+import zlib
 from collections import Counter
 from datetime import date, timedelta
 
@@ -55,13 +63,16 @@ CREATE INDEX IF NOT EXISTS likes_guide ON likes(guide);
 CREATE TABLE IF NOT EXISTS retracts (id TEXT PRIMARY KEY, author TEXT NOT NULL, target TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS retracts_target ON retracts(target);
 CREATE TABLE IF NOT EXISTS blocked (author TEXT PRIMARY KEY);
-CREATE TABLE IF NOT EXISTS peers (url TEXT PRIMARY KEY, checked TEXT, error TEXT);
+CREATE TABLE IF NOT EXISTS peers (url TEXT PRIMARY KEY, checked TEXT, error TEXT, ok TEXT,
+    auto INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS pushed (id TEXT NOT NULL, peer TEXT NOT NULL, PRIMARY KEY (id, peer));
 CREATE TABLE IF NOT EXISTS peer_buckets (peer TEXT NOT NULL, bucket TEXT NOT NULL, hash TEXT NOT NULL,
     PRIMARY KEY (peer, bucket));
 """
 CAPS = {"game": 60, "trace": 60, "guide": 50, "like": 300, "retract": 100}  # per author and day (a soft bound: keys are free)
 GAME_DAYS = 180  # games and traces older than this are dropped: statistics follow the current seasons
+PEER_DAYS = 7  # a node found automatically (auto) that has not answered for this long is forgotten
+SLOW = 10  # the slow results stand this many times fresh_for
 MIN_GAMES = 300  # below this the latest build's stats also take in earlier builds
 # One row per game seat (lobby, hero, place): two players claiming the same seat count once
 SEATS = "SELECT MIN(id) FROM games GROUP BY lobby, hero, place"
@@ -71,15 +82,35 @@ def bucket_hash(ids) -> str:
     return hashlib.sha256("\n".join(sorted(ids)).encode()).hexdigest()[:16]
 
 
+def _pack(item: dict) -> bytes:
+    return zlib.compress(json.dumps(item, ensure_ascii=False, sort_keys=True).encode(), 6)
+
+
+def _unpack(data) -> dict:
+    """A kept item (stores before compression kept JSON text)."""
+    return json.loads(zlib.decompress(data) if isinstance(data, bytes) else data)
+
+
 class ItemStore:
     def __init__(self, path):
         self.path = str(path)
         self._local = threading.local()
         self._conns: list[sqlite3.Connection] = []
         self.lock = threading.RLock()  # one writer at a time; readers use their own connections
-        self._cache: dict[tuple, tuple] = {}  # (name, connection) -> (data_version, value)
+        self._cache: dict[str, tuple] = {}  # name -> (data version, monotonic time, value)
+        self._making: dict[str, threading.Lock] = {}
+        self._generation = 0  # invalidate() counts up: a result made before it is not kept
+        self.fresh_for = 0.0  # seconds a cached result stands even if the data has changed since
         self.db.execute("PRAGMA journal_mode = WAL")
         self.db.executescript(SCHEMA)
+        have = {r[1] for r in self.db.execute("PRAGMA table_info(peers)")}
+        for col, decl in (("ok", "TEXT"), ("auto", "INTEGER NOT NULL DEFAULT 0")):
+            if col not in have:  # a store made before the column
+                self.db.execute(f"ALTER TABLE peers ADD COLUMN {col} {decl}")
+        self.db.commit()
+        # Changes by any connection (another thread, another process) show in this one's data_version
+        self._watch = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
+        self._watch_lock = threading.Lock()
 
     @property
     def db(self) -> sqlite3.Connection:
@@ -96,18 +127,59 @@ class ItemStore:
             c.close()
         self._conns.clear()
         self._local = threading.local()
+        self._watch.close()
 
-    def _cached(self, name: str, make):
-        """Results that hold until the database changes (other processes write too). A data
-        version means something only on its own connection, so each connection has its own."""
-        db = self.db
-        version = (db.execute("PRAGMA data_version").fetchone()[0], db.total_changes)
-        hit = self._cache.get((name, id(db)))
-        if hit is not None and hit[0] == version:
-            return hit[1]
+    def _version(self) -> int:
+        with self._watch_lock:
+            return self._watch.execute("PRAGMA data_version").fetchone()[0]
+
+    def _cached(self, name: str, make, slow: bool = False):
+        """A result that holds until the database changes (other threads and processes write
+        too). With fresh_for set, it stands that long (SLOW times that when `slow`) even if the data
+        has changed, and is then made again in another thread while this one is still returned."""
+        version, now = self._version(), time.monotonic()
+        fresh = self.fresh_for * (SLOW if slow else 1)
+        hit = self._cache.get(name)
+        if hit is not None and (hit[0] == version or now - hit[1] < fresh):
+            return hit[2]
+        lock = self._making.setdefault(name, threading.Lock())
+        if hit is not None and fresh:
+            if lock.acquire(blocking=False):
+                threading.Thread(target=self._remake, args=(name, make, version, lock), daemon=True).start()
+            return hit[2]
+        with lock:
+            hit = self._cache.get(name)
+            if hit is not None and hit[0] == version:
+                return hit[2]
+            return self._keep(name, version, make)
+
+    def _keep(self, name: str, version: int, make):
+        generation = self._generation
         value = make()
-        self._cache[(name, id(db))] = (version, value)
+        if generation == self._generation:
+            self._cache[name] = (version, time.monotonic(), value)
         return value
+
+    def _remake(self, name: str, make, version: int, lock) -> None:
+        try:
+            self._keep(name, version, make)
+        except Exception:  # the last result keeps being served; the next request tries again
+            pass
+        finally:
+            lock.release()
+            c = getattr(self._local, "db", None)  # this thread's connection: it ends here
+            if c is not None:
+                c.close()
+                self._local.db = None
+                try:
+                    self._conns.remove(c)
+                except ValueError:
+                    pass
+
+    def invalidate(self) -> None:
+        """Forget the cached results: what this process just changed shows at once."""
+        self._generation += 1
+        self._cache.clear()
 
     def meta(self, key: str, make=None) -> str | None:
         row = self.db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
@@ -148,15 +220,17 @@ class ItemStore:
         if c.kind != "retract" and q("SELECT 1 FROM retracts WHERE target = ? AND author = ?",
                                      (c.id, c.author)).fetchone():
             return self._refuse(c, "retracted")
-        if c.kind in ("game", "trace") and c.day < (date.today() - timedelta(days=GAME_DAYS)).isoformat():
-            return self._refuse(c, "old")
+        if not self.keeps(c.kind, c.day):
+            if c.kind in ("game", "trace") and c.day < (date.today() - timedelta(days=GAME_DAYS)).isoformat():
+                return self._refuse(c, "old")
+            return "refused"  # this store does not keep such items (a node's trace policy): not recorded
         rival = self._rival(c)
         if rival is not None:
             if rival < c.id:
                 return self._refuse(c, "duplicate")
             self._evict(rival, "duplicate")
         q("INSERT INTO items (id, kind, author, day, data, origin) VALUES (?,?,?,?,?,?)",
-          (c.id, c.kind, c.author, c.day, json.dumps(c.item, ensure_ascii=False, sort_keys=True), origin))
+          (c.id, c.kind, c.author, c.day, _pack(c.item), origin))
         f = c.facts
         if c.kind == "game":
             q("INSERT INTO games VALUES (?,?,?,?,?,?,?,?)", (c.id, c.author, f["lobby"], f["build"], f["mode"],
@@ -226,6 +300,7 @@ class ItemStore:
                 self.db.execute("DELETE FROM refused WHERE reason = ?", ("hidden:" + cid,))
                 self.db.execute("DELETE FROM peer_buckets")  # look again everywhere
             self.db.commit()
+        self.invalidate()
         return len(ids)
 
     def block(self, author: str, blocked: bool = True) -> int:
@@ -243,19 +318,36 @@ class ItemStore:
                 self.db.execute("DELETE FROM refused WHERE author = ? AND reason = 'blocked'", (author,))
                 self.db.execute("DELETE FROM peer_buckets")
             self.db.commit()
+        self.invalidate()
         return len(ids)
 
+    def keep_days(self, kind: str) -> int | None:
+        """How many days back this store keeps items of `kind`: None, all of them; 0, none."""
+        return GAME_DAYS if kind in ("game", "trace") else None
+
+    def _cut(self, days: int, today: date | None) -> str:
+        return "9999" if days == 0 else ((today or date.today()) - timedelta(days=days)).isoformat()
+
+    def keeps(self, kind: str, day: str, today: date | None = None) -> bool:
+        days = self.keep_days(kind)
+        return days is None or day >= self._cut(days, today)
+
     def prune(self, today: date | None = None) -> int:
-        """Drop games and traces older than GAME_DAYS (and forget having refused them)."""
-        cut = ((today or date.today()) - timedelta(days=GAME_DAYS)).isoformat()
+        """Drop the items older than this store keeps (and forget having refused them)."""
+        n = 0
         with self.lock:
-            ids = [r[0] for r in self.db.execute("SELECT id FROM items WHERE kind IN ('game', 'trace') AND day < ?",
-                                                 (cut,))]
-            for iid in ids:
-                self._evict(iid, "old")
-            self.db.execute("DELETE FROM refused WHERE kind IN ('game', 'trace') AND day < ?", (cut,))
+            for kind in it.KINDS:
+                days = self.keep_days(kind)
+                if days is None:
+                    continue
+                cut = self._cut(days, today)
+                ids = [r[0] for r in self.db.execute("SELECT id FROM items WHERE kind = ? AND day < ?", (kind, cut))]
+                for iid in ids:
+                    self._evict(iid, "old")
+                self.db.execute("DELETE FROM refused WHERE kind = ? AND day < ?", (kind, cut))
+                n += len(ids)
             self.db.commit()
-        return len(ids)
+        return n
 
     # --- serving and syncing -------------------------------------------------------------------------
     def buckets(self) -> dict[str, list]:
@@ -294,13 +386,13 @@ class ItemStore:
         for iid in ids:
             row = self.db.execute("SELECT data FROM items WHERE id = ?", (iid,)).fetchone()
             if row:
-                out.append(json.loads(row[0]))
+                out.append(_unpack(row[0]))
         return out
 
     def all_items(self, kinds=it.KINDS):
         for (data,) in self.db.execute(f"SELECT data FROM items WHERE kind IN ({','.join('?' * len(kinds))})"
                                        " ORDER BY kind, day, id", kinds):
-            yield json.loads(data)
+            yield _unpack(data)
 
     def seen_bucket(self, peer: str, key: str) -> str | None:
         row = self.db.execute("SELECT hash FROM peer_buckets WHERE peer = ? AND bucket = ?", (peer, key)).fetchone()
@@ -310,6 +402,10 @@ class ItemStore:
         with self.lock:
             self.db.execute("INSERT OR REPLACE INTO peer_buckets VALUES (?,?,?)", (peer, key, h))
             self.db.commit()
+
+    def newest_day(self, kinds=it.KINDS) -> str | None:
+        return self.db.execute(f"SELECT MAX(day) FROM items WHERE kind IN ({','.join('?' * len(kinds))})",
+                               kinds).fetchone()[0]
 
     def unpushed(self, peer: str) -> list[str]:
         """Items made here (not copied from anywhere) that have not been sent to `peer`."""
@@ -321,20 +417,36 @@ class ItemStore:
             self.db.executemany("INSERT OR IGNORE INTO pushed VALUES (?, ?)", [(i, peer.rstrip("/")) for i in ids])
             self.db.commit()
 
-    def add_peer(self, url: str) -> None:
+    def add_peer(self, url: str, auto: bool = False) -> None:
+        """Follow a node: one the owner chose, or (auto) one found by peer exchange or announced;
+        those are forgotten after PEER_DAYS without an answer."""
         with self.lock:
-            self.db.execute("INSERT OR IGNORE INTO peers (url) VALUES (?)", (url.rstrip("/"),))
+            self.db.execute("INSERT INTO peers (url, ok, auto) VALUES (?, ?, ?) ON CONFLICT(url) DO UPDATE"
+                            " SET auto = MIN(auto, excluded.auto)", (url.rstrip("/"), date.today().isoformat(), int(auto)))
             self.db.commit()
 
     def peer_checked(self, url: str, error: str | None) -> None:
+        today = date.today().isoformat()
         with self.lock:
-            self.db.execute("UPDATE peers SET checked = ?, error = ? WHERE url = ?",
-                            (date.today().isoformat(), error, url.rstrip("/")))
+            self.db.execute("UPDATE peers SET checked = ?, error = ?, ok = CASE WHEN ? IS NULL THEN ? ELSE ok END"
+                            " WHERE url = ?", (today, error, error, today, url.rstrip("/")))
             self.db.commit()
 
     def peers(self) -> list[dict]:
-        return [{"url": u, "checked": t, "error": e}
-                for u, t, e in self.db.execute("SELECT url, checked, error FROM peers ORDER BY url")]
+        return [{"url": u, "checked": t, "error": e, "ok": ok, "auto": bool(a)}
+                for u, t, e, ok, a in self.db.execute("SELECT url, checked, error, ok, auto FROM peers ORDER BY url")]
+
+    def prune_peers(self, today: date | None = None) -> list[str]:
+        """Forget the nodes found automatically that have not answered for PEER_DAYS."""
+        cut = ((today or date.today()) - timedelta(days=PEER_DAYS)).isoformat()
+        with self.lock:
+            gone = [r[0] for r in self.db.execute("SELECT url FROM peers WHERE auto = 1 AND COALESCE(ok, '') < ?",
+                                                  (cut,))]
+            for url in gone:
+                self.db.execute("DELETE FROM peers WHERE url = ?", (url,))
+                self.db.execute("DELETE FROM peer_buckets WHERE peer = ?", (url,))
+            self.db.commit()
+        return gone
 
     def forget_peer(self, url: str) -> int:
         """Stop following a peer and drop the items that came from it."""
@@ -347,6 +459,7 @@ class ItemStore:
             self.db.execute("DELETE FROM peers WHERE url = ?", (url,))
             self.db.execute("DELETE FROM peer_buckets WHERE peer = ?", (url,))
             self.db.commit()
+        self.invalidate()
         return len(ids)
 
     # --- statistics --------------------------------------------------------------------------------
@@ -384,6 +497,9 @@ class ItemStore:
 
     def stats_file(self) -> dict:
         """The hero statistics in the format of hero_stats.json (what the overlay reads)."""
+        return self._cached("stats_file", self._stats_file)
+
+    def _stats_file(self) -> dict:
         builds = self.builds_for_stats()
         heroes = self.hero_stats(builds)
         n = sum(h.get("games", 0) for h in heroes.values())
@@ -392,6 +508,9 @@ class ItemStore:
                 "heroes": heroes}
 
     def totals(self) -> dict:
+        return self._cached("totals", self._totals)
+
+    def _totals(self) -> dict:
         q = self.db.execute
         return {"games": q(f"SELECT COUNT(*) FROM games WHERE id IN ({SEATS})").fetchone()[0],
                 "players": q("SELECT COUNT(DISTINCT author) FROM games").fetchone()[0],
@@ -405,9 +524,9 @@ class ItemStore:
         return row[0] if row else None
 
     def records(self) -> list[dict]:
-        """The body of every game item kept: the records the comp ratings learn from."""
-        return self._cached("records", lambda: [json.loads(d)["b"] for (d,) in self.db.execute(
-            "SELECT data FROM items WHERE kind = 'game'")])
+        """The body of every game item kept, the part the comp ratings learn from (ratings.rated_part)."""
+        return self._cached("records", lambda: [ratings.rated_part(_unpack(d)["b"]) for (d,) in self.db.execute(
+            "SELECT data FROM items WHERE kind = 'game'")], slow=True)
 
     def guides(self) -> list[dict]:
         """Every guide (one row per text, its first publisher: the smallest item id) with its likes,
@@ -415,7 +534,7 @@ class ItemStore:
         best first: rated ones by their rating, then by likes, then the newest. A guide is expired
         when one of its core cards has left the current shop pool (a new season). A revision
         ("基于") belongs to its parent's line, and shares its rating."""
-        return self._cached("guides", self._rank_guides)
+        return self._cached("guides", self._rank_guides, slow=True)
 
     def _rank_guides(self) -> list[dict]:
         pool = {name for _cid, name, *_ in cards.pool()}
@@ -465,12 +584,17 @@ class ItemStore:
         if not builds:
             return []
         q = ",".join("?" * len(builds))
-        return [({cards.name_of(c) for c in json.loads(b)} - {""}, p) for b, p in self.db.execute(
-            f"SELECT board, place FROM games WHERE mode = 'solo' AND build IN ({q}) AND id IN ({SEATS})", builds)]
+        return self._cached("boards:" + ",".join(builds), lambda: [
+            ({cards.name_of(c) for c in json.loads(b)} - {""}, p) for b, p in self.db.execute(
+                f"SELECT board, place FROM games WHERE mode = 'solo' AND build IN ({q}) AND id IN ({SEATS})", builds)],
+            slow=True)
 
     def card_usage(self) -> tuple[list[dict], int, list[str]]:
         """Per shop pool card, on the final boards of the latest builds' solo games: on how many,
         their share, average place and top-4 rate. Returns (rows by boards, boards, builds)."""
+        return self._cached("card_usage", self._card_usage, slow=True)
+
+    def _card_usage(self) -> tuple[list[dict], int, list[str]]:
         builds = self.builds_for_stats()
         boards = self._boards(builds)
         tiers = cards.tier_by_name()
@@ -486,7 +610,9 @@ class ItemStore:
 
     def card_together(self, name: str, top: int = 12) -> list[tuple[str, float]]:
         """Cards most often on the same final board as `name`, with the share of its boards."""
-        mine = [names for names, _ in self._boards(self.builds_for_stats()) if name in names]
-        tiers = cards.tier_by_name()
-        seen = Counter(n for names in mine for n in names if n != name and n in tiers)
-        return [(n, k / len(mine)) for n, k in seen.most_common(top)]
+        def make():
+            mine = [names for names, _ in self._boards(self.card_usage()[2]) if name in names]
+            tiers = cards.tier_by_name()
+            seen = Counter(n for names in mine for n in names if n != name and n in tiers)
+            return [(n, k / len(mine)) for n, k in seen.most_common(top)]
+        return self._cached(f"together:{name}:{top}", make, slow=True)
