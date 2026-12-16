@@ -1,17 +1,18 @@
 """The overlay's part in the community commons (taverncompass.commons, docs/protocol.md).
 
-The overlay keeps its own copy of the commons (commons.sqlite) and computes the community hero
-statistics and guide rankings from it, so it needs no particular server: any node that answers,
-or a bundle file, brings new items. It talks to the public node unless config.json lists others
-or none (right-click menu), and sends games and their traces unless the player turned uploading off
-(right-click menu). A game record holds no player name,
-account id or time of day (`game_record`), and each game is signed by a key of its own
-(`Identity.for_game`), so a player's games cannot be linked to each other.
+The overlay keeps its own copy of the commons (commons.sqlite: every guide, and a sample of the
+recent games, OverlayStore) and computes the community hero statistics and guide rankings from it,
+so it needs no particular server: any node that answers, or a bundle file, brings new items. It
+talks to the public node unless config.json lists others or none (right-click menu), and sends
+games and their traces unless the player turned uploading off (right-click menu). A game record
+holds no player name, account id or time of day (`game_record`), and each game is signed by a key
+of its own (`Identity.for_game`), so a player's games cannot be linked to each other.
 
 Pulls spread over the community: each time, one node learned by peer exchange is chosen at random,
 and the nodes in config.json are asked only when it fails or lags behind, and at least every
-LISTED_EVERY. The overlay's own items go only to the nodes in config.json (an arbitrary node
-could link one address's games); the nodes copy them to each other.
+LISTED_EVERY. Most pulls list only yesterday's and today's buckets, one every WHOLE_EVERY all of
+them (what arrives late for older days). The overlay's own items go only to the nodes in
+config.json (an arbitrary node could link one address's games); the nodes copy them to each other.
 """
 from __future__ import annotations
 
@@ -29,7 +30,7 @@ from . import ratings
 from .config import LOGS_DIR
 from .commons import items as it
 from .commons import sync
-from .commons.store import ItemStore
+from .commons.store import ItemStore, OverlayStore
 
 RECORD_VERSION = 1
 LOBBY_SALT = "taverncompass-lobby-v1:"  # same for everyone: records of one lobby share an id
@@ -39,6 +40,7 @@ ROUND_EVERY = 60
 PULL_EVERY = 1800  # seconds between pulls from the nodes, give or take JITTER of it
 JITTER = 0.25  # overlays restarted together (an update) drift apart instead of asking at the same moments
 LISTED_EVERY = 6 * 3600  # the nodes in config.json are pulled at least this often: no other node holds us back longer
+WHOLE_EVERY = 6 * 3600  # a pull lists every bucket this often; otherwise only yesterday's and today's
 BEHIND_DAYS = 1  # a node whose newest bucket is older than ours by more than this lags behind
 PULL_KINDS = ("game", "guide", "like", "retract")  # traces are for training (ai/), not pulled here
 
@@ -122,13 +124,14 @@ class Sync(threading.Thread):
         self.rng = random.Random()
         self._due = 0.0  # when the next pull is due
         self._listed_at = 0.0  # when the nodes in config.json last answered a pull
+        self._whole_at = 0.0  # when a pull last listed every bucket
         self._said = None  # the last problem logged: each is logged once, not every round
         self._items = -1  # items in the commons when the outputs were last written
 
     def run(self):
         from .store import Store
         games = Store(self.app_dir / "games.sqlite")  # own connections: sqlite3 objects stay in their thread
-        commons = ItemStore(self.app_dir / "commons.sqlite")
+        commons = OverlayStore(self.app_dir / "commons.sqlite")
         ident = it.Identity.load(self.app_dir / "identity.json")
         while True:
             try:
@@ -168,6 +171,7 @@ class Sync(threading.Thread):
         if signed or now >= self._due:
             if self.nodes:  # none: not connected, to no node at all
                 self.exchange(commons, now)
+            commons.prune()  # what fell out of the window or the sample (OverlayStore)
             self._due = now + PULL_EVERY * self.rng.uniform(1 - JITTER, 1 + JITTER)
         n = commons.totals()["items"]
         if n and n != self._items:  # an empty commons (no node answered yet) keeps the old files
@@ -224,12 +228,13 @@ class Sync(threading.Thread):
         listed = self.nodes
         commons.prune_peers()
         ours = commons.newest_day(PULL_KINDS)
+        since = None if now - self._whole_at >= WHOLE_EVERY else (date.today() - timedelta(days=1)).isoformat()
         answered, failed = [], []
         url = self.pick_peer(commons, listed)
         if url is not None:
             peer = sync.Peer(url, guarded=True)
             try:
-                sync.sync_with(commons, peer, PULL_KINDS)
+                sync.sync_with(commons, peer, PULL_KINDS, since)
                 if ours and (peer.newest is None or peer.newest < (
                         date.fromisoformat(ours) - timedelta(days=BEHIND_DAYS)).isoformat()):
                     commons.peer_checked(url, "behind")  # not tried again today
@@ -242,12 +247,14 @@ class Sync(threading.Thread):
             for u in listed:
                 peer = sync.Peer(u)
                 try:
-                    sync.sync_with(commons, peer, PULL_KINDS)
+                    sync.sync_with(commons, peer, PULL_KINDS, since)
                     answered.append(peer)
                     mine[u] = peer
                     self._listed_at = now
                 except Exception as e:  # unreachable, refused, not JSON
                     failed.append(f"{u}: {type(e).__name__}")
+        if answered and since is None:
+            self._whole_at = now
         for peer in answered:
             sync.learn_peers(commons, peer)  # its /api/v2/node also says whether it takes gzip bodies
         unsent = []

@@ -1,10 +1,11 @@
 """Copying items between stores: over HTTP from any node (docs/protocol.md), or through a file.
 
-Pulling compares buckets first (kind and day, with a hash of their ids), the way BitTorrent
-peers compare piece hashes: a bucket whose hash has not changed since the last visit is skipped,
-and of a changed one only the ids this store has neither kept nor refused are fetched. Every
-fetched item is checked again here (items.check), so a peer can withhold items but never forge
-or alter them. Pushing sends a store's own items to a node, which checks them the same way.
+Pulling compares buckets first (kind and day, games and traces also by the last hex digit of
+the id, with a hash of their ids), the way BitTorrent peers compare piece hashes: a bucket whose
+hash has not changed since the last visit is skipped, and of a changed one only the ids this store
+has neither kept nor refused are fetched (of an overlay's games, only its sample: OverlayStore).
+Every fetched item is checked again here (items.check), so a peer can withhold items but never
+forge or alter them. Pushing sends a store's own items to a node, which checks them the same way.
 
 Nodes found automatically (peer exchange, announcements) are reached only at https addresses
 that resolve to public networks, without redirects; every response is bounded in size and time.
@@ -25,11 +26,11 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from . import items as it
-from .store import ItemStore
+from .store import ItemStore, bucket_key, parse_key
 
 USER_AGENT = "TavernCompass/2"
 API = "/api/v2"
-IDS_PER_CALL = 50  # buckets per ids request
+IDS_PER_CALL = 50  # bucket keys per ids request, about (a node takes 100)
 IDS_PER_BATCH = 100_000  # ids per ids request, as the listing counts them (a busy day's bucket still fits)
 ITEMS_PER_CALL = {"trace": 20}  # items per get request: traces are up to 1 MB each
 ITEMS_DEFAULT = 200
@@ -80,8 +81,8 @@ class Peer:
     def info(self) -> dict:
         return self._call("/node")
 
-    def buckets(self) -> dict:
-        return self._call("/buckets")["buckets"]
+    def buckets(self, since: str | None = None) -> dict:
+        return self._call("/buckets" + (f"?since={since}" if since else ""))["buckets"]
 
     def ids(self, keys: list[str]) -> dict:
         return self._call("/ids", {"buckets": keys})["buckets"]
@@ -177,60 +178,85 @@ def compatible(info) -> bool:
     return isinstance(software, str) and (software == USER_AGENT or software.startswith(USER_AGENT + "."))
 
 
-def _bucket_day(key: str, kinds, store: ItemStore) -> str | None:
-    """The day of a listed bucket this store takes, or None (another kind, a malformed key, a day
-    out of range or past what the store keeps)."""
-    kind, _, day = key.partition("/")
-    if kind not in kinds or len(day) != 10:
+def _listed(key, kinds, store: ItemStore) -> tuple[str, str, str] | None:
+    """(kind, day, tail) of a listed bucket this store takes, or None (another kind, a malformed
+    key, a day out of range or past what the store keeps)."""
+    p = parse_key(key)
+    if p is None or p[0] not in kinds:
         return None
-    try:
-        d = date.fromisoformat(day)
-    except ValueError:
+    kind, day, _ = p
+    if not it.FIRST_DAY <= date.fromisoformat(day) <= date.today() + timedelta(days=1) or not store.keeps(kind, day):
         return None
-    if not it.FIRST_DAY <= d <= date.today() + timedelta(days=1) or not store.keeps(kind, day):
-        return None
-    return day
+    return p
 
 
-def pull(store: ItemStore, peer: Peer, kinds=it.KINDS) -> Counter:
-    """Copy into `store` what `peer` serves of `kinds` and the store has not decided on yet."""
+def pull(store: ItemStore, peer: Peer, kinds=it.KINDS, since: str | None = None) -> Counter:
+    """Copy into `store` what `peer` serves of `kinds` and the store has not decided on yet (in
+    the buckets of `since` and later, when given)."""
     got = Counter()
-    listing = peer.buckets()
+    listing = peer.buckets(since)
     if not isinstance(listing, dict):
         raise ValueError("bad bucket listing")
-    remote = {k: v for k, v in listing.items() if isinstance(v, list) and len(v) == 2 and isinstance(v[0], int)
-              and isinstance(v[1], str) and _bucket_day(k, kinds, store)}
-    peer.newest = max((k.partition("/")[2] for k in remote), default=None)
-    changed = [k for k, v in remote.items() if store.seen_bucket(peer.url, k) != v[1] and store.settled_hash(k) != v[1]]
-    for k in set(remote) - set(changed):
-        if store.seen_bucket(peer.url, k) != remote[k][1]:
-            store.mark_bucket(peer.url, k, remote[k][1])  # same as ours: nothing to fetch
-    batch, size = [], 0
-    for k in changed:
-        batch.append(k)
-        size += max(0, remote[k][0])
-        if len(batch) == IDS_PER_CALL or size >= IDS_PER_BATCH or k == changed[-1]:
-            got += _fetch(store, peer, batch, remote)
-            batch, size = [], 0
+    remote = {}
+    for k, v in listing.items():
+        p = _listed(k, kinds, store)
+        if p and isinstance(v, list) and len(v) == 2 and isinstance(v[0], int) and isinstance(v[1], str):
+            remote[k] = (p, v[0], v[1])
+    peer.newest = max((p[1] for p, _, _ in remote.values()), default=None)
+    # A store that keeps a sample of a day (OverlayStore) sizes it from one part of the day: that part first
+    first = []
+    for k, ((kind, day, tail), _, h) in remote.items():
+        ref = store.reference(kind)
+        if ref and ref != tail and ref.endswith(tail) and (store.seen_bucket(peer.url, k) or "").split("|")[0] != h:
+            first.append(bucket_key(kind, day, ref))
+    for i in range(0, len(first), IDS_PER_CALL):
+        got += _fetch(store, peer, first[i:i + IDS_PER_CALL])
+    done = set(first)
+    batch, asked, size = [], 0, 0
+    for k in sorted(remote):
+        (kind, day, tail), n, h = remote[k]
+        part = store.takes(kind, day, tail)
+        seen = h if part is None else h + "|" + ",".join(part)  # what was fetched of it, noted per peer
+        if store.seen_bucket(peer.url, k) == seen:
+            continue
+        want = [k] if part is None else [w for w in (bucket_key(kind, day, t) for t in part) if w not in done]
+        if not want or (part is None and store.settled_hash(k) == h):
+            store.mark_bucket(peer.url, k, seen)  # nothing to fetch
+            continue
+        batch.append((k, seen, want))
+        asked, size = asked + len(want), size + max(0, n)
+        if asked >= IDS_PER_CALL or size >= IDS_PER_BATCH:
+            got += _fetch_marking(store, peer, batch)
+            batch, asked, size = [], 0, 0
+    if batch:
+        got += _fetch_marking(store, peer, batch)
     return got
 
 
-def _fetch(store: ItemStore, peer: Peer, keys: list[str], remote: dict) -> Counter:
+def _fetch_marking(store: ItemStore, peer: Peer, batch: list) -> Counter:
+    got = _fetch(store, peer, [w for _, _, want in batch for w in want])
+    for k, seen, _ in batch:
+        store.mark_bucket(peer.url, k, seen)
+    return got
+
+
+def _fetch(store: ItemStore, peer: Peer, keys: list[str]) -> Counter:
     got = Counter()
     listed = peer.ids(keys)
     if not isinstance(listed, dict):
         raise ValueError("bad id listing")
+    wanted: dict[str, dict] = {}  # kind -> the unknown ids listed
     for k in keys:
         ids = listed.get(k)
-        want = store.unknown(ids if isinstance(ids, list) else [])
-        step = ITEMS_PER_CALL.get(k.partition("/")[0], ITEMS_DEFAULT)
+        wanted.setdefault(k.partition("/")[0], {}).update(dict.fromkeys(store.unknown(ids if isinstance(ids, list) else [])))
+    for kind, want in wanted.items():
+        want, step = list(want), ITEMS_PER_CALL.get(kind, ITEMS_DEFAULT)
         for j in range(0, len(want), step):
             chunk = want[j:j + step]
             items = peer.get(chunk)
             if not isinstance(items, list) or len(items) < len(chunk) // 2:
                 raise ValueError("the peer does not serve the items it lists")
             got += store.add_many(items, origin=peer.url)
-        store.mark_bucket(peer.url, k, remote[k][1])
     return got
 
 
@@ -262,13 +288,13 @@ def learn_peers(store: ItemStore, peer: Peer, info: dict | None = None) -> list[
     return new
 
 
-def sync_with(store: ItemStore, peer: Peer | str, kinds=it.KINDS) -> Counter:
+def sync_with(store: ItemStore, peer: Peer | str, kinds=it.KINDS, since: str | None = None) -> Counter:
     """Pull from one node (a Peer, or the url of a node the owner chose) and note how it went
     (for the peers list)."""
     peer = Peer(peer) if isinstance(peer, str) else peer
     store.add_peer(peer.url, auto=peer.guarded)
     try:
-        got = pull(store, peer, kinds)
+        got = pull(store, peer, kinds, since)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         store.peer_checked(peer.url, f"{type(e).__name__}: {e}"[:200])
         raise

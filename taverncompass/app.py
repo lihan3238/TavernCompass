@@ -90,9 +90,9 @@ def main(argv=None):
             print("上传已关闭：要上传，在浮窗上点右键，选“匿名上传我的对局”", file=sys.stderr)
         return 0
     if args.import_items or args.export_items:
-        from .commons.store import ItemStore
+        from .commons.store import OverlayStore
         from .commons.sync import export_bundle, import_bundle
-        commons = ItemStore(APP_DIR / "commons.sqlite")
+        commons = OverlayStore(APP_DIR / "commons.sqlite")
         if args.export_items:
             print(f"导出了 {export_bundle(commons, Path(args.export_items))} 条社区数据到 {args.export_items}")
         else:

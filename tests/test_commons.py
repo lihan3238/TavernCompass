@@ -5,6 +5,7 @@ import shutil
 import tempfile
 import time
 import unittest
+import unittest.mock
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -13,9 +14,9 @@ from taverncompass.commons import ed25519
 from taverncompass.commons import items as it
 from taverncompass.commons import store as st
 from taverncompass.commons import sync
-from taverncompass.commons.store import ItemStore
+from taverncompass.commons.store import ItemStore, OverlayStore
 from taverncompass.config import LOGS_DIR
-from taverncompass.share import LISTED_EVERY, SETTLE, Sync, game_item
+from taverncompass.share import LISTED_EVERY, SETTLE, WHOLE_EVERY, Sync, game_item
 from taverncompass.store import Store
 
 from .helpers import FIXTURE, replay
@@ -41,6 +42,27 @@ def record(lobby="0123456789abcdef", hero="TB_BaconShop_HERO_35", place=3, day=N
     return {"v": 1, "build": "258741", "day": day or date.today().isoformat(), "mode": "solo", "lobby": lobby,
             "rating_band": None, "hero": hero, "hero_options": [hero], "hero_locked": [], "place": place,
             "final_board": [["BG_GVG_085", 3, 4]]}
+
+
+def ending_in(tail: str, kind: str, body: dict, day=None) -> dict:
+    """An item (signed by a new key) whose id ends in `tail`: the proof of work searches on."""
+    real = it.mine
+
+    def mine(header, bits):
+        h = dict(header, nonce=0)
+        while not (it.zero_bits(iid := it.sha256_hex(it.canonical(h))) >= bits and iid.endswith(tail)):
+            h["nonce"] += 1
+        return h
+    it.mine = mine
+    try:
+        return it.make(it.Identity.new().for_game(body["lobby"]), kind, body, day=day)
+    finally:
+        it.mine = real
+
+
+def game(tail: str = "", day=None) -> dict:
+    lobby = os.urandom(8).hex()
+    return ending_in(tail, "game", record(lobby=lobby, day=day), day=day)
 
 
 class Ed25519Test(unittest.TestCase):
@@ -183,6 +205,24 @@ class StoreTest(unittest.TestCase):
                          "refused")
 
 
+    def test_buckets_split_by_the_ids_last_digit(self):
+        """Games and traces: 16 buckets a day, by the id's last hex digit; asked for, a whole day or
+        a 256th of it is served too."""
+        s, today = self.store(), date.today().isoformat()
+        made = [game(t) for t in ("00", "10", "0", "a", "")]
+        s.add_many(made)
+        s.add(it.make(it.Identity.new(), "guide", {"text": GUIDE}))
+        ids = sorted(it.check(m).id for m in made)
+        self.assertEqual(sorted(s.buckets()), sorted({f"game/{today}/{i[-1]}" for i in ids} | {f"guide/{today}"}))
+        self.assertEqual(s.bucket_ids(f"game/{today}"), ids)
+        self.assertEqual(sorted(i for x in "0123456789abcdef" for i in s.bucket_ids(f"game/{today}/{x}")), ids)
+        self.assertEqual(s.bucket_ids(f"game/{today}/10"), [i for i in ids if i.endswith("10")])
+        self.assertEqual(s.settled_hash(f"game/{today}/a"), s.buckets()[f"game/{today}/a"][1])
+        for bad in (f"guide/{today}/a", f"game/{today}/abc", f"game/{today}/A", "game/2026-W50-1", f"game/{today}/0/0", 7):
+            self.assertIsNone(st.parse_key(bad))
+            self.assertEqual(s.bucket_ids(bad), [])
+
+
 class FakePeer(sync.Peer):
     """A node served straight from a store, counting what was fetched."""
 
@@ -194,11 +234,11 @@ class FakePeer(sync.Peer):
         return {"peers": ["https://other.test", "http://plain.test", "https://10.1.2.3", "https://nas.local",
                           "https://a.test/path", "ftp://nope", self.url]}
 
-    def buckets(self):
+    def buckets(self, since=None):
         if self.down:
             raise OSError("down")
         self.pulls += 1
-        return self.store.buckets()
+        return {k: v for k, v in self.store.buckets().items() if k.split("/")[1] >= (since or "")}
 
     def ids(self, keys):
         return {k: self.store.bucket_ids(k) for k in keys}
@@ -237,6 +277,17 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(sync.learn_peers(self.dst, peer), ["https://other.test"])  # public https nodes only
         self.assertEqual([(p["url"], p["auto"]) for p in self.dst.peers()], [("https://other.test", True)])
 
+    def test_stores_holding_different_games_converge(self):
+        self.src.add_many([game() for _ in range(6)])
+        self.dst.add_many([game() for _ in range(6)])
+        a, b = FakePeer(self.src, "http://a.test"), FakePeer(self.dst, "http://b.test")
+        sync.pull(self.dst, a)
+        sync.pull(self.src, b)
+        self.assertEqual(self.dst.buckets(), self.src.buckets())
+        self.assertEqual(self.src.totals()["games"], 13)
+        self.assertEqual((sync.pull(self.dst, a), sync.pull(self.src, b)), ({}, {}))
+        self.assertEqual(a.fetched + b.fetched, 6 + 4 + 6)
+
     def test_found_nodes_that_stay_down_are_forgotten(self):
         self.dst.add_peer("https://mine.test")
         self.dst.add_peer("https://found.test", auto=True)
@@ -259,10 +310,80 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(self.dst.buckets(), self.src.buckets())
 
 
+class SampleTest(unittest.TestCase):
+    """An overlay keeps every guide but only SAMPLE_DAYS days of games, and of a busy day the games
+    below the day's share, which every overlay works out the same way from the same games."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        d = Path(self.dir.name)
+        self.node, self.node2 = ItemStore(d / "node.sqlite"), ItemStore(d / "node2.sqlite")
+        self.overlay = OverlayStore(d / "overlay.sqlite")
+        self.saved = st.SAMPLE_GAMES
+        st.SAMPLE_GAMES = 6  # two games in slot 0 make a day busy: share 2 (slots 0 and 1)
+        self.today = date.today().isoformat()
+        old = (date.today() - timedelta(days=st.SAMPLE_DAYS + 2)).isoformat()
+        self.games = {t: game(t) for t in ("00", "10", "20", "01", "a7")}
+        self.games["00b"] = game("00")
+        self.games["old"] = game("00", day=old)
+        self.node.add_many(self.games.values())
+        self.node.add(it.make(it.Identity.new(), "guide", {"text": GUIDE}))
+
+    def tearDown(self):
+        st.SAMPLE_GAMES = self.saved
+        for s in (self.node, self.node2, self.overlay):
+            s.close()
+        self.dir.cleanup()
+
+    def ids(self, *names) -> set:
+        return {it.check(self.games[n]).id for n in names}
+
+    def held(self, store) -> set:
+        return {r[0] for r in store.db.execute("SELECT id FROM items WHERE kind = 'game'")}
+
+    def test_overlay_fetches_only_its_sample(self):
+        peer = FakePeer(self.node)
+        self.assertEqual(self.overlay.share(self.today), 256)
+        sync.pull(self.overlay, peer)
+        self.assertEqual(self.overlay.share(self.today), 2)
+        self.assertEqual(self.held(self.overlay), self.ids("00", "00b", "10"))
+        self.assertEqual(peer.fetched, 4)  # those three and the guide: nothing to throw away
+        self.assertEqual(self.overlay.totals()["guides"], 1)
+        self.assertEqual(sync.pull(self.overlay, peer), {})
+        self.assertEqual(len(self.held(self.node)), 7)  # the node keeps them all
+
+        self.games["00c"], self.games["00d"] = game("00"), game("00")  # busier: share 1
+        self.node.add_many([self.games["00c"], self.games["00d"]])
+        self.assertEqual(sync.pull(self.overlay, peer)["new"], 2)
+        self.assertEqual(self.overlay.prune(), 1)
+        held = self.held(self.overlay)
+        self.assertEqual(held, self.ids("00", "00b", "00c", "00d"))
+
+        other = OverlayStore(Path(self.dir.name) / "other.sqlite")  # the same games, another way round
+        self.node2.add_many(reversed(list(self.node.all_items())))
+        sync.pull(other, FakePeer(self.node2, "http://two.test"))
+        other.prune()
+        self.assertEqual(self.held(other), held)
+        self.assertEqual(other.buckets(), self.overlay.buckets())
+        other.close()
+
+    def test_own_games_stay_until_sent(self):
+        mine = [game("00"), game("a7"), game("00", day=(date.today() - timedelta(days=st.SAMPLE_DAYS + 2)).isoformat())]
+        self.overlay.add_many(mine)
+        self.assertEqual(self.overlay.totals()["games"], 3)  # our own: kept whatever the sample
+        sync.pull(self.overlay, FakePeer(self.node))
+        self.assertEqual(self.overlay.share(self.today), 2)
+        self.assertEqual(self.overlay.prune(), 0)
+        self.overlay.mark_pushed("http://node.test", [it.check(m).id for m in mine])
+        self.assertEqual(self.overlay.prune(), 2)  # sent: one is out of the sample, one out of the window
+        self.assertEqual(self.held(self.overlay), self.ids("00", "00b", "10") | {it.check(mine[0]).id})
+
+
 class OverlaySyncTest(unittest.TestCase):
     """The overlay signs its finished games, sends them, and writes the community outputs from its
     own copy of the commons."""
 
+    @unittest.mock.patch.object(st, "SAMPLE_DAYS", st.GAME_DAYS)  # the fixture games are of a fixed day
     def test_round(self):
         _, events = replay()
         with tempfile.TemporaryDirectory() as d:
@@ -276,7 +397,7 @@ class OverlaySyncTest(unittest.TestCase):
             shutil.copy(FIXTURE, d / LOGS_DIR / "kept.log.gz")  # a kept log: anonymized GameState lines
             node = ItemStore(d / "node.sqlite")
             node.add(it.make(it.Identity.new(), "guide", {"text": GUIDE}))
-            commons, ident = ItemStore(d / "commons.sqlite"), it.Identity.load(d / "identity.json")
+            commons, ident = OverlayStore(d / "commons.sqlite"), it.Identity.load(d / "identity.json")
             s = Sync(d, ["http://node.test"], d / "community_stats.json", enabled=lambda: True,
                      guides_dir=d / "社区", log=lambda m: None)
             peer = FakePeer(node, "http://node.test")
@@ -315,7 +436,7 @@ class OverlayPeersTest(unittest.TestCase):
             store = ItemStore(d / f"{name}.sqlite")
             store.add(it.make(it.Identity.new(), "guide", {"text": guide_text(len(self.nodes))}))
             self.nodes[f"https://{name}.test"] = FakePeer(store, f"https://{name}.test")
-        self.commons = ItemStore(d / "commons.sqlite")
+        self.commons = OverlayStore(d / "commons.sqlite")
         self.commons.add(it.make(it.Identity.new(), "guide", {"text": guide_text(9)}))  # our own: to send
         for url in ("https://a.test", "https://b.test"):
             self.commons.add_peer(url, auto=True)
@@ -382,6 +503,22 @@ class OverlayPeersTest(unittest.TestCase):
             self.sync.exchange(self.commons, now + 10 + i)
         self.assertEqual(len(self.log), 1)
         self.assertIn("no node answered", self.log[0])
+
+    def test_most_pulls_list_two_days(self):
+        for p in self.nodes.values():
+            p.info = lambda: {"peers": []}
+        now = time.time()
+        self.sync._listed_at = now
+        self.sync.exchange(self.commons, now)
+        late = (date.today() - timedelta(days=3)).isoformat()  # arrives late on both learned nodes
+        for url in ("https://a.test", "https://b.test"):
+            self.nodes[url].store.add(it.make(it.Identity.new(), "guide", {"text": guide_text(7)}, day=late))
+        def got_late():
+            return self.commons.db.execute("SELECT COUNT(*) FROM guides WHERE day = ?", (late,)).fetchone()[0]
+        self.sync.exchange(self.commons, now + 1)
+        self.assertEqual(got_late(), 0)  # not listed yet
+        self.sync.exchange(self.commons, now + WHOLE_EVERY)
+        self.assertEqual(got_late(), 1)
 
     def test_disconnected_asks_no_node(self):
         self.sync._nodes = []

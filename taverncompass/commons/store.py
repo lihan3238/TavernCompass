@@ -11,8 +11,9 @@ winner the same way everywhere, the smallest id:
 Losers, and what this store's owner hides or blocks (moderation is local), are remembered as
 refused, so syncing does not fetch them again.
 
-Sync compares buckets (kind, day) by a hash of their ids, then fetches only missing ids, the
-way BitTorrent compares piece hashes (sync.py).
+Sync compares buckets (kind and day; games and traces also by the last hex digit of the id) by a
+hash of their ids, then fetches only missing ids, the way BitTorrent compares piece hashes (sync.py).
+An overlay keeps a sample of the games (OverlayStore); nodes keep them all.
 
 Item bodies are kept zlib-compressed (a trace shrinks about eightfold). Derived results (stats,
 rankings, the bucket listing) are cached until the data changes. A store that serves many readers
@@ -40,7 +41,8 @@ PRAGMA journal_mode = WAL;
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, kind TEXT NOT NULL, author TEXT NOT NULL,
     day TEXT NOT NULL, data TEXT NOT NULL, origin TEXT NOT NULL DEFAULT '');
-CREATE INDEX IF NOT EXISTS items_bucket ON items(kind, day);
+DROP INDEX IF EXISTS items_bucket;
+CREATE INDEX IF NOT EXISTS items_shard ON items(kind, day, substr(id, 64));
 CREATE INDEX IF NOT EXISTS items_author ON items(author, kind, day);
 CREATE TABLE IF NOT EXISTS refused (id TEXT PRIMARY KEY, kind TEXT NOT NULL, day TEXT NOT NULL,
     author TEXT NOT NULL, reason TEXT NOT NULL);
@@ -73,6 +75,9 @@ CAPS = {"game": 60, "trace": 60, "guide": 50, "like": 300, "retract": 100}  # pe
 GAME_DAYS = 180  # games and traces older than this are dropped: statistics follow the current seasons
 PEER_DAYS = 7  # a node found automatically (auto) that has not answered for this long is forgotten
 SLOW = 10  # the slow results stand this many times fresh_for
+SHARDED = ("game", "trace")  # their day buckets split 16 ways by the item id's last hex digit
+SAMPLE_DAYS = 28  # an overlay keeps the games of this many days (a rating weighs a 4-week-old game a quarter at most)
+SAMPLE_GAMES = 2500  # and of a busy day about this many at most (OverlayStore)
 MIN_GAMES = 300  # below this the latest build's stats also take in earlier builds
 # One row per game seat (lobby, hero, place): two players claiming the same seat count once
 SEATS = "SELECT MIN(id) FROM games GROUP BY lobby, hero, place"
@@ -80,6 +85,53 @@ SEATS = "SELECT MIN(id) FROM games GROUP BY lobby, hero, place"
 
 def bucket_hash(ids) -> str:
     return hashlib.sha256("\n".join(sorted(ids)).encode()).hexdigest()[:16]
+
+
+def bucket_key(kind: str, day: str, tail: str = "") -> str:
+    return f"{kind}/{day}/{tail}" if tail else f"{kind}/{day}"
+
+
+def parse_key(key) -> tuple[str, str, str] | None:
+    """(kind, day, tail) of a bucket key, "game/2026-12-15/a" or "guide/2026-12-15", or None when
+    malformed. A tail (games and traces) of one or two hex digits: the items whose id ends in it."""
+    parts = key.split("/") if isinstance(key, str) else []
+    if len(parts) == 2:
+        parts.append("")
+    if len(parts) != 3:
+        return None
+    kind, day, tail = parts
+    if kind not in it.KINDS or (tail and (kind not in SHARDED or len(tail) > 2 or not it.is_hex(tail, len(tail)))):
+        return None
+    try:
+        if date.fromisoformat(day).isoformat() != day:
+            return None
+    except ValueError:
+        return None
+    return kind, day, tail
+
+
+def _in_bucket(kind: str, day: str, tail: str) -> tuple[str, list]:
+    """The SQL condition (and its arguments) for the items of a bucket."""
+    sql, args = "kind = ? AND day = ?", [kind, day]
+    if tail:
+        sql += " AND substr(id, 64) = ?"
+        args.append(tail[-1])
+    if len(tail) == 2:
+        sql += " AND substr(id, 63) = ?"
+        args.append(tail)
+    return sql, args
+
+
+def slot(iid: str) -> int:
+    """Where an item falls in an overlay's sample of a day's games, 0-255, from the id's last two hex
+    digits (the last one counts most: 16 slots or more are whole buckets)."""
+    return int(iid[-1], 16) * 16 + int(iid[-2], 16)
+
+
+def sample_tails(share: int) -> list[str]:
+    """The tails of the slots below `share`: whole buckets ("0", "1", ...) or, below 16, parts of
+    bucket "0" ("00", "10", ...)."""
+    return [f"{i:x}" for i in range(share // 16)] if share >= 16 else [f"{i:x}0" for i in range(share)]
 
 
 def _pack(item: dict) -> bytes:
@@ -220,10 +272,10 @@ class ItemStore:
         if c.kind != "retract" and q("SELECT 1 FROM retracts WHERE target = ? AND author = ?",
                                      (c.id, c.author)).fetchone():
             return self._refuse(c, "retracted")
-        if not self.keeps(c.kind, c.day):
-            if c.kind in ("game", "trace") and c.day < (date.today() - timedelta(days=GAME_DAYS)).isoformat():
+        if not self.keeps(c.kind, c.day, c.id, own=not origin):
+            if c.kind in SHARDED and c.day < (date.today() - timedelta(days=GAME_DAYS)).isoformat():
                 return self._refuse(c, "old")
-            return "refused"  # this store does not keep such items (a node's trace policy): not recorded
+            return "refused"  # this store does not keep such items (a node's trace policy, an overlay's sample): not recorded
         rival = self._rival(c)
         if rival is not None:
             if rival < c.id:
@@ -276,16 +328,23 @@ class ItemStore:
         self.db.execute("INSERT OR IGNORE INTO refused VALUES (?,?,?,?,?)", (c.id, c.kind, c.day, c.author, reason))
         return "refused"
 
-    def _evict(self, iid: str, reason: str) -> None:
+    def _drop(self, iid: str) -> tuple | None:
+        """Delete a kept item; returns its (kind, day, author), or None."""
         row = self.db.execute("SELECT kind, day, author FROM items WHERE id = ?", (iid,)).fetchone()
         if row is None:
-            return
+            return None
         kind = row[0]
         self.db.execute("DELETE FROM items WHERE id = ?", (iid,))
         self.db.execute(f"DELETE FROM {kind}s WHERE id = ?", (iid,))
         if kind == "game":
             self.db.execute("DELETE FROM hero_offers WHERE game = ?", (iid,))
-        self.db.execute("INSERT OR REPLACE INTO refused VALUES (?,?,?,?,?)", (iid, *row, reason))
+        self.db.execute("DELETE FROM pushed WHERE id = ?", (iid,))
+        return row
+
+    def _evict(self, iid: str, reason: str) -> None:
+        row = self._drop(iid)
+        if row is not None:
+            self.db.execute("INSERT OR REPLACE INTO refused VALUES (?,?,?,?,?)", (iid, *row, reason))
 
     # --- local moderation --------------------------------------------------------------------------
     def hide_guide(self, cid: str, hidden: bool = True) -> int:
@@ -328,9 +387,21 @@ class ItemStore:
     def _cut(self, days: int, today: date | None) -> str:
         return "9999" if days == 0 else ((today or date.today()) - timedelta(days=days)).isoformat()
 
-    def keeps(self, kind: str, day: str, today: date | None = None) -> bool:
+    def keeps(self, kind: str, day: str, iid: str = "", own: bool = False, today: date | None = None) -> bool:
+        """Whether this store keeps an item of `kind` and `day` (with the id `iid`, when known; `own`:
+        made here)."""
         days = self.keep_days(kind)
         return days is None or day >= self._cut(days, today)
+
+    def reference(self, kind: str) -> str | None:
+        """The tail of the part of a day's games this store reads its share of the day from (OverlayStore):
+        a pull brings it up to date first."""
+        return None
+
+    def takes(self, kind: str, day: str, tail: str = "") -> list[str] | None:
+        """How much of a peer's bucket this store takes: None, all of it; else the tails of its parts
+        to fetch (none, or some of OverlayStore's sample)."""
+        return None
 
     def prune(self, today: date | None = None) -> int:
         """Drop the items older than this store keeps (and forget having refused them)."""
@@ -343,33 +414,47 @@ class ItemStore:
                 cut = self._cut(days, today)
                 ids = [r[0] for r in self.db.execute("SELECT id FROM items WHERE kind = ? AND day < ?", (kind, cut))]
                 for iid in ids:
-                    self._evict(iid, "old")
+                    self._drop(iid)
                 self.db.execute("DELETE FROM refused WHERE kind = ? AND day < ?", (kind, cut))
+                self.db.execute("DELETE FROM peer_buckets WHERE bucket > ? AND bucket < ?", (kind + "/", f"{kind}/{cut}"))
                 n += len(ids)
             self.db.commit()
         return n
 
     # --- serving and syncing -------------------------------------------------------------------------
     def buckets(self) -> dict[str, list]:
-        """{"kind/day": [count, hash of the sorted ids]} of everything this store serves."""
+        """{bucket key: [count, hash of the sorted ids]} of everything this store serves: "kind/day",
+        and for games and traces "kind/day/x", x the last hex digit of the ids."""
+        sharded = ",".join(f"'{k}'" for k in SHARDED)
+
         def make():
             out: dict[str, list] = {}
-            for kind, day, ids in self.db.execute("SELECT kind, day, group_concat(id, ' ') FROM items GROUP BY kind, day"):
+            for kind, day, tail, ids in self.db.execute(
+                    f"SELECT kind, day, CASE WHEN kind IN ({sharded}) THEN substr(id, 64) ELSE '' END,"
+                    " group_concat(id, ' ') FROM items GROUP BY 1, 2, 3"):
                 ids = ids.split(" ")
-                out[f"{kind}/{day}"] = [len(ids), bucket_hash(ids)]
+                out[bucket_key(kind, day, tail)] = [len(ids), bucket_hash(ids)]
             return out
         return self._cached("buckets", make)
 
     def bucket_ids(self, key: str) -> list[str]:
-        kind, _, day = key.partition("/")
-        return [r[0] for r in self.db.execute("SELECT id FROM items WHERE kind = ? AND day = ? ORDER BY id", (kind, day))]
+        """The ids in a bucket, by any key parse_key reads: a whole day ("game/2026-12-15"), one of
+        its 16 buckets ("game/2026-12-15/a") or a 256th of it ("game/2026-12-15/3a")."""
+        p = parse_key(key)
+        if p is None:
+            return []
+        where, args = _in_bucket(*p)
+        return [r[0] for r in self.db.execute(f"SELECT id FROM items WHERE {where} ORDER BY id", args)]
 
     def settled_hash(self, key: str) -> str:
         """The hash of what this store has decided about a bucket (kept or refused): when a peer
         serves exactly that, there is nothing to fetch from it."""
-        kind, _, day = key.partition("/")
-        ids = [r[0] for r in self.db.execute("SELECT id FROM items WHERE kind = ? AND day = ? UNION"
-                                             " SELECT id FROM refused WHERE kind = ? AND day = ?", (kind, day, kind, day))]
+        p = parse_key(key)
+        if p is None:
+            return ""
+        where, args = _in_bucket(*p)
+        ids = [r[0] for r in self.db.execute(f"SELECT id FROM items WHERE {where} UNION"
+                                             f" SELECT id FROM refused WHERE {where}", args + args)]
         return bucket_hash(ids)
 
     def unknown(self, ids) -> list[str]:
@@ -616,3 +701,60 @@ class ItemStore:
             seen = Counter(n for names in mine for n in names if n != name and n in tiers)
             return [(n, k / len(mine)) for n, k in seen.most_common(top)]
         return self._cached(f"together:{name}:{top}", make, slow=True)
+
+
+class OverlayStore(ItemStore):
+    """An overlay's copy: every guide, like and retract, but of the games only the last SAMPLE_DAYS
+    days, and of a busy day only those whose slot (from the id) is below the day's share. The share
+    is the largest power of two up to 256 that keeps about SAMPLE_GAMES games that day, judged from
+    the games in slot 0 (always kept), so every overlay holding the same games keeps the same ones
+    and computes the same numbers. An id comes out of the proof of work, so getting games into the
+    sample costs a spammer as much as getting the same share into the whole commons. The overlay's
+    own items stay until sent to a node."""
+
+    def share(self, day: str) -> int:
+        """Games of `day` are kept when slot(id) < this (of 256)."""
+        n = self.db.execute("SELECT COUNT(*) FROM items WHERE kind = 'game' AND day = ? AND substr(id, 64) = '0'"
+                            " AND substr(id, 63) = '00'", (day,)).fetchone()[0]
+        m = 256
+        while m > 1 and m * n > SAMPLE_GAMES:  # slot 0 holds about a 256th of the day
+            m //= 2
+        return m
+
+    def keeps(self, kind: str, day: str, iid: str = "", own: bool = False, today: date | None = None) -> bool:
+        if not super().keeps(kind, day, iid, own, today):
+            return False
+        if kind != "game" or own:
+            return True
+        return day >= self._cut(SAMPLE_DAYS, today) and (not iid or slot(iid) < self.share(day))
+
+    def reference(self, kind: str) -> str | None:
+        return "00" if kind == "game" else None
+
+    def takes(self, kind: str, day: str, tail: str = "") -> list[str] | None:
+        share = self.share(day) if kind == "game" else 256
+        if share == 256:
+            return None
+        tails = sample_tails(share)
+        if any(tail.endswith(t) for t in tails):
+            return None
+        return [t for t in tails if t.endswith(tail)]
+
+    def prune(self, today: date | None = None) -> int:
+        """Also drop the games that fell out of the window or the sample (not our own before they are sent)."""
+        n = super().prune(today)
+        cut = self._cut(SAMPLE_DAYS, today)
+        with self.lock:
+            shares, drop = {}, []
+            for iid, day in self.db.execute("SELECT id, day FROM items WHERE kind = 'game'"
+                                            " AND (origin != '' OR id IN (SELECT id FROM pushed))").fetchall():
+                if day >= cut and day not in shares:
+                    shares[day] = self.share(day)
+                if day < cut or slot(iid) >= shares[day]:
+                    drop.append(iid)
+            for iid in drop:
+                self._drop(iid)
+            self.db.execute("DELETE FROM refused WHERE kind = 'game' AND day < ?", (cut,))
+            self.db.execute("DELETE FROM peer_buckets WHERE bucket > 'game/' AND bucket < ?", (f"game/{cut}",))
+            self.db.commit()
+        return n + len(drop)

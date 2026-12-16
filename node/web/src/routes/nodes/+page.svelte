@@ -14,7 +14,7 @@
 	// For people writing their own client; the formats are in docs/protocol.md.
 	const API: [string, string][] = [
 		['GET /api/v2/node', '站名、数据量、同步的社区站'],
-		['GET /api/v2/buckets', '按种类和日期分组的条数和编号哈希（同步用）'],
+		['GET /api/v2/buckets', '按种类和日期（对局和轨迹再按编号最后一位）分组的条数和编号哈希（同步用）'],
 		['POST /api/v2/ids', '某几组里的条目编号'],
 		['POST /api/v2/items/get', '按编号取条目'],
 		['POST /api/v2/items', '提交签了名的条目'],
@@ -90,7 +90,9 @@
 	<section class="panel block">
 		<h2 class="section-title">数据归谁</h2>
 		<ul class="how dots">
-			<li>没有中心服务器：每个社区站都存着一份完整数据，每个浮窗也存着攻略和对局，互相同步，只补自己缺的</li>
+			<li>
+				没有中心服务器：每个社区站都存着一份完整数据，每个浮窗也存着全部攻略和最近的对局，互相同步，只补自己缺的
+			</li>
 			<li>每条数据都带发布者的数字签名，改一个字签名就对不上：谁转手都改不了，也冒充不了别人</li>
 			<li>本站关了，数据还在别的社区站和每个玩家的电脑上</li>
 			<li>站长只能在自己的站上下架攻略、屏蔽捣乱的人，删不掉别处的副本</li>

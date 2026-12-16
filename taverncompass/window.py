@@ -275,8 +275,10 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None):
         try:
             show_windows()
             # A new version waits: restart into it while nobody looks (no game, Hearthstone not in front).
+            # A log whose last game never ended (the client was closed mid-game) looks like a game going
+            # on until the client starts again: with no Hearthstone running there is none.
             if updater is not None and updater.ready and updater.enabled and fg.hearthstone_rect() is None \
-                    and session.idle():
+                    and (session.idle() or (memory.IS_WIN and memory.find_pid() is None)):
                 updater.restart()
                 root.destroy()
                 return

@@ -246,7 +246,7 @@ class NodeTest(LowWork):
         db.traces = "relay"
         self.assertEqual(self.push([trace(1), trace(31)]).json()["new"], 1)  # older than RELAY_DAYS: not taken
         self.assertEqual(db.prune(), 1)  # the one from 30 days ago
-        self.assertEqual(sorted(k for k in db.buckets() if k.startswith("trace/")),
+        self.assertEqual(sorted(k.rsplit("/", 1)[0] for k in db.buckets() if k.startswith("trace/")),
                          [f"trace/{today - timedelta(days=1)}", f"trace/{today}"])
         self.assertEqual(self.client.get("/api/v2/node").json()["traces"], "relay")
         db.traces = "drop"
@@ -556,7 +556,16 @@ class ReplicationTest(LowWork):
         self.assertEqual(self.cb.get("/api/v2/stats/heroes").json()["source"], "社区统计 2 局")
         g = self.cb.get("/api/v2/guides").json()["guides"][0]
         self.assertEqual((g["id"], g["likes"], g["final_games"]), (gid, 1, 1))
-        self.assertEqual(self.cb.get("/api/v2/buckets").json(), self.ca.get("/api/v2/buckets").json())
+        listed = self.cb.get("/api/v2/buckets").json()["buckets"]
+        self.assertEqual(listed, self.ca.get("/api/v2/buckets").json()["buckets"])
+        day = f"game/{self.records[0]['day']}"  # games: a day in 16 buckets; a whole day is served when asked
+        shards = self.cb.post("/api/v2/ids", json={"buckets": [k for k in listed if k.startswith(day + "/")]}).json()
+        whole = self.cb.post("/api/v2/ids", json={"buckets": [day]}).json()["buckets"][day]
+        self.assertEqual(sorted(i for ids in shards["buckets"].values() for i in ids), whole)
+        self.assertEqual(len(whole), 2)
+        since = self.cb.get("/api/v2/buckets", params={"since": self.records[0]["day"]}).json()["buckets"]
+        self.assertEqual(since, {k: v for k, v in listed.items() if k.split("/")[1] >= self.records[0]["day"]})
+        self.assertIn(day + "/" + whole[0][-1], since)
 
         # a like made on B reaches A too
         like(self.cb, gid)

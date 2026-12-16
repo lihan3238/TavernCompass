@@ -214,8 +214,12 @@ def api_release(name: str):
 
 
 @app.get("/api/v2/buckets")
-def api_buckets():
-    return {"buckets": db.buckets()}
+def api_buckets(since: str = ""):
+    """Every bucket, or those of the day `since` (YYYY-MM-DD) and later."""
+    buckets = db.buckets()
+    if since:
+        buckets = {k: v for k, v in buckets.items() if k.split("/")[1] >= since}
+    return {"buckets": buckets}
 
 
 @app.post("/api/v2/ids")
