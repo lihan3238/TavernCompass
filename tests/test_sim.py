@@ -9,7 +9,7 @@ from taverncompass.panels import ingame
 from taverncompass.sim import Odds, odds, side_input
 from taverncompass.store import Store
 
-from .helpers import HAND_SCOUT, HAND_SCOUT_FOLDER, TAVISH, TAVISH_FOLDER, replay
+from .helpers import BATTLECRUISER, BATTLECRUISER_FOLDER, HAND_SCOUT, HAND_SCOUT_FOLDER, TAVISH, TAVISH_FOLDER, replay
 
 US = {"hero": "TB_BaconShop_HERO_42_SKIN_B", "tier": 4, "health": 5, "armor": 2,
       "minions": [{"card": "BG32_891", "atk": 6, "hp": 4, "max_hp": 4, "golden": False, "kw": {"TAUNT": 1},
@@ -334,6 +334,25 @@ class BgsimTest(unittest.TestCase):
         try:
             self.assertEqual(sim.combat(unloaded, n=300).tie, 1.0)
             self.assertEqual(sim.combat(c, n=300).loss, 1.0)
+        finally:
+            sim.close()
+
+    def test_battlecruiser_upgrades(self):
+        """The Yamato Cannon's enchantment carries its damage: 3 kills the 2/1 at Start of Combat, a
+        sure win, not the tie of a 6/2 trading with a 2/1."""
+        from taverncompass.sim import Simulator
+        t, _ = replay(path=BATTLECRUISER, folder=BATTLECRUISER_FOLDER)
+        c = t.game.combats[1]
+        bc = c["sides"][0]["minions"][0]
+        self.assertEqual((bc["card"], bc["atk"], bc["hp"], bc["ench"][0], bc["ench_data"][0]),
+                         ("BG31_HERO_801pt", 6, 2, "BG31_HERO_801ptce", 3))
+        self.assertEqual(c["result"], "W")
+        no_data = dict(c, sides=[dict(c["sides"][0], minions=[{k: v for k, v in bc.items() if k != "ench_data"}]),
+                                 c["sides"][1]])
+        sim = Simulator(BGSIM)
+        try:
+            self.assertEqual(sim.combat(no_data, n=300).tie, 1.0)
+            self.assertEqual(sim.combat(c, n=300).win, 1.0)
         finally:
             sim.close()
 

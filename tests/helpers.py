@@ -67,5 +67,11 @@ HAND_SCOUT_FOLDER = "Hearthstone_2026_12_15_14_52_29"
 TAVISH = Path(__file__).parent / "fixtures" / "bg_tavish_loaded.Power.log.gz"
 TAVISH_FOLDER = "Hearthstone_2026_12_16_11_35_11"
 
+# Up to the first fight (TURN 2): our Battlecruiser (Jim Raynor), 6/2 with a Yamato Cannon bought
+# (its enchantment's TAG_SCRIPT_DATA_NUM_1 is 3), against a 2/1. The Cannon kills the 2/1 at Start of
+# Combat: we won without a trade.
+BATTLECRUISER = Path(__file__).parent / "fixtures" / "bg_battlecruiser.Power.log.gz"
+BATTLECRUISER_FOLDER = "Hearthstone_2026_12_16_11_35_11"
+
 SHARED_ROUND = Path(__file__).parent / "fixtures" / "bg_shared_round.Power.log.gz"
 SHARED_ROUND_FOLDER = "Hearthstone_2026_12_14_23_05_21"

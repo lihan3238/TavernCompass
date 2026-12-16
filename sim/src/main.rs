@@ -11,7 +11,8 @@
 //! `data` is the minion's TAG_SCRIPT_DATA_NUM_1..4: the numbers its text shows now. A card that
 //! improves keeps its state in the engine's `counter`; it is found by searching for the counter
 //! whose shown numbers are these. `ench` are the minion's enchantments: those of a Magnetic
-//! minion or a Dark Gift become attachments, whose effects (a Deathrattle...) the engine runs.
+//! minion or a Dark Gift become attachments, whose effects (a Deathrattle...) the engine runs, and
+//! so do Battlecruiser Upgrades, by `ench_data` (each enchantment's TAG_SCRIPT_DATA_NUM_1).
 //! Stats are not derived from either: `atk`/`hp` already contain everything.
 //! Answer: {"n", "win", "tie", "loss", "dmg_win": [count per damage], "dmg_loss": [...],
 //!          "truncated", "unknown": [card ids the engine does not have],
@@ -46,6 +47,8 @@ struct MinionIn {
     data: Vec<i32>,
     #[serde(default)]
     ench: Vec<String>,
+    #[serde(default)]
+    ench_data: Vec<i32>,
     /// For a minion loaded into a hero power: that power (Tavish's Lock and Load).
     #[serde(default)]
     power: String,
@@ -163,6 +166,35 @@ fn attachment(ench: &str) -> Option<CardId> {
     (d.kind == CardKind::DarkGift || (d.kind == CardKind::Minion && d.kw.has(Kw::MAGNETIC))).then_some(c)
 }
 
+/// Jim Raynor's Battlecruiser carries one enchantment per Upgrade family, its number what the
+/// family does now ("BG31_HERO_801ptce" 3: Yamato Cannon deals 3 at Start of Combat). The engine
+/// attaches each Upgrade card bought, with that card's number: split the number into the family's
+/// cards, largest first. Attack and Health are in the logged stats already; Missile Pod (the
+/// Cannon fires twice) and Ultra-Capacitor (Reborn with everything) change how the rest works.
+fn upgrades(ench: &str, total: i32) -> Vec<CardId> {
+    const BC: &str = "BG31_HERO_801pt";
+    let card = |f: &str, k: usize| db().find(&if k == 1 { format!("{BC}{f}") } else { format!("{BC}{f}{k}") });
+    let Some(f) = ench.strip_prefix(BC).and_then(|r| r.strip_suffix('e')) else {
+        return vec![];
+    };
+    // The cards' numbers, from their text (31.6)
+    let values: &[i32] = match f {
+        "i" | "j" => return card(f, 1).into_iter().collect(),
+        "c" => &[3, 6, 9, 18, 24, 30, 40],
+        "d" => &[2, 3, 4, 5, 6, 8, 10],
+        "e" => &[1, 2, 4, 7, 10, 15, 25],
+        _ => return vec![],
+    };
+    let (mut left, mut out) = (total, vec![]);
+    for (k, v) in values.iter().enumerate().rev() {
+        while left >= *v {
+            out.extend(card(f, k + 1));
+            left -= v;
+        }
+    }
+    out
+}
+
 /// Hero powers aimed at a friendly minion in the shop whose Start of Combat acts on it, with the
 /// enchantment that marks that minion in the log. The engine keeps the target's entity id in the
 /// power's counter (Teron Gorefiend: destroy it, then resummon a copy).
@@ -185,8 +217,11 @@ fn counter_for(g: &mut Game, p: usize, x: &Minion, data: &[i32]) -> Option<i32> 
 fn build_minion(g: &mut Game, p: usize, m: &MinionIn, unknown: &mut Vec<String>, unmatched: &mut Vec<String>) -> Option<Minion> {
     let card = find(&m.card, unknown)?;
     let mut x = g.with_recruit(p, |c| c.new_minion(0, card));
-    for e in &m.ench {
+    for (i, e) in m.ench.iter().enumerate() {
         if let Some(a) = attachment(e) {
+            x.attach(a, 0);
+        }
+        for a in upgrades(e, m.ench_data.get(i).copied().unwrap_or(0)) {
             x.attach(a, 0);
         }
     }

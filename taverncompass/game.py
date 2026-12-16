@@ -55,10 +55,10 @@ def _side_input(game: Game, hero, minions, ctrl, tier, deity_ent=None, deity_dbf
     enchants: dict = {}
     for e in game.in_play.values():
         if e.tag("CARDTYPE") == "ENCHANTMENT" and e.tag("ATTACHED") in ids:
-            enchants.setdefault(e.tag("ATTACHED"), []).append(e.card_id)
+            enchants.setdefault(e.tag("ATTACHED"), []).append(e)
 
     def minion(e):
-        return _minion_input(e, enchants.get(str(e.id)))
+        return _minion_input(e, enchants.get(str(e.id), ()))
 
     pe = game.player_entity(int(ctrl)) if ctrl and ctrl.isdigit() else None
     player = _player_counters(game, pe) if pe is not None else {}
@@ -85,7 +85,8 @@ def _side_input(game: Game, hero, minions, ctrl, tier, deity_ent=None, deity_dbf
     return out
 
 
-def _minion_input(e, ench=None) -> dict:
+def _minion_input(e, ench=()) -> dict:
+    """A minion as the simulator takes it; `ench`: its enchantment entities."""
     m = {"card": e.card_id, "atk": _num(e, "ATK"), "hp": _num(e, "HEALTH") - _num(e, "DAMAGE"),
          "max_hp": _num(e, "HEALTH"), "golden": _golden(e), "tier": _num(e, "TECH_LEVEL"),
          "kw": {k: int(v) for k in COMBAT_KEYWORDS if (v := e.tag(k, "0")).isdigit() and v != "0"}}
@@ -93,7 +94,10 @@ def _minion_input(e, ench=None) -> dict:
     if any(data):
         m["data"] = data
     if ench:
-        m["ench"] = ench
+        m["ench"] = [x.card_id for x in ench]
+        nums = [_num(x, "TAG_SCRIPT_DATA_NUM_1") for x in ench]
+        if any(nums):  # an enchantment's number (a Battlecruiser Upgrade's: its damage or buff)
+            m["ench_data"] = nums
     return m
 
 
