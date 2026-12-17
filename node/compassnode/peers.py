@@ -1,17 +1,21 @@
 """How nodes find each other without their owners listing them (docs/protocol.md, 节点发现).
 
-A node that knows its own public address (COMPASSNODE_URL) announces it to the nodes it pulls
-from, once a day each. A node also tries the public nodes its peers list (peer exchange). Either
-way the address is checked before it is followed or listed: https, every address of its host
-public (so it is no way into a private network and nothing internal shows on the pages), and
-/api/v2/node answers as a node of this protocol within a few seconds and a few kilobytes. What
-such a node then serves is checked item by item like everything else (items.check). Nodes found
-this way count against MAX_PEERS and are forgotten after PEER_DAYS without an answer.
+Once a day a node tells each node it pulls from of the public nodes it knows, and of its own
+address when it knows it (COMPASSNODE_URL); overlays tell the nodes in their config.json the same
+(taverncompass.share). A node also tries the public nodes its peers list (peer exchange). Either
+way an address is checked before it is followed or listed: https, every address of its host public
+(so it is no way into a private network and nothing internal shows on the pages), not this node
+itself, and /api/v2/node answers as a node of this protocol within a few seconds and a few
+kilobytes. What such a node then serves is checked item by item like everything else (items.check).
+Nodes found this way count against MAX_PEERS and are forgotten after PEER_DAYS without an answer.
 """
 from __future__ import annotations
 
+import random
+import secrets
 import threading
 import time
+from collections import Counter
 from datetime import date
 
 from taverncompass.commons import sync
@@ -20,8 +24,9 @@ from taverncompass.commons.store import ItemStore
 CHECK_TIMEOUT = 5  # seconds for the /api/v2/node answer of a node to be checked
 CHECK_LIMIT = 64 << 10  # bytes of that answer
 CHECKS_PER_HOUR = 30  # checks of new addresses, announced or listed by peers, all together
-LEARN_PER_PEER = 3  # new addresses tried from one peer's list per round
+LEARN_PER_PEER = 3  # new addresses checked from one list at a time (a peer's in a round, an announcement's)
 BACKOFF = (600, 6 * 3600)  # seconds before a peer that failed is tried again: doubling from the first to the second
+RESULTS = ("added", "known", "later", "refused")  # what became of the addresses of an announcement
 
 
 class Refused(ValueError):
@@ -29,16 +34,17 @@ class Refused(ValueError):
 
 
 class Busy(Refused):
-    """Too many checks this hour: try again later."""
+    """No check left (this hour's, or the sender's today): try again later."""
 
 
 class Finder:
     def __init__(self, db: ItemStore, own: str | None):
         self.db, self.own = db, own
         self._checks: list[float] = []
-        self._announced: dict[str, str] = {}  # peer url -> day this node last announced itself there
-        self._refused: dict[str, str] = {}  # url listed by a peer -> day it failed the check
+        self._told: dict[str, str] = {}  # peer url -> day this node last told it of the nodes it knows
+        self._refused: dict[str, str] = {}  # url -> day it failed the check: not checked again that day
         self._retry: dict[str, tuple[int, float]] = {}  # failing peer -> (failures in a row, when to try again)
+        self._probes: dict[str, bool] = {}  # token of a check under way -> whether it came back to this node
         self._lock = threading.Lock()
 
     def due(self, url: str) -> bool:
@@ -52,10 +58,18 @@ class Finder:
 
     def listed(self) -> list[str]:
         """The peers this node shows to others: public, and answering at the last try."""
-        return [p["url"] for p in self.db.peers() if not p["error"] and p["ok"] and sync.public_url(p["url"]) == p["url"]]
+        return sync.shareable(self.db)
 
-    def admit(self, url: str) -> str:
-        """Check an address and follow it: "added", or "known" when it already is. Raises Refused."""
+    def probed(self, token: str) -> None:
+        """/api/v2/node was asked with this token: when it is one of this node's checks, the
+        address checked is this node's own (a node need not know its address: COMPASSNODE_URL)."""
+        if token in self._probes:
+            self._probes[token] = True
+
+    def admit(self, url: str, spend=None) -> tuple[str, dict | None]:
+        """Check an address and follow it: ("added", its /api/v2/node answer), or ("known", None)
+        when it already is. `spend`: takes one check from the sender's allowance, False when it is
+        spent. Raises Refused, or Busy when no check is left."""
         url = sync.public_url(url)
         if url is None:
             raise Refused("not the https address of a host on a public network")
@@ -63,50 +77,97 @@ class Finder:
             raise Refused("that is this node")
         peers = self.db.peers()
         if any(p["url"] == url for p in peers):
-            return "known"
+            return "known", None
         if sum(p["auto"] for p in peers) >= sync.MAX_PEERS:
             raise Refused("this node follows as many nodes as it takes")
-        with self._lock:
+        with self._lock:  # neither allowance is taken when the other one is spent
             now = time.monotonic()
             self._checks = [t for t in self._checks if now - t < 3600]
             if len(self._checks) >= CHECKS_PER_HOUR:
                 raise Busy("too many new nodes this hour")
+            if spend is not None and not spend():
+                raise Busy("too many new nodes from this address today")
             self._checks.append(now)
         peer = sync.Peer(url, timeout=CHECK_TIMEOUT, guarded=True, limit=CHECK_LIMIT, budget=2 * CHECK_TIMEOUT)
+        token = secrets.token_hex(16)
+        self._probes[token] = False
         try:
-            info = peer.info()
+            info = peer.info(probe=token)
         except Exception as e:
             raise Refused(f"no answer: {type(e).__name__}") from None
+        finally:
+            ours = self._probes.pop(token)
+        if ours:
+            raise Refused("that is this node")
         if not sync.compatible(info):
             raise Refused("not a TavernCompass node of this protocol")
         self.db.add_peer(url, auto=True)
-        return "added"
+        return "added", info
+
+    def learn(self, listed, spend=None) -> dict:
+        """Check up to LEARN_PER_PEER of the new addresses in `listed`, picked at random so that a
+        long list is worked through over the days, and follow those that pass. Returns how many
+        were added, known, left for later, refused (an address counts once)."""
+        today = date.today().isoformat()
+        known = {p["url"] for p in self.db.peers()}
+        got, new, seen = Counter(), [], set()
+        for url in map(sync.public_url, listed if isinstance(listed, list) else []):
+            if url in seen:
+                continue
+            if url is not None:
+                seen.add(url)
+            if url is None or url == self.own or self._refused.get(url) == today:
+                got["refused"] += 1
+            elif url in known:
+                got["known"] += 1
+            else:
+                new.append(url)
+        picked = random.sample(new, min(len(new), LEARN_PER_PEER))
+        got["later"] += len(new) - len(picked)
+        for i, url in enumerate(picked):
+            try:
+                got[self.admit(url, spend)[0]] += 1
+            except Busy:
+                got["later"] += len(picked) - i
+                break
+            except Refused:
+                if len(self._refused) > 10000:
+                    self._refused.clear()
+                self._refused[url] = today
+                got["refused"] += 1
+        return {k: got[k] for k in RESULTS}
+
+    def announced(self, url: str | None, listed: list, spend) -> dict:
+        """An announcement: the sender's own address (`url`: a node's that knows it) and the
+        nodes it knows (`listed`). Once the sender's address passes the check, the nodes its
+        /api/v2/node lists join `listed`. `spend` as in admit. Returns what became of them."""
+        out = {}
+        if url is not None:
+            try:
+                out["url"], info = self.admit(url, spend)
+            except Busy:
+                out["url"] = "later"
+            except Refused as e:
+                out["url"] = str(e)
+            else:
+                more = info.get("peers") if info else None
+                listed = list(listed) + (more if isinstance(more, list) else [])
+        out["peers"] = self.learn(listed, spend)
+        return out
 
     def after_pull(self, peer: sync.Peer) -> None:
-        """Once a peer has answered: tell it this node's address (once a day), and try the new
-        public nodes it lists."""
+        """Once a peer has answered: tell it of the nodes this node knows and of this node's
+        address (once a day), and try the new public nodes it lists."""
         self._retry.pop(peer.url, None)
         today = date.today().isoformat()
-        if self.own and self._announced.get(peer.url) != today:
-            self._announced[peer.url] = today
+        if self._told.get(peer.url) != today:
+            self._told[peer.url] = today
             try:
-                peer.announce(self.own)
+                sync.announce(self.db, peer, self.own)
             except Exception:  # an older node, or busy: the next day's try may do
                 pass
         try:
             info = peer.info()
         except Exception:
             return
-        known = {p["url"] for p in self.db.peers()} | {peer.url, self.own}
-        listed = info.get("peers") if isinstance(info, dict) else None
-        new = [u for u in map(sync.public_url, listed if isinstance(listed, list) else [])
-               if u and u not in known and self._refused.get(u) != today]
-        for url in new[:LEARN_PER_PEER]:
-            try:
-                self.admit(url)
-            except Busy:
-                return
-            except Refused:
-                if len(self._refused) > 10000:
-                    self._refused.clear()
-                self._refused[url] = today
+        self.learn(info.get("peers") if isinstance(info, dict) else None)

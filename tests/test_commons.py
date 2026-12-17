@@ -6,7 +6,7 @@ import tempfile
 import time
 import unittest
 import unittest.mock
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from taverncompass import events as ev
@@ -224,13 +224,14 @@ class StoreTest(unittest.TestCase):
 
 
 class FakePeer(sync.Peer):
-    """A node served straight from a store, counting what was fetched."""
+    """A node served straight from a store, counting what was fetched and noting what it was told."""
 
     def __init__(self, store: ItemStore, url="http://peer.test"):
         super().__init__(url)
         self.store, self.fetched, self.tamper, self.down, self.pulls = store, 0, False, False, 0
+        self.told = []  # (url, peers) of each announcement
 
-    def info(self):
+    def info(self, probe=None):
         return {"peers": ["https://other.test", "http://plain.test", "https://10.1.2.3", "https://nas.local",
                           "https://a.test/path", "ftp://nope", self.url]}
 
@@ -252,6 +253,10 @@ class FakePeer(sync.Peer):
 
     def push(self, items):
         return dict(self.store.add_many(items))
+
+    def announce(self, url, peers):
+        self.told.append((url, sorted(peers)))
+        return {"peers": {}}
 
 
 class SyncTest(unittest.TestCase):
@@ -529,6 +534,38 @@ class OverlayPeersTest(unittest.TestCase):
         self.assertEqual(got_late(), 0)  # not listed yet
         self.sync.exchange(self.commons, now + WHOLE_EVERY)
         self.assertEqual(got_late(), 1)
+
+    def test_tells_listed_nodes_of_the_others(self):
+        """The nodes in config.json learn of each other and of the nodes the overlay learned:
+        public https addresses that answered, once a day; a node picked at random is told nothing;
+        with uploads off, nobody is told anything."""
+        self.sync.enabled = lambda: True
+        for p in self.nodes.values():
+            p.info = lambda: {"peers": []}
+        local = "http://127.0.0.1:8000"  # a player's own node on this machine: told, never told of
+        self.nodes["https://x.test"] = FakePeer(ItemStore(Path(self.dir.name) / "x.sqlite"), "https://x.test")
+        self.nodes[local] = FakePeer(ItemStore(Path(self.dir.name) / "local.sqlite"), local)
+        self.nodes["https://x.test"].info = self.nodes[local].info = lambda: {"peers": []}
+        self.sync._nodes = ["https://listed.test", "https://x.test", local]
+        self.commons.add_peer("https://nas.local")  # not a public address
+        self.commons.add_peer("https://gone.test", auto=True)
+        self.commons.peer_checked("https://gone.test", "URLError: down")  # did not answer
+        now = datetime.combine(date.today(), datetime.min.time()).timestamp() + 12 * 3600  # noon: +6 h is the same day
+        self.sync.exchange(self.commons, now)  # the listed nodes are asked: they never were
+        learned = ["https://a.test", "https://b.test"]
+        self.assertEqual(self.nodes["https://listed.test"].told, [(None, learned + ["https://x.test"])])
+        self.assertEqual(self.nodes["https://x.test"].told, [(None, learned + ["https://listed.test"])])
+        self.assertEqual(self.nodes[local].told, [(None, learned + ["https://listed.test", "https://x.test"])])
+        self.assertEqual([p.told for u, p in self.nodes.items() if u in learned], [[], []])
+
+        self.sync.exchange(self.commons, now + LISTED_EVERY)  # asked again the same day: not told again
+        self.assertEqual(len(self.nodes["https://listed.test"].told), 1)
+        self.sync.exchange(self.commons, now + 86400 + LISTED_EVERY)  # the next day
+        self.assertEqual(len(self.nodes["https://listed.test"].told), 2)
+        self.sync.enabled = lambda: False
+        self.sync.exchange(self.commons, now + 2 * 86400 + LISTED_EVERY)
+        self.assertEqual(len(self.nodes["https://listed.test"].told), 2)
+        self.assertEqual(self.log, [])
 
     def test_disconnected_asks_no_node(self):
         self.sync._nodes = []

@@ -9,12 +9,15 @@ forge or alter them. Pushing sends a store's own items to a node, which checks t
 
 Nodes found automatically (peer exchange, announcements) are reached only at https addresses
 that resolve to public networks, without redirects; every response is bounded in size and time.
+Nodes and overlays also tell the nodes they talk to of the public nodes they know (announce):
+what one side knows, the other learns.
 """
 from __future__ import annotations
 
 import gzip
 import ipaddress
 import json
+import random
 import socket
 import time
 import urllib.error
@@ -38,6 +41,7 @@ PUSH_PER_CALL = 50
 MAX_RESPONSE = 64 << 20  # bytes of one response, after decompression
 PEER_TIME = 900  # seconds all the calls to one peer may take together (one pull)
 MAX_PEERS = 64  # nodes a store follows or tries that it found itself (peer exchange, announcements)
+ANNOUNCE_PEERS = 100  # addresses in one announcement (a node takes no more)
 ALLOW_LOCAL = False  # tests: let found nodes be plain http on this machine or its network
 
 
@@ -78,8 +82,10 @@ class Peer:
             raw = _read(r, self.limit, self.until)
         return json.loads(raw or b"null")
 
-    def info(self) -> dict:
-        return self._call("/node")
+    def info(self, probe: str | None = None) -> dict:
+        """/api/v2/node; `probe`: a one-time token in the query (a node checking an address sees
+        its own token come in when the address is its own; caches do not answer it)."""
+        return self._call("/node" + (f"?probe={probe}" if probe else ""))
 
     def buckets(self, since: str | None = None) -> dict:
         return self._call("/buckets" + (f"?since={since}" if since else ""))["buckets"]
@@ -93,8 +99,8 @@ class Peer:
     def push(self, items: list) -> dict:
         return self._call("/items", {"items": items})
 
-    def announce(self, url: str) -> dict:
-        return self._call("/announce", {"url": url})
+    def announce(self, url: str | None, peers: list[str]) -> dict:
+        return self._call("/announce", ({"url": url} if url else {}) | {"peers": peers})
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -286,6 +292,22 @@ def learn_peers(store: ItemStore, peer: Peer, info: dict | None = None) -> list[
             known.add(u)
             new.append(u)
     return new
+
+
+def shareable(store: ItemStore) -> list[str]:
+    """The nodes a store tells others of (a node's /api/v2/node, announcements): public https
+    addresses that answered at the last try."""
+    return [p["url"] for p in store.peers() if not p["error"] and p["ok"] and public_url(p["url"]) == p["url"]]
+
+
+def announce(store: ItemStore, peer: Peer, own: str | None = None) -> dict | None:
+    """Tell `peer` of the nodes the store knows (shareable, but `peer` itself; ANNOUNCE_PEERS at
+    random when there are more), and of `own`, a node's public address when it has one. Nothing
+    to tell: nothing is sent."""
+    listed = [u for u in shareable(store) if u != peer.url]
+    if len(listed) > ANNOUNCE_PEERS:
+        listed = random.sample(listed, ANNOUNCE_PEERS)
+    return peer.announce(own, listed) if own or listed else None
 
 
 def sync_with(store: ItemStore, peer: Peer | str, kinds=it.KINDS, since: str | None = None) -> Counter:

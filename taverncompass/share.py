@@ -13,6 +13,9 @@ and the nodes in config.json are asked only when it fails or lags behind, and at
 LISTED_EVERY. Most pulls list only yesterday's and today's buckets, one every WHOLE_EVERY all of
 them (what arrives late for older days). The overlay's own items go only to the nodes in
 config.json (an arbitrary node could link one address's games); the nodes copy them to each other.
+For the same reason only they hear of the other nodes the overlay knows: once a day, each of them
+that answered is told of the other public ones, so the nodes a player lists come to follow each other
+(with uploads on: otherwise the overlay only pulls).
 """
 from __future__ import annotations
 
@@ -125,6 +128,7 @@ class Sync(threading.Thread):
         self._due = 0.0  # when the next pull is due
         self._listed_at = 0.0  # when the nodes in config.json last answered a pull
         self._whole_at = 0.0  # when a pull last listed every bucket
+        self._told: dict[str, str] = {}  # node in config.json -> day it was last told of the nodes we know
         self._said = None  # the last problem logged: each is logged once, not every round
         self._items = -1  # items in the commons when the outputs were last written
 
@@ -231,8 +235,9 @@ class Sync(threading.Thread):
 
     def exchange(self, commons: ItemStore, now: float | None = None) -> None:
         """Pull from a node learned by peer exchange; from the nodes in config.json when there is
-        none, it fails or lags behind, or they were last asked LISTED_EVERY ago. Then send our
-        own items to the nodes in config.json."""
+        none, it fails or lags behind, or they were last asked LISTED_EVERY ago. Then tell those
+        of them that answered of the other nodes we know (once a day), and send our own items to
+        the nodes in config.json."""
         now = time.time() if now is None else now
         listed = self.nodes
         commons.prune_peers()
@@ -266,6 +271,15 @@ class Sync(threading.Thread):
             self._whole_at = now
         for peer in answered:
             sync.learn_peers(commons, peer)  # its /api/v2/node also says whether it takes gzip bodies
+        today = date.fromtimestamp(now).isoformat()
+        # Only with uploads on: a player who turned them off sends nothing, only pulls.
+        for u, peer in mine.items() if self.enabled() else ():  # never a node picked at random: it would learn our address
+            if self._told.get(u) != today:
+                self._told[u] = today
+                try:
+                    sync.announce(commons, peer)
+                except Exception:  # an older node, or busy: the next day's try may do
+                    pass
         unsent = []
         for u in listed:
             ids = commons.unpushed(u)

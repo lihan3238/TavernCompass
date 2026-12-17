@@ -18,7 +18,7 @@
 		['POST /api/v2/ids', '某几组里的条目编号'],
 		['POST /api/v2/items/get', '按编号取条目'],
 		['POST /api/v2/items', '提交签了名的条目'],
-		['POST /api/v2/announce', '社区站报上自己的网址，核对后加入同步'],
+		['POST /api/v2/announce', '介绍知道的社区站（社区站也报上自己的网址），核对后加入同步'],
 		['GET /api/v2/guides', '每篇攻略实战最好的版本，带全文'],
 		['GET /api/v2/stats/heroes', '英雄统计（hero_stats.json 的格式）'],
 		['GET /api/v2/release/latest.json', '浮窗最新版本的镜像']
@@ -124,7 +124,7 @@
 
 		<h2 class="section-title gap">自己开一个社区站</h2>
 		<p class="lead">
-			任何人都能开，一台小服务器就够。开起来以后自动和本站互相同步，第一次同步就会拿到本站的全部数据；写上自己的网址，别的社区站和浮窗也会自己找到它。
+			任何人都能开，一台小服务器就够。开起来以后自动和本站互相同步，第一次同步就会拿到本站的全部数据；写上自己的网址，别的社区站和浮窗也会自己找到它；不写的话，同时连着它和本站的浮窗也会把它介绍给本站。
 		</p>
 		<pre><code
 				>docker build -f node/Dockerfile -t compassnode .

@@ -5,9 +5,10 @@ so running a node needs only Python); every page path serves its shell, /api/v2/
 
 Run: uvicorn compassnode.app:app (see node/README.md). Settings come from the environment:
 COMPASSNODE_DB (SQLite file), COMPASSNODE_PEERS (comma-separated node URLs to copy from; unset:
-the public node), COMPASSNODE_URL (this node's public address, announced to its peers; unset:
-never announced), COMPASSNODE_TRACES (keep | relay | drop, db.py), COMPASSNODE_NAME (shown on the
-pages), COMPASSNODE_NO_PULL (set: do not copy from peers). No IP address or player name is stored.
+the public node), COMPASSNODE_URL (this node's public address, told to its peers along with the
+nodes it knows; unset: only the nodes are), COMPASSNODE_TRACES (keep | relay | drop, db.py),
+COMPASSNODE_NAME (shown on the pages), COMPASSNODE_NO_PULL (set: do not copy from peers). No IP
+address or player name is stored.
 
 Every response says how long caches may keep it (CachePolicy), so a CDN in front of a node can
 answer most reads: public reads for a minute, hashed assets and release zips for good, nothing
@@ -39,7 +40,7 @@ from taverncompass.config import DEFAULT_NODES
 
 from . import views
 from .db import TRACES, Db, Rejected
-from .peers import Busy, Finder, Refused
+from .peers import Finder
 from .release import UPSTREAM, Mirror
 
 DB_PATH = os.environ.get("COMPASSNODE_DB", "compassnode.sqlite")
@@ -50,10 +51,12 @@ PEERS = [u.strip().rstrip("/") for u in (",".join(DEFAULT_NODES) if _peers is No
          if u.strip() and u.strip().rstrip("/") != OWN_URL]
 PULL_EVERY = 600  # seconds between rounds of copying from peers
 FRESH = 60  # seconds the statistics and listings stand before they are made again (and caches may keep them)
-PER_ADDRESS_DAY = {"push": 5000, "guide": 10, "like": 300, "announce": 20}  # per sender address per day (in memory only)
+PER_ADDRESS_DAY = {"push": 5000, "guide": 10, "like": 300, "announce": 20}  # per sender address per day
+# (in memory only); "announce" counts the new addresses checked, not the announcements
 COOKIE = "tckey"
 MAX_IDS = 500
-MAX_BODY = 128 << 20  # bytes of a request body, after decompression (100 items of up to 1 MB)
+MAX_BODY = 128 << 20  # bytes of a request body, compressed or not (100 items of up to 1 MB)
+ANNOUNCE_BODY = 64 << 10  # bytes of an announcement: ANNOUNCE_PEERS addresses of up to 200 characters fit
 STATIC = Path(__file__).parent / "static"  # the built web app (node/web)
 SHORT = f"public, max-age={FRESH}"
 FOREVER = "public, max-age=31536000, immutable"
@@ -133,13 +136,20 @@ def _client_key(request: Request) -> str:
     return hashlib.sha256(f"{date.today()}:{ip}".encode()).hexdigest()[:16]
 
 
-def _spend(request: Request, what: str, n: int = 1) -> None:
-    key = (date.today().isoformat(), _client_key(request), what)
+def _take(client: str, what: str, n: int = 1) -> bool:
+    """Take n from what the sender (`client`: _client_key) may still do today; False when it is spent."""
+    key = (date.today().isoformat(), client, what)
     if len(_counts) > 100000:
         _counts.clear()
     if _counts.get(key, 0) + n > PER_ADDRESS_DAY[what]:
-        raise HTTPException(429, "今天发得太多了，明天再来")
+        return False
     _counts[key] = _counts.get(key, 0) + n
+    return True
+
+
+def _spend(request: Request, what: str, n: int = 1) -> None:
+    if not _take(_client_key(request), what, n):
+        raise HTTPException(429, "今天发得太多了，明天再来")
 
 
 def _visitor(request: Request) -> tuple[it.Identity, bool]:
@@ -156,17 +166,24 @@ def _with_cookie(resp, ident: it.Identity, new: bool):
     return resp
 
 
-async def _body(request: Request) -> dict:
-    """A JSON object posted by an overlay or a node, plain or gzip-compressed (Content-Encoding)."""
-    raw = await request.body()
+async def _body(request: Request, limit: int = MAX_BODY) -> dict:
+    """A JSON object posted by an overlay or a node, plain or gzip-compressed (Content-Encoding),
+    of at most `limit` bytes either way (reading stops there)."""
+    chunks, n = [], 0
+    async for chunk in request.stream():
+        n += len(chunk)
+        if n > limit:
+            raise HTTPException(413, "body too large")
+        chunks.append(chunk)
+    raw = b"".join(chunks)
     coding = request.headers.get("content-encoding", "identity").strip().lower()
     if coding == "gzip":
         unzip = zlib.decompressobj(31)
         try:
-            raw = unzip.decompress(raw, MAX_BODY + 1)
+            raw = unzip.decompress(raw, limit + 1)
         except zlib.error:
             raise HTTPException(400, "body: not gzip") from None
-        if unzip.unconsumed_tail or len(raw) > MAX_BODY:
+        if unzip.unconsumed_tail or len(raw) > limit:
             raise HTTPException(413, "body too large")
     elif coding != "identity":
         raise HTTPException(415, "body: gzip or not compressed")
@@ -181,24 +198,25 @@ async def _body(request: Request) -> dict:
 
 # --- API: overlays and other nodes (docs/protocol.md) --------------------------------------------
 @app.get("/api/v2/node")
-def api_node():
+def api_node(response: Response, probe: str = ""):
+    if probe:  # a node checking an address (peers.Finder.admit): perhaps this one's own
+        finder.probed(probe)
+        response.headers["Cache-Control"] = "no-store"
     return {"name": NAME, "software": sync.USER_AGENT, "url": OWN_URL, "traces": db.traces, **db.totals(),
             "peers": finder.listed()}
 
 
 @app.post("/api/v2/announce")
 async def api_announce(request: Request):
-    """A node tells its public address (COMPASSNODE_URL); it is checked before it is followed and listed."""
-    url = (await _body(request)).get("url")
-    if not isinstance(url, str):
-        raise HTTPException(422, "url: the node's https address")
-    _spend(request, "announce")
-    try:
-        return {"status": await run_in_threadpool(finder.admit, url)}
-    except Busy as e:
-        raise HTTPException(429, str(e)) from None
-    except Refused as e:
-        raise HTTPException(422, str(e)) from None
+    """A node or an overlay tells of the nodes it knows (`peers`), a node also of its own public
+    address (`url`, COMPASSNODE_URL). Each is checked before it is followed and listed."""
+    body = await _body(request, ANNOUNCE_BODY)
+    url, listed = body.get("url"), body.get("peers", [])
+    if (url is not None and not isinstance(url, str) or not isinstance(listed, list)
+            or len(listed) > sync.ANNOUNCE_PEERS or url is None and not listed):
+        raise HTTPException(422, f"url: the sender's https address; peers: at most {sync.ANNOUNCE_PEERS} node addresses")
+    client = _client_key(request)
+    return await run_in_threadpool(finder.announced, url, listed, lambda: _take(client, "announce"))
 
 
 @app.get("/api/v2/release/{name}")

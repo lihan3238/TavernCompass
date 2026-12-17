@@ -27,6 +27,7 @@ import uvicorn  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from taverncompass import events as ev  # noqa: E402
+from compassnode import peers as finder_module  # noqa: E402
 from taverncompass.commons import items as it  # noqa: E402
 from taverncompass.commons import sync  # noqa: E402
 from taverncompass.commons.sync import API  # noqa: E402
@@ -589,14 +590,17 @@ class ReplicationTest(LowWork):
 
 
 class AnnounceTest(LowWork):
-    """Nodes find each other: a node tells the nodes it pulls from its public address; they check
-    it before they follow and list it."""
+    """Nodes find each other: nodes and overlays tell the nodes they talk to of the nodes they
+    know, a node also of its own public address; every address is checked before it is followed
+    and listed, and only so many a day, an hour, a sender."""
 
     def setUp(self):
         super().setUp()
         self.tmp = tempfile.TemporaryDirectory()
         self.b = node(Path(self.tmp.name) / "b.sqlite")
         self.cb = TestClient(self.b.app)
+        self.checked = []  # addresses checked (their /api/v2/node asked) while nodes are faked
+        self.bad = set()  # of those, the ones that do not answer
 
     def tearDown(self):
         sync.ALLOW_LOCAL = False
@@ -604,23 +608,48 @@ class AnnounceTest(LowWork):
         self.tmp.cleanup()
         super().tearDown()
 
-    def announce(self, url):
-        return self.cb.post("/api/v2/announce", json={"url": url})
+    def announce(self, url=None, peers=None, **kw):
+        body = ({"url": url} if url is not None else {}) | ({"peers": peers} if peers is not None else {})
+        return self.cb.post("/api/v2/announce", json=body, **kw).json()
+
+    def fake_nodes(self):
+        """Every address answers as a node with no peers (but those in self.bad), off the network."""
+        def info(peer, probe=None):
+            if probe:  # a check, not a pull's look at its peer
+                self.checked.append(peer.url)
+            if peer.url in self.bad:
+                raise OSError("down")
+            return {"software": sync.USER_AGENT, "peers": []}
+        return mock.patch.object(sync.Peer, "info", info)
+
+    @staticmethod
+    def counts(added=0, known=0, later=0, refused=0):
+        return {"added": added, "known": known, "later": later, "refused": refused}
 
     def test_refused(self):
-        for url in ["http://bg.example.com", "https://10.0.0.5", "https://[::1]:8000", "https://localhost:8000",
-                    "https://nas.local", "https://bg.example.com/x", "https://user@bg.example.com"]:
-            self.assertEqual(self.announce(url).status_code, 422, url)
+        bad = ["http://bg.example.com", "https://10.0.0.5", "https://[::1]:8000", "https://localhost:8000",
+               "https://nas.local", "https://bg.example.com/x", "https://user@bg.example.com"]
+        with self.fake_nodes():
+            for url in bad:
+                self.assertEqual(self.announce(url)["url"], "not the https address of a host on a public network")
+            self.assertEqual(self.announce(peers=bad + [42, None]), {"peers": self.counts(refused=9)})
+        self.assertEqual(self.checked, [])  # none of them was asked anything
+        for body in [{}, {"url": 5}, {"peers": "https://a.example.com"}, {"peers": []},
+                     {"peers": [f"https://n{i}.example.com" for i in range(sync.ANNOUNCE_PEERS + 1)]}]:
+            self.assertEqual(self.cb.post("/api/v2/announce", json=body).status_code, 422, body)
+        big = b'{"peers": [' + b" " * self.b.ANNOUNCE_BODY + b'"https://a.example.com"]}'
+        self.assertEqual(self.cb.post("/api/v2/announce", content=big).status_code, 413)
+        self.assertEqual(self.cb.post("/api/v2/announce", content=gzip.compress(big),
+                                      headers={"Content-Encoding": "gzip"}).status_code, 413)  # small, unpacked big
         inside = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.20", 443))]
         with mock.patch.object(sync.socket, "getaddrinfo", lambda *a, **k: inside):  # a public name that points inside
-            r = self.announce("https://inside.example.com")
-        self.assertEqual((r.status_code, r.json()["detail"]), (422, "no answer: OSError"))
+            self.assertEqual(self.announce("https://inside.example.com")["url"], "no answer: OSError")
 
         sync.ALLOW_LOCAL = True  # from here on, servers on this machine stand for public ones
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             dead = s.getsockname()[1]
-        self.assertIn("no answer", self.announce(f"http://127.0.0.1:{dead}").json()["detail"])
+        self.assertIn("no answer", self.announce(f"http://127.0.0.1:{dead}")["url"])
 
         class Other(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
@@ -640,25 +669,101 @@ class AnnounceTest(LowWork):
         finally:
             other.shutdown()
             other.server_close()
-        self.assertEqual(r.json()["detail"], "not a TavernCompass node of this protocol")
+        self.assertEqual(r["url"], "not a TavernCompass node of this protocol")
         self.assertEqual(self.b.db.peers(), [])
 
     def test_found_listed_and_pulled(self):
+        """A node that tells its address is followed, and so are the nodes it lists."""
         sync.ALLOW_LOCAL = True
-        a = node(Path(self.tmp.name) / "a.sqlite")
+        a, c = node(Path(self.tmp.name) / "a.sqlite"), node(Path(self.tmp.name) / "c.sqlite")
         try:
-            with running(a.app) as port:
-                own = a.finder.own = f"http://127.0.0.1:{port}"  # COMPASSNODE_URL
-                b = ClientPeer(self.cb, "http://b")
-                sync.sync_with(a.db, b)
-                a.finder.after_pull(b)  # A tells B its address; B asks A's /api/v2/node, then follows it
-                self.assertEqual([(p["url"], p["auto"]) for p in self.b.db.peers()], [(own, True)])
-                self.assertEqual(self.cb.get("/api/v2/node").json()["peers"], [own])  # and lists it
-                self.assertEqual(self.announce(own).json(), {"status": "known"})
+            with running(a.app) as pa, running(c.app) as pc:
+                own = a.finder.own = f"http://127.0.0.1:{pa}"  # COMPASSNODE_URL
+                cu = f"http://127.0.0.1:{pc}"
+                a.db.add_peer(cu)  # A's owner follows C
+                # A tells only its address (no list): B checks it and, from its /api/v2/node, learns C
+                self.assertEqual(self.announce(own), {"url": "added", "peers": self.counts(added=1)})
+                self.assertEqual([(p["url"], p["auto"]) for p in self.b.db.peers()], sorted([(own, True), (cu, True)]))
+                self.assertEqual(self.cb.get("/api/v2/node").json()["peers"], sorted([own, cu]))  # and lists both
+                self.assertEqual(self.announce(own, [cu]), {"url": "known", "peers": self.counts(known=1)})
                 publish(TestClient(a.app))
                 self.assertEqual(sync.sync_with(self.b.db, sync.Peer(own, guarded=True)), {"new": 1})
+
+                b = ClientPeer(self.cb, "http://b")  # A pulls from B, then tells B the same once a day
+                told = []
+                b.announce = lambda url, peers: told.append((url, peers)) or {}
+                sync.sync_with(a.db, b)
+                a.finder.after_pull(b)
+                a.finder.after_pull(b)
+                self.assertEqual(told, [(own, [cu])])
         finally:
             a.db.close()
+            c.db.close()
+
+    def test_list_from_a_node_without_an_address(self):
+        """A node that does not know its own address still tells of the public nodes it knows
+        that answered: B follows them, and not A."""
+        a = node(Path(self.tmp.name) / "a.sqlite")  # no COMPASSNODE_URL
+        try:
+            a.db.add_peer("https://c.example.com")
+            a.db.peer_checked("https://c.example.com", None)
+            a.db.add_peer("https://down.example.com", auto=True)
+            a.db.peer_checked("https://down.example.com", "URLError: down")
+            a.db.add_peer("http://10.0.0.5:8000")  # its owner's node inside a private network
+            told = []
+
+            class Telling(ClientPeer):
+                def announce(self, url, peers):
+                    told.append((url, peers))
+                    return super().announce(url, peers)
+
+            b = Telling(self.cb, "http://b")
+            with self.fake_nodes():
+                a.finder.after_pull(b)
+                a.finder.after_pull(b)  # once a day
+            self.assertEqual(told, [(None, ["https://c.example.com"])])
+            self.assertEqual(self.checked, ["https://c.example.com"])
+            self.assertEqual([(p["url"], p["auto"]) for p in self.b.db.peers()], [("https://c.example.com", True)])
+        finally:
+            a.db.close()
+
+    def test_limits(self):
+        many = [f"https://n{i}.example.com" for i in range(10)]
+        with self.fake_nodes():
+            # a few new addresses of a list are checked at a time, at random; the rest wait
+            self.assertEqual(self.announce(peers=many + many[:2]), {"peers": self.counts(added=3, later=7)})
+            self.assertEqual(self.announce(peers=many), {"peers": self.counts(added=3, known=3, later=4)})
+            self.assertEqual(len(self.checked), 6)
+            # what one address may have checked a day: those checks count, known addresses do not
+            with mock.patch.dict(self.b.PER_ADDRESS_DAY, {"announce": 8}):
+                self.assertEqual(self.announce(peers=many), {"peers": self.counts(added=2, known=6, later=2)})
+                self.assertEqual(self.announce(peers=many), {"peers": self.counts(known=8, later=2)})
+                elsewhere = {"CF-Connecting-IP": "203.0.113.9"}  # another sender
+                # all senders together, per hour
+                with mock.patch.object(finder_module, "CHECKS_PER_HOUR", 9):
+                    self.assertEqual(self.announce(peers=many, headers=elsewhere),
+                                     {"peers": self.counts(added=1, known=8, later=1)})
+                # an address that failed today is not checked again today
+                self.bad.add("https://bad.example.com")
+                self.assertEqual(self.announce(peers=["https://bad.example.com"], headers=elsewhere),
+                                 {"peers": self.counts(refused=1)})
+                self.assertEqual(self.announce(peers=["https://bad.example.com"], headers=elsewhere),
+                                 {"peers": self.counts(refused=1)})
+                self.assertEqual(self.checked.count("https://bad.example.com"), 1)
+                # no more than MAX_PEERS found ones
+                with mock.patch.object(sync, "MAX_PEERS", 9):
+                    self.assertEqual(self.announce(url="https://n10.example.com", headers=elsewhere),
+                                     {"url": "this node follows as many nodes as it takes", "peers": self.counts()})
+        self.assertEqual(len(self.b.db.peers()), 9)
+
+    def test_never_itself(self):
+        """A node told its own address (it need not know it) finds out when it checks it."""
+        sync.ALLOW_LOCAL = True
+        with running(self.b.app) as port:
+            me = f"http://127.0.0.1:{port}"
+            self.assertEqual(self.announce(me), {"url": "that is this node", "peers": self.counts()})
+            self.assertEqual(self.announce(peers=[me]), {"peers": self.counts(refused=1)})
+        self.assertEqual(self.b.db.peers(), [])
 
 
 class SyncEndToEndTest(LowWork):

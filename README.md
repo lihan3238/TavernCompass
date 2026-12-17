@@ -77,6 +77,8 @@
 {"nodes": ["https://bg.lihan3238.com", "https://另一个社区站"]}
 ```
 
+写在这里的社区站会互相认识：浮窗每天把它知道的别的社区站（只有 https 的公网地址）告诉这里写的每个社区站，它们核对过就互相同步，社区站之间也这样互相介绍。浮窗只告诉你写的这几个站，别的社区站看不到你的地址。
+
 **你打的对局默认匿名上传**，算进英雄统计和攻略评级，也给出牌 AI 学习；不想上传，在右键菜单里选“停止上传我的对局”。上传的是匿名记录，不带昵称、账号和具体时间，每局用一把新密钥签名，别人没法把你的几局对到同一个人；每局还会上传这局的操作记录（决策轨迹：每一步的局面和你的操作，给出牌建议的网络学习用，见 [docs/protocol.md](docs/protocol.md)）；为此浮窗把每局匿名化的日志存在 `%APPDATA%\TavernCompass\logs\`（最多 300 MB，`config.json` 写 `"keep_logs": false` 就不存）。想看会传什么，在程序文件夹里运行 `run-console.bat --share-preview`。连不上社区站时，也可以用数据包交换：`run-console.bat --export-items 文件` 导出，`--import-items 文件` 导入。
 
 - 协议和上传的字段：[docs/protocol.md](docs/protocol.md)
