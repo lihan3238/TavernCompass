@@ -10,7 +10,8 @@ from taverncompass import events as ev
 from taverncompass.game import Tracker
 from taverncompass.panels import between, ingame
 
-from .helpers import (AKAZAMZARAK, AKAZAMZARAK_FOLDER, CONCEDE, CONCEDE_FOLDER, LAST_LEAVES, LAST_LEAVES_FOLDER,
+from .helpers import (AKAZAMZARAK, AKAZAMZARAK_FOLDER, CONCEDE, CONCEDE_FOLDER, HAND_SCOUT, HAND_SCOUT_FOLDER,
+                      LAST_LEAVES, LAST_LEAVES_FOLDER,
                       RECONNECT, RECONNECT_FOLDER, SHARED_ROUND, SHARED_ROUND_FOLDER, TAVISH, TAVISH_FOLDER,
                       FOLDER, fixture_bytes, replay, summarize)
 
@@ -353,6 +354,27 @@ class MagnetizedTest(unittest.TestCase):
                  and e.tag("ZONE") in ("PLAY", "HAND")]
         self.assertEqual(loose, [])  # no Auto Assembler minion of ours left
         self.assertIn("自动装配机", t.game.owned)
+
+
+class ShopRowTest(unittest.TestCase):
+    """The shop marks are placed by slot among all the cards of the shop row (layout.shop_slot), so
+    every change of that row must reach the session, also one that only adds the Tavern spell,
+    which comes after the minions (2026-12-17: the marks kept the row's count without the spell
+    and sat on the card to the right)."""
+
+    def test_every_change_of_the_row_is_a_board_change(self):
+        for path, folder in ((CONCEDE, CONCEDE_FOLDER), (HAND_SCOUT, HAND_SCOUT_FOLDER)):
+            t = Tracker()
+            t.set_log_path(folder)
+            spells_alone = 0
+            for line in fixture_bytes(path).decode("utf-8", "replace").splitlines(keepends=True):
+                game, before = t.game, list(t.game.shop_slots) if t.game else []
+                events = t.feed_lines([line])
+                after = list(t.game.shop_slots) if t.game else []
+                if after != before and t.game is game:  # a new game starts with an empty row
+                    self.assertTrue(any(isinstance(e, ev.BoardChanged) for e in events), (path.name, after))
+                    spells_alone += t.game.shop == before[:len(t.game.shop)] and len(after) > len(before)
+            self.assertGreater(spells_alone, 0, path.name)  # the case is in the fixture
 
 
 if __name__ == "__main__":

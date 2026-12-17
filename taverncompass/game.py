@@ -805,11 +805,13 @@ class Tracker:
         for e in game.in_play.values():  # a Magnetic minion merged into ours: its enchantment "<card>e"
             if e.tag("ATTACHED") in ours and e.card_id.endswith("e") and cards.is_magnetic(e.card_id[:-1]):
                 owned.append(cards.name_of(e.card_id[:-1]))
-        bg.shop_slots = slots  # the shop row left to right, spells included (where to mark a card)
         hero = self._local_hero(game)
         health, armor = self._hp(hero), (_num(hero, "ARMOR") if hero is not None else 0)
-        if (owned, golden, shop, board, health, armor) != (bg.owned, bg.golden, bg.shop, bg.my_board, bg.health, bg.armor):
-            bg.owned, bg.golden, bg.shop, bg.my_board, bg.health, bg.armor = owned, golden, shop, board, health, armor
+        # slots: the shop row left to right, spells included (where a card is marked). It changes alone
+        # when a Tavern spell comes after the minions: the marks must follow, or they slide off.
+        now = (owned, golden, shop, slots, board, health, armor)
+        if now != (bg.owned, bg.golden, bg.shop, bg.shop_slots, bg.my_board, bg.health, bg.armor):
+            bg.owned, bg.golden, bg.shop, bg.shop_slots, bg.my_board, bg.health, bg.armor = now
             if shop_phase:
                 bg.my_side = self._my_side(game)  # what a combat simulator takes, see sim.py
             self._emit(ev.BoardChanged)

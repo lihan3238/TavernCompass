@@ -80,7 +80,8 @@ def spot(key: str, rect, size, below=None) -> tuple[int, int]:
 
 def shop_slot(rect, k: int, n: int) -> tuple[float, float]:
     """(centre x, top y) of the k-th of n cards in the shop row (HDT: 138 px slots centred on the
-    window, the row from y 300 at 1080p; the Tavern spell takes the last slot)."""
+    window, the row from y 300 at 1080p; the Tavern spell takes the last slot). Checked on a 4K
+    screenshot of six minions and a spell (2026-12-17)."""
     left, top, w, h = rect
     scale = h / 1080
     return left + w / 2 + (138 * k - 69 * n + 69) * scale, top + 300 * scale
