@@ -52,6 +52,8 @@ if [[ -f "$net" ]] && differs "$net" advisor.safetensors; then
 fi
 echo "deployed to $HOST:%USERPROFILE%\\TavernCompass"
 if [[ "${1:-}" == "--restart" ]]; then
-    enc=$(iconv -f utf-8 -t utf-16le tools/remote/restart.ps1 | base64 -w0)
-    ssh -o BatchMode=yes "$HOST" "powershell -NoProfile -NonInteractive -EncodedCommand $enc" 2>&1 | quiet | grep -av "CLIXML\|<Objs"
+    # Copied, not sent encoded on the command line: cmd.exe takes 8191 characters at most.
+    scp -q -o BatchMode=yes tools/remote/restart.ps1 "$HOST:AppData/Local/Temp/tc-restart.ps1" 2>&1 | quiet
+    ssh -o BatchMode=yes "$HOST" 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%TEMP%\tc-restart.ps1" & del "%TEMP%\tc-restart.ps1"' \
+        2>&1 | quiet | grep -av "CLIXML\|<Objs"
 fi

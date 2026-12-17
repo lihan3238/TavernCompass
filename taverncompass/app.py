@@ -94,7 +94,7 @@ def main(argv=None):
         print(f"上面是还没上传的 {len(rows)} 局对局记录和 {len(traces)} 局操作记录（给出牌 AI 学习用）："
               "不带昵称、账号和具体时间，每局用一把新密钥签名", file=sys.stderr)
         if not cfg.get("share_enabled", True):
-            print("上传已关闭：要上传，在浮窗上点右键，选“匿名上传我的对局”", file=sys.stderr)
+            print('上传已关闭：要上传，在 config.json 里删掉 "share_enabled": false', file=sys.stderr)
         return 0
     if args.import_items or args.export_items:
         from .commons.store import OverlayStore
@@ -151,7 +151,7 @@ def main(argv=None):
         notice.append("重启一次炉石，浮窗才能读到对局" if any(p.name == "log.config" for p in written)
                       else "重启一次炉石，日志才不会在对局中途停")
     if "share_enabled" not in cfg and nodes(cfg):  # uploading is on unless turned off: say so once
-        notice.append("对局匿名上传到社区站  右键可关")
+        notice.append("对局匿名上传到社区站")
         cfg["share_enabled"] = True
         save_config(cfg)
     leave = None

@@ -192,10 +192,7 @@
 {:else}
 	<div class="panel">
 		<Empty title="还没有对局数据">
-			装上酒馆罗盘浮窗，在浮窗上点右键打开“匿名上传我的对局”，你打的对局就会算进这里 <a
-				class="link"
-				href="/nodes"
-			>
+			装上酒馆罗盘浮窗，开着上传（默认开），你打的对局就会算进这里 <a class="link" href="/nodes">
 				怎么连上本站
 			</a>
 		</Empty>

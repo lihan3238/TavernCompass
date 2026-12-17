@@ -56,7 +56,10 @@
 			<li>
 				<h3>连上本站</h3>
 				{#if isDefault}
-					<p>浮窗默认就连本站，社区攻略和统计会自动同步过来。不想连，在浮窗的右键菜单里关掉。</p>
+					<p>
+						浮窗默认就连本站，社区攻略和统计会自动同步过来。不想连，在浮窗的 <code>config.json</code> 里写
+						<code>"nodes": []</code>。
+					</p>
 				{:else}
 					<p>
 						浮窗默认连 <a class="link" href={DEFAULT_SITE}>
@@ -72,7 +75,8 @@
 				<p>
 					装上浮窗，你打的每一局就会匿名算进英雄统计和攻略评级，也帮出牌 AI
 					学习。上传的记录不带昵称、账号和具体时间，
-					每局用一把新密钥签名，别人没法把你的几局连到一起。不想上传，在浮窗上点右键，选“停止上传我的对局”。
+					每局用一把新密钥签名，别人没法把你的几局连到一起。不想上传，在浮窗的 <code>config.json</code> 里写
+					<code>"share_enabled": false</code>。
 				</p>
 				<p class="faint">想先看会传什么：在浮窗的文件夹里运行 <code>run-console.bat --share-preview</code></p>
 			</li>

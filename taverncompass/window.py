@@ -19,8 +19,9 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
     import tkinter as tk
 
     from . import cardart, follow, memory
-    from .config import APP_DIR, nodes
-    from .overlay import CardPopup, ForegroundWatch, Marker, Overlay, char_at, enable_dpi_awareness, restack
+    from .config import APP_DIR
+    from .overlay import (CardPopup, ForegroundWatch, Marker, Overlay, PopupMenu, char_at, enable_dpi_awareness,
+                          restack)
 
     enable_dpi_awareness()
     def forget_positions():
@@ -90,27 +91,6 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
             w.target = None
         place_all()
 
-    def toggle_share():
-        cfg["share_enabled"] = not cfg.get("share_enabled", True)
-        save_config(cfg)
-
-    def toggle_community():
-        """Off keeps a list of the player's own in nodes_off; on brings it back, or the public node."""
-        if nodes(cfg):
-            if "nodes" in cfg:
-                cfg["nodes_off"] = cfg["nodes"]
-            cfg["nodes"] = []
-        else:
-            cfg.pop("nodes", None)
-            if cfg.get("nodes_off"):
-                cfg["nodes"] = cfg["nodes_off"]
-            cfg.pop("nodes_off", None)
-        save_config(cfg)
-
-    def toggle_update():
-        cfg["auto_update"] = not cfg.get("auto_update", True)
-        save_config(cfg)
-
     def toggle_follow():
         """Off: the waiter removes the logon start and ends, this overlay stays. On: a waiter again."""
         cfg[follow.FOLLOW] = not cfg.get(follow.FOLLOW, True)
@@ -118,28 +98,30 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
         if cfg[follow.FOLLOW] and not follow.waiter_running():
             follow.start_waiter()
 
+    def switch(toggle):
+        """A switch of the menu: the main window's buttons show the same switches."""
+        def flip():
+            toggle()
+            ov.draw_buttons()
+        return flip
+
     def menu():
-        items = [("对局中隐藏全体对手" if cfg.get("show_lobby", False) else "对局中显示全体对手", toggle_lobby),
-                 ("隐藏战斗模拟" if cfg.get("show_fight", True) else "显示战斗模拟", toggle_fight),
-                 *([("关闭出牌建议" if cfg.get("advise", True) else "打开出牌建议", toggle_advice)]
-                   if session.advisor is not None else []),
-                 *([("用攻略代替推演" if cfg.get("plan", True) else "用推演代替攻略", toggle_plan)]
-                   if session.planner is not None else []),
-                 ("隐藏随从表" if cfg.get("show_tiers", False) else "显示随从表", toggle_tiers),
-                 ("鼠标指着排行榜头像时不显示阵容" if cfg.get("hover_boards", True) else "鼠标指着排行榜头像时显示阵容",
-                  toggle_hover),
-                 ("鼠标指着卡名时不显示卡图" if cfg.get("card_art", True) else "鼠标指着卡名时显示卡图", toggle_art),
-                 ("不读游戏内存（种族改为手动点选）" if cfg.get("read_memory", True) else "从游戏内存读种族和分数",
-                  toggle_memory)]
-        items.append(("断开社区站" if nodes(cfg) else "连接社区站（攻略、统计、更新）", toggle_community))
-        if nodes(cfg):
-            items.append(("停止上传我的对局" if cfg.get("share_enabled", True) else "匿名上传我的对局", toggle_share))
-        if updater is not None and not (updater.root / ".git").exists():
-            items.append(("关闭自动更新" if cfg.get("auto_update", True) else "打开自动更新", toggle_update))
+        """The switches and actions of the right-click menu (PopupMenu rows). Connecting to nodes,
+        uploading and updating are set in config.json (nodes, share_enabled, auto_update)."""
+        rows = [("全体对手", cfg.get("show_lobby", False), toggle_lobby),
+                ("战斗模拟", cfg.get("show_fight", True), toggle_fight),
+                ("随从表", cfg.get("show_tiers", False), toggle_tiers)]
+        if session.advisor is not None:
+            rows.append(("出牌建议", cfg.get("advise", True), toggle_advice))
+        if session.planner is not None:
+            rows.append(("本局推演", cfg.get("plan", True), toggle_plan))
+        rows += [("指头像看阵容", cfg.get("hover_boards", True), toggle_hover),
+                 ("指卡名看卡图", cfg.get("card_art", True), toggle_art),
+                 ("读内存取种族和分数", cfg.get("read_memory", True), toggle_memory)]
         if leave is not None:
-            items.append(("不随炉石自动开关" if cfg.get(follow.FOLLOW, True) else "随炉石自动开关", toggle_follow))
-        items.append(("把所有浮窗放回原位", reset_positions))
-        return items
+            rows.append(("随炉石自动开关", cfg.get(follow.FOLLOW, True), toggle_follow))
+        rows = [(label, on, switch(toggle)) for label, on, toggle in rows]
+        return [*rows, None, ("浮窗放回原位", None, reset_positions)]
 
     toggles = {"win:lobby": toggle_lobby, "win:tiers": toggle_tiers, "win:fight": toggle_fight}
 
@@ -158,19 +140,25 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
     session.odds_strip = cfg.get("show_fight", True)
     session.set_advise(cfg.get("advise", True))
     session.set_plan(cfg.get("plan", True))
-    ov = Overlay(root, cfg, on_move=on_move, menu=menu, on_action=on_action, buttons=buttons)
+    popup = PopupMenu(tk.Toplevel(root), cfg)  # the right-click menu, one for every window
+    ov = Overlay(root, cfg, on_move=on_move, menu=menu, on_action=on_action, buttons=buttons, popup=popup)
     # Made now, not when a game starts: a new window could take focus from the game.
-    lobby_win = Overlay(tk.Toplevel(root), cfg, key="lobby_", on_move=on_move, menu=menu, on_action=session.action)
-    tiers_win = Overlay(tk.Toplevel(root), cfg, key="tiers_", on_move=on_move, menu=menu, on_action=session.action)
-    hover_win = Overlay(tk.Toplevel(root), cfg, key="hover_", menu=menu)  # placed by the hovered portrait
-    banner_win = Overlay(tk.Toplevel(root), cfg, key="banner_", on_move=on_move, menu=menu)  # top centre of the game
-    guide_win = Overlay(tk.Toplevel(root), cfg, key="guide_", on_move=on_move, menu=menu, on_action=session.action)
+    lobby_win = Overlay(tk.Toplevel(root), cfg, key="lobby_", on_move=on_move, menu=menu, on_action=session.action,
+                        popup=popup)
+    tiers_win = Overlay(tk.Toplevel(root), cfg, key="tiers_", on_move=on_move, menu=menu, on_action=session.action,
+                        popup=popup)
+    hover_win = Overlay(tk.Toplevel(root), cfg, key="hover_", menu=menu, popup=popup)  # placed by the hovered portrait
+    banner_win = Overlay(tk.Toplevel(root), cfg, key="banner_", on_move=on_move, menu=menu,
+                         popup=popup)  # top centre of the game
+    guide_win = Overlay(tk.Toplevel(root), cfg, key="guide_", on_move=on_move, menu=menu, on_action=session.action,
+                        popup=popup)
     markers = [Marker(tk.Toplevel(root), cfg) for _ in range(7)]  # a shop row holds at most 7 cards
     for m in markers:
         m.set_visible(False)
     hover_win.set_visible(False)
     card_win = CardPopup(tk.Toplevel(root))  # the picture of a card named where the mouse is
     card_win.set_visible(False)
+    popup.set_visible(False)
     art = cardart.ArtCache(APP_DIR / "cards")
     fg = ForegroundWatch()
     hover_at = {"slot": None}
@@ -185,7 +173,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
         f = layout.text_scale(rect, root.winfo_fpixels("1i"))
         if f != scaled["by"]:
             scaled["by"] = f
-            for w in (ov, lobby_win, tiers_win, hover_win, banner_win, guide_win, *markers):
+            for w in (ov, lobby_win, tiers_win, hover_win, banner_win, guide_win, *markers, popup):
                 w.scale(f)
             place_all()
 
@@ -236,6 +224,8 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
         game's window."""
         if cfg_key + "x" in cfg:
             win.set_max_height(None)  # dragged: the player's place, at most a screen high
+            if below is not None and not win.dragging and not below.dragging:
+                keep_below(win, cfg_key, below)
             return
         if win.dragging:  # being dragged right now: do not pull it back
             return
@@ -252,6 +242,23 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
         if (x, y) != win.target:  # not win.pos: keeping it on screen can shift that, and it would bounce
             win.target = (x, y)
             win.move_to(x, y)
+
+    def keep_below(win, cfg_key: str, below):
+        """A dragged window that stacks under another (the opponents under the main window, the
+        minion table under the guide) stays where the player put it, unless the one above has grown
+        over it: then it sits just under that one until there is room again (not saved)."""
+        x, y, bottom = cfg[cfg_key + "x"], cfg[cfg_key + "y"], cfg.get(cfg_key + "bottom")
+        w, h = win.root.winfo_reqwidth(), win.root.winfo_reqheight()
+        top = bottom - h if bottom is not None else y
+        spot = (x, y, bottom)
+        if below.shown():
+            bx, by = below.pos
+            floor = by + below.root.winfo_reqheight() + layout.GAP
+            if x < bx + below.root.winfo_reqwidth() and bx < x + w and top < floor and top + h > by:
+                spot = (x, floor, None)
+        if spot != win.target:
+            win.target = spot
+            win.put(*spot)
 
     def show_marks(front: bool):
         """Labels on the game: over shop cards the guide needs, over heroes a guide recommends."""
@@ -273,7 +280,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
             stack()
 
     def stack():
-        restack([lobby_win, tiers_win, guide_win, ov, banner_win, *markers, hover_win, card_win])
+        restack([lobby_win, tiers_win, guide_win, ov, banner_win, *markers, hover_win, card_win, popup])
 
     def place_all():
         place(ov, "main", "")
@@ -309,6 +316,8 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
         front = not session.away() and (cfg.get("always_show", False) or fg.hearthstone_in_front(
             ov.hwnd, lobby_win.hwnd, tiers_win.hwnd, banner_win.hwnd, guide_win.hwnd))
         changed = ov.set_visible(front)
+        if not front and popup.shown():  # hidden with the windows it was opened from
+            popup.close()
         # In a game the window would cover the board (hovering a leaderboard portrait shows the same
         # boards); the review after a game shows anyway.
         changed |= lobby_win.set_visible(front and session.lobby_panel is not None

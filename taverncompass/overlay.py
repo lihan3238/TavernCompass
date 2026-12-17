@@ -14,6 +14,7 @@ CHIP = {"hot": ("#3a3426", "#5c4d24"), "alert": ("#40252a", "#6b2e35"), "win": (
 BLINKS = 6  # half-periods of the blink of a chip that was not on screen before
 FOLD = "__fold__"  # the action of a click on a window's title
 PAGE = "__page__"  # the action of a click on the row that turns a long window's page
+DRAG = 8  # points (1/72 in) a press must travel before the window follows it: a slipped click is not a drag
 BG = "#161a21"
 HEADER_BG = "#1f242d"  # the title strip
 BORDER = "#343c4a"  # a 1-pixel frame that separates the window from the game behind it
@@ -116,12 +117,13 @@ class Overlay:
     """
 
     def __init__(self, win, config: dict, key: str = "", on_move=None, menu=None, default_pos=None, on_action=None,
-                 buttons=None):
+                 buttons=None, popup=None):
         self.root = win
+        self.popup = popup  # the PopupMenu a right click opens
         self.on_action = on_action  # called with Cell.action when a clickable cell is clicked
         self.key = key
         self.on_move = on_move
-        self.menu_items = menu  # () -> [(label, command)], shown first in the right-click menu
+        self.menu_items = menu  # () -> PopupMenu rows, shown first in the right-click menu
         self.collapsed = False
         self._seen: set = set()  # (style, text) of the chips on screen
         self._now_seen: set = set()
@@ -137,6 +139,7 @@ class Overlay:
         self.hwnd = None
         self._drag = None
         self._press = None
+        self._moved = False  # the press went past DRAG: the window follows the pointer
         self._shown = True
         self._dim = False
         self.alpha = config.get("alpha", 0.92)
@@ -216,6 +219,12 @@ class Overlay:
         self.root.geometry(f"+{x}+{y}")
         self._fit()
 
+    def put(self, x: int, y: int, bottom: int | None):
+        """Put it at (x, y), or with `bottom` its bottom edge there as the panel grows (a saved place)."""
+        self.pos, self.bottom = (x, y), bottom
+        self.root.geometry(f"+{x}+{y}")
+        self._fit()
+
     def scale(self, factor: float):
         """Text `factor` times its configured size (layout.text_scale: the game's height and the
         screen's scaling). Tk re-lays out every label that uses these fonts."""
@@ -261,17 +270,28 @@ class Overlay:
     def _start_drag(self, e):
         self._drag = (e.x_root - self.pos[0], e.y_root - self.pos[1])
         self._press = (e.x_root, e.y_root)
+        self._moved = False
 
     def _do_drag(self, e):
-        if self._drag:
-            self.pos = (e.x_root - self._drag[0], e.y_root - self._drag[1])
-            self.root.geometry(f"+{self.pos[0]}+{self.pos[1]}")
+        """Follow the pointer once it has gone DRAG points from the press: a click on a button or a
+        page that slips a little in a hurried turn moved the window and saved it there, and a saved
+        window no longer stacks under the one above it (2026-12-18: every window saved a few pixels
+        off its place, the opponents' list under a grown main window)."""
+        if not self._drag:
+            return
+        if not self._moved:
+            far = DRAG * self.root.winfo_fpixels("1i") / 72
+            if abs(e.x_root - self._press[0]) + abs(e.y_root - self._press[1]) < far:
+                return
+            self._moved = True
+        self.pos = (e.x_root - self._drag[0], e.y_root - self._drag[1])
+        self.root.geometry(f"+{self.pos[0]}+{self.pos[1]}")
 
     def _end_drag(self, e, action: str = ""):
         self._drag = None
         if e is None:
             return
-        moved = abs(e.x_root - self._press[0]) + abs(e.y_root - self._press[1]) > 4 if self._press else True
+        moved, self._moved = self._moved, False
         if action and not moved:  # a click, not a drag
             if action == FOLD:
                 self._toggle()
@@ -294,16 +314,12 @@ class Overlay:
 
     def _menu(self, e):
         """Right-click menu: the window has no title bar, so this is the way to fold or quit."""
-        menu = tk.Menu(self.root, tearoff=0)
-        for label, command in (self.menu_items() if self.menu_items else []):
-            menu.add_command(label=label, command=command)
-        menu.add_command(label="展开" if self.collapsed else "折叠", command=self._toggle)
-        menu.add_separator()
-        menu.add_command(label="退出酒馆罗盘", command=self.root.quit)
-        try:
-            menu.tk_popup(e.x_root, e.y_root)
-        finally:
-            menu.grab_release()
+        if self.popup is None:
+            return
+        self.popup.open(e.x_root, e.y_root, lambda: [
+            *(self.menu_items() if self.menu_items else []),
+            ("展开" if self.collapsed else "折叠", None, self._toggle), None,
+            ("退出酒馆罗盘", None, self.root.quit)])
 
     def _toggle(self):
         self.collapsed = not self.collapsed
@@ -678,6 +694,128 @@ class CardPopup:
     def hide(self):
         self.shows = None
         self.set_visible(False)
+
+    def set_visible(self, visible: bool) -> bool:
+        return Overlay.set_visible(self, visible)
+
+    def shown(self) -> bool:
+        return self._shown
+
+
+class PopupMenu:
+    """The right-click menu, drawn as one of our windows. Tk's own menu (TrackPopupMenu on Windows)
+    closes on a click elsewhere only while its owner is the foreground window, and ours never take
+    focus from the game: it stayed open over the game (2026-12-18). This one closes when an action
+    is chosen, on a right click, or once the pointer has been off it for LEAVE ms. A switch flips in
+    place and the menu stays: its new state shows, and a second click puts it back.
+
+    Rows: (label, on, command), `on` True or False for a switch and None for an action; None alone
+    is a line between groups."""
+
+    LEAVE = 500
+    POLL = 100
+
+    def __init__(self, win, config: dict):
+        self.root = win
+        self.hwnd = None
+        self._shown = True
+        self._dim = False
+        self.alpha = 1.0
+        self.rows = None  # () -> the rows, while open
+        self._off = 0  # ms the pointer has been off the menu
+        self._watching = False  # the after loop of _watch is going
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.configure(bg=BG, highlightthickness=1, highlightbackground=BORDER, highlightcolor=BORDER)
+        family = config.get("font", "Microsoft YaHei UI" if IS_WIN else "Noto Sans CJK SC")
+        size = config.get("font_size", 10)
+        self.font = tkfont.Font(family=family, size=size)
+        self.small = tkfont.Font(family=family, size=max(size - 2, 7), weight="bold")
+        self._sizes = [(f, f.cget("size")) for f in (self.font, self.small)]
+        self._scale = 1.0
+        self.body = tk.Frame(win, bg=BG)
+        self.body.pack(pady=3)
+        win.bind("<Button-3>", lambda e: self.close())
+        win.after(50, lambda: Overlay._apply_win_styles(self))
+
+    def scale(self, factor: float):
+        if factor != self._scale:
+            self._scale = factor
+            for f, size in self._sizes:
+                f.configure(size=max(1, round(size * factor)))
+
+    def open(self, x: int, y: int, rows):
+        """Show the menu with its corner just up and left of the pointer at (x, y), on screen."""
+        self.rows, self._off = rows, 0
+        self._draw()
+        self.root.update_idletasks()
+        w, h = self.root.winfo_reqwidth(), self.root.winfo_reqheight()
+        left, top, right, bottom = Overlay._work_area(self)
+        self.root.geometry(f"+{max(left, min(x - 6, right - w))}+{max(top, min(y - 6, bottom - h))}")
+        self.set_visible(True)
+        if IS_WIN and self.hwnd:  # above every other window of ours
+            user32.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
+        if not self._watching:
+            self._watching = True
+            self.root.after(self.POLL, self._watch)
+
+    def close(self):
+        self.rows = None
+        self.set_visible(False)
+
+    def _draw(self):
+        for w in self.body.winfo_children():
+            w.destroy()
+        for row in self.rows():
+            if row is None:
+                tk.Frame(self.body, bg=BORDER, height=1).pack(fill="x", padx=6, pady=3)
+                continue
+            label, on, command = row
+            line = tk.Frame(self.body, bg=BG, cursor="hand2")
+            line.pack(fill="x")
+            parts = [line, tk.Label(line, text=label, font=self.font, bg=BG, fg=COLORS[""], anchor="w", padx=10)]
+            parts[1].pack(side="left", fill="x", expand=True)
+            if on is not None:
+                state = "gold" if on else "dim"
+                parts.append(tk.Label(line, text="开" if on else "关", font=self.small, bg=CHIP_BG[state],
+                                      fg=COLORS[state], padx=5))
+                parts[-1].pack(side="right", padx=(12, 8))
+            for w in parts:
+                w.bind("<Enter>", lambda e, ws=parts: self._light(ws, HEADER_BG))
+                w.bind("<Leave>", lambda e, ws=parts: self._light(ws, BG))
+                w.bind("<ButtonRelease-1>", lambda e, on=on, command=command: self._choose(on, command))
+
+    @staticmethod
+    def _light(parts, bg):
+        for w in parts[:2]:
+            w.configure(bg=bg)
+
+    def _choose(self, on, command):
+        if on is None:
+            self.close()
+            command()
+            return
+        command()
+        if self.rows is not None:
+            self._draw()
+
+    def _watch(self):
+        """Close once the pointer has stayed off the menu for LEAVE ms (a click on the game, say)."""
+        if self.rows is None:
+            self._watching = False
+            return
+        try:
+            x, y = self.root.winfo_pointerxy()
+            rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
+            inside = rx <= x < rx + self.root.winfo_width() and ry <= y < ry + self.root.winfo_height()
+            self._off = 0 if inside else self._off + self.POLL
+            if self._off >= self.LEAVE:
+                self.close()
+                return
+        except Exception:  # an after loop that raises stops: keep it going, the error goes to error.log
+            import traceback
+            traceback.print_exc()
+        self.root.after(self.POLL, self._watch)
 
     def set_visible(self, visible: bool) -> bool:
         return Overlay.set_visible(self, visible)
