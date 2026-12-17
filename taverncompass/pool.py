@@ -21,7 +21,7 @@ SHOP_MINIONS = {1: 3, 2: 4, 3: 4, 4: 5, 5: 5, 6: 6, 7: 6}  # plus one Tavern spe
 def offered(game: BgGame) -> dict[str, tuple[int, int]]:
     """name -> (tier, copies in the pool before anyone took one) of the minions a refresh can show."""
     lobby = set(game.lobby_races)
-    duos = game.game_type.startswith("GT_BATTLEGROUNDS_DUO")
+    duos = game.duos
     out: dict[str, tuple[int, int]] = {}
     for _cid, name, kind, tier, races, duos_only in cards.pool():
         if kind != "MINION" or not tier or tier > game.tier or (duos_only and not duos):

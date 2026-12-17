@@ -215,7 +215,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None):
             place_all()
         if session.marks_dirty:
             session.marks_dirty = False
-            show_marks(fg.hearthstone_rect() is not None)
+            show_marks(fg.hearthstone_rect() is not None and not session.away())
         return delay
 
     def place(win, key: str, cfg_key: str, below=None):
@@ -288,8 +288,8 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None):
         root.after(500, visibility)
 
     def show_windows():
-        front = cfg.get("always_show", False) or fg.hearthstone_in_front(
-            ov.hwnd, lobby_win.hwnd, tiers_win.hwnd, banner_win.hwnd, guide_win.hwnd)
+        front = not session.away() and (cfg.get("always_show", False) or fg.hearthstone_in_front(
+            ov.hwnd, lobby_win.hwnd, tiers_win.hwnd, banner_win.hwnd, guide_win.hwnd))
         changed = ov.set_visible(front)
         # In a game the window would cover the board (hovering a leaderboard portrait shows the same
         # boards); the review after a game shows anyway.
@@ -317,7 +317,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None):
         root.after(100 if fg.hearthstone_rect() is not None else 500, hover_poll)
 
     def show_hover():
-        rect = fg.hearthstone_rect() if cfg.get("hover_boards", True) else None
+        rect = fg.hearthstone_rect() if cfg.get("hover_boards", True) and not session.away() else None
         slot = None
         if rect is not None:
             left, top, w, h = rect

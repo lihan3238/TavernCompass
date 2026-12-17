@@ -296,6 +296,8 @@ class LastOpponentLeavesTest(unittest.TestCase):
         self.assertIsNone(ingame.banner(g))  # 2 health against its old board: it would warn otherwise
         g.opponents[3].dead_turn = None
         self.assertIn("输了可能死", ingame.banner(g).text())
+        g.game_type = "GT_BATTLEGROUNDS_DUO"  # one health per team, both boards fight: no 1v1 bound
+        self.assertIsNone(ingame.banner(g))
 
 
 class SharedRoundTest(unittest.TestCase):
@@ -378,6 +380,28 @@ class ShopRowTest(unittest.TestCase):
                     reordered += sorted(after) == sorted(before)
         self.assertGreater(spells_alone, 0)  # both cases are in the fixtures
         self.assertGreater(reordered, 0)
+
+
+
+class OtherModeTest(unittest.TestCase):
+    """A game of another mode (2026-12-17: Hearthstone's own Duos) hides the overlay until the next
+    Battlegrounds game or client launch."""
+
+    def test_until_the_next_battlegrounds_game(self):
+        text = fixture_bytes(CONCEDE).decode("utf-8", "replace")
+        other = text.replace("GameType=GT_BATTLEGROUNDS", "GameType=GT_HEARTHSTONE_DUOS_RANDOMS")
+        t = Tracker()
+        t.set_log_path(CONCEDE_FOLDER)
+        events = t.feed_lines(other.splitlines(keepends=True))
+        self.assertEqual((t.other_mode, t.game, events), ("GT_HEARTHSTONE_DUOS_RANDOMS", None, []))
+        t.feed_lines(text.splitlines(keepends=True))
+        self.assertIsNone(t.other_mode)
+        self.assertIsNotNone(t.game)
+        t = Tracker()
+        t.set_log_path(CONCEDE_FOLDER)
+        t.feed_lines(other.splitlines(keepends=True))
+        t.set_log_path(None)  # the client started again
+        self.assertIsNone(t.other_mode)
 
 
 if __name__ == "__main__":

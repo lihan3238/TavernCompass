@@ -138,6 +138,11 @@ class BgGame:
     my_side: dict = field(default_factory=dict)  # our side as a simulator takes it, during the shop phase
     counters: dict = field(default_factory=dict)  # "this game" numbers the game does not show, see Tracker._counters
 
+    @property
+    def duos(self) -> bool:
+        """Battlegrounds Duos: teams of two, one health per team, a combat fought by both in turn."""
+        return self.game_type.startswith("GT_BATTLEGROUNDS_DUO")
+
     def opponent_side(self, seat: int | None) -> tuple[dict, int] | None:
         """The seat's warband from our last combat against it, with its current tier and health,
         and the turn it was seen; None if we have not fought it yet."""

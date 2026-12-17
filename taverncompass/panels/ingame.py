@@ -421,7 +421,7 @@ def banner(game: BgGame, in_fight=False, fight_odds=None, fight_pending=False, o
     warning that the next fight can kill you or the opponent: from the simulation `odds` ((Odds,
     turn the board was seen)) when that board is fresh, else the deterministic bound of damage_rows,
     with its share from an older board's simulation when there is one."""
-    if game.won_already or game.finished:
+    if game.won_already or game.finished or game.duos:  # Duos: both boards fight, one health per team
         return None
     if in_fight:
         return fight_strip(game, fight_odds, fight_pending) if strip else None

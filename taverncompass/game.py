@@ -190,6 +190,9 @@ class Tracker:
     def __init__(self):
         self.parser = PowerLog(self)
         self.game: BgGame | None = None
+        # The GameType of a game in another mode (Hearthstone's own, Duos included) from its start to
+        # the next Battlegrounds game or client launch: the overlay stays out of the way meanwhile.
+        self.other_mode: str | None = None
         self._out: list[ev.Event] = []
         self._log_day: datetime | None = None  # date of the log folder; lines only carry a time
         self._last_secs: int | None = None
@@ -222,6 +225,7 @@ class Tracker:
             self._conclude()  # we had left the game: its place stands
         if self.game is not None and not self.game.finished and self.game.hero_card:
             self.game.interrupted = True  # the old client's log ended mid-game
+        self.other_mode = None
         if path is None:
             return
         m = FOLDER_RE.search(str(path))
@@ -351,8 +355,9 @@ class Tracker:
             elif prev.hero_card:
                 self._finish(game_over=False)  # the log ended mid-game (client restart)
         if not value.startswith("GT_BATTLEGROUNDS"):
-            self.game = None
+            self.game, self.other_mode = None, value
             return
+        self.other_mode = None
         self.turn_tag, self.screen_turn, self.screen_over = 0, None, False
         self.game = BgGame(game_seed=seed, game_type=value, build=game.info.get("BuildNumber", ""),
                            started_at=self.now(), anomaly_dbf=_dbf(ge, "BACON_GLOBAL_ANOMALY_DBID"),

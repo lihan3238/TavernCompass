@@ -114,8 +114,11 @@ class Session:
             self._catchup["lines"] += len(lines)
         if self.keeper is not None:
             self.keeper.add(lines)
+        mode = self.tracker.other_mode
         for e in self.tracker.feed_lines(lines):
             self._handle(e)
+        if self.tracker.other_mode != mode and self.live:
+            self._trace({"event": "OtherMode", "mode": self.tracker.other_mode})  # None: back to Battlegrounds
         self._request_advice()
         self._request_plan()
 
@@ -290,7 +293,8 @@ class Session:
     def _request_odds(self, g):
         """Shop phase: simulate our board against the next opponent's last seen board (however old:
         the panels decide what an old board's odds may say, see ingame.SIM_MAX_AGE)."""
-        if self.odds is None:
+        if self.odds is None or g.duos:  # the simulation fights one board against one, not two teams
+            self._odds_key = self._odds_shown = None
             return
         last = g.opponent_side(g.next_opponent) \
             if (self.live and not g.finished and not g.won_already and g.shop and g.my_side) else None
@@ -369,7 +373,7 @@ class Session:
         self._held, self._held_tag, self._held_since = g, 2 * g.turn, time.monotonic()  # combat TURN tag
         self._fight_odds = self._fight_key = None
         c = g.combats.get(g.turn)
-        if self.odds is not None and c is not None and not g.won_already:
+        if self.odds is not None and c is not None and not g.won_already and not g.duos:
             self._fight_key = json.dumps(["fight", g.game_seed, g.turn])
             self.odds.want(self._fight_key, c["sides"][0], c["sides"][1], c["cap"], c["ghost"], c["turn"])
         self._show(self._fight_panel(), lobby.lobby(self._held, None), "CombatStarted")
@@ -419,6 +423,10 @@ class Session:
         self.dirty = True
         if self.live:
             self._trace_panel(None)
+
+    def away(self) -> bool:
+        """The client plays another mode (not Battlegrounds): our windows stay hidden."""
+        return self.tracker.other_mode is not None
 
     def idle(self) -> bool:
         """No game is going on (or the screen still showing one): the overlay may restart."""
@@ -541,7 +549,7 @@ class Session:
         """The mouse is over a leaderboard portrait (slot 0 is first place), or over none."""
         g = self._shown_game()
         seat = lobby.seat_at(g, slot) if g is not None and slot is not None and self.live and not g.interrupted \
-            and not g.game_type.startswith("GT_BATTLEGROUNDS_DUO") else None  # duos draw teams
+            and not g.duos else None  # duos draw teams
         p = lobby.seat_card(g, seat) if seat is not None else None
         if p != self.hover_panel:
             self.hover_panel, self.hover_dirty = p, True
