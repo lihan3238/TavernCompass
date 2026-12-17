@@ -69,6 +69,7 @@
 - 数据库按 `PRAGMA user_version` 迁移：改表时改 `SCHEMA`、加大 `SCHEMA_VERSION`，在 `MIGRATIONS` 末尾加从上一版升级的 SQL。
 - 面板内容没变时不重绘。窗口不抢焦点，只在炉石在前台时显示，叠放顺序固定（`window` 里的 `stack`）。
 - **发布与自动更新**：`tools/release.py` 用已提交的文件打包并签名（私钥不进仓库，公钥在 `update.RELEASE_KEYS`），出两个包：只有程序的更新包，和给新玩家的完整包（再加 `tools/runtime.py` 做的 Windows Python `runtime/<编号>/` 和双击用的 `酒馆罗盘.exe`）。更新包只能有旧版 `update.TOP` 认的顶层项、清单的 `python` 留在 3.12：自己装 Python 的旧浮窗靠它升级，再自己取运行环境。浮窗只装签名对、比自己的 `BUILD` 新的版本；运行环境编号变了才下完整包，在那里跑通 `update.SMOKE` 才用。`酒馆罗盘.exe` 是运行环境里 Python 官方签名的 `pythonw.exe` 的副本（`tools/boot.py` 是它的 `sitecustomize.py`），不要换成自己编译的 exe：没签名会被 SmartScreen 拦。替换、换运行环境、回滚和让 `酒馆罗盘.exe` 跟上运行环境都由 `TavernCompass.pyw` 在导入本包之前做，所以启动器只用标准库、不导入本包。`deploy.sh` 写入当时的 `BUILD` 并清掉 `.update`，不动 `runtime/`：部署的副本和玩家一样从发布页取运行环境。
+- **随炉石开关**（用户 2026-12-17 要求）：Windows 上双击和开机启动的都是等待进程（`TavernCompass.pyw` 的 `Waiter`），炉石进程出现时它用 `--now` 拉起浮窗，浮窗在炉石进程消失 20 秒后退出（`follow.py`），所以 `watch.sh` 里浮窗进程跟着炉石起停是正常的。开机启动项（`HKCU\...\Run` 的 `TavernCompass`）是本程序在自己的两个目录和炉石日志设置之外唯一写的地方。
 - 卡牌表 `taverncompass/data/bg_cards.json` 由 `tools/make_cards.py` 从 HearthstoneJSON 的 zhCN `cards.json` 生成，新补丁加卡后重新生成。
 
 ## 界面原则

@@ -2,8 +2,11 @@
 # (tools/boot.py); a Python of your own runs it too (pythonw, so no console window). pythonw
 # discards stderr, so errors go to %APPDATA%\TavernCompass\error.log.
 #
-# Before it imports the program, this launcher puts in use what taverncompass/update.py checked and
-# unpacked:
+# On Windows a plain start (a double-click, or the logon start this registers) waits instead: see
+# "waiting for Hearthstone" below. The overlay itself is this launcher started with --now.
+#
+# Before it imports the program, the overlay's launcher puts in use what taverncompass/update.py
+# checked and unpacked:
 # - a runtime (runtime/<id>/, a Windows Python from tools/runtime.py) named in runtime/ready, else
 #   the one in runtime/current: started by another Python, it starts itself again on that one. It
 #   keeps the boot in this folder (酒馆罗盘.exe, a copy of the runtime's pythonw.exe, its DLL and
@@ -13,6 +16,7 @@
 # start, or the last run of it died before then, the previous one comes back and that version (or,
 # when it came alone, that runtime) is never fetched again. Standard library only, and nothing from
 # the package: the package is what gets replaced.
+import json
 import os
 import shutil
 import subprocess
@@ -25,6 +29,7 @@ ROOT = Path(__file__).resolve().parent
 UPD = ROOT / ".update"
 RT = ROOT / "runtime"
 BOOT = "酒馆罗盘.exe"
+DETACHED = 0x00000008 | 0x00000200 if sys.platform == "win32" else 0  # DETACHED_PROCESS, NEW_PROCESS_GROUP
 
 
 def _read(p: Path) -> str:
@@ -247,22 +252,15 @@ def runtime_start(came_from: str | None, back: str | None) -> str | None:
     return None
 
 
+def start(args: list[str], exe: str | None = None):
+    """Start this launcher with args, on exe or this interpreter."""
+    subprocess.Popen([exe or sys.executable, str(ROOT / "TavernCompass.pyw"), *args], cwd=str(ROOT),
+                     creationflags=DETACHED, close_fds=True)
+
+
 def relaunch(args: list[str], exe: str | None = None):
-    flags = 0x00000008 | 0x00000200 if sys.platform == "win32" else 0  # DETACHED_PROCESS, NEW_PROCESS_GROUP
-    extra = ["--from", sys.executable] if exe else []
-    subprocess.Popen([exe or sys.executable, str(ROOT / "TavernCompass.pyw"), *args, *extra,
-                      "--after", str(os.getpid())], cwd=str(ROOT), creationflags=flags, close_fds=True)
-
-
-def single_instance() -> bool:
-    """One overlay at a time (a second one would also move files under the first)."""
-    if sys.platform != "win32":
-        return True
-    import ctypes
-    k = ctypes.windll.kernel32
-    global _mutex
-    _mutex = k.CreateMutexW(None, False, "Local\\TavernCompassOverlay")
-    return k.GetLastError() != 183  # ERROR_ALREADY_EXISTS
+    """Start this launcher again, on exe or this interpreter, once this process has ended."""
+    start([*args, *(["--from", sys.executable] if exe else []), "--after", str(os.getpid())], exe)
 
 
 def _take(args: list[str], flag: str) -> str | None:
@@ -306,20 +304,320 @@ def prepare(came_from: str | None, args: list[str], log_dir: Path):
         note(f"update not applied: {e!r}", log_dir)
 
 
-def main():
-    log_dir = Path(os.environ.get("APPDATA", Path.home())) / "TavernCompass"
-    log_dir.mkdir(parents=True, exist_ok=True)
-    sys.stderr = open(log_dir / "error.log", "a", encoding="utf-8", buffering=1)
-    args = sys.argv[1:]
-    after = _take(args, "--after")  # started by another process: let it end first
-    came_from = _take(args, "--from")  # the interpreter that started this one on a runtime
-    if after:
-        wait_for(int(after))
-    sys.argv[1:] = args
-    if not single_instance():
+# --- waiting for Hearthstone (Windows) ------------------------------------------------------------
+# A plain start does not run the overlay: it becomes the waiter, which stays and starts the overlay
+# (this launcher with --now) whenever a Hearthstone it has not served yet runs and no overlay does,
+# once per Hearthstone process: an overlay quit from the menu comes back with the next Hearthstone,
+# or with a double-click. The overlay quits once Hearthstone has closed (taverncompass/follow.py).
+# The waiter registers itself to start at logon (HKCU Run, no administrator needed). It imports
+# nothing of the package and moves no files: updates, runtimes and their trials are the overlay's
+# (a start of prepare() during a trial would roll back the version the overlay is trying). When the
+# program or the runtime in use changes, it starts a fresh waiter on them and ends.
+FOLLOW = "follow_hearthstone"  # config.json; false: no waiting, a start runs the overlay until it is closed
+WAITER, OVERLAY = "Local\\TavernCompassWaiter", "Local\\TavernCompassOverlay"  # per desktop session
+RUN_KEY, RUN_VALUE = r"Software\Microsoft\Windows\CurrentVersion\Run", "TavernCompass"
+GAME = "hearthstone.exe"
+POLL = 3  # seconds between looks
+COVER = 30  # an overlay that ran this long beside a Hearthstone serves it (it outlives a quick restart of the game)
+OPTIONS = ("--trace", "--hs-dir")  # taverncompass.app's options for the overlay, each with a value: a start
+# with anything else (a command-line mode such as --stats) runs it at once
+_held = []  # the mutexes this process holds, for its whole life
+_k32 = None
+
+
+def _win():
+    """kernel32 typed for this file (an instance of its own: the program types windll's its own
+    way), PROCESSENTRY32W and ctypes."""
+    global _k32
+    if _k32 is None:
+        import ctypes
+        from ctypes import wintypes
+
+        class Entry(ctypes.Structure):
+            _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                        ("th32DefaultHeapID", ctypes.c_void_p), ("th32ModuleID", wintypes.DWORD),
+                        ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                        ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
+                        ("szExeFile", ctypes.c_wchar * 260)]
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateMutexW.restype = k.OpenMutexW.restype = k.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        k.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+        k.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+        k.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+        k.Process32FirstW.argtypes = k.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+        k.CloseHandle.argtypes = [wintypes.HANDLE]
+        k.ProcessIdToSessionId.argtypes = [wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+        _k32 = (k, Entry, ctypes)
+    return _k32
+
+
+def take_mutex(name: str) -> bool:
+    """Hold a named mutex while this process runs; False when another process holds it."""
+    if sys.platform != "win32":
+        return True
+    k, _, ctypes = _win()
+    h = k.CreateMutexW(None, False, name)
+    if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+        k.CloseHandle(h)  # a handle kept would keep the name taken after its holder has ended
+        return False
+    _held.append(h)
+    return True
+
+
+def mutex_exists(name: str) -> bool:
+    """Whether a process holds the named mutex (OVERLAY: an overlay runs)."""
+    k = _win()[0]
+    h = k.OpenMutexW(0x00100000, False, name)  # SYNCHRONIZE: only to see that it is there
+    if not h:
+        return False
+    k.CloseHandle(h)
+    return True
+
+
+def _session(k, ctypes, pid: int) -> int | None:
+    sid = ctypes.c_ulong()
+    return sid.value if k.ProcessIdToSessionId(pid, ctypes.byref(sid)) else None
+
+
+def hearthstone_pids() -> set[int]:
+    """The Hearthstone processes running in this Windows session (another user's, logged on at the same
+    time, is not ours to serve): one snapshot of the process list."""
+    k, Entry, ctypes = _win()
+    h = k.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+    if not h or h == ctypes.c_void_p(-1).value:
+        raise OSError(f"no process snapshot: error {ctypes.get_last_error()}")
+    try:
+        e = Entry()
+        e.dwSize = ctypes.sizeof(Entry)
+        out = set()
+        ok = k.Process32FirstW(h, ctypes.byref(e))
+        while ok:
+            if e.szExeFile.lower() == GAME:
+                out.add(e.th32ProcessID)
+            ok = k.Process32NextW(h, ctypes.byref(e))
+    finally:
+        k.CloseHandle(h)
+    ours = _session(k, ctypes, os.getpid())
+    return {p for p in out if ours is None or _session(k, ctypes, p) in (ours, None)}
+
+
+class RunKey:
+    """The logon start: a value of HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run."""
+
+    def __init__(self, name: str = RUN_VALUE):
+        self.name = name
+
+    def get(self) -> str | None:
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+                return winreg.QueryValueEx(k, self.name)[0]
+        except OSError:
+            return None
+
+    def set(self, command: str | None):
+        """Write the command, or with None remove the value."""
+        import winreg
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+            if command is not None:
+                winreg.SetValueEx(k, self.name, 0, winreg.REG_SZ, command)
+                return
+            try:
+                winreg.DeleteValue(k, self.name)
+            except FileNotFoundError:
+                pass
+
+
+def sync_run(key, command: str | None):
+    """Make the logon start this command (None: none), writing only what differs (a value the player
+    disabled in Task Manager stays disabled: that is kept elsewhere)."""
+    if key.get() != command:
+        key.set(command)
+
+
+def pythonw() -> str:
+    """This interpreter, as the pythonw.exe beside it when there is one (no console window)."""
+    exe = Path(sys.executable)
+    w = exe.with_name("pythonw.exe")
+    return str(w if sys.platform == "win32" and w.is_file() else exe)
+
+
+def logon_command(args: list[str], follow: bool) -> str | None:
+    """What starts the waiter at logon: nothing from a git checkout (dev runs) or with following off;
+    else the boot, which follows the runtime in use, or for a start with arguments (dev machines:
+    --trace) this interpreter with them."""
+    if not follow or (ROOT / ".git").exists():
+        return None
+    if not args and (ROOT / BOOT).is_file():
+        return f'"{ROOT / BOOT}"'
+    return subprocess.list2cmdline([pythonw(), str(ROOT / "TavernCompass.pyw"), *args])
+
+
+def following(config: Path) -> bool | None:
+    """config.json's FOLLOW (on unless it says false); None when the file cannot be read now."""
+    try:
+        with open(config, encoding="utf-8-sig") as f:
+            cfg = json.load(f)
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError):  # being written, or broken (the overlay then uses its defaults)
+        return None
+    return cfg.get(FOLLOW, True) is not False if isinstance(cfg, dict) else True
+
+
+def program_stamp() -> tuple:
+    """BUILD and this launcher as they are on disk (None: missing). An update or a rollback changes them."""
+    out = []
+    for p in (ROOT / "BUILD", ROOT / "TavernCompass.pyw"):
+        try:
+            st = p.stat()
+            out.append((st.st_size, st.st_mtime_ns))
+        except OSError:
+            out.append(None)
+    return tuple(out)
+
+
+def settled_runtime() -> str | None:
+    """The runtime a waiter, which outlives many overlays, should run on: the one in use once it has
+    passed its trial (None during one, or when there is no bundled runtime)."""
+    rid = _read(RT / "current")
+    ok = runtime_ok(rid) and rid not in bad_runtimes() and not (RT / "trial").exists()
+    return rid if ok else None
+
+
+def fix_logs():
+    """Turn on the game's logging now, before Hearthstone starts and reads it: an overlay started
+    after the game could only ask for the game to be restarted."""
+    subprocess.Popen([pythonw(), "-m", "taverncompass", "--fix-logs"], cwd=str(ROOT), stdout=subprocess.DEVNULL,
+                     stderr=sys.stderr, creationflags=DETACHED)
+
+
+class Waiter:
+    """Starts the overlay for each Hearthstone process once, when no overlay runs."""
+
+    def __init__(self, args: list[str], config: Path, games=hearthstone_pids, overlay=lambda: mutex_exists(OVERLAY),
+                 run_key=None, clock=time.monotonic):
+        self.args, self.config = args, config
+        self.games, self.overlay, self.clock = games, overlay, clock
+        self.run_key = run_key if run_key is not None else RunKey()
+        self.served: set[int] = set()  # Hearthstone processes the overlay was started for, or ran beside
+        self.since: dict[int, float] = {}  # when each Hearthstone process was first seen
+        self.files = self.last = program_stamp()
+        self.follow = True
+        self._cfg = None  # config.json's size and time when last read
+        self._read = False
+        self._said: set[str] = set()
+
+    def look(self, pids: set[int], overlay: bool, now: float) -> set[int]:
+        """The Hearthstone processes to start the overlay for now: those not served yet, when no
+        overlay runs."""
+        self.served &= pids
+        self.since = {p: self.since.get(p, now) for p in pids}
+        new = pids - self.served
+        if not overlay:
+            return new
+        self.served |= {p for p in new if now - self.since[p] >= COVER}
+        return set()
+
+    def reread(self) -> bool:
+        """Read config.json again when it changed (and the first time); True when it was read."""
+        try:
+            st = self.config.stat()
+            stamp = (st.st_size, st.st_mtime_ns)
+        except OSError:
+            stamp = None
+        if self._read and stamp == self._cfg:
+            return False
+        on = following(self.config)
+        if on is None:  # unreadable right now: again at the next look
+            return False
+        self.follow, self._cfg, self._read = on, stamp, True
+        return True
+
+    def step(self) -> str | None:
+        """One look; returns why the waiter ends ("off", "gone", "moved"), else None."""
+        try:
+            if self.reread():
+                sync_run(self.run_key, logon_command(self.args, self.follow))
+            if not self.follow:  # turned off in the menu
+                return "off"
+            files = program_stamp()
+            steady, self.last = files == self.last, files  # not halfway through an update's moves
+            if files != self.files and steady:
+                if files[1] is None:  # the folder is being deleted: no logon start of it any more
+                    if str(ROOT).lower() in (self.run_key.get() or "").lower():
+                        self.run_key.set(None)
+                    return "gone"
+                relaunch(self.args)
+                return "moved"
+            want = settled_runtime()
+            if want and want != running_runtime():
+                relaunch(self.args, str(RT / want / "pythonw.exe"))
+                return "moved"
+            new = self.look(self.games(), self.overlay(), self.clock())
+            if new:
+                start(["--now", *self.args], pythonw())
+                self.served |= new
+        except Exception:  # keep waiting; each problem goes to error.log once
+            self.say(traceback.format_exc())
+        return None
+
+    def say(self, problem: str):
+        if problem not in self._said:
+            self._said.add(problem)
+            print(problem, file=sys.stderr)
+
+    def run(self) -> str:
+        try:
+            if not self.games():
+                fix_logs()
+        except Exception:
+            self.say(traceback.format_exc())
+        while True:
+            why = self.step()
+            if why:
+                return why
+            time.sleep(POLL)
+
+
+def overlay_only(args: list[str]) -> bool:
+    """Whether args are only OPTIONS with their values."""
+    i = 0
+    while i < len(args):
+        name, eq, _ = args[i].partition("=")
+        if name not in OPTIONS:
+            return False
+        i += 1 if eq else 2
+    return i == len(args)
+
+
+def waits(args: list[str], config: Path) -> bool:
+    """Whether a start without --now waits: on Windows with only overlay options, unless it is a git
+    checkout (dev runs stay as they were) or following is off (then the logon start goes)."""
+    if sys.platform != "win32" or (ROOT / ".git").exists() or not overlay_only(args):
+        return False
+    if following(config) is False:
+        try:
+            sync_run(RunKey(), None)
+        except OSError:
+            traceback.print_exc()
+        return False
+    return True
+
+
+def plain_start(args: list[str], log_dir: Path):
+    if take_mutex(WAITER):
+        Waiter(args, log_dir / "config.json").run()
+    elif hearthstone_pids():  # a waiter runs: a player's start (after quitting the overlay, say) wants it now
+        relaunch(["--now", *args])
+
+
+def run_overlay(came_from: str | None, args: list[str], log_dir: Path):
+    if not take_mutex(OVERLAY):  # one overlay at a time (a second one would also move files under the first)
         sys.exit(0)
+    again = ["--now", *args]  # what starts this overlay again (not a waiter)
     if not (ROOT / ".git").exists():
-        prepare(came_from, args, log_dir)
+        prepare(came_from, again, log_dir)
     try:
         from taverncompass.app import main as run
 
@@ -335,12 +633,30 @@ def main():
             for what in ([f"{v}"] if v else []) + ([f"runtime {r}"] if r else []):
                 note(f"rolled back {what}: it failed to run", log_dir)
             if v or r:
-                relaunch(args, back if r and back and Path(back).is_file() else None)
+                relaunch(again, back if r and back and Path(back).is_file() else None)
                 sys.exit(1)
         raise
-    for p in (UPD / "trial", RT / "trial"):  # closed by the player: not a failure
+    for p in (UPD / "trial", RT / "trial"):  # closed by the player, or with Hearthstone: not a failure
         _unlink(p)
     sys.exit(code)
+
+
+def main():
+    log_dir = Path(os.environ.get("APPDATA", Path.home())) / "TavernCompass"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    sys.stderr = open(log_dir / "error.log", "a", encoding="utf-8", buffering=1)
+    args = sys.argv[1:]
+    after = _take(args, "--after")  # started by another process: let it end first
+    came_from = _take(args, "--from")  # the interpreter that started this one on a runtime
+    now = "--now" in args  # the overlay itself, not a waiter
+    args = [a for a in args if a != "--now"]
+    if after:
+        wait_for(int(after))
+    sys.argv[1:] = args
+    if not now and waits(args, log_dir / "config.json"):
+        plain_start(args, log_dir)
+        sys.exit(0)
+    run_overlay(came_from, args, log_dir)
 
 
 if __name__ == "__main__":

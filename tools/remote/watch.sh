@@ -27,6 +27,7 @@ while true; do
         [[ "${cur[tr_ends]}" != "${prev[tr_ends]}" && "${cur[hdt_end]}" == "${prev[hdt_end]}" ]] && echo "$(date +%T) OVERLAY_END place=${cur[tr_last_place]}"
         [[ "${cur[err_bytes]}" != "${prev[err_bytes]}" ]] && echo "$(date +%T) OVERLAY_ERROR error.log ${prev[err_bytes]}->${cur[err_bytes]} bytes"
         [[ "${cur[overlay]}" != "${prev[overlay]}" ]] && echo "$(date +%T) OVERLAY_PROC ${prev[overlay]}->${cur[overlay]}"
+        [[ "${cur[waiter]:-}" != "${prev[waiter]:-}" ]] && echo "$(date +%T) WAITER_PROC ${prev[waiter]:-}->${cur[waiter]:-}"
         [[ "${cur[hs]}" != "${prev[hs]}" ]] && echo "$(date +%T) HEARTHSTONE ${prev[hs]}->${cur[hs]}"
         [[ "${cur[hdt]:-}" != "${prev[hdt]:-}" ]] && echo "$(date +%T) HDT ${prev[hdt]:-}->${cur[hdt]:-}"
     else

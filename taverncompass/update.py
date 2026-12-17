@@ -17,8 +17,9 @@ but not alter it. It names two zips, both checked against the size and SHA-256 i
 This thread fetches the manifest and what it needs, checks it and every path in it, and unpacks
 the program into ROOT/.update/<version>/, writing the version into ROOT/.update/ready, and a runtime
 into ROOT/runtime/<id>/ once it has started there (SMOKE), writing the id into ROOT/runtime/ready.
-The launcher (TavernCompass.pyw) puts them in use at its next start, and the window restarts the
-overlay for that when no game is going on and Hearthstone is not in front. A git checkout never
+The launcher (TavernCompass.pyw) puts them in use when it next starts the overlay: the window
+restarts the overlay for that when no game is going on and Hearthstone is not in front, and an
+overlay that quits with Hearthstone (follow.py) leaves it to its next start. A git checkout never
 updates; a folder without BUILD (a source download) counts as version 0.
 """
 from __future__ import annotations
@@ -289,8 +290,8 @@ class Updater:
         if (exe.parent / "pythonw.exe").exists():  # not a console window, even from run-console.bat
             exe = exe.parent / "pythonw.exe"
         flags = 0x00000008 | 0x00000200 if sys.platform == "win32" else 0  # DETACHED_PROCESS, NEW_PROCESS_GROUP
-        subprocess.Popen([str(exe), str(self.root / "TavernCompass.pyw"), *sys.argv[1:], "--after", str(os.getpid())],
-                         cwd=str(self.root), creationflags=flags, close_fds=True)
+        subprocess.Popen([str(exe), str(self.root / "TavernCompass.pyw"), "--now", *sys.argv[1:], "--after",
+                          str(os.getpid())], cwd=str(self.root), creationflags=flags, close_fds=True)  # the overlay, not a waiter
 
     def trial_passed(self):
         """This version and runtime have run long enough: the launcher keeps them."""

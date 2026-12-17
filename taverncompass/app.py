@@ -6,6 +6,7 @@ python -m taverncompass --replay PATH      replay a saved Power.log (nothing is 
 python -m taverncompass --stats            your recorded results per hero
 python -m taverncompass --import-items F   add a bundle of community items (from a node or a friend)
 python -m taverncompass --export-items F   write your copy of the community items to a file
+python -m taverncompass --fix-logs         turn on the game's logging the overlay reads
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ import sys
 import time
 from pathlib import Path
 
+from . import follow
 from .config import APP_DIR, COMMUNITY_STATS, COMP_RATINGS, LOGS_DIR, load_config, nodes, save_config
 from .gamelog import Keeper
 from .guides import GuideBook
@@ -69,10 +71,15 @@ def main(argv=None):
     ap.add_argument("--import-items", metavar="FILE", help="add a bundle of community items to your copy, and exit")
     ap.add_argument("--export-items", metavar="FILE", help="write your copy of the community items (.jsonl or"
                     " .jsonl.gz), and exit")
+    ap.add_argument("--fix-logs", action="store_true", help="turn on the logging the overlay reads (log.config,"
+                    " client.config), and exit")
     args = ap.parse_args(argv)
 
     APP_DIR.mkdir(parents=True, exist_ok=True)
     cfg = load_config()
+    if args.fix_logs:  # the waiting launcher, before Hearthstone starts (a running game reads them at its next start)
+        fix_log_config(find_hs_dir(args.hs_dir or cfg.get("hs_dir")))
+        return 0
     store = Store(APP_DIR / "games.sqlite")
     if args.stats:
         return print_stats(store)
@@ -147,6 +154,15 @@ def main(argv=None):
         notice.append("对局匿名上传到社区站  右键可关")
         cfg["share_enabled"] = True
         save_config(cfg)
+    leave = None
+    if follow.available() and not args.headless:
+        leave = follow.Leave(lambda: cfg.get(follow.FOLLOW, True), lambda: memory.find_pid() is not None)
+        if follow.FOLLOW not in cfg:  # following is on unless turned off: say so once
+            notice.append("以后随炉石自动开关  右键可关")
+            cfg[follow.FOLLOW] = True
+            save_config(cfg)
+        if cfg.get(follow.FOLLOW, True) and not follow.waiter_running():  # started otherwise (by an older
+            follow.start_waiter()  # launcher's update restart, say): from now on there is one
     watcher = memory.Watcher().start() if memory.IS_WIN and cfg.get("read_memory", True) else None
     session = Session(store, stats, trace_path=args.trace, problem=problem, hdt=HdtResults(cfg.get("hdt_results")),
                       guides=guides, odds=odds, memory=watcher, advisor=advisor, planner=planner,
@@ -167,7 +183,7 @@ def main(argv=None):
         from .update import Updater, file_log
         from .window import run_window
         updater = Updater(cfg, log=file_log(APP_DIR / "update.log")).start()
-        run_window(session, tail, cfg, updater)
+        run_window(session, tail, cfg, updater, leave)
     return 0
 
 

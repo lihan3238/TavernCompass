@@ -21,8 +21,13 @@ $lastEnd = $ends | Select-Object -Last 1
 # the game's own row comes first; the session's earlier games are listed under it
 $o.tr_last_place = if ($lastEnd -match '对局中断') { 'interrupted' } elseif ($lastEnd -match '第 (\d+) 名') { $Matches[1] } else { '' }
 $o.err_bytes = if (Test-Path "$d\error.log") { (Get-Item "$d\error.log").Length } else { 0 }
-$p = Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.CommandLine -match 'TavernCompass' }
-$o.overlay = if ($p) { "up:$($p.ProcessId)" } else { 'down' }
+$procs = @(Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.CommandLine -match 'TavernCompass' -and $_.CommandLine -notmatch '--fix-logs' })
+# Following Hearthstone, the overlay runs with --now and the waiter without; with following off there is no waiter
+$follow = -not ((Get-Content "$d\config.json" -Raw -ErrorAction SilentlyContinue) -match '"follow_hearthstone":\s*false')
+$ov = @($procs | Where-Object { -not $follow -or $_.CommandLine -match '\s--now(\s|$)' })
+$wt = @($procs | Where-Object { $follow -and $_.CommandLine -notmatch '\s--now(\s|$)' })
+$o.overlay = if ($ov) { "up:$($ov[0].ProcessId)" } else { 'down' }
+$o.waiter = if ($wt) { "up:$($wt[0].ProcessId)" } elseif ($follow) { 'down' } else { 'off' }
 $o.hs = if (Get-Process Hearthstone -ErrorAction SilentlyContinue) { 'up' } else { 'down' }
 $o.hdt = if (Get-Process HearthstoneDeckTracker -ErrorAction SilentlyContinue) { 'up' } else { 'down' }
 ($o.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value -replace '\s','_')" }) -join ' '

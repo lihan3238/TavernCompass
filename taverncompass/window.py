@@ -14,10 +14,11 @@ WINDOW_KEYS = ("", "lobby_", "tiers_", "banner_", "guide_", "hover_")
 LAYOUT = 2  # windows placed by layout.spot; positions saved before it belong to another design
 
 
-def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None):
+def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, leave=None):
+    """`leave`: a follow.Leave when this overlay follows Hearthstone (quits once it has closed)."""
     import tkinter as tk
 
-    from . import cardart, memory
+    from . import cardart, follow, memory
     from .config import APP_DIR, nodes
     from .overlay import CardPopup, ForegroundWatch, Marker, Overlay, char_at, enable_dpi_awareness, restack
 
@@ -32,6 +33,9 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None):
         cfg["layout"] = LAYOUT
         save_config(cfg)
     root = tk.Tk()
+    # Windows is shutting down (Tk turns WM_QUERYENDSESSION into this): end as the menu's 退出 does, so
+    # a version on trial is not taken for one that crashed and never fetched again.
+    root.protocol("WM_SAVE_YOURSELF", root.quit)
 
     def on_move(pos: dict):
         cfg.update(pos)
@@ -107,6 +111,13 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None):
         cfg["auto_update"] = not cfg.get("auto_update", True)
         save_config(cfg)
 
+    def toggle_follow():
+        """Off: the waiter removes the logon start and ends, this overlay stays. On: a waiter again."""
+        cfg[follow.FOLLOW] = not cfg.get(follow.FOLLOW, True)
+        save_config(cfg)
+        if cfg[follow.FOLLOW] and not follow.waiter_running():
+            follow.start_waiter()
+
     def menu():
         items = [("对局中隐藏全体对手" if cfg.get("show_lobby", False) else "对局中显示全体对手", toggle_lobby),
                  ("隐藏战斗模拟" if cfg.get("show_fight", True) else "显示战斗模拟", toggle_fight),
@@ -125,6 +136,8 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None):
             items.append(("停止上传我的对局" if cfg.get("share_enabled", True) else "匿名上传我的对局", toggle_share))
         if updater is not None and not (updater.root / ".git").exists():
             items.append(("关闭自动更新" if cfg.get("auto_update", True) else "打开自动更新", toggle_update))
+        if leave is not None:
+            items.append(("不随炉石自动开关" if cfg.get(follow.FOLLOW, True) else "随炉石自动开关", toggle_follow))
         items.append(("把所有浮窗放回原位", reset_positions))
         return items
 
@@ -274,14 +287,19 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None):
     def visibility():
         try:
             show_windows()
+            if leave is not None and leave.due():  # Hearthstone has closed: the waiter starts this with the next one
+                root.quit()  # as the menu's 退出 does
+                return
             # A new version waits: restart into it while nobody looks (no game, Hearthstone not in front).
             # A log whose last game never ended (the client was closed mid-game) looks like a game going
-            # on until the client starts again: with no Hearthstone running there is none.
-            if updater is not None and updater.ready and updater.enabled and fg.hearthstone_rect() is None \
-                    and (session.idle() or (memory.IS_WIN and memory.find_pid() is None)):
-                updater.restart()
-                root.destroy()
-                return
+            # on until the client starts again: with no Hearthstone running there is none. An overlay
+            # that follows Hearthstone then quits instead, and its next start applies the update.
+            if updater is not None and updater.ready and updater.enabled and fg.hearthstone_rect() is None:
+                running = not memory.IS_WIN or memory.find_pid() is not None
+                if session.idle() and running or not running and not (leave is not None and leave.following()):
+                    updater.restart()
+                    root.destroy()
+                    return
         except Exception:  # keep the loop alive; the error goes to error.log
             import traceback
             traceback.print_exc()
