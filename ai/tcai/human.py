@@ -3,9 +3,9 @@
   PYTHONPATH=.:ai python3 -m tcai.human [--logs DIR] [--traces DIR] [--out DIR] [--bgsim PATH]
 
 Two sources of traces (taverncompass/trace.py): anonymized Power.logs (taverncompass.gamelog
-keeps each game's in the overlay's logs folder; --logs, any number of folders, default the old
-archive), run through `trace.from_log`, and trace files from the community nodes (JSON: one
-{"lobby", "trace"} or a list of them). bgsim's `replay` request (sim/src/replay.rs) rebuilds each
+keeps each game's in the overlay's logs folder; --logs, any number of folders, default
+~/.local/share/taverncompass/games), run through `trace.from_log`, and the trace files tcai.pull
+fetches from the community nodes (JSON: one {"lobby", "trace"} each). bgsim's `replay` request (sim/src/replay.rs) rebuilds each
 decision in the engine: the network's observation and mask before it and the action's index. A
 decision is dropped when the engine cannot take the action or, where the outcome does not depend
 on chance, ends somewhere else than the log's next state; summary.json counts why.
@@ -94,7 +94,7 @@ def traces_of(path: Path) -> list[tuple[str, dict]]:
     if path.name.endswith((".log", ".log.gz")):
         return trace.from_log(path)
     x = json.loads(path.read_text(encoding="utf-8"))
-    return [(i["lobby"], i["trace"]) for i in (x if isinstance(x, list) else [x])]
+    return [(x["lobby"], x["trace"])]
 
 
 def build(path: Path, sim: Simulator) -> tuple[dict, dict]:

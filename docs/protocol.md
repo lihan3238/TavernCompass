@@ -81,7 +81,7 @@
 
 ## 决策轨迹（`trace`）
 
-给出牌建议的网络（`ai/`）从真实对局里学：每一步面对的局面、玩家选了什么、最后第几名。浮窗在一局结束时把这局的日志匿名化后存在本机（`%APPDATA%\TavernCompass\logs\`，只有 GameState 行，名字和账号编号都换掉，最多 300 MB），同步线程用 `taverncompass/trace.py` 把它变成轨迹，开了上传时签名上传。轨迹的格式和字段写在 `trace.py` 开头，自带版本号 `v`：提取方法改进后版本加一，浮窗更新后会把存着的日志重新提取，再传一份新版本。节点只核对外框（大厅编号、`trace` 是带整数 `v` 的对象、大小），不解读内容，所以格式变了节点不用升级。
+给出牌建议的网络（`ai/`）从真实对局里学：每一步面对的局面、玩家选了什么、最后第几名。浮窗在一局结束时把这局的日志匿名化后存在本机（`%APPDATA%\TavernCompass\logs\`，只有 GameState 行，名字和账号编号都换掉），同步线程用 `taverncompass/trace.py` 把它变成轨迹，开了上传时签名上传。轨迹的格式和字段写在 `trace.py` 开头，自带版本号 `v`：提取方法改进后版本加一，浮窗更新后会把存着的日志重新提取，再传一份新版本。节点只核对外框（大厅编号、`trace` 是带整数 `v` 的对象、大小），不解读内容，所以格式变了节点不用升级。
 
 轨迹里有每一步自己的场面、手牌、商店、铸币、等级和所做的操作，每场战斗双方的阵容，以及名次；没有昵称、账号编号、种子和时间。浮窗只拉不含轨迹的条目；节点之间同步全部条目，训练端用 `ai/tcai/pull.py` 从所有能连上的节点取轨迹。
 
@@ -157,7 +157,7 @@ python -m compassnode load 社区.jsonl.gz
 
 ## 接口
 
-都收发 JSON。较大的响应用 gzip 压缩（请求带 `Accept-Encoding: gzip` 时）。节点在响应头里写 `Accept-Encoding: gzip`（RFC 7694）表示请求体也可以压缩：客户端见过这一行后，大于 1 KB 的请求体用 gzip 压缩并带 `Content-Encoding: gzip`；没见过的老节点就发原文。请求体解压后最多 128 MB。
+都收发 JSON。较大的响应用 gzip 压缩（请求带 `Accept-Encoding: gzip` 时）。节点在响应头里写 `Accept-Encoding: gzip`（RFC 7694）表示请求体也可以压缩：客户端见过这一行后，大于 1 KB 的请求体用 gzip 压缩并带 `Content-Encoding: gzip`；没见过就发原文。请求体解压后最多 128 MB。
 
 | 接口 | 说明 |
 | --- | --- |
@@ -206,10 +206,10 @@ python -m compassnode load 社区.jsonl.gz
 
 | 接口 | 说明 |
 | --- | --- |
-| `GET site` | 节点名、条目数、统计用的版本、可选的许可 |
+| `GET site` | 节点名、条目数、可选的许可 |
 | `GET heroes` | 每个英雄：局数、平均名次和它的 95% 区间、前四、吃鸡、选取率、名次 1–8 各几局 |
 | `GET guides?tribe=&q=&sort=&all=` | 攻略列表（默认只列没被淘汰的；`all=1` 也列淘汰的，带 `status`、`reason` 和中文原因 `why`）。`tribe` 是种族键或 `NONE`（中立），`q` 搜流派名、作者和卡名，`sort` 是 `rank`、`new`、`likes`、`games`。每篇带评级和走这个流派的人的名次分布 `places` |
-| `GET guides/{id}` | 一篇攻略：正文各项、评级、`turns`（第 6、8、10、12 回合走上的人数、有效局数、比同回合在走攻略的人好多少名和 95% 区间）、`places`、成型对局的名次 `final_places`、状态 `status` 和淘汰原因 `reason`、`why`、顶替它的攻略 `by`、退环境的卡 `gone`、同一条线的版本和各自的状态 `line`、这位访问者赞过没有 `liked` |
+| `GET guides/{id}` | 一篇攻略：正文各项、评级、`turns`（第 6、8、10、12 回合走上的人数、有效局数、比同回合在走攻略的人好多少名和 95% 区间）、`places`、状态 `status` 和淘汰原因 `reason`、`why`、顶替它的攻略 `by`、退环境的卡 `gone`、同一条线的版本和各自的状态 `line`、这位访问者赞过没有 `liked` |
 | `GET guides/{id}/draft` | 基于它修改时的起始正文：去掉作者和许可，加上“基于：” |
 | `POST guides` | 发布：`{"author", "text", "license", "agree": true}` → 201 `{"id"}`，不合规则 422 `{"error"}` |
 | `POST guides/{id}/like` | 点赞：`{}` → `{"likes", "liked"}`；同一位访问者只算一次 |

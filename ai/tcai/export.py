@@ -38,18 +38,15 @@ def load_checkpoint(path: str) -> tuple[dict, dict]:
     """(state dict, train.py's args or {})."""
     state = torch.load(path, map_location="cpu", weights_only=False)
     if "net" in state:
-        return state["net"], {**state.get("args", {}), "step": state.get("step", 0)}
+        return state["net"], {**state["args"], "step": state["step"]}
     return state, {}
 
 
 def fold(sd: dict) -> dict:
     """The tensors bgsim reads: the card table with the text prior added, no text buffer, no damage head."""
-    sd = {k.removeprefix("_orig_mod."): v.float() for k, v in sd.items()}  # torch.compile prefixes
-    card = sd.pop("card.weight")
-    text, proj = sd.pop("text", None), sd.pop("text_proj.weight", None)
-    if text is not None and proj is not None and text.shape[1] == proj.shape[1]:
-        card = card + text.double().matmul(proj.double().T).float()
-    sd["card.weight"] = card
+    sd = {k: v.float() for k, v in sd.items()}
+    text, proj = sd.pop("text"), sd.pop("text_proj.weight")
+    sd["card.weight"] = sd["card.weight"] + text.double().matmul(proj.double().T).float()
     return {k: v for k, v in sd.items() if not k.startswith("damage.")}
 
 
@@ -142,8 +139,8 @@ def check(path: Path, bgsim: str, checkpoint: str | None = None, n: int = 64):
     if checkpoint:
         sd, args = load_checkpoint(checkpoint)
         orig = Net(L, d=int(args.get("d", 256)), layers=int(args.get("layers", 6)),
-                   text=sd["text"].numpy() if "text" in sd and sd["text"].shape[1] > 1 else None)
-        orig.load_state_dict({k.removeprefix("_orig_mod."): x for k, x in sd.items()})
+                   text=sd["text"].numpy() if sd["text"].shape[1] > 1 else None)
+        orig.load_state_dict(sd)
         ol, ov, _ = orig.eval()(f, c)
         print(f"exported vs checkpoint (f16 rounding, folded card prior): logits max |diff|"
               f" {(ol - logits).abs().max().item():.2e}, value max |diff| {(expected_utility(ov) - pv).abs().max().item():.2e}")

@@ -209,7 +209,6 @@ def score(v: dict) -> float:
 
 START = {"turn": 9, "tier": 5}
 SCORED = [12, 14]  # the turns `score` reads
-TIMEWARP_MAX = 2  # the Minor and Major Timewarp each give a minion or two
 
 
 def search(pnl: dict, tribe: str, steps: int, games: int = 30, final: int = 120, top: int = 3) -> dict:

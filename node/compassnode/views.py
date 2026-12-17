@@ -31,22 +31,20 @@ def by_tier(names) -> list[list]:
 
 
 def _rating(g: dict) -> dict:
-    return {k: g[k] for k in ("tier", "firm", "games", "n_eff", "delta", "sd", "final_games", "final_avg",
-                              "final_top4", "status", "reason", "gone")}
+    return {k: g[k] for k in ("tier", "firm", "games", "n_eff", "delta", "final_games", "final_avg", "final_top4",
+                              "status", "reason", "gone")}
 
 
 def summary(g: dict) -> dict:
     """A guide as a list shows it."""
     return {"id": g["id"], "name": g["name"], "author": g["author"], "key": it.short_key(g["key"]), "day": g["day"],
             "season": g["season"], "tribes": [tribe(t) for t in g["tribes"]], "core": by_tier(g["core"]),
-            "extra": len(g["extra"]), "likes": g["likes"], "versions": g["versions"], "root": g["root"],
-            "parent": g["parent"], "author_rating": g["rating"], **_rating(g),
+            "likes": g["likes"], "versions": g["versions"], "author_rating": g["rating"], **_rating(g),
             "why": ratings.REASONS.get(g["reason"], ""), "places": g["places"]}
 
 
 def site(db: Db, name: str) -> dict:
-    s = db.stats_file()
-    return {"name": name, "totals": db.totals(), "builds": s["builds"], "licenses": list(LICENSES)}
+    return {"name": name, "totals": db.totals(), "licenses": list(LICENSES)}
 
 
 def heroes(db: Db) -> dict:
@@ -54,14 +52,14 @@ def heroes(db: Db) -> dict:
     places = db.hero_places(s["builds"])
     rows = []
     for hero, h in s["heroes"].items():
-        if not h.get("games"):
+        if not h["games"]:
             continue  # only ever offered: no place to show
         rows.append({"id": hero, "name": cards.name_of(hero) or hero, "games": h["games"], "avg_place": h["avg_place"],
                      "interval": insight.interval(h["avg_place"], h["games"]), "top4": h["top4"], "first": h["first"],
                      "pick_rate": h.get("pick_rate"), "offered": h.get("offered", 0),
                      "places": places.get(hero, [0] * 8)})
     rows.sort(key=lambda r: (r["avg_place"], -r["games"]))
-    return {"source": s["source"], "builds": s["builds"], "games": sum(r["games"] for r in rows), "heroes": rows}
+    return {"builds": s["builds"], "games": sum(r["games"] for r in rows), "heroes": rows}
 
 
 def guides(db: Db, tribe_key: str = "", sort: str = "rank", q: str = "", all_versions: bool = False) -> dict:
@@ -104,11 +102,9 @@ def guide(db: Db, g: dict, liked: bool) -> dict:
             "heroes": [cards.name_of(h) or h for h in c.heroes], "timing": c.timing, "tips": c.tips,
             "source": c.source, "license": g["license"], "text": text,
             "suggest": by_tier(g["suggest"]), "liked": liked, "turns": insight.turn_rows(g["turns"]),
-            "final_places": g["final_places"], "parent": ref(everyone.get(g["parent"])),
-            "by": ref(everyone.get(g["by"])),
-            "line": [{"id": x["id"], "name": x["name"], "author": x["author"], "key": it.short_key(x["key"]),
-                      "day": x["day"], "likes": x["likes"], "parent": x["parent"], "status": x["status"],
-                      "reason": x["reason"], "why": ratings.REASONS.get(x["reason"], ""), "tier": x["tier"], "firm": x["firm"], "games": x["games"]}
+            "parent": ref(everyone.get(g["parent"])), "by": ref(everyone.get(g["by"])),
+            "line": [{"id": x["id"], "name": x["name"], "author": x["author"], "day": x["day"], "likes": x["likes"],
+                      "parent": x["parent"], "status": x["status"], "why": ratings.REASONS.get(x["reason"], "")}
                      for x in line]}
 
 
@@ -154,8 +150,7 @@ def card_list(db: Db, tier: int = 0) -> dict:
 
 
 def card_page(db: Db, name: str) -> dict:
-    rows, boards, builds = db.card_usage()
-    u = next((r for r in rows if r["name"] == name), None)
+    u = next((r for r in db.card_usage()[0] if r["name"] == name), None)
     uses = []
     for g in db.active_guides():
         role = "core" if name in g["core"] else "extra" if name in g["extra"] else ""
@@ -163,7 +158,6 @@ def card_page(db: Db, name: str) -> dict:
             uses.append({**summary(g), "role": role})
     return {"name": name, "tier": cards.tier_by_name()[name],
             "tribes": [tribe(t) for t in cards.races_by_name().get(name, ()) if t != "ALL"],
-            "boards": boards, "builds": builds,
             "usage": {**u, "interval": insight.interval(u["avg_place"], u["boards"])} if u else None,
             "places": db.card_places().get(name, [0] * 8),
             "together": [[n, cards.tier_by_name().get(n, 0), round(share, 3)] for n, share in db.card_together(name)],

@@ -254,8 +254,8 @@ COMMUNITY_DIR = "社区"  # subfolder the community sync fills (taverncompass.sh
 class GuideBook:
     """The player's guide files, the community ones synced into its subfolder, and the guides
     that ship with the program (`builtin`): re-read when any file changes. One comp text read
-    from several places counts once, the player's copy first. A guide retired by the ratings
-    (taverncompass.ratings: card gone, weak, nobody plays it, a better version) is left out,
+    from several places counts once, the player's copy first. A guide the ratings retire
+    (taverncompass.ratings.REASONS) is left out,
     unless it is the player's own: those always show, with why. Before the first ratings, a comp
     another loaded comp revises ("基于") steps aside for it."""
 

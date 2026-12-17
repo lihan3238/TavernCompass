@@ -164,7 +164,7 @@ class Finder:
             self._told[peer.url] = today
             try:
                 sync.announce(self.db, peer, self.own)
-            except Exception:  # an older node, or busy: the next day's try may do
+            except Exception:  # unreachable or busy: the next day's try may do
                 pass
         try:
             info = peer.info()

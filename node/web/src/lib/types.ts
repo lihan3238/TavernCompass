@@ -2,7 +2,7 @@
 
 export type Card = [name: string, tier: number];
 export type Places = number[]; // games by final place 1..8
-export type Interval = [number, number] | null;
+export type Interval = [number, number];
 
 export interface Tribe {
 	key: string;
@@ -20,7 +20,6 @@ export interface Totals {
 export interface Site {
 	name: string;
 	totals: Totals;
-	builds: string[];
 	licenses: string[];
 }
 
@@ -45,7 +44,6 @@ export interface Hero {
 }
 
 export interface Heroes {
-	source: string;
 	builds: string[];
 	games: number;
 	heroes: Hero[];
@@ -62,11 +60,10 @@ export interface Rating {
 	final_top4: number | null;
 }
 
-// "active", or "retired" with a reason (taverncompass.ratings.REASONS): gone, weak, idle, better.
+// "active", or "retired" with a reason (taverncompass.ratings.REASONS).
 export type Status = 'active' | 'retired';
 
 export interface GuideRating extends Rating {
-	sd: number;
 	status: Status;
 	reason: string;
 	gone: string[];
@@ -81,11 +78,8 @@ export interface GuideSummary extends GuideRating {
 	season: string;
 	tribes: Tribe[];
 	core: Card[];
-	extra: number;
 	likes: number;
 	versions: number;
-	root: string;
-	parent: string;
 	author_rating: string;
 	why: string;
 	places: Places;
@@ -96,31 +90,23 @@ export interface GuideList {
 	tribes: Tribe[];
 }
 
-export interface TurnRow {
-	turn: number;
-	games: number;
-	n_eff: number;
-	mean: number | null;
-	interval: Interval;
-}
+// A landmark turn's row: mean and interval only when players took the guide up then.
+export type TurnRow = { turn: number; games: number; n_eff: number } & (
+	{ mean: number; interval: Interval } | { mean: null; interval: null }
+);
 
 export interface Version {
 	id: string;
 	name: string;
 	author: string;
-	key: string;
 	day: string;
 	likes: number;
 	parent: string;
 	status: Status;
-	reason: string;
 	why: string;
-	tier: string | null;
-	firm: boolean;
-	games: number;
 }
 
-export interface Guide extends Omit<GuideSummary, 'extra' | 'parent'> {
+export interface Guide extends GuideSummary {
 	extra: Card[];
 	trinkets: string[];
 	heroes: string[];
@@ -132,7 +118,6 @@ export interface Guide extends Omit<GuideSummary, 'extra' | 'parent'> {
 	suggest: Card[];
 	liked: boolean;
 	turns: TurnRow[];
-	final_places: Places;
 	parent: { id: string; name: string; author: string } | null;
 	by: { id: string; name: string; author: string } | null;
 	line: Version[];
@@ -160,9 +145,7 @@ export interface CardPage {
 	name: string;
 	tier: number;
 	tribes: Tribe[];
-	boards: number;
-	builds: string[];
-	usage: CardRow | null;
+	usage: Omit<CardRow, 'places' | 'tribes'> | null;
 	places: Places;
 	together: [name: string, tier: number, share: number][];
 	guides: (GuideSummary & { role: 'core' | 'extra' })[];

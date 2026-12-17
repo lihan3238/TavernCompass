@@ -1,15 +1,11 @@
 <script lang="ts">
 	import { place } from '../format';
+	import type { Interval } from '../types';
 	import Tooltip from './Tooltip.svelte';
 
 	// A mean place on the 1..8 axis (1, the best, on the left) with its 95% interval: the width of
 	// the line is how little the games so far say. The dashed line is 4.5, an even lobby's mean.
-	let {
-		mean,
-		interval,
-		n,
-		unit = '局'
-	}: { mean: number; interval: [number, number] | null; n: number; unit?: string } = $props();
+	let { mean, interval, n }: { mean: number; interval: Interval; n: number } = $props();
 
 	let width = $state(0);
 	let hover = $state(false);
@@ -22,7 +18,7 @@
 	class="rd"
 	bind:clientWidth={width}
 	role="img"
-	aria-label="平均第 {place(mean)} 名，{n} {unit}"
+	aria-label="平均第 {place(mean)} 名，{n} 局"
 	onpointerenter={() => (hover = true)}
 	onpointerleave={() => (hover = false)}
 >
@@ -38,18 +34,16 @@
 				stroke-width="1.5"
 				stroke-dasharray="3 3"
 			/>
-			{#if interval}
-				<line
-					x1={x(interval[0])}
-					x2={x(interval[1])}
-					y1={H / 2}
-					y2={H / 2}
-					stroke="var(--color-series)"
-					stroke-opacity="0.45"
-					stroke-width="2"
-					stroke-linecap="round"
-				/>
-			{/if}
+			<line
+				x1={x(interval[0])}
+				x2={x(interval[1])}
+				y1={H / 2}
+				y2={H / 2}
+				stroke="var(--color-series)"
+				stroke-opacity="0.45"
+				stroke-width="2"
+				stroke-linecap="round"
+			/>
 			<circle
 				cx={x(mean)}
 				cy={H / 2}
@@ -62,9 +56,8 @@
 		{#if hover}
 			<Tooltip x={x(mean)} y={2} {width}>
 				平均 <b>{place(mean)}</b>
-				{#if interval}区间 {place(Math.max(1, interval[0]), 1)}–{place(Math.min(8, interval[1]), 1)}{/if}
-				{n}
-				{unit}
+				区间 {place(Math.max(1, interval[0]), 1)}–{place(Math.min(8, interval[1]), 1)}
+				{n} 局
 			</Tooltip>
 		{/if}
 	{/if}

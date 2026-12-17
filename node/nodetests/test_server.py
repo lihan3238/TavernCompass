@@ -352,8 +352,9 @@ class NodeTest(LowWork):
         turns = next(x for x in self.app.db.guides() if x["id"] == gid)["turns"]
         sw, swr = sum(t[1] for t in turns.values()), sum(t[3] for t in turns.values())
         self.assertAlmostEqual(swr / (sw + ratings.PRIOR), g["delta"], places=3)
-        self.assertEqual(sum(g["final_places"]), g["final_games"])
-        self.assertEqual(g["final_places"][0], 1)  # game 2 completed it and won
+        final = next(x for x in self.app.db.guides() if x["id"] == gid)["final_places"]
+        self.assertEqual(sum(final), g["final_games"])
+        self.assertEqual(final[0], 1)  # game 2 completed it and won
         for r in g["turns"]:
             if r["games"]:
                 lo, hi = r["interval"]

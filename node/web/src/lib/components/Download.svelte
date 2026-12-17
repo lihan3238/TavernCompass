@@ -7,10 +7,9 @@
 	let {
 		release,
 		gold = false,
-		version = true,
-		label = '下载浮窗'
-	}: { release: Release | null; gold?: boolean; version?: boolean; label?: string } = $props();
-	const mb = $derived(release?.size ? `${(release.size / 1048576).toFixed(1)} MB` : '');
+		version = true
+	}: { release: Release | null; gold?: boolean; version?: boolean } = $props();
+	const label = '下载浮窗';
 </script>
 
 {#if release}
@@ -20,7 +19,7 @@
 		href="/api/v2/release/{encodeURIComponent(release.file)}"
 		download={release.file}
 		data-sveltekit-reload
-		title="{release.file}{mb ? `  ${mb}` : ''}"
+		title="{release.file}  {(release.size / 1048576).toFixed(1)} MB"
 	>
 		{label}{#if version}<span class="v">v{release.version}</span>{/if}
 	</a>

@@ -238,9 +238,8 @@ fn advise(nets: &mut Nets, v: &Value) -> Result<Value, String> {
     Ok(advise::advise(net, &built, &budget))
 }
 
-/// `{"plan": SNAPSHOT, "net": PATH, "ms": 15000, "rollouts": 16, "seed": 1, "temp": 0.25, "horizon": 0}`:
-/// the network's rollouts from the snapshot to the end of the game (plan.rs; horizon: the last turn
-/// played, 0 none).
+/// `{"plan": SNAPSHOT, "net": PATH, "ms": 15000, "rollouts": 16, "seed": 1}`: the network's rollouts
+/// from the snapshot to the end of the game (plan.rs).
 fn plan(nets: &mut Nets, v: &Value) -> Result<Value, String> {
     let snap: recruit::Snapshot = serde_json::from_value(v["plan"].clone()).map_err(|e| format!("bad snapshot: {e}"))?;
     let seed = v["seed"].as_u64().unwrap_or(1);
@@ -250,8 +249,6 @@ fn plan(nets: &mut Nets, v: &Value) -> Result<Value, String> {
         ms: v["ms"].as_u64().unwrap_or(15000),
         rollouts: v["rollouts"].as_u64().unwrap_or(16) as usize,
         seed,
-        temp: v["temp"].as_f64().unwrap_or(0.25) as f32,
-        horizon: v["horizon"].as_u64().unwrap_or(0) as u32,
     };
     Ok(plan::plan(net, &built, &budget))
 }

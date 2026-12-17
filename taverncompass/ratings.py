@@ -289,7 +289,7 @@ class Guides:
         self.comps = {}
         for c in sorted((c for c in comps if c.core), key=lambda c: c.id):
             self.comps.setdefault(c.id, c)
-        self.gone = {cid: sorted({n for n in c.core if n not in pool} | set(getattr(c, "lost", ())))
+        self.gone = {cid: sorted({n for n in c.core if n not in pool} | set(c.lost))
                      for cid, c in self.comps.items()}
         self.root, self.depth = {}, {}
         for cid, c in self.comps.items():
@@ -463,7 +463,7 @@ def rate_all(records, comps, pool):
                 r.final_top4 = sum(p <= 4 for p, _ in fin) / len(fin)
                 for p, _ in fin:
                     r.final_places[p - 1] += 1
-            known = set(c.core) | set(getattr(c, "extra", ()))
+            known = set(c.core) | set(c.extra)
             r.suggest = _suggest(known, [b for p, b in fin if p <= 4], top4, len(top4_boards))
         else:
             r.sd = math.sqrt(var / PRIOR)
@@ -519,7 +519,7 @@ def statuses(g: Guides, out: dict[str, Rating], newest: date | None, data: int) 
     revision takes its parent's place unless the games say it is worse."""
     for cid, r in out.items():
         c = g.comps[cid]
-        day = _day(getattr(c, "day", "") or "")
+        day = _day(c.day)
         if r.gone:
             _retire(r, "gone")
         elif r.delta - SURE * r.sd > WEAK:
@@ -531,8 +531,7 @@ def statuses(g: Guides, out: dict[str, Rating], newest: date | None, data: int) 
 
     def key(cid):
         c, root = g.comps[cid], g.comps[g.root[cid]]
-        return (getattr(root, "day", "") or "", root.id, -g.depth[cid], -(getattr(c, "likes", 0) or 0),
-                getattr(c, "day", "") or "", cid)
+        return root.day, root.id, -g.depth[cid], -c.likes, c.day, cid
 
     def need(cid):
         return math.ceil(COVER * len(set(g.comps[cid].core)) - 1e-9)

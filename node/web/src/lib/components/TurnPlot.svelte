@@ -53,18 +53,16 @@
 					/>
 					<text x="0" y={cy + 4} class="lab">{r.turn} 回合</text>
 					{#if r.mean != null}
-						{#if r.interval}
-							<line
-								x1={x(r.interval[0])}
-								x2={x(r.interval[1])}
-								y1={cy}
-								y2={cy}
-								stroke={tone(r.mean)}
-								stroke-opacity="0.45"
-								stroke-width="2"
-								stroke-linecap="round"
-							/>
-						{/if}
+						<line
+							x1={x(r.interval[0])}
+							x2={x(r.interval[1])}
+							y1={cy}
+							y2={cy}
+							stroke={tone(r.mean)}
+							stroke-opacity="0.45"
+							stroke-width="2"
+							stroke-linecap="round"
+						/>
 						<circle
 							cx={x(r.mean)}
 							{cy}
@@ -83,12 +81,16 @@
 			<text x={LW} y={rows.length * RH + 16} class="tick end">更好</text>
 			<text x={width - NW} y={rows.length * RH + 16} text-anchor="end" class="tick end">更差</text>
 		</svg>
-		{#if hover !== null && rows[hover].mean != null}
+		{#if hover !== null}
 			{@const r = rows[hover]}
-			<Tooltip x={x(r.mean ?? 0)} y={hover * RH + 4} {width}>
-				第 {r.turn} 回合 {r.games} 人 <b>{signed(r.mean)}</b> 名
-				{#if r.interval}区间 {signed(r.interval[0], 1)} 到 {signed(r.interval[1], 1)}{/if}
-			</Tooltip>
+			{#if r.mean != null}
+				<Tooltip x={x(r.mean)} y={hover * RH + 4} {width}>
+					第 {r.turn} 回合 {r.games} 人 <b>{signed(r.mean)}</b> 名 区间 {signed(r.interval[0], 1)} 到 {signed(
+						r.interval[1],
+						1
+					)}
+				</Tooltip>
+			{/if}
 		{/if}
 	{/if}
 </div>

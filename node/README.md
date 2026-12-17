@@ -30,7 +30,7 @@ docker run -d --name compassnode --restart unless-stopped \
 
 要对外开放，前面再加一层 HTTPS，比如反向代理（nginx、Caddy）或 Cloudflare Tunnel。社区站放在 Cloudflare 后面时，会用 `CF-Connecting-IP` 区分访问者。这个地址只用来限制每天的提交量，只在内存里计数，不写进数据库；容器也不开访问日志。
 
-本站每天向它同步的每个社区站介绍一次本站知道的社区站。写上 `COMPASSNODE_URL` 以后，还报上自己的网址：对方回头访问本站、确认是社区站以后，就会从本站同步，并在列表里列出本站，浮窗和别的社区站从这些列表里找到本站，分担同步的流量。地址要是 https 的公网地址；不写就不报自己，本站照样从别处同步，有玩家的浮窗同时连着本站和别的社区站时，浮窗也会把本站介绍过去。
+本站每天向它同步的每个社区站介绍一次本站知道的社区站。写上 `COMPASSNODE_URL` 以后，还报上自己的网址：对方回头访问本站、确认是社区站以后，就会从本站同步，并在列表里列出本站，浮窗和别的社区站从这些列表里找到本站，分担同步的流量。地址要是 https 的公网地址；不写就不报自己，本站照样从别处同步，有开着上传的浮窗同时连着本站和别的社区站时，浮窗也会把本站介绍过去。
 
 不用 Docker 时（需要 [uv](https://docs.astral.sh/uv/)，一个 Python 包管理工具）：
 
@@ -50,7 +50,7 @@ COMPASSNODE_DB=/path/compassnode.sqlite PYTHONPATH=.:node node/.venv/bin/uvicorn
 | `COMPASSNODE_TRACES` | `keep` | 对局的操作记录（轨迹，训练出牌 AI 用，占数据的大头）：`keep` 存 180 天；`relay` 只存 14 天，够存全量的站复制走；`drop` 不收也不取 |
 | `COMPASSNODE_RELEASES` | 浮窗的 GitHub 发布页 | 镜像浮窗更新的来源，每小时取一次，存在数据库旁边的 `release/`；空值不镜像 |
 
-新社区站关注一个已有的社区站后，第一次复制就会拿到它的全部数据；写了 `COMPASSNODE_URL` 的，几轮同步之后别的社区站也会关注它。站长不用互相登记：每个站还会试别的站列出和介绍的社区站，核对过才关注，自动找到的最多 64 个，7 天连不上就忘掉。玩家的浮窗默认连公共社区站，再从它的列表里随机挑别的社区站同步；要固定连你的站，在 `config.json` 的 `nodes` 里写上它的地址（关于页上有现成的一行），写在那里的几个站会被浮窗互相介绍。
+新社区站关注一个已有的社区站后，第一次复制就会拿到它的全部数据；写了 `COMPASSNODE_URL` 的，几轮同步之后别的社区站也会关注它。站长不用互相登记：每个站还会试别的站列出和介绍的社区站，核对过才关注，自动找到的最多 64 个，7 天连不上就忘掉。玩家的浮窗默认连公共社区站，再从它的列表里随机挑别的社区站同步；要固定连你的站，在 `config.json` 的 `nodes` 里写上它的地址（关于页上有现成的一行），开着上传时，写在那里的几个站会被浮窗互相介绍。
 
 存储：每天 1 千个玩家、每人 10 局时，`keep` 的数据库约 16 GB，`drop` 约 7 GB（见 [decentralization.md](../docs/decentralization.md) 的“规模”）。小服务器用 `relay` 或 `drop`。
 
@@ -61,8 +61,6 @@ COMPASSNODE_DB=/path/compassnode.sqlite PYTHONPATH=.:node node/.venv/bin/uvicorn
 - 条件：主机名是本站，请求方法是 `GET`，路径以 `/api/v2/` 开头，或者是网页的路径（`/`、`/guides`、`/cards`、`/nodes` 及其下的路径）；
 - 动作：Eligible for cache；Edge TTL 选 “Use cache-control header if present, bypass cache if not”，Browser TTL 选 “Respect origin TTL”（都按源站的头）。
 
-这样 `/api/v2/buckets`、`/api/v2/node`、`/api/v2/web/*`、`/api/v2/stats/*`、`/api/v2/guides` 和页面外壳由 Cloudflare 缓存 60 秒，`/api/v2/release/latest.json` 5 分钟，压缩包和 `/_app/immutable/*` 一年；`/api/v2/web/guides/{id}`（`private`）、出错的响应和所有 `POST`（`no-store`）照旧到源站。
-
 ## 管理
 
 ```sh
@@ -70,6 +68,7 @@ docker exec compassnode python -m compassnode list               # 攻略：编�
 docker exec compassnode python -m compassnode hide c7493a3f771d  # 在本站下架（所有副本）
 docker exec compassnode python -m compassnode show c7493a3f771d  # 恢复（下次同步时取回）
 docker exec compassnode python -m compassnode block <公钥>        # 屏蔽一把钥匙签的所有条目
+docker exec compassnode python -m compassnode unblock <公钥>      # 取消屏蔽
 docker exec compassnode python -m compassnode peers              # 关注的社区站和同步状态
 docker exec compassnode python -m compassnode pull https://某社区站  # 关注并马上复制
 docker exec compassnode python -m compassnode forget https://某社区站 # 停止关注，并删掉最先从它来的条目

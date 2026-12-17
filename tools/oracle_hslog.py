@@ -7,10 +7,6 @@ from hslog import LogParser, packets
 from hslog.export import EntityTreeExporter
 from hearthstone.enums import GameTag, CardType, Race, GameType, State, ChoiceType
 
-def tagname(t):
-    try: return GameTag(t).name
-    except Exception: return str(t)
-
 def summarize(tree):
     ex = EntityTreeExporter(tree); ex.export(); g = ex.game
     create = next(tree.recursive_iter(packets.CreateGame))

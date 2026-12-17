@@ -11,20 +11,18 @@ from taverncompass import ratings
 PLACE_SD = 2.29  # standard deviation of a place drawn evenly from 1..8: the spread of one game
 
 
-def interval(mean: float, n: float) -> tuple[float, float] | None:
-    """A 95% interval for a mean of n places (or residuals), from PLACE_SD: wide on purpose."""
-    if n <= 0:
-        return None
+def interval(mean: float, n: float) -> tuple[float, float]:
+    """A 95% interval for a mean of n > 0 places (or residuals), from PLACE_SD: wide on purpose."""
     half = 1.96 * PLACE_SD / math.sqrt(n)
     return round(mean - half, 2), round(mean + half, 2)
 
 
-def turn_rows(turns: dict | None) -> list[dict]:
+def turn_rows(turns: dict) -> list[dict]:
     """Per landmark turn: players who took up the guide then, their effective games and mean
     residual (places against those alive at that turn; negative is better), with a 95% interval."""
     rows = []
     for turn in ratings.LANDMARKS:
-        n, sw, sw2, swr = (turns or {}).get(turn) or (0, 0.0, 0.0, 0.0)
+        n, sw, sw2, swr = turns.get(turn) or (0, 0.0, 0.0, 0.0)
         n_eff = sw * sw / sw2 if sw2 else 0.0
         mean = swr / sw if sw else None
         rows.append({"turn": turn, "games": n, "n_eff": round(n_eff, 1),

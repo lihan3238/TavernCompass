@@ -225,7 +225,6 @@ impl Tensors {
         let v: Vec<f32> = match t["dtype"].as_str() {
             Some("F32") => raw.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect(),
             Some("F16") => raw.chunks_exact(2).map(|c| half::f16::from_le_bytes([c[0], c[1]]).to_f32()).collect(),
-            Some("BF16") => raw.chunks_exact(2).map(|c| half::bf16::from_le_bytes([c[0], c[1]]).to_f32()).collect(),
             other => return Err(format!("{name}: dtype {other:?}")),
         };
         if v.len() != n {

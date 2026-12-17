@@ -6,20 +6,22 @@
 //! Python drives one round at a time and runs the network between the calls:
 //!
 //!  1. `roots()`: every seat that must act now, in every game: its observation and legal mask.
-//!  2. `expand(logits)`: per root, k candidate actions by Gumbel top-k on the policy logits, each
-//!     applied to copies of the game with fresh random seeds (several copies when the action's
-//!     outcome is random: a refresh, a Discover...), so the search never sees the real game's
-//!     future. Returns the copies' observations from the same seat.
-//!  3. `commit(root_values, child_values)`: a candidate's Q is the mean value of its copies; the
-//!     improved policy softmax(logit + c·Q), with the root value standing in for the Q of actions
-//!     not tried, is the training target, and the candidate with the best Gumbel + logit + c·Q is
-//!     played in the real game.
+//!  2. `expand(logits, root_values)`: per root, k candidate actions by Gumbel top-k on the policy
+//!     logits, each applied to copies of the game with fresh random seeds (several copies when the
+//!     action's outcome is random: a refresh, a Discover...), so the search never sees the real
+//!     game's future. Returns the copies' observations from the same seat; `refine(values)` takes
+//!     their values, keeps the better half of the candidates (sequential halving) and returns the
+//!     next round's copies, until there are none.
+//!  3. `commit(learn)`: a candidate's Q is the mean value of its copies; the improved policy
+//!     softmax(logit + c·Q), with the root value standing in for the Q of actions not tried, is
+//!     the training target, and the candidate with the best Gumbel + logit + c·Q is played in the
+//!     real game.
 //!
-//! Decisions are kept, with the seat's final placement as their value target, until the game
-//! ends; `take_samples()` hands the finished ones over. A game that ends starts again with a
-//! new seed. Move actions (board order) are never chosen: they change nothing the recruit
-//! policy should learn and an entropy bonus drifts into them (HSBRSIM's PPO notes); positions
-//! come from where minions are played.
+//! Decisions are kept until the game ends, with the seat's placement, the damage it took that
+//! turn and a TD(lambda) return as targets; `take_samples()` hands the finished ones over. A game
+//! that ends starts again with a new seed. Move actions (board order) are never chosen: they
+//! change nothing the recruit policy should learn and an entropy bonus drifts into them
+//! (HSBRSIM's PPO notes); positions come from where minions are played.
 //!
 //! `set_real_boards` gives an arena real boards by turn (tcai.human's boards.jsonl): each time a
 //! network seat ends a turn, its board fights some of that turn's, and `take_real()` counts the
@@ -277,7 +279,6 @@ fn fight_real(g: &Game, p: usize, panel: &[side::SideIn], fights: u32, seed: u64
     out
 }
 
-/// The bot seats act until a network seat must act or the game is over.
 /// What the network may choose for `p`: no moves (the board is ordered before the turn ends) and
 /// no backing out of targeting (a hero power then Cancel is a free way to wait); everything legal
 /// if that leaves nothing.
@@ -299,6 +300,7 @@ struct Teach<'a> {
     record: f32,
 }
 
+/// The bot seats act until a network seat must act or the game is over.
 fn advance_bots(g: &mut Game, bots: &[bool; SEATS], mut teach: Option<Teach>) {
     for _ in 0..10_000 {
         if over(g) {
@@ -754,7 +756,7 @@ impl Arena {
 
     /// Finished decisions as training samples: floats f16 [n, OBS_FLOATS], cards u16
     /// [n, OBS_CARDS], masks u8 [n, N_ACTIONS], policy f16 [n, N_ACTIONS], placement u8 [n],
-    /// turn u16 [n], seat u8 [n].
+    /// turn u16 [n], seat u8 [n], damage u8 [n] (damage_bin), ret f16 [n] (TD(lambda) return).
     fn take_samples<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let done = std::mem::take(&mut self.done);
         let n = done.len();

@@ -278,7 +278,7 @@ class Sync(threading.Thread):
                 self._told[u] = today
                 try:
                     sync.announce(commons, peer)
-                except Exception:  # an older node, or busy: the next day's try may do
+                except Exception:  # unreachable or busy: the next day's try may do
                     pass
         unsent = []
         for u in listed:

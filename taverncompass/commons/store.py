@@ -41,7 +41,6 @@ PRAGMA journal_mode = WAL;
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, kind TEXT NOT NULL, author TEXT NOT NULL,
     day TEXT NOT NULL, data TEXT NOT NULL, origin TEXT NOT NULL DEFAULT '');
-DROP INDEX IF EXISTS items_bucket;
 CREATE INDEX IF NOT EXISTS items_shard ON items(kind, day, substr(id, 64));
 CREATE INDEX IF NOT EXISTS items_author ON items(author, kind, day);
 CREATE TABLE IF NOT EXISTS refused (id TEXT PRIMARY KEY, kind TEXT NOT NULL, day TEXT NOT NULL,

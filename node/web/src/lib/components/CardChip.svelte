@@ -2,15 +2,10 @@
 	import TierPip from './TierPip.svelte';
 
 	// A shop card: its tier and name, linking to its statistics.
-	let {
-		name,
-		tier,
-		big = false,
-		hot = false
-	}: { name: string; tier: number; big?: boolean; hot?: boolean } = $props();
+	let { name, tier, big = false }: { name: string; tier: number; big?: boolean } = $props();
 </script>
 
-<a class="cc" class:big class:hot href="/cards/{encodeURIComponent(name)}">
+<a class="cc" class:big href="/cards/{encodeURIComponent(name)}">
 	<TierPip {tier} size={big ? 20 : 17} />
 	<span>{name}</span>
 </a>
@@ -40,9 +35,5 @@
 		padding: 0.25rem 0.75rem 0.25rem 0.28rem;
 		background: linear-gradient(180deg, #2a2219, #211b15);
 		border-color: #4a3d2c;
-	}
-	.hot {
-		border-color: var(--color-gold-soft);
-		color: var(--color-gold);
 	}
 </style>

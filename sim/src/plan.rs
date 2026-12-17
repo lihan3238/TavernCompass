@@ -3,8 +3,8 @@
 //! Rollouts from the recruit snapshot (recruit.rs) to the end of the game: our seat plays the
 //! network's policy (sampled at a low temperature, no search), the others the engine's bot from
 //! what the snapshot knows of them. The rollouts run side by side, so each of our decisions is one
-//! batched forward pass over all of them. A rollout the budget (time or turns) stops before our
-//! seat is out takes the value head's placement distribution at that point.
+//! batched forward pass over all of them. A rollout the time budget stops before our seat is out
+//! takes the value head's placement distribution at that point.
 //!
 //! The answer: the placement distribution, and what the rollouts that place well end with: each
 //! card's share of their final boards (pool minions, golden counted as normal), whether we own it
@@ -32,11 +32,10 @@ pub struct Budget {
     pub ms: u64,
     pub rollouts: usize,
     pub seed: u64,
-    /// Softmax temperature of our seat's policy.
-    pub temp: f32,
-    /// The last turn played (0: to the end of the game).
-    pub horizon: u32,
 }
+
+/// Softmax temperature of our seat's policy.
+const TEMP: f32 = 0.25;
 
 /// Our actions in one turn: past this the turn only ends (a policy can loop on free actions).
 const MAX_ACTS: u32 = 30;
@@ -142,7 +141,7 @@ fn catch_up(g: &mut Game) {
 }
 
 /// The other seats act until ours must, or our seat is out, or the game is over.
-fn advance(r: &mut Roll, horizon: u32) {
+fn advance(r: &mut Roll) {
     let g = &mut r.g;
     for _ in 0..10_000 {
         if g.is_over() || g.stopped_reason.is_some() || !g.players[0].alive {
@@ -160,8 +159,6 @@ fn advance(r: &mut Roll, horizon: u32) {
     }
     if !g.players[0].alive || g.is_over() {
         r.end = Some(g.players[0].placement.clamp(1, 8));
-    } else if horizon > 0 && g.turn > horizon {
-        r.end = Some(0); // stopped: the value head's estimate stands
     }
 }
 
@@ -201,7 +198,7 @@ pub fn plan(net: &Net, b: &Built, budget: &Budget) -> Value {
     let (mut evals, mut timed_out) = (0usize, false);
     loop {
         for r in rolls.iter_mut().filter(|r| r.end.is_none()) {
-            advance(r, budget.horizon);
+            advance(r);
         }
         let live: Vec<usize> = (0..k).filter(|&i| rolls[i].end.is_none() && rolls[i].g.needs_action(0)).collect();
         if live.is_empty() {
@@ -228,7 +225,7 @@ pub fn plan(net: &Net, b: &Built, budget: &Budget) -> Value {
             r.places = out.places;
             let turn = r.g.turn;
             r.acts = if r.acts.0 == turn { (turn, r.acts.1 + 1) } else { (turn, 1) };
-            let a = sample(&out.logits, &masks[j], budget.temp, &mut r.rng).unwrap_or(A_END);
+            let a = sample(&out.logits, &masks[j], TEMP, &mut r.rng).unwrap_or(A_END);
             if a == A_END {
                 r.boards.push((turn, board_cards(&r.g)));
             }

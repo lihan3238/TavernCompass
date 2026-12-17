@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { signed } from '../format';
 
-	// A line's shrunk rating (places against those alive at the same turn; negative is better) on
-	// the fixed tier bands of docs/comp-rating.md. Without a tier the bands stay faint.
-	let { delta, tier }: { delta: number; tier: string | null } = $props();
+	// A guide's shrunk rating (places against those alive at the same turn; negative is better) on
+	// the fixed tier bands of docs/comp-rating.md.
+	let { delta, tier }: { delta: number; tier: string } = $props();
 
 	const BANDS: [string, number, number][] = [
 		['T0', -1, -0.5],
@@ -19,7 +19,7 @@
 
 <div class="dg" bind:clientWidth={width}>
 	{#if width}
-		<svg {width} height="58" role="img" aria-label="评级 {tier ?? '数据不足'}，{signed(delta)} 名">
+		<svg {width} height="58" role="img" aria-label="评级 {tier}，{signed(delta)} 名">
 			<g transform="translate(0 22)">
 				{#each BANDS as [t, a, b], i (t)}
 					{@const x0 = x(a) + (i ? GAP / 2 : 0)}
@@ -31,13 +31,13 @@
 						height="8"
 						rx={i === 0 || i === 4 ? 4 : 1}
 						fill="var(--color-{t.toLowerCase()})"
-						opacity={tier === t ? 1 : tier ? 0.28 : 0.16}
+						opacity={tier === t ? 1 : 0.28}
 					/>
 					<text x={(x0 + x1) / 2} y="26" text-anchor="middle" class="band" class:on={tier === t}>{t}</text>
 				{/each}
 				<path
 					d="M{x(delta) - 6},-9 L{x(delta) + 6},-9 L{x(delta)},-1 Z"
-					fill={tier ? 'var(--color-ink)' : 'none'}
+					fill="var(--color-ink)"
 					stroke="var(--color-ink)"
 					stroke-width="1.5"
 					stroke-linejoin="round"

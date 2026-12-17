@@ -30,11 +30,7 @@ covered comp), junk left active, weak comps retired, good guides retired as weak
 version of a revised guide is active, status changes while the truth stood still, days to retire
 a nerfed comp, and the time one rating takes.
 
-  python3 tools/guidesim.py --players 500 [--days 70] [--seed 1] [--method new|legacy] [--json out.json]
-
-`--method legacy` is the method before 2026-12-17 (legacy_rate below): one rating per "基于"
-line, a board that fits two lines equally well given to neither, no retirement but a core card
-leaving the pool, and a revision always in its parent's place.
+  python3 tools/guidesim.py --players 500 [--days 70] [--seed 1] [--json out.json]
 """
 from __future__ import annotations
 
@@ -456,83 +452,6 @@ class Library:
                 self.junk(day, kind="spam-junk")
 
 
-# --- the method before 2026-12-17, to compare ------------------------------------------------------
-def legacy_rate(records, comps, pool_names):
-    """{id: (delta, n_eff, active)}: lines by "基于", IDF over lines, a tie between lines to none;
-    active: the newest version of each line whose core is all in the pool."""
-    comps = [c for c in comps if c.core]
-    ids = {c.id for c in comps}
-    parent = {c.id: c.parent for c in comps}
-    root = {}
-    for c in comps:
-        r, hops = c.id, 0
-        while parent.get(r) in ids and hops < 50:
-            r, hops = parent[r], hops + 1
-        root[c.id] = r
-    cores = defaultdict(set)
-    for c in comps:
-        cores[root[c.id]] |= set(c.core)
-    n = len(cores)
-    df = Counter(name for core in cores.values() for name in core)
-    idf = {name: min(2.0, max(0.1, math.log(n / k))) if n > 1 else 1.0 for name, k in df.items()}
-
-    def best(board):
-        by_line = {}
-        for c in comps:
-            hit = [x for x in c.core if x in board]
-            if len(hit) < 2:
-                continue
-            share = sum(idf[x] for x in hit) / sum(idf[x] for x in c.core)
-            line = root[c.id]
-            if line not in by_line or share > by_line[line]:
-                by_line[line] = share
-        if not by_line:
-            return None
-        ranked = sorted(by_line.items(), key=lambda kv: -kv[1])
-        if len(ranked) > 1 and ranked[0][1] == ranked[1][1]:
-            return None
-        return ranked[0][0]
-
-    seats = ratings.merge(records)
-    ws = ratings.weights(seats)
-    hero = ratings._hero_effects(seats, ws)
-    alive = {}
-    for turn in LANDMARKS:
-        pw = [(s.place, w) for s, w in zip(seats, ws) if w and s.alive_at(turn)]
-        alive[turn] = ratings._mean(pw)
-    acc = defaultdict(lambda: [0.0, 0.0, 0.0])
-    for s, w in zip(seats, ws):
-        if not w:
-            continue
-        followed = set()
-        for turn in LANDMARKS:
-            if not s.alive_at(turn):
-                break
-            board = s.boards.get(turn) or s.boards.get(turn - 1)
-            line = best(board) if board else None
-            if line is None or line in followed:
-                continue
-            followed.add(line)
-            b = alive[turn]
-            r = s.place - (b + hero.get(s.hero, 0.0) * (b - 1) / 3.5)
-            a = acc[line]
-            a[0] += w
-            a[1] += w * w
-            a[2] += w * r
-    newest = {}
-    for c in comps:
-        if all(x in pool_names for x in c.core):
-            k = (c.day, c.id)
-            if root[c.id] not in newest or k > newest[root[c.id]][0]:
-                newest[root[c.id]] = (k, c.id)
-    shown = {v[1] for v in newest.values()}
-    out = {}
-    for c in comps:
-        sw, sw2, swr = acc.get(root[c.id], (0.0, 0.0, 0.0))
-        out[c.id] = (swr / (sw + ratings.PRIOR), sw * sw / sw2 if sw2 else 0.0, c.id in shown)
-    return out
-
-
 # --- running ---------------------------------------------------------------------------------------
 def spearman(xs, ys) -> float | None:
     if len(xs) < 3:
@@ -570,7 +489,7 @@ def rated(sample: list) -> list:
     return [r for r in sample if r["slot"] < st.day_share(n0[r["day"]], st.RATE_GAMES)]
 
 
-def run(players: int, days: int, seed: int, method: str, knobs: dict | None = None, log=print, dump=None,
+def run(players: int, days: int, seed: int, knobs: dict | None = None, log=print, dump=None,
         variants: dict | None = None) -> dict:
     rng = random.Random(seed)
     world = World(rng)
@@ -639,34 +558,26 @@ def run(players: int, days: int, seed: int, method: str, knobs: dict | None = No
         cut = (day - timedelta(days=SAMPLE_DAYS - 1)).isoformat()
         sample = [r for r in sample if r["day"] >= cut]
         published = [g for g in lib.guides if g.day <= day.isoformat()]
-        t0 = time.time()
-        if method == "legacy":
-            got = legacy_rate(sample, published, pool_names)
-            results = {"legacy": {gid: {"delta": x[0], "n_eff": x[1], "active": x[2], "reason": ""}
-                                  for gid, x in got.items()}}
-        else:
-            took = None
-            if d + EVAL_EVERY >= days:  # time the last day's rating, as rate() does it
-                ratings.rate(sample[:200], published[:5], pool_names)  # warm the caches the timing should not count
-                t0 = time.time()
-                ratings.rate(rated(sample), published, pool_names)
-                took = time.time() - t0
-            got, g, newest, data = ratings.rate_all(rated(sample), published, pool_names)
-            results = {}
-            for name, params in (variants or {"base": {}}).items():
-                saved = {k: getattr(ratings, k) for k in params}
-                for k, v in params.items():
-                    setattr(ratings, k, v)
-                rs = {cid: replace(r, status="active", reason="", by="") for cid, r in got.items()}
-                ratings.statuses(g, rs, newest, data)
-                for k, v in saved.items():
-                    setattr(ratings, k, v)
-                results[name] = {cid: {"delta": r.delta, "n_eff": r.n_eff, "active": r.status == "active",
-                                       "reason": r.reason, "sd": r.sd, "games": r.games, "by": r.by,
-                                       "holders": r.holders, "chance": round(r.chance, 1)}
-                                 for cid, r in rs.items()}
-        if method == "legacy":
+        took = None
+        if d + EVAL_EVERY >= days:  # time the last day's rating, as rate() does it
+            ratings.rate(sample[:200], published[:5], pool_names)  # warm the caches the timing should not count
+            t0 = time.time()
+            ratings.rate(rated(sample), published, pool_names)
             took = time.time() - t0
+        got, g, newest, data = ratings.rate_all(rated(sample), published, pool_names)
+        results = {}
+        for name, params in (variants or {"base": {}}).items():
+            saved = {k: getattr(ratings, k) for k in params}
+            for k, v in params.items():
+                setattr(ratings, k, v)
+            rs = {cid: replace(r, status="active", reason="", by="") for cid, r in got.items()}
+            ratings.statuses(g, rs, newest, data)
+            for k, v in saved.items():
+                setattr(ratings, k, v)
+            results[name] = {cid: {"delta": r.delta, "n_eff": r.n_eff, "active": r.status == "active",
+                                   "reason": r.reason, "sd": r.sd, "games": r.games, "by": r.by,
+                                   "holders": r.holders, "chance": round(r.chance, 1)}
+                             for cid, r in rs.items()}
         for name, result in results.items():
             m = measure(world, published, result, tru, pool_names)
             m.update(day=d, seconds=None if took is None else round(took, 2), records=len(sample),
@@ -678,17 +589,16 @@ def run(players: int, days: int, seed: int, method: str, knobs: dict | None = No
                 m["nerfed_active"] = sum(any(result[gid]["active"] for gid in before[aid]) for aid in nerfed
                                          if before[aid])
             evals[name].append(m)
-            if name in ("base", "legacy"):
+            if name == "base":
                 log(json.dumps(m, ensure_ascii=False))
         if dump is not None:
             result = next(iter(results.values()))
             dump.write(json.dumps({"day": d, "guides": [
                 [g.id, g.kind, g.arch, g.parent, klass(world, g, tru, pool_names), tru.get(g.arch),
                  *(round(result[g.id].get(k, 0), 3) for k in ("delta", "sd")),
-                 *(result[g.id].get(k, 0) for k in ("games", "full")), result[g.id]["active"],
-                 result[g.id]["reason"], result[g.id].get("by", ""), g.core, result[g.id].get("holders"),
-                 result[g.id].get("chance")] for g in published]}) + "\n")
-    return {name: summarize(evals[name], history[name], events, nerfed, players, seed, method, {**(knobs or {}), **(
+                 result[g.id]["games"], result[g.id]["active"], result[g.id]["reason"], result[g.id]["by"], g.core,
+                 result[g.id]["holders"], result[g.id]["chance"]] for g in published]}) + "\n")
+    return {name: summarize(evals[name], history[name], events, nerfed, players, seed, {**(knobs or {}), **(
         (variants or {}).get(name, {}))}) for name in evals}
 
 
@@ -763,7 +673,7 @@ def measure(world: World, guides, result, tru, pool_names) -> dict:
             "revisions": f"{right}/{pairs}", "inverted": f"{inverted}/{pairs}", "active": sum(r["active"] for r in result.values())}
 
 
-def summarize(evals, history, events, nerfed, players, seed, method, knobs) -> dict:
+def summarize(evals, history, events, nerfed, players, seed, knobs) -> dict:
     late = [e for e in evals if e["day"] >= WARMUP]
 
     def avg(key):
@@ -790,7 +700,7 @@ def summarize(evals, history, events, nerfed, players, seed, method, knobs) -> d
                 break
     right = [tuple(map(int, e["revisions"].split("/"))) for e in late]
     wrong = [tuple(map(int, e["inverted"].split("/"))) for e in late]
-    return {"players": players, "seed": seed, "method": method, "knobs": knobs or {},
+    return {"players": players, "seed": seed, "knobs": knobs or {},
             **{k: avg(k) for k in ("rho", "coverage", "regret", "clutter", "junk_active", "generic_active",
                                    "weak_retired", "good_weak", "good_idle", "gone_recall", "seconds")},
             "revisions_right": round(sum(r for r, _ in right) / max(1, sum(p for _, p in right)), 3),
@@ -806,7 +716,6 @@ def main(argv=None):
     ap.add_argument("--players", type=int, default=500, help="players a day who upload")
     ap.add_argument("--days", type=int, default=70)
     ap.add_argument("--seed", type=int, default=1)
-    ap.add_argument("--method", choices=("new", "legacy"), default="new")
     ap.add_argument("--knob", action="append", default=[], help="NAME=VALUE: a ratings constant, e.g. SURE=2.5")
     ap.add_argument("--json", help="append the summary to this file (one JSON line)")
     ap.add_argument("--quiet", action="store_true")
@@ -822,7 +731,7 @@ def main(argv=None):
             knobs[k] = v
     dump = open(a.dump, "w", encoding="utf-8") if a.dump else None
     variants = VARIANTS if a.variants else None
-    out = run(a.players, a.days, a.seed, a.method, knobs, log=(lambda *x: None) if a.quiet else print, dump=dump,
+    out = run(a.players, a.days, a.seed, knobs, log=(lambda *x: None) if a.quiet else print, dump=dump,
               variants=variants)
     if dump:
         dump.close()

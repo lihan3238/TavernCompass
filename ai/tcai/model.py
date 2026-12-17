@@ -17,7 +17,7 @@ from torch import nn
 import torch.nn.functional as F
 
 UTILITY = torch.linspace(1.0, -1.0, 8)  # 1st .. 8th
-DAMAGE_BINS = 6  # 0, 1-3, 4-6, 7-10, 11-15, 16+ (arena.rs: damage_bin)
+DAMAGE_BINS = 6  # 0, 1-3, 4-6, 7-10, 11-15, 16+ (ai/arena/src/lib.rs: damage_bin)
 N_TOKENS = 2 + 7 + 10 + 8 + 16 + 7
 
 

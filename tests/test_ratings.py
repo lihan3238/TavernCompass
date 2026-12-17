@@ -134,7 +134,7 @@ class RatingTest(unittest.TestCase):
 
 def comp(cid, core, parent="", day="2026-12-01", likes=0):
     """A guide as the ratings see it."""
-    return SimpleNamespace(id=cid, core=list(core), parent=parent, day=day, likes=likes, lost=[])
+    return SimpleNamespace(id=cid, core=list(core), parent=parent, day=day, likes=likes, lost=[], extra=[])
 
 
 def rating(g, cid, delta=0.0, sd=0.3, games=100):

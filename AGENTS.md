@@ -4,8 +4,8 @@
 
 ## 硬约束
 
-- **只读日志、本机文件和游戏内存，不写内存，不注入，不干预客户端的连接。** 唯一写的是炉石的日志设置：启动时像 HDT 和 Firestone 一样，把 `log.config` 的 `[Power]` 和 `client.config` 的 `[Log] FileSizeLimit.Int=-1` 写好，只改这几个键（`logwatch.fix_log_config`，用户 2026-12-17 同意）。对局状态来自 `Power.log`。内存只用 `memory.py` 读（进程只开 `PROCESS_VM_READ`），只读游戏界面上显示、日志里没有的：本局 5 个种族、局末分数；像 Firestone 那样不读游戏不给玩家看的（比如 `m_raceCounts`）。加读别的东西前先确认游戏界面上显示它。玩家关掉读内存（`read_memory`）时，分数只来自 HDT 写的 `%APPDATA%\HearthstoneDeckTracker\BgsLastGames.xml`。
-- **不用未授权的统计**：HSReplay 和 Firestone 的数据（static.zerotoheroes.com）条款要求书面许可，炉石盒子没有接口。全局英雄、饰品、流派统计只来自玩家自己的 `hero_stats.json`（格式见 README）或社区节点；其余统计只用本机战绩。
+- **只读日志、本机文件和游戏内存，不写内存，不注入，不干预客户端的连接。** 唯一写的是炉石的日志设置：启动时像 HDT 和 Firestone 一样，把下面“日志文件”一条里的那几个键写好，只改它们（`logwatch.fix_log_config`，用户 2026-12-17 同意）。对局状态来自 `Power.log`。内存只用 `memory.py` 读（进程只开 `PROCESS_VM_READ`），只读游戏界面上显示、日志里没有的：本局 5 个种族、局末分数；像 Firestone 那样不读游戏不给玩家看的（比如 `m_raceCounts`）。加读别的东西前先确认游戏界面上显示它。玩家关掉读内存（`read_memory`）时，分数只来自 HDT 写的 `%APPDATA%\HearthstoneDeckTracker\BgsLastGames.xml`。
+- **不用未授权的统计**：HSReplay 和 Firestone 的数据（static.zerotoheroes.com）条款要求书面许可，炉石盒子没有接口。全局英雄、饰品、流派统计只来自玩家自己的 `hero_stats.json`（格式见 `docs/protocol.md`）或社区节点；其余统计只用本机战绩。
 - **参考项目**（浅克隆到临时目录读，不放进本仓库，不运行里面的代码，不照抄无许可或 GPL 代码）：
   - Firestone（Zero-to-Heroes/firestone）无许可证，只读思路；它的日志转事件层 hs-game-converter-csharp-port 是 MIT；模拟器 `@firestone-hs/simulate-bgs-battle` 保留所有权利。
   - HDT 和 HSTracker 官方仓库已改为保留所有权利；参考 MIT 时期的分支：HDT 用 jbzdarkid/Hearthstone-Deck-Tracker（v1.60.7），HSTracker 用 Archer222arc/HSTracker（v3.7.1）和 BubbleCal/HSTracker。
@@ -17,7 +17,7 @@
   - 不截玩家的桌面。看浮窗用 `tools/preview.py` 在本机出图；要看游戏画面时让玩家自己截。
   - 不读 HDT 的 `hsreplay_oauth`、`tier7_trial`、`upload_token_history.txt`。`BgsLastGames.xml` 的 `Player` 属性是账号编号，不打印、不入库、不上传。
   - 日志里有玩家的 BattleTag：任何打印日志行的命令都先遮掉（`sed -E 's/[^ =\[]+#[0-9]+/<ME>/g'`），或者经我们的解析器只打印需要的字段。进仓库的夹具必须先过 `tools/make_fixture.py`。
-  - 上传给节点的只有 `share.game_record` 里的字段（README 列出）；加字段先想清楚能不能认出人，并同步改 README、`docs/protocol.md` 和节点的 `check_record`。
+  - 上传给节点的只有 `share.game_record` 里的字段（`docs/protocol.md` 列出）；加字段先想清楚能不能认出人，并同步改 `docs/protocol.md` 和 `commons/items.py` 的 `check_record`。
 - **攻略**：别人的攻略只供导入者自用；进社区节点或仓库的 `guides/` 要作者本人发布并声明许可（仓库里只收 CC0）。B 站专栏网页和接口都挡自动抓取，不要绕：让玩家把配图存到本机，读图后按攻防、星级和卡牌描述在卡牌表里核对卡名，再生成攻略文件。
 
 ## 检查
@@ -27,7 +27,7 @@
 - 动了解析或状态的改动，用改前改后的代码跑同一批日志比对输出（战斗输入、回合记录、名次、对手）。
 - Windows 上才有的代码路径（`IS_WIN` 分支、窗口句柄）Linux 测试跑不到：这类改动在 Linux 上至少要让同一段 Python 逻辑执行一遍（例如 `overlay.restack` 在平台判断前先读窗口状态），在 Windows 上跑起来后马上看 `%APPDATA%\TavernCompass\error.log`。Tk 回调里的异常不会让程序退出，但会让那个 `after` 循环停掉，所以循环体都包在 try 里再重新排程。
 - 新情形（Duos、投降、英雄重随、观战等）先用 `make_fixture.py` 把那局做成匿名夹具，再加测试。
-- 在另一台 Windows 上实测的脚本在 `tools/remote/`（见那里的 README）：`postgame.sh` 每局比较本程序、hslog 和 HDT 的名次、英雄、终局阵容、分数（hslog 的名次读的是同一个标签，不算独立；HDT 没开时没有真值，出局时排行榜 1–8 应互不冲突），`tools/review.py` 报按住了几场战斗、有没有超时，`tools/simeval.py` 报模拟准不准。只在不打对局时重启浮窗（会从头重读当前日志，画面会闪）。
+- 在另一台 Windows 上实测的脚本在 `tools/remote/`（见那里的 README）。`postgame.sh` 的对照里 hslog 的名次读的是同一个标签，不算独立；HDT 没开时没有真值，出局时排行榜 1–8 应互不冲突。`tools/review.py` 报按住了几场战斗、有没有超时，`tools/simeval.py` 报模拟准不准。
 
 ## 已验证的日志规律
 
@@ -87,23 +87,23 @@
 - 两种用法（`sim.OddsWorker`，后台线程，只算最新一次）：战斗动画中用当场真实阵容；买牌阶段用你现在的阵容对下个对手上次交手时的阵容，只在那阵容不超过 2 回合时（`SIM_MAX_AGE`：更旧的阵容 11 场里 5 场说必胜实际输了）。
 - 刷新概率（`pool.py`，攻略块的“刷一次”）：卡池份数按 hearthstone.wiki.gg（设计师 2024 年的推文：随从 1–7 级每种 15/15/13/11/9/7/5 份，金色占 3 份；商店 1 级 3 个随从，2、4、6 级各加 1），减去看得到的（自己的场面和手牌、对手上次的阵容），按不放回抽样算。看不到的被拿走的份数会让真实概率更低：算出的是上限。
 - 准确率看 `tools/simeval.py`（开战时真实阵容：最可能的结果约九成猜对）；没猜对的多是按印刷数值跑的卡（`simeval` 末尾列出）。
-- 出牌建议（`sim/src/recruit.rs`、`advise.rs`）：网络在 `ai/` 训练，`ai/tcai/export.py` 导出成 `ai/advisor.safetensors`（不进 git；发布和部署时放在 bgsim.exe 旁边，没有它浮窗就不给建议），导出后用 `--check` 核对 bgsim 和 PyTorch 的输出。引擎还原不了的：异常规则、酒馆随从的全局加成（只还原了元素的）、饰品和任务的进度、对手的神明大小。搜索预算 400 ms 单核（`sim.AdviceWorker`）。同一台机器上 Windows 版的前向比 WSL 里慢约 1.5 倍；以前慢 2.7–3.4 倍，多出来的都是 mingw 的 `expf`（比 glibc 的慢 15 倍，`net.rs` 因此用自己的 `exp`）。
+- 出牌建议（`sim/src/recruit.rs`、`advise.rs`）：网络在 `ai/` 训练，`ai/tcai/export.py` 导出成 `ai/advisor.safetensors`（不进 git；发布和部署时放在 bgsim.exe 旁边，没有它浮窗就不给建议），导出后用 `--check` 核对 bgsim 和 PyTorch 的输出。引擎还原不了的：异常规则、酒馆随从的全局加成（只还原了元素的）、饰品和任务的进度、对手的神明大小。搜索预算 400 ms 单核（`sim.AdviceWorker`）。同一台机器上 Windows 版的前向比 WSL 里慢约 1.5 倍；mingw 的 `expf` 比 glibc 的慢 15 倍，所以 `net.rs` 用自己的 `exp`。
 - 本局推演（`sim/src/plan.rs`、`sim.PlanWorker`）：有网络时右边竖条默认显示它，不显示手写攻略（菜单里可换回，bgsim 出错时也退回攻略）。网络从当前招募阶段自己打 16 局到终局，前向占 99% 的时间：一次单核 2–7 秒，Windows 上 3–11 秒（一局 40–140 次前向，批量跑也只快 1.5 倍：矩阵乘法已经接近单核峰值）。所以每回合只问一次，在日志进入买牌阶段时（画面还要演 12–45 秒战斗），用单独的 bgsim 进程，不让出牌建议等。对手先按机器人的打法补上没交过手的回合（`catch_up`），不补时推演太乐观。名次分布和前四比例只进 bgsim 的输出和 trace（评估用），不上界面：那是预测，而且前期不准（对手的英雄技能还不知道，推演里没有；现在的网络拿厨师曲奇从第 1 回合推演前四 0%，那局实际第 1）。
 
 ## 社区数据与攻略
 
-- 运行时数据在 `%APPDATA%\TavernCompass\`：`games.sqlite`、`commons.sqlite`（社区集合）、`identity.json`（本机钥匙，不外传）、`community_stats.json`、`config.json`、`error.log`、`update.log`、`guides\`（`社区\` 子目录由同步程序维护，文件名是攻略编号）、`logs\`（每局匿名化的日志，`gamelog.Keeper`）。
-- 攻略按内容寻址（`guides.comp_id`）：同一文本处处同号，`GuideBook` 按编号去重（玩家的、社区的、程序附带的 `guides/` 依次优先），被别的攻略 `基于` 的不再用。改 `comp_id` 的归一化会改掉所有编号，等于让全网攻略换名：不要改。
+- 运行时数据在 `%APPDATA%\TavernCompass\`：`games.sqlite`、`commons.sqlite`（社区集合）、`identity.json`（本机钥匙，不外传）、`community_stats.json`、`comp_ratings.json`、`config.json`、`error.log`、`update.log`、`guides\`（`社区\` 子目录由同步程序维护，文件名是攻略编号）、`logs\`（每局匿名化的日志，`gamelog.Keeper`）、`cards\`（卡图，`cardart.py`）。
+- 攻略按内容寻址（`guides.comp_id`）：同一文本处处同号，`GuideBook` 按编号去重（玩家的、社区的、程序附带的 `guides/` 依次优先），还没有评级时，被别的攻略 `基于` 的让位。改 `comp_id` 的归一化会改掉所有编号，等于让全网攻略换名：不要改。
 - 社区数据是带签名的条目组成的集合（`taverncompass/commons/`，只用标准库，浮窗和节点共用；协议见 `docs/protocol.md`，设计取舍见 `docs/decentralization.md`）。各处的结果必须一致：凡是二选一都留编号小的，`check` 只看条目本身和收到的日期；判定有效性的代码（签名、正文规则、合并规则）一改，旧副本和新副本就会分叉，所以要改就提升条目版本 `v`。对局用每局推出的一次性钥匙签名（`Identity.for_game`），不要改成主钥匙：那会让一个玩家的所有对局可被关联。
-- 统计和攻略评级在 `ItemStore` 和 `ratings.py` 里算，浮窗用自己的副本加本机对局算（`Sync.write_ratings`），不用节点算的数。浮窗的副本只有最近 28 天对局里按编号抽的样本（`OverlayStore`，见 `docs/protocol.md`）：所有浮窗必须用同一条抽样规则，改它会改掉每个浮窗的数，但不改什么条目有效。评级按第 6、8、10、12 回合的阵容认流派（六成核心卡；对上一样多的攻略都算，抄本抢不走原篇的对局），和同一回合在走攻略的人比，不按终局阵容排：终局阵容只看得到活到最后的人，越晚成型的流派越虚高。评级只读每天按编号抽的约 1000 局（`ItemStore.records`），计算量和社区大小无关。每篇攻略单独评级，并得到状态：在用，或淘汰（退环境、偏弱、没人走、不成套、有更好版本）；淘汰每次从数据重算，不是删除。浮窗只同步和推荐在用的社区攻略，玩家自己的攻略总是显示，淘汰了标出原因。这些规则和参数都在 `tools/guidesim.py` 的模拟社区里量过，改之前先跑它比较（`tests/test_ratings.py`，`docs/comp-rating.md`）。管理（`hide`、`block`）只管本机的副本，不传播删除。
+- 统计和攻略评级在 `ItemStore` 和 `ratings.py` 里算，浮窗用自己的副本加本机对局算（`Sync.write_ratings`），不用节点算的数。浮窗的副本只有最近 28 天对局里按编号抽的样本（`OverlayStore`，见 `docs/protocol.md`）：所有浮窗必须用同一条抽样规则，改它会改掉每个浮窗的数，但不改什么条目有效。评级的做法（按地标回合的阵容认流派，和同一回合在走攻略的人比，每篇单独评级并定状态，淘汰每次从数据重算、不是删除）和参数见 `docs/comp-rating.md`，都在 `tools/guidesim.py` 的模拟社区里量过，改之前先跑它比较（`tests/test_ratings.py`）。管理（`hide`、`block`）只管本机的副本，不传播删除。
 - **真实对局进训练**全在程序里完成，不靠开发脚本：浮窗存下每局的匿名日志，同步线程用 `trace.py` 提取决策轨迹，开了上传就作为 `trace` 条目传给节点；训练端 `ai/tcai/pull.py` 从节点拉，`tcai.human` 经 bgsim 的 `replay` 核对后转成样本。改了 `trace.from_log` 的输出就加大 `trace.VERSION`：浮窗更新后会用存着的日志重新提取、重新上传。
 - 浮窗端（`share.py`）的同步线程总在跑（算统计、写社区攻略），默认连项目的公共节点 https://bg.lihan3238.com（`config.DEFAULT_NODES`，跑在维护者的服务器上，经 Cloudflare），`config.json` 的 `nodes` 写了就用它，写空表就不联网，菜单里的“断开社区站”就是写空表（另两处联网：悬停卡名时从 HearthstoneJSON 下卡图，`cardart.py`；自动更新，`update.py`。都可以在菜单里关）；上传默认开（`share_enabled`，用户 2026-12-17 定的：各客户端的对局都作为数据来源），配置里还没有这个键时，空闲面板提示一次并写进配置；`--share-preview` 打印将要上传的内容。测试里用 `items.DIFFICULTY` 降低工作量。
-- 浮窗每次从节点交换听说的节点里随机挑一个拉，配置的节点只在它不行时、和至少每 6 小时拉一次；自己的条目只推给配置的节点，知道的节点也只介绍给它们（`POST /api/v2/announce`）：随便挑的节点能按来源地址把一个玩家的对局串起来。节点的公开 `GET` 会被浏览器和 CDN 缓存 60 秒（`app.CachePolicy`），随访问者变的 `GET` 要自己设 `private`。
+- 浮窗怎么挑节点拉取、推送、介绍节点写在 `share.py` 开头；自己的条目只推给配置的节点：随便挑的节点能按来源地址把一个玩家的对局串起来。节点的公开 `GET` 会被浏览器和 CDN 缓存 60 秒（`app.CachePolicy`），随访问者变的 `GET` 要自己设 `private`。
 - 仓库的 `guides/` 是种子攻略（CC0）：`匿名.txt` 是一位玩家自拟的 17 个流派，`Claude.txt` 是 2 个按卡牌文本、对照实战前三名阵容写的，`推演.txt` 是 10 篇用 `tools/complab.py` 推演改的新版本（`基于` 原篇，评级都是“待验证”）。推演的机器人打不好靠发动循环的流派（亡灵挤爆、刀剑收藏家海盗、进击野猪），这些不按推演改；它按手牌顺序摆站位，卡单顺序会改变结果（吞噬恶魔里邪火咒龙排第一和第三差一倍），比较卡单时固定顺序。只按卡牌文本空想的流派试过 4 个，在实战阵容里一次都没出现过：新写的先拿 `tools/` 外的对局数据对一遍，与玩家攻略重复的不写。
 
 ## 待做（按价值排序）
 
-1. **模拟输入还缺的**：饰品和任务奖励的进度计数（只传了持有哪些）、英雄技能的数值（`power_data` 已传，引擎只认 `sim/src/main.rs` 的 `POWER_DATA` 里映射过的）、异常规则；对手阵容只取 `NUM_TURNS_IN_PLAY` ≤ 1 的随从（Firestone 的做法）。
+1. **模拟输入还缺的**：饰品和任务奖励的进度计数（只传了持有哪些）、英雄技能的数值（`power_data` 已传，引擎只认 `sim/src/side.rs` 的 `POWER_DATA` 里映射过的）、异常规则；对手阵容只取 `NUM_TURNS_IN_PLAY` ≤ 1 的随从（Firestone 的做法）。
 2. **计数**还缺要按卡认的：雏龙、体积扩大器、甲虫、永恒骑士、星元自动机的下一只多大、娜迦的法术计数（tag 3809）。
 3. **悬停卡补全**：对手的神明（`SecretDeityDnt` 的 `BACON_EVOLUTION_CARD_ID`）、投降或掉线（tag 3479）、饰品和任务奖励。
 4. **边界情形实测**：Duos（`GT_BATTLEGROUNDS_DUO*`，名次按队伍 1–4；排行榜位置 = 队伍名次 × 2 − `BACON_DUO_PLAYER_FIGHTS_FIRST_NEXT_COMBAT`）、投降后 HDT 记的名次（第一次是 HDT 没开时）、英雄重随（同一实体 `CHANGE_ENTITY` 换卡，`BACON_NUM_MULLIGAN_REFRESH_USED`）、观战。
@@ -112,4 +112,4 @@
 7. **对局可信度**：签名只防篡改不防编造。在同一大厅的多个上传者之间交叉核对（名次、英雄互不冲突），没人核对的大厅降权。
 8. **去中心化的下一步**（`docs/decentralization.md`）：浮窗的管理界面（下架、屏蔽钥匙）、DHT 节点发现、数据包分享码。
 
-不做：悬停是哪个头像（读内存也能拿到，光标位置已经够用）、全局英雄/饰品/任务/流派统计、对手昵称和分数、Duos 队友阵容、"断线重连"跳过动画（在干预连接）、时空扭曲倒计时和时空币（游戏自己显示）。
+不做：悬停是哪个头像（读内存也能拿到，光标位置已经够用）、对手昵称和分数、Duos 队友阵容、"断线重连"跳过动画（在干预连接）。

@@ -37,18 +37,15 @@ export async function post<T>(
 }
 
 /** The overlay's newest release as this site mirrors it (GET /api/v2/release/latest.json), or
- * null when it mirrors none: the full download for new players (with the Python it runs on), or
- * the update when the release has no full download. The overlay checks the signature itself; the
- * page only needs the file name to link to. */
+ * null when it mirrors none: the full download for new players (with the Python it runs on). The
+ * node serves only a manifest that passes update.manifest_body, and the overlay checks the
+ * signature itself; the page only needs the file name to link to. */
 export async function release(f: Fetch): Promise<Release | null> {
 	try {
 		const r = await f('/api/v2/release/latest.json', { headers: { accept: 'application/json' } });
 		if (!r.ok) return null;
 		const body = JSON.parse((await r.json()).body);
-		const zip = body.full ?? body;
-		if (typeof body.version !== 'string' || typeof zip.file !== 'string' || /[/\\]/.test(zip.file))
-			return null;
-		return { version: body.version, file: zip.file, size: Number(zip.size) || 0 };
+		return { version: body.version, file: body.full.file, size: body.full.size };
 	} catch {
 		return null;
 	}
