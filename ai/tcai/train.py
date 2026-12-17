@@ -37,6 +37,17 @@ LIVE_RULES = json.dumps({"timewarp_enabled": True, "lesser_trinket_turn": 0, "gr
 BUCKETS = (256, 1024, 4096)  # inference batch sizes (padded): few shapes, so CUDA graphs fit
 
 
+F16_MAX = 65504.0
+
+
+def finite(x):
+    """Observations come in float16, where a number past 65504 (a minion grown past about 655,000
+    Attack or Health in a long self-play game) is inf, and one inf turns the network's outputs to
+    NaN: that game's samples were all skipped, so the network never learned from the boards that
+    grow the most. Saturated instead (after symlog the difference is small)."""
+    return np.nan_to_num(x, nan=0.0, posinf=F16_MAX, neginf=-F16_MAX)
+
+
 class Buffer:
     """The last `size` decisions, in host memory as the arena hands them over."""
 
@@ -56,7 +67,7 @@ class Buffer:
         rows = (self.i + np.arange(n)) % self.size
         if n == 0:
             return rows
-        self.floats[rows] = np.frombuffer(s["floats"], np.float16).reshape(n, -1)
+        self.floats[rows] = finite(np.frombuffer(s["floats"], np.float16).reshape(n, -1))
         self.cards[rows] = np.frombuffer(s["cards"], np.uint16).reshape(n, -1).astype(np.int16)
         self.masks[rows] = np.frombuffer(s["masks"], np.uint8).reshape(n, -1).astype(bool)
         self.policy[rows] = np.frombuffer(s["policy"], np.float16).reshape(n, -1)
@@ -113,6 +124,7 @@ class Human:
             return
         cat = {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
         held = cat.pop("held")
+        cat["floats"] = finite(cat["floats"])
         self.train = {k: v[~held] for k, v in cat.items()}
         self.held = {k: v[held] for k, v in cat.items()}
         print(json.dumps({"human": {"games": len(seen), "train": len(self.train["action"]), "held": len(self.held["action"])}}), flush=True)
@@ -145,7 +157,7 @@ class Human:
 
 def to_dev(d, L, dev):
     n = d["n"]
-    f = torch.from_numpy(np.frombuffer(d["floats"], np.float16).reshape(n, L["OBS_FLOATS"])).to(dev).float()
+    f = torch.from_numpy(finite(np.frombuffer(d["floats"], np.float16).reshape(n, L["OBS_FLOATS"]))).to(dev).float()
     c = torch.from_numpy(np.frombuffer(d["cards"], np.int16).reshape(n, L["OBS_CARDS"])).to(dev).long()
     return f, c
 
@@ -286,6 +298,9 @@ def main():
     ap.add_argument("--gpu-mem", type=float, help="cap on this process's share of GPU memory (a GPU that also runs a game)")
     ap.add_argument("--human", help="real players' decisions (tcai.human's output directory)")
     ap.add_argument("--human-frac", type=float, default=0.1, help="share of each batch from --human")
+    ap.add_argument("--place-smoothing", type=float, default=0.1,
+                    help="label smoothing of the placement targets: the value head recognizes self-play games "
+                         "it was shown and is sure of their placement; new positions pay for that certainty")
     ap.add_argument("--human-value", type=float, default=4.0, help="weight of a real game's sample in the value losses")
     args = ap.parse_args()
 
@@ -392,7 +407,7 @@ def main():
             if h:
                 keep[-h:] = args.human_value
                 tw[-h:] = args.human_value
-            vl = (F.cross_entropy(v.float(), place, reduction="none") * keep).sum() / keep.sum().clamp(min=1)
+            vl = (F.cross_entropy(v.float(), place, reduction="none", label_smoothing=args.place_smoothing) * keep).sum() / keep.sum().clamp(min=1)
             dl = (F.cross_entropy(d.float(), dmg, reduction="none") * keep).sum() / keep.sum().clamp(min=1)
             # TD(lambda) target for the expected utility, on every sample: it differs from position to
             # position within a game, so it cannot be met by recognizing the game.
