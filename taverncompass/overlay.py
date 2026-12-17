@@ -336,6 +336,10 @@ class Overlay:
         if IS_WIN and self.hwnd:
             # Tk's deiconify can activate the window and take keyboard focus from the game.
             if visible:
+                # Tk moves a window when idle, and showing it first makes Tk take the old place as
+                # the one asked for: the move is lost, and a shop mark shown again sat where the last
+                # one was, a card off (2026-12-17). So the move asked for while hidden is made now.
+                self.root.update_idletasks()
                 user32.ShowWindow(self.hwnd, SW_SHOWNOACTIVATE)
                 user32.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
             else:

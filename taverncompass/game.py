@@ -480,6 +480,10 @@ class Tracker:
         if tag in ("ZONE", "CONTROLLER", "CARDTYPE"):
             self._track_minion(e)
             self._track_deity(e)
+        elif tag == "ZONE_POSITION" and e.id in self._minions:
+            # A refreshed shop's cards are created first and placed after, one TAG_CHANGE each: the
+            # row's order (where its cards are marked) changes with no card coming or going.
+            self._board_changed = True
         hero = self._local_hero(game)
         if hero is not None and e.id == hero.id and tag == "PLAYER_TECH_LEVEL" and new.isdigit() and int(new) != bg.tier:
             bg.tier = int(new)
