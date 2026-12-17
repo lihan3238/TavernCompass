@@ -200,14 +200,23 @@ class Sync(threading.Thread):
             games.add_traces(path.name, size, trace.VERSION, found)
 
     def write_ratings(self, games, commons: ItemStore) -> None:
-        """Rate every comp the overlay knows from the commons' games and our own (the same lobby
-        from both counts once), for the guide panel (GuideBook.ratings_path)."""
+        """Rate every guide of the commons and every comp in the player's and the program's files,
+        together, from the commons' games and our own (the same lobby from both counts once): the
+        ratings and statuses for the guide panel (GuideBook.ratings_path). Then mirror the
+        community guides that are not retired into the guide folder."""
         records = commons.records() + [game_record(r) for r in games.rows() if r["placement"]]
-        rated = ratings.rate(records, self.book.everything)
+        community = commons.guide_comps()
+        comps = {c.id: c for c in community}
+        for c in self.book.everything:
+            comps.setdefault(c.id, c)  # the player's own and the program's seeds the commons has not
+        rated = ratings.rate(records, comps.values())
         path = self.book.ratings_path
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps({cid: r.as_dict() for cid, r in rated.items()}, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, path)
+        if self.guides_dir is not None:
+            self.save_guides([{"id": c.id, "text": commons.guide_text(c.id)} for c in community
+                              if c.id in rated and rated[c.id].status == "active"])
 
     @property
     def nodes(self) -> list[str]:
@@ -280,12 +289,11 @@ class Sync(threading.Thread):
         tmp = self.stats_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(stats, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, self.stats_path)
-        if self.guides_dir is not None:
-            self.save_guides([{"id": g["id"], "text": commons.guide_text(g["id"])}
-                              for g in commons.best_versions() if not g["expired"]])
+        if self.guides_dir is not None and self.book is None:  # with a book, write_ratings mirrors what it keeps
+            self.save_guides([{"id": g["id"], "text": commons.guide_text(g["id"])} for g in commons.active_guides()])
 
     def save_guides(self, guides: list) -> None:
-        """Mirror the commons' current guides as <comp id>.txt; files of guides no longer listed go."""
+        """Mirror the community guides as <comp id>.txt; files of guides no longer listed go."""
         self.guides_dir.mkdir(parents=True, exist_ok=True)
         keep = set()
         for g in guides:

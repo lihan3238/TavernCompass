@@ -78,6 +78,7 @@ SLOW = 10  # the slow results stand this many times fresh_for
 SHARDED = ("game", "trace")  # their day buckets split 16 ways by the item id's last hex digit
 SAMPLE_DAYS = 28  # an overlay keeps the games of this many days (a rating weighs a 4-week-old game a quarter at most)
 SAMPLE_GAMES = 2500  # and of a busy day about this many at most (OverlayStore)
+RATE_GAMES = 1000  # games of a day the guide ratings read at most (records; tools/guidesim.py measured it)
 MIN_GAMES = 300  # below this the latest build's stats also take in earlier builds
 # One row per game seat (lobby, hero, place): two players claiming the same seat count once
 SEATS = "SELECT MIN(id) FROM games GROUP BY lobby, hero, place"
@@ -126,6 +127,15 @@ def slot(iid: str) -> int:
     """Where an item falls in an overlay's sample of a day's games, 0-255, from the id's last two hex
     digits (the last one counts most: 16 slots or more are whole buckets)."""
     return int(iid[-1], 16) * 16 + int(iid[-2], 16)
+
+
+def day_share(n0: int, budget: int) -> int:
+    """The largest power of two up to 256 whose slots hold about `budget` games of a day that has n0
+    games in slot 0 (a 256th of the day): those with slot(id) below it."""
+    m = 256
+    while m > 1 and m * n0 > budget:
+        m //= 2
+    return m
 
 
 def sample_tails(share: int) -> list[str]:
@@ -609,57 +619,73 @@ class ItemStore:
         return row[0] if row else None
 
     def records(self) -> list[dict]:
-        """The body of every game item kept, the part the comp ratings learn from (ratings.rated_part)."""
-        return self._cached("records", lambda: [ratings.rated_part(_unpack(d)["b"]) for (d,) in self.db.execute(
-            "SELECT data FROM items WHERE kind = 'game'")], slow=True)
+        """What the guide ratings learn from (ratings.rated_part): the games of the SAMPLE_DAYS days
+        up to the newest one, and of each day those below the share that keeps RATE_GAMES of them,
+        chosen like an overlay's sample (OverlayStore). So a node and the overlays holding those
+        games rate the same ones, and rating costs the same however many games a day the community
+        plays."""
+        def make():
+            newest = self.db.execute("SELECT MAX(day) FROM items WHERE kind = 'game'").fetchone()[0]
+            if not newest:
+                return []
+            cut = (date.fromisoformat(newest) - timedelta(days=SAMPLE_DAYS - 1)).isoformat()
+            n0 = dict(self.db.execute("SELECT day, COUNT(*) FROM items WHERE kind = 'game' AND day >= ?"
+                                      " AND substr(id, 63) = '00' GROUP BY day", (cut,)).fetchall())
+            return [ratings.rated_part(_unpack(d)["b"]) for iid, day, d in self.db.execute(
+                "SELECT id, day, data FROM items WHERE kind = 'game' AND day >= ?", (cut,))
+                if slot(iid) < day_share(n0.get(day, 0), RATE_GAMES)]
+        return self._cached("records", make, slow=True)
+
+    def guide_comps(self) -> list:
+        """Every guide, one per text (its first publisher's copy: the smallest item id), parsed, with
+        the day it was published and its likes: what the ratings judge (taverncompass.ratings)."""
+        return self._cached("guide_comps", self._guide_comps)
+
+    def _guide_comps(self) -> list:
+        likes = dict(self.db.execute("SELECT guide, COUNT(DISTINCT author) FROM likes GROUP BY guide").fetchall())
+        out = []
+        for cid, text, day in self.db.execute("SELECT cid, text, day FROM guides"
+                                              " WHERE id IN (SELECT MIN(id) FROM guides GROUP BY cid)"):
+            found = parse_guide(text)
+            if found:
+                c = found[0]
+                c.id, c.day, c.likes = cid, day, likes.get(cid, 0)
+                out.append(c)
+        return out
 
     def guides(self) -> list[dict]:
-        """Every guide (one row per text, its first publisher: the smallest item id) with its likes,
-        versions and its line's rating (taverncompass.ratings: learned from the game records);
-        best first: rated ones by their rating, then by likes, then the newest. A guide is expired
-        when one of its core cards has left the current shop pool (a new season). A revision
-        ("基于") belongs to its parent's line, and shares its rating."""
+        """Every guide (one row per text, its first publisher) with its likes, versions, rating and
+        status (taverncompass.ratings: learned from the game records; retired with a reason); best
+        first: active ones before retired ones, rated ones by their rating, then by likes, then the
+        newest. A revision ("基于") is listed with the other versions of its line (`root`)."""
         return self._cached("guides", self._rank_guides, slow=True)
 
     def _rank_guides(self) -> list[dict]:
-        pool = {name for _cid, name, *_ in cards.pool()}
-        likes = dict(self.db.execute("SELECT guide, COUNT(DISTINCT author) FROM likes GROUP BY guide").fetchall())
-        rows = self.db.execute(
-            "SELECT g.cid, g.author, g.author_name, g.name, g.season, g.license, g.parent, g.text, g.day, i.rowid"
+        rows = {r[0]: r for r in self.db.execute(
+            "SELECT g.cid, g.author, g.author_name, g.license, g.parent, i.rowid"
             " FROM guides g JOIN items i ON i.id = g.id"
-            " WHERE g.id IN (SELECT MIN(id) FROM guides GROUP BY cid)").fetchall()
-        parents = {r[0]: r[6] for r in rows}
-        comps = {}
-        for cid, *_rest in rows:
-            c = parse_guide(_rest[6])[0]
-            c.id = cid
-            comps[cid] = c
-        rated = ratings.rate(self.records(), comps.values())
+            " WHERE g.id IN (SELECT MIN(id) FROM guides GROUP BY cid)").fetchall()}
+        comps = [c for c in self.guide_comps() if c.id in rows]
+        rated = ratings.rate(self.records(), comps)
         out = []
-        for cid, key, author, name, season, lic, parent, text, day, seq in rows:
-            c = comps[cid]
-            r = rated.get(cid) or ratings.Rating(cid)
-            out.append({"id": cid, "key": key, "author": author, "name": name, "season": season, "license": lic,
-                        "day": day, "parent": parent if parent in parents else "", "root": r.line,
+        for c in comps:
+            _cid, key, author, lic, parent, seq = rows[c.id]
+            r = rated.get(c.id) or ratings.Rating(c.id)
+            out.append({"id": c.id, "key": key, "author": author, "name": c.name, "season": c.season, "license": lic,
+                        "day": c.day, "parent": parent if parent in rows else "", "root": r.line,
                         "tribes": c.tribes, "core": c.core, "extra": c.extra, "heroes": c.heroes,
-                        "timing": c.timing, "rating": c.rating, "likes": likes.get(cid, 0),
-                        **{k: v for k, v in r.as_dict().items() if k != "line"},
-                        "expired": any(n not in pool for n in c.core),
-                        "gone": [n for n in c.core if n not in pool], "seq": seq})
-        out.sort(key=lambda g: (g["expired"], g["tier"] is None, g["delta"] if g["tier"] else 0, -g["likes"], -g["seq"]))
+                        "timing": c.timing, "rating": c.rating, "likes": c.likes, **r.as_dict(),
+                        "turns": r.turns, "places": r.places, "final_places": r.final_places, "seq": seq})
+        out.sort(key=lambda g: (g["status"] == "retired", g["tier"] is None, g["delta"] if g["tier"] else 0,
+                                -g["likes"], -g["seq"]))
         lines = Counter(g["root"] for g in out)
         for g in out:
             g["versions"] = lines[g["root"]]
         return out
 
-    def best_versions(self) -> list[dict]:
-        """The best-ranked version of each guide line (what overlays use)."""
-        seen, out = set(), []
-        for g in self.guides():
-            if g["root"] not in seen:
-                seen.add(g["root"])
-                out.append(g)
-        return out
+    def active_guides(self) -> list[dict]:
+        """The guides not retired, best first: what overlays offer."""
+        return [g for g in self.guides() if g["status"] == "active"]
 
     def liked(self, cid: str, author: str) -> bool:
         return bool(self.db.execute("SELECT 1 FROM likes WHERE guide = ? AND author = ?", (cid, author)).fetchone())
@@ -716,10 +742,7 @@ class OverlayStore(ItemStore):
         """Games of `day` are kept when slot(id) < this (of 256)."""
         n = self.db.execute("SELECT COUNT(*) FROM items WHERE kind = 'game' AND day = ? AND substr(id, 64) = '0'"
                             " AND substr(id, 63) = '00'", (day,)).fetchone()[0]
-        m = 256
-        while m > 1 and m * n > SAMPLE_GAMES:  # slot 0 holds about a 256th of the day
-            m //= 2
-        return m
+        return day_share(n, SAMPLE_GAMES)
 
     def keeps(self, kind: str, day: str, iid: str = "", own: bool = False, today: date | None = None) -> bool:
         if not super().keeps(kind, day, iid, own, today):

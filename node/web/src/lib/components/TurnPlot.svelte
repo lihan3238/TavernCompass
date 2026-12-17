@@ -21,7 +21,7 @@
 
 <div class="tp" bind:clientWidth={width}>
 	{#if width}
-		<svg {width} height={H} role="img" aria-label="各回合走上这个流派的人，比同回合活着的人好多少名">
+		<svg {width} height={H} role="img" aria-label="各回合走上这个流派的人，比同回合在走攻略的人好多少名">
 			{#each [-2, -1, 0, 1, 2] as t (t)}
 				<line
 					x1={x(t)}

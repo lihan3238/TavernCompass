@@ -36,7 +36,7 @@
 		<p class="eyebrow">玩家写的</p>
 		<h1>流派攻略</h1>
 		<p class="sub spaced num">
-			<span>{data.list.guides.length} 篇{data.filters.all ? '（含所有修改版）' : ''}</span>
+			<span>{data.list.guides.length} 篇{data.filters.all ? '（含淘汰的）' : ''}</span>
 			<span>有实战评级 {rated}</span>
 			<span>数据不足 {data.list.guides.length - rated}</span>
 		</p>
@@ -71,7 +71,7 @@
 				checked={data.filters.all}
 				onchange={(e) => set({ all: e.currentTarget.checked ? '1' : '' })}
 			/>
-			列出所有修改版
+			列出淘汰的
 		</label>
 	</div>
 	<div class="tribes" role="group" aria-label="种族">
@@ -103,12 +103,15 @@
 	<summary>评级怎么算</summary>
 	<ul class="dots">
 		<li>第 6、8、10、12 回合场上有这篇的 2 张以上核心卡，就算这个玩家在走这个流派</li>
-		<li>拿他的最终名次和同一回合还活着的人比：比他们平均好几名，负数是更好</li>
+		<li>拿他的最终名次和同一回合在走攻略的人比：比他们平均好几名，负数是更好</li>
 		<li>
 			局数少时评级往中间靠，免得几局运气好就排到前面；有效局数（两周前的一局算半局）到 15 给初步评级（带
 			?），到 50 定级
 		</li>
-		<li>一篇攻略和它的修改版共用一个评级，默认只列其中最好的那版</li>
+		<li>每篇攻略单独评级，核心卡一样的几篇共用同一批对局</li>
+		<li>
+			淘汰：核心卡退环境、数据显示明显偏弱、最近两周几乎没人走、核心卡很少一起出现，或同类（改自同一篇、核心卡大多相同）有明显更好的一篇；默认不列，数据变了会恢复
+		</li>
 		<li><a class="link" href={COMP_RATING}>完整算法</a></li>
 	</ul>
 </details>

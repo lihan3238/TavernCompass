@@ -1,9 +1,9 @@
 """Between games: waiting, the end of a game, the turn-by-turn review."""
 from __future__ import annotations
 
-from .. import cards
+from .. import cards, ratings
 from ..events import BgGame, RACE_ZH
-from .base import Cell, Panel, fmt_delta, place_style, record_text, result_text, sparkline, watched
+from .base import SEP, Cell, Panel, fmt_delta, place_style, record_text, result_text, sparkline, watched
 
 
 def waiting(status: str, problem: str | None = None, rating: int | None = None, guides=None,
@@ -60,12 +60,17 @@ def interrupted(game: BgGame) -> Panel:
 
 
 def guide_status(book) -> list[Cell]:
-    """Between games: how many comps were imported, and what in the files needs fixing."""
+    """Between games: how many comps were imported, which of the player's own the ratings retired
+    (taverncompass.ratings: they still show, marked), and what in the files needs fixing."""
     if book is None or (not book.comps and not book.errors):
         return []
     out = [Cell(f"攻略 {len(book.comps)} 个流派", "dim")] if book.comps else []
+    retired = [c for c in book.comps if c.learned and c.learned.get("status") == "retired"]
+    if retired:
+        shown = SEP.join(f"{c.name} {ratings.text(c.learned)}" for c in retired[:3]) + ("…" if len(retired) > 3 else "")
+        out.append(Cell(f"自己的淘汰 {len(retired)}{SEP}{shown}", "dim"))
     out += [Cell(e, "bad") for e in book.errors[:3]]
-    unknown = [(c.name, n) for c in book.comps for n in c.unknown]
+    unknown = [(c.name, n) for c in book.comps for n in c.unmatched()]
     if unknown:
         shown = "、".join(f"{n}（{c}）" for c, n in unknown[:4]) + ("…" if len(unknown) > 4 else "")
         out.append(Cell(f"认不出 {len(unknown)} 个名字：{shown}", "bad"))

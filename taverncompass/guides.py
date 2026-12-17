@@ -86,7 +86,11 @@ class Comp:
     id: str = ""  # comp_id of its text
     file: str = ""
     unknown: list = field(default_factory=list)  # names in the file that match no card
-    learned: dict | None = None  # its line's rating from the games (taverncompass.ratings, GuideBook.ratings_path)
+    lost: list = field(default_factory=list)  # core cards named that are no longer in the shop pool (also unknown)
+    day: str = ""  # when it was published (a community guide); "" for the player's own and the seeds
+    likes: int = 0  # a community guide's likes
+    own: bool = False  # read from the player's own folder (GuideBook)
+    learned: dict | None = None  # its rating and status from the games (taverncompass.ratings, GuideBook.ratings_path)
 
     @property
     def mentioned(self) -> set:
@@ -97,6 +101,12 @@ class Comp:
     def key(self) -> str:
         """Names the comp across re-reads of the files (a click picks it by this)."""
         return f"{self.file}|{self.name}"
+
+    def unmatched(self) -> list:
+        """Names in the file that match no card at all: the unknown ones less the cards that left
+        the pool (those retire the guide, taverncompass.ratings)."""
+        lost = {_key(n) for n in self.lost}
+        return [n for n in self.unknown if _key(n) not in lost]
 
 
 def comp_id(block: str) -> str:
@@ -116,9 +126,10 @@ def _key(name: str) -> str:
 
 @lru_cache(maxsize=1)
 def _index():
-    """Normalized name -> official name, per kind: pool cards, trinkets; and hero name -> card ids."""
+    """Normalized name -> official name, per kind: pool cards, trinkets, minions out of the pool;
+    and hero name -> card ids."""
     by_id, _ = cards._table()
-    pool, trinkets, heroes = {}, {}, {}
+    pool, trinkets, heroes, out = {}, {}, {}, {}
     for cid, row in by_id.items():
         name = row.get("name", "")
         if not name:
@@ -129,7 +140,11 @@ def _index():
             trinkets[_key(name)] = name
         elif row.get("type") == "HERO" and "_SKIN_" not in cid:
             heroes.setdefault(_key(name), []).append(cid)
-    return pool, trinkets, heroes
+        elif row.get("type") == "MINION":
+            out[_key(name)] = name
+    for k in pool:
+        out.pop(k, None)
+    return pool, trinkets, heroes, out
 
 
 def _resolve(name: str, table: dict):
@@ -195,7 +210,7 @@ def split(text: str) -> list[str]:
 
 
 def _build(raw: dict, defaults: dict, file: str) -> Comp:
-    pool, trinkets, heroes = _index()
+    pool, trinkets, heroes, out = _index()
     c = Comp(name=raw["name"], file=file)
     for k in FILE_KEYS:
         setattr(c, k, raw.get(k) or defaults.get(k, ""))
@@ -212,6 +227,8 @@ def _build(raw: dict, defaults: dict, file: str) -> Comp:
         for n in names(key):
             hit = _resolve(n, table)
             (getattr(c, key).append(hit) if hit else c.unknown.append(n))
+            if not hit and key == "core" and out.get(_key(n)):  # a card that left the pool (a new season)
+                c.lost.append(out[_key(n)])
     for n in names("heroes"):
         hit = _resolve(n, heroes)
         (c.heroes.extend(hit) if hit else c.unknown.append(n))
@@ -237,8 +254,10 @@ COMMUNITY_DIR = "社区"  # subfolder the community sync fills (taverncompass.sh
 class GuideBook:
     """The player's guide files, the community ones synced into its subfolder, and the guides
     that ship with the program (`builtin`): re-read when any file changes. One comp text read
-    from several places counts once, the player's copy first; a comp another loaded comp revises
-    ("基于") steps aside for it."""
+    from several places counts once, the player's copy first. A guide retired by the ratings
+    (taverncompass.ratings: card gone, weak, nobody plays it, a better version) is left out,
+    unless it is the player's own: those always show, with why. Before the first ratings, a comp
+    another loaded comp revises ("基于") steps aside for it."""
 
     def __init__(self, folder: Path, builtin: Path | None = None, ratings_path: Path | None = None):
         self.folder = Path(folder)
@@ -246,7 +265,7 @@ class GuideBook:
         self.ratings_path = Path(ratings_path) if ratings_path else None  # share.Sync writes it
         self._stamp = None
         self.comps: list[Comp] = []
-        self.everything: list[Comp] = []  # the revised versions too: a line's games count for all of it
+        self.everything: list[Comp] = []  # the retired ones too: the ratings judge them all together
         self.errors: list[str] = []
 
     def _files(self):
@@ -292,6 +311,7 @@ class GuideBook:
             if not found:
                 self.errors.append(f"{p.name}：没有找到“流派：”开头的段落")
             for c in found:
+                c.own = p.parent == self.folder
                 comps.setdefault(c.id, c)
         learned = {}
         if self.ratings_path:
@@ -303,8 +323,16 @@ class GuideBook:
             r = learned.get(c.id) if isinstance(learned, dict) else None
             c.learned = r if isinstance(r, dict) else None
         revised = {c.parent for c in comps.values()}
+
+        def shown(c):
+            if c.own:
+                return True
+            if c.learned and c.learned.get("status"):
+                return c.learned["status"] != "retired"
+            return c.id not in revised
+
         self.everything = list(comps.values())
-        self.comps = [c for c in comps.values() if c.id not in revised]
+        self.comps = [c for c in self.everything if shown(c)]
         return True
 
     def for_heroes(self, hero_ids) -> dict:
@@ -318,8 +346,9 @@ class GuideBook:
 
     def matches(self, lobby_races, owned_names, limit: int | None = 2, pinned: str | None = None,
                 absent=()) -> list[Match]:
-        """Comps whose tribes are all in the lobby, by core cards owned, then by the rating learned
-        from games (for those that have a tier), then in the files' order. Core cards of the tribes `absent` (ruled out of the lobby)
+        """Comps whose tribes are all in the lobby, by core cards owned (the player's own retired
+        ones after the rest), then by the share of the core owned, then by the rating learned from
+        games (for those that have a tier), then in the files' order. Core cards of the tribes `absent` (ruled out of the lobby)
         cannot come unless owned already: a comp that lost more than half its core to them is left
         out. The comp the player picked (`pinned`, a Comp.key) comes first whatever the lobby."""
         lobby = set(lobby_races)
@@ -336,6 +365,7 @@ class GuideBook:
                 continue
             m = Match(c, have, [n for n in lacking if n not in gone], gone)
             rated = c.learned.get("delta", 0.0) if c.learned and c.learned.get("tier") else 0.0
-            out.append((not first, -len(have), -(len(have) / m.core) if m.core else 0, rated, i, m))
-        out.sort(key=lambda r: r[:5])
-        return [r[5] for r in out[:limit]]
+            retired = bool(c.learned and c.learned.get("status") == "retired")  # the player's own, shown anyway
+            out.append((not first, -len(have), retired, -(len(have) / m.core) if m.core else 0, rated, i, m))
+        out.sort(key=lambda r: r[:6])
+        return [r[6] for r in out[:limit]]

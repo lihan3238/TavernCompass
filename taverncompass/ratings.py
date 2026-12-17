@@ -1,28 +1,44 @@
-"""Comp ratings learned from games (docs/comp-rating.md).
+"""Guide ratings and statuses learned from games (docs/comp-rating.md).
 
-A player follows a comp from the first landmark turn whose board holds at least MIN_CORE of its
-core cards and fits it better than any other comp line. Their final place is compared with the
-players alive at that same turn (and corrected for the hero), so a comp is not rated by the
-survivors who completed it. The mean of those residuals, shrunk towards 0 by PRIOR pseudo-games
-and weighted by age and build, gives a fixed-threshold tier once there is enough data.
+Every guide (one comp text) is rated on its own. A player follows a guide from the first landmark
+turn whose board holds MIN_SHARE of its core (MIN_CORE cards at least) and holds as many of its
+core cards as of any guide's; guides a board fits equally well all get that player, so a copy
+takes no games from the original. The player's final place is compared with the players who
+follow a guide at that same turn (corrected for the hero), so a comp is not rated by the
+survivors who completed it. The mean of those residuals, weighted by age and build and shrunk
+towards 0 by PRIOR pseudo-games, is the guide's rating, with a standard deviation that says how
+sure it is.
+
+Then each guide gets a status: active, or retired for a reason (`statuses`): a core card left the
+shop pool, the games say it is clearly weak, nobody has played it while the data was ample, its
+core cards come together no more than chance would put them, or another version of the same comp
+takes its place (a revision, an older copy, or a surely better one). Retiring hides nothing from
+the commons: the same data later can bring a guide back. tools/guidesim.py measured every rule
+and constant here against a simulated community whose truth is known.
 
 Input: game records as taverncompass.share.game_record writes them (uploaded ones from the
 commons, the overlay's own games), and comps (taverncompass.guides.Comp or anything with id,
-parent and core). Pure functions: the overlay and the nodes compute the same ratings.
+parent and core; optional: tribes, day, likes, lost, extra). Pure functions with every tie broken
+by the smaller id and ages counted from the newest day in the data: the overlay and the nodes
+compute the same ratings from the same data.
 """
 from __future__ import annotations
 
+import gc
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from itertools import combinations
 from datetime import date
 
 from . import cards
 from .events import base_hero_id
 
 LANDMARKS = (6, 8, 10, 12)  # turns a player is classified at
+TURNS = frozenset(t for turn in LANDMARKS for t in (turn - 1, turn))  # board turns that are read
 MIN_CORE = 2  # core cards on the board to follow a comp
-PRIOR = 40  # pseudo-games of an average result each comp starts with
+MIN_SHARE = 0.6  # and this share of its core
+PRIOR = 40  # pseudo-games of an average result each guide starts with
 HERO_PRIOR = 20
 HALF_LIFE = 14  # days
 MAX_BEHIND = 2  # builds behind the newest that still count
@@ -30,10 +46,25 @@ UNSETTLED = 0.5  # weight of a place read off the leaderboard while that player 
 MIN_PRELIM, MIN_FIRM = 15, 50  # effective games for a tentative ("T1?") and a firm tier
 FINAL_SHARE = 0.6  # a final board that holds this share of the core "completed" the comp
 SUGGEST_SHARE, SUGGEST_LIFT, SUGGEST_GAMES = 0.5, 2.0, 10
+# Statuses (docs/comp-rating.md, tools/guidesim.py measured them)
+SURE = 2.0  # standard deviations a retirement on the data needs
+WEAK = 0.1  # places worse than the players following a guide alongside: clearly weak
+COVER = 0.75  # a guide holding this share of another's core is a version of it
+IDLE_DAYS = 14  # days a guide is out before nobody playing it retires it
+IDLE_DATA = 20000  # players classified at landmarks the data must hold for that
+IDLE_SHARE = 0.0005  # fewer of them than this share followed it: nobody plays it
+MARGIN = 0.1  # places a version must be better by to take another's place
+LIFT = 1.5  # its core held together surely fewer times than this times chance: not a comp (0: off)
+LIFT_CHANCE = 5.0  # boards chance alone would give, for that to be judged
+
+REASONS = {"gone": "卡牌已退环境", "weak": "数据显示偏弱", "idle": "最近没人走", "loose": "核心卡很少一起出现",
+           "better": "同类有更好的版本"}
+SHORT = {"gone": "退环境", "weak": "偏弱", "idle": "没人走", "loose": "不成套", "better": "有更好版本"}
 
 
 def tier(delta: float) -> str:
-    """Tier from the shrunk residual (places; negative is better than the players alive alongside)."""
+    """Tier from the shrunk residual (places; negative is better than the players following a guide
+    alongside)."""
     if delta <= -0.5:
         return "T0"
     if delta <= -0.2:
@@ -64,14 +95,25 @@ class Seat:
 
 @dataclass
 class Rating:
-    line: str  # comp id of the line's root (versions linked by "基于" share one rating)
-    games: int = 0  # players who followed the comp at a landmark
+    line: str  # comp id of the root of its "基于" chain (the versions a page lists together)
+    games: int = 0  # players who followed it at a landmark
     n_eff: float = 0.0  # effective games after the age and build weights
     delta: float = 0.0  # shrunk mean residual in places
+    sd: float = 0.0  # how sure: the standard deviation of delta
+    full: int = 0  # followers whose board held FINAL_SHARE of its core at a landmark
     final_games: int = 0  # final boards that completed the comp
     final_avg: float | None = None
     final_top4: float | None = None
     suggest: list = field(default_factory=list)  # cards its top-4 completed boards favour, not in the guide
+    status: str = "active"  # or "retired"
+    reason: str = ""  # why retired: a key of REASONS
+    by: str = ""  # reason "better": the guide that takes its place
+    gone: list = field(default_factory=list)  # core cards no longer in the shop pool
+    turns: dict = field(default_factory=dict)  # landmark -> [games, Σw, Σw², Σw·residual]
+    places: list = field(default_factory=lambda: [0] * 8)  # its followers by final place
+    holders: int = 0  # landmark boards holding MIN_SHARE of its core
+    chance: float = 0.0  # ... expected if the cards on boards fell independently
+    final_places: list = field(default_factory=lambda: [0] * 8)  # its completed final boards by place
 
     @property
     def tier(self) -> str | None:
@@ -83,44 +125,67 @@ class Rating:
 
     def as_dict(self) -> dict:
         return {"line": self.line, "games": self.games, "n_eff": round(self.n_eff, 1), "delta": round(self.delta, 3),
-                "tier": self.tier, "firm": self.firm, "final_games": self.final_games,
+                "sd": round(self.sd, 3), "tier": self.tier, "firm": self.firm, "full": self.full,
+                "final_games": self.final_games,
                 "final_avg": None if self.final_avg is None else round(self.final_avg, 2),
-                "final_top4": None if self.final_top4 is None else round(self.final_top4, 2), "suggest": self.suggest}
+                "final_top4": None if self.final_top4 is None else round(self.final_top4, 2), "suggest": self.suggest,
+                "status": self.status, "reason": self.reason, "by": self.by, "gone": self.gone}
 
 
 def text(rating: dict | None, author: str = "") -> str:
-    """What a panel shows: the learned tier with its games ("T1 37局", "T1? 22局" while tentative),
-    else the author's own rating."""
+    """What a panel shows: why a guide was retired ("偏弱"), else the learned tier with its games
+    ("T1 37局", "T1? 22局" while tentative), else the author's own rating."""
+    if rating and rating.get("status") == "retired":
+        return SHORT.get(rating.get("reason"), "淘汰")
     if rating and rating.get("tier"):
         return f"{rating['tier']}{'' if rating.get('firm') else '?'} {rating['games']}局"
     return author
 
 
 # --- seats -----------------------------------------------------------------------------------------
+_NAMES: dict = {}  # card id -> name, filled as boards are read
+
+
 def _names(ids) -> frozenset:
-    return frozenset(n for n in (cards.name_of(c) for c in ids if isinstance(c, str)) if n)
+    out = []
+    for c in ids:
+        n = _NAMES.get(c)
+        if n is None:
+            n = _NAMES[c] = cards.name_of(c) if isinstance(c, str) else ""
+        if n:
+            out.append(n)
+    return frozenset(out)
 
 
 def _boards(raw) -> dict:
-    """{"8": [card ids]} -> {8: names}; malformed parts are skipped (they are not checked on upload)."""
+    """{"8": [card ids]} -> {8: names}, the turns the ratings read; malformed parts are skipped
+    (they are not checked on upload)."""
     out = {}
     if isinstance(raw, dict):
         for t, ids in raw.items():
-            if str(t).isdigit() and isinstance(ids, list) and 0 < len(ids) <= 7:
+            if str(t).isdigit() and int(t) in TURNS and isinstance(ids, list) and 0 < len(ids) <= 7:
                 out[int(t)] = _names(ids)
     return out
 
 
+def _turns(raw):
+    """The turns of a boards dict the ratings read."""
+    return {t: ids for t, ids in raw.items() if str(t).isdigit() and int(t) in TURNS} if isinstance(raw, dict) else raw
+
+
 def rated_part(record: dict) -> dict:
     """The fields of a game record that seats_of reads: what a store keeps in memory for the ratings
-    (a record's turn log and picks are most of it)."""
+    (a record's turn log, picks and the boards of other turns are most of it)."""
     if not isinstance(record, dict):
         return record
-    out = {k: record[k] for k in ("mode", "lobby", "place", "hero", "final_board", "build", "day", "turns",
-                                  "my_boards") if k in record}
+    out = {k: record[k] for k in ("mode", "lobby", "place", "hero", "final_board", "build", "day", "turns")
+           if k in record}
+    if "my_boards" in record:
+        out["my_boards"] = _turns(record["my_boards"])
     lobby = record.get("lobby_heroes")
-    out["lobby_heroes"] = [{k: o.get(k) for k in ("place", "hero", "dead_turn", "boards")} if isinstance(o, dict) else o
-                           for o in lobby] if isinstance(lobby, list) else lobby
+    out["lobby_heroes"] = [{k: _turns(o.get(k)) if k == "boards" else o.get(k) for k in ("place", "hero", "dead_turn",
+                                                                                        "boards")}
+                           if isinstance(o, dict) else o for o in lobby] if isinstance(lobby, list) else lobby
     return out
 
 
@@ -164,6 +229,9 @@ def merge(records) -> list[Seat]:
             by_lobby[seats[0].lobby].append(seats)
     out = []
     for groups in by_lobby.values():
+        if len(groups) == 1:
+            out += groups[0]
+            continue
         seen: dict[str, Seat] = {}
         ok = True
         for group in groups:
@@ -184,100 +252,135 @@ def merge(records) -> list[Seat]:
     return out
 
 
+def _day(s: str):
+    try:
+        return date.fromisoformat(s)
+    except (TypeError, ValueError):
+        return None
+
+
 def weights(seats: list[Seat]) -> list[float]:
     """0.5 per HALF_LIFE days before the newest game, 0.5 per build behind the newest, none beyond
     MAX_BEHIND; half for an unsettled place. Ages count from the data, not today's date, so every
     copy of the same data gets the same numbers."""
-    def day(s):
-        try:
-            return date.fromisoformat(s.day)
-        except ValueError:
-            return None
-    days = [d for d in map(day, seats) if d]
-    newest = max(days) if days else None
+    days = {d: _day(d) for d in {s.day for s in seats}}
+    newest = max((d for d in days.values() if d), default=None)
     builds = sorted({s.build for s in seats if s.build.isdigit()}, key=int, reverse=True)
     behind = {b: i for i, b in enumerate(builds)}
     out = []
     for s in seats:
         b = behind.get(s.build, 0)
-        d = day(s)
+        d = days[s.day]
         age = (newest - d).days if newest and d else 0
         w = 0.0 if b > MAX_BEHIND else 0.5 ** (age / HALF_LIFE) * 0.5 ** b
         out.append(w * (1 if s.settled else UNSETTLED))
     return out
 
 
-# --- comps -----------------------------------------------------------------------------------------
-class Lines:
-    """Comp versions grouped into lines (a "基于" chain is one line), with IDF weights for core
-    cards: a card many lines use says little about which one a board follows."""
+# --- guides ----------------------------------------------------------------------------------------
+class Guides:
+    """The guides rated together: the core cards of each that left the shop pool; the distinct
+    cores of the others ("shapes": copies of one core are matched once) with an index from the
+    combinations of 2 or 3 of their cards a fitting board must hold; and the "基于" chains (lines)
+    with each guide's root and depth."""
 
-    def __init__(self, comps):
-        self.comps = [c for c in comps if c.core]
-        ids = {c.id for c in self.comps}
-        parent = {c.id: c.parent for c in self.comps}
-        self.root = {}
-        for c in self.comps:
-            r, hops = c.id, 0
-            while parent.get(r) in ids and hops < 50:
-                r, hops = parent[r], hops + 1
-            self.root[c.id] = r
-        cores: dict[str, set] = defaultdict(set)
-        for c in self.comps:
-            cores[self.root[c.id]] |= set(c.core)
-        n = len(cores)
-        df = defaultdict(int)
-        for core in cores.values():
-            for name in core:
-                df[name] += 1
-        self.idf = {name: min(2.0, max(0.1, math.log(n / k))) if n > 1 else 1.0 for name, k in df.items()}
+    def __init__(self, comps, pool=None):
+        pool = {n for _cid, n, *_ in cards.pool()} if pool is None else set(pool)
+        self.comps = {}
+        for c in sorted((c for c in comps if c.core), key=lambda c: c.id):
+            self.comps.setdefault(c.id, c)
+        self.gone = {cid: sorted({n for n in c.core if n not in pool} | set(getattr(c, "lost", ())))
+                     for cid, c in self.comps.items()}
+        self.root, self.depth = {}, {}
+        for cid, c in self.comps.items():
+            r, hops = cid, 0
+            while self.comps.get(r) is not None and self.comps[r].parent in self.comps and hops < 50:
+                r, hops = self.comps[r].parent, hops + 1
+            self.root[cid], self.depth[cid] = r, hops
+        shapes: dict[frozenset, int] = {}
+        self.shape: dict[str, int] = {}  # comp id -> its shape (live guides with MIN_CORE cards)
+        for cid, c in self.comps.items():
+            core = frozenset(c.core)
+            if not self.gone[cid] and len(core) >= MIN_CORE:
+                self.shape[cid] = shapes.setdefault(core, len(shapes))
+        self.cores = list(shapes)
+        self.cards = set().union(*self.cores) if self.cores else set()
+        self.combos: dict[tuple, list] = defaultdict(list)  # 2 or 3 cards -> shapes holding them
+        low = min(MIN_SHARE, FINAL_SHARE)
+        for i, core in enumerate(self.cores):
+            names = sorted(core)
+            k = min(3, max(MIN_CORE, math.ceil(low * len(names) - 1e-9)))  # a board that fits holds k of them
+            for combo in combinations(names, k):
+                self.combos[combo].append(i)
+        self.sizes = sorted({len(k) for k in self.combos})
 
-    def best(self, board: frozenset, min_share: float = 0.0):
-        """(line, version) the board fits best, or None (fewer than MIN_CORE core cards, below
-        min_share of a version's weighted core, or two lines tie)."""
-        by_line: dict[str, tuple] = {}
-        for c in self.comps:
-            hit = [n for n in c.core if n in board]
-            if len(hit) < MIN_CORE:
+    def fit(self, board: frozenset, min_share: float = MIN_SHARE, held_by: list | None = None) -> list:
+        """[(shape, core cards held)] the board fits best, all of them on a tie: the most core
+        cards held, then the largest share of the core; each with MIN_CORE core cards and
+        min_share of the core at least. [] when none. `held_by` gets every shape the board holds
+        that much of. (Weighting the cards many shapes share less, IDF, did not rate better.)"""
+        names = sorted(n for n in board if n in self.cards)
+        found = set()
+        for k in self.sizes:
+            for combo in combinations(names, k):
+                got = self.combos.get(combo)
+                if got:
+                    found.update(got)
+        best, out = (0, 0.0), []
+        for i in found:
+            core = self.cores[i]
+            k = len(core & board)
+            if k < MIN_CORE or k < min_share * len(core) - 1e-9:
                 continue
-            share = sum(self.idf[n] for n in hit) / sum(self.idf[n] for n in c.core)
-            if share < min_share:
-                continue
-            line = self.root[c.id]
-            if line not in by_line or share > by_line[line][0]:
-                by_line[line] = (share, c.id)
-        if not by_line:
-            return None
-        ranked = sorted(by_line.items(), key=lambda kv: -kv[1][0])
-        if len(ranked) > 1 and ranked[0][1][0] == ranked[1][1][0]:
-            return None
-        line, (_, version) = ranked[0]
-        return line, version
+            if held_by is not None:
+                held_by.append(i)
+            score = (k, k / len(core))
+            if score > best:
+                best, out = score, [(i, k)]
+            elif score == best:
+                out.append((i, k))
+        return sorted(out)
 
 
-def _baselines(seats, ws):
-    """Shrunk hero effects (places vs 4.5) and, per landmark, the mean place of players alive then."""
+def _hero_effects(seats, ws) -> dict:
+    """Shrunk hero effects: places vs 4.5."""
     hs, hw = defaultdict(float), defaultdict(float)
     for s, w in zip(seats, ws):
         hs[s.hero] += w * (s.place - 4.5)
         hw[s.hero] += w
-    hero = {h: hs[h] / (hw[h] + HERO_PRIOR) for h in hs}
-    alive = {}
-    for turn in LANDMARKS:
-        pw = [(s.place, w) for s, w in zip(seats, ws) if w and s.alive_at(turn)]
-        total = sum(w for _, w in pw)
-        alive[turn] = sum(p * w for p, w in pw) / total if total else 4.5
-    return hero, alive
+    return {h: hs[h] / (hw[h] + HERO_PRIOR) for h in hs}
 
 
-def rate(records, comps) -> dict[str, Rating]:
-    """Comp id (every version) -> the rating of its line."""
-    lines = Lines(comps)
+def _mean(pairs) -> float:
+    total = sum(w for _, w in pairs)
+    return sum(p * w for p, w in pairs) / total if total else 4.5
+
+
+def rate(records, comps, pool=None) -> dict[str, Rating]:
+    """Comp id -> its rating and status. `pool`: names of the shop pool cards (default: the card
+    table's). What it costs grows with the records: ItemStore.records gives a bounded share."""
+    collecting = gc.isenabled()
+    gc.disable()  # a full collection walks every record in memory, again and again: 4 times slower
+    try:
+        out, g, newest, data = rate_all(records, comps, pool)
+        statuses(g, out, newest, data)
+        return out
+    finally:
+        if collecting:
+            gc.enable()
+
+
+def rate_all(records, comps, pool):
+    """(comp id -> rating without a status yet, the Guides, the newest day, players classified at
+    landmarks): rate's parts, which statuses takes."""
+    g = Guides(comps, pool)
     seats = merge(records)
     ws = weights(seats)
-    hero, alive = _baselines(seats, ws)
-    acc: dict[str, list] = defaultdict(lambda: [0, 0.0, 0.0, 0.0])  # games, Σw, Σw², Σw·r
-    finals: dict[str, list] = defaultdict(list)  # line -> [(place, board)]
+    hero = _hero_effects(seats, ws)
+    classified: dict[int, list] = defaultdict(list)  # landmark -> [(place, weight)] of those following a guide then
+    follows = []  # (shape, landmark, seat, weight, core cards held)
+    seen, counts, holders = Counter(), defaultdict(Counter), Counter()  # boards at each landmark, of each card; per shape
+    finals = defaultdict(list)  # shape -> [(place, final board)]
     top4_boards = []
     for s, w in zip(seats, ws):
         if not w:
@@ -287,51 +390,180 @@ def rate(records, comps) -> dict[str, Rating]:
             if not s.alive_at(turn):
                 break
             board = s.boards.get(turn) or s.boards.get(turn - 1)  # an opponent's board: seen at or just before
-            hit = lines.best(board) if board else None
-            if hit is None or hit[0] in followed:
-                continue
-            followed.add(hit[0])
-            b = alive[turn]
-            r = s.place - (b + hero.get(s.hero, 0.0) * (b - 1) / 3.5)
-            a = acc[hit[0]]
-            a[0] += 1
-            a[1] += w
-            a[2] += w * w
-            a[3] += w * r
+            held_by = []
+            hits = g.fit(board, MIN_SHARE, held_by) if board else []
+            if board:
+                seen[turn] += 1
+                cnt = counts[turn]
+                for n in board:
+                    cnt[n] += 1
+                for i in held_by:
+                    holders[i] += 1
+            if hits:
+                classified[turn].append((s.place, w))
+            for i, k in hits:
+                if i not in followed:
+                    followed.add(i)
+                    follows.append((i, turn, s, w, k))
         if s.final is not None and s.settled:
             if s.place <= 4:
                 top4_boards.append(s.final)
-            hit = lines.best(s.final, FINAL_SHARE)
-            if hit is not None:
-                finals[hit[0]].append((s.place, s.final))
+            for i, _k in g.fit(s.final, FINAL_SHARE):
+                finals[i].append((s.place, s.final))
+    # Against the players following a guide at that turn, not all alive: those with no plan do
+    # worse and would flatter every comp (fewer weak comps were found against them)
+    base = {t: _mean(classified[t]) for t in LANDMARKS}
+    sums = defaultdict(lambda: {t: [0, 0.0, 0.0, 0.0] for t in LANDMARKS})
+    full = defaultdict(int)
+    places = defaultdict(lambda: [0] * 8)
+    sq, sw_all = 0.0, 0.0
+    for i, turn, s, w, k in follows:
+        b = base[turn]
+        r = s.place - (b + hero.get(s.hero, 0.0) * (b - 1) / 3.5)
+        a = sums[i][turn]
+        a[0] += 1
+        a[1] += w
+        a[2] += w * w
+        a[3] += w * r
+        sq += w * r * r
+        sw_all += w
+        places[i][s.place - 1] += 1
+        if k >= FINAL_SHARE * len(g.cores[i]):
+            full[i] += 1
+    var = sq / sw_all if sw_all else 4.0  # one residual's variance
+    chance = {}  # shape -> landmark boards that would hold its share of it if cards fell independently
+    for i, core in enumerate(g.cores):
+        need = max(MIN_CORE, math.ceil(MIN_SHARE * len(core) - 1e-9))
+        e = 0.0
+        for t, n in seen.items():
+            dist = [1.0] + [0.0] * len(core)  # dist[j]: chance of holding j of the cards so far
+            for name in core:
+                p = counts[t][name] / n
+                for j in range(len(dist) - 1, 0, -1):
+                    dist[j] = dist[j] * (1 - p) + dist[j - 1] * p
+                dist[0] *= 1 - p
+            e += n * sum(dist[need:])
+        chance[i] = e
+    top4 = Counter(n for b in top4_boards for n in b)
     out: dict[str, Rating] = {}
-    for line in set(lines.root.values()):
-        n, sw, sw2, swr = acc.get(line, (0, 0.0, 0.0, 0.0))
-        r = Rating(line, n, sw * sw / sw2 if sw2 else 0.0, swr / (sw + PRIOR))
-        fin = finals.get(line, [])
-        if fin:
-            r.final_games = len(fin)
-            r.final_avg = sum(p for p, _ in fin) / len(fin)
-            r.final_top4 = sum(p <= 4 for p, _ in fin) / len(fin)
-        r.suggest = _suggest(lines, line, [b for p, b in fin if p <= 4], top4_boards)
-        out[line] = r
-    return {cid: out[root] for cid, root in lines.root.items()}
+    for cid, c in g.comps.items():
+        r = Rating(g.root[cid], gone=g.gone[cid])
+        i = g.shape.get(cid)
+        if i is not None:
+            t = sums[i] if i in sums else {turn: [0, 0.0, 0.0, 0.0] for turn in LANDMARKS}
+            n, sw, sw2, swr = (sum(v[j] for v in t.values()) for j in range(4))
+            r.games, r.n_eff = n, sw * sw / sw2 if sw2 else 0.0
+            r.delta, r.sd = swr / (sw + PRIOR), math.sqrt(var * (sw2 + PRIOR)) / (sw + PRIOR)
+            r.turns, r.places, r.full = t, list(places[i]), full[i]
+            r.holders, r.chance = holders[i], chance[i]
+            fin = finals.get(i, [])
+            if fin:
+                r.final_games = len(fin)
+                r.final_avg = sum(p for p, _ in fin) / len(fin)
+                r.final_top4 = sum(p <= 4 for p, _ in fin) / len(fin)
+                for p, _ in fin:
+                    r.final_places[p - 1] += 1
+            known = set(c.core) | set(getattr(c, "extra", ()))
+            r.suggest = _suggest(known, [b for p, b in fin if p <= 4], top4, len(top4_boards))
+        else:
+            r.sd = math.sqrt(var / PRIOR)
+        out[cid] = r
+    newest = max((d for d in map(_day, {s.day for s in seats}) if d), default=None)
+    return out, g, newest, sum(len(v) for v in classified.values())
 
 
-def _suggest(lines: Lines, line: str, mine: list, everyone: list) -> list[str]:
+def _suggest(known: set, mine: list, everyone: Counter, boards: int) -> list[str]:
     """Pool cards on at least half of this comp's top-4 completed boards and at least twice as
-    common there as on top-4 boards overall (the lift): what its winners add, not what every
-    board has."""
-    if len(mine) < SUGGEST_GAMES or not everyone:
+    common there as on top-4 boards overall (`everyone`: boards per card, of `boards`; the lift):
+    what its winners add, not what every board has."""
+    if len(mine) < SUGGEST_GAMES or not boards:
         return []
-    known = set().union(*(set(c.core) | set(getattr(c, "extra", [])) for c in lines.comps if lines.root[c.id] == line))
-    pool = {name for _cid, name, *_ in cards.pool()}
+    pool = cards.tier_by_name()
     out = []
-    for name in sorted({n for b in mine for n in b} - known):
-        if name not in pool:
-            continue
-        f = sum(name in b for b in mine) / len(mine)
-        base = sum(name in b for b in everyone) / len(everyone)
-        if f >= SUGGEST_SHARE and f >= SUGGEST_LIFT * base:
+    for name, k in Counter(n for b in mine for n in b).items():
+        f = k / len(mine)
+        if name in pool and name not in known and f >= SUGGEST_SHARE and f >= SUGGEST_LIFT * everyone[name] / boards:
             out.append((f, name))
     return [n for _, n in sorted(out, reverse=True)[:5]]
+
+
+# --- statuses --------------------------------------------------------------------------------------
+def better(a: Rating, b: Rating) -> bool:
+    """a is surely better than b: by MARGIN places, SURE standard deviations of the difference sure."""
+    return b.delta - a.delta - SURE * math.hypot(a.sd, b.sd) > MARGIN
+
+
+def _retire(r: Rating, reason: str, by: str = "") -> None:
+    r.status, r.reason, r.by = "retired", reason, by
+
+
+def statuses(g: Guides, out: dict[str, Rating], newest: date | None, data: int) -> None:
+    """Retire, with a reason, the guides that should not be offered (docs/comp-rating.md):
+      - gone: a core card left the shop pool;
+      - weak: the games say it is worse than the players following a guide alongside by WEAK
+        places, SURE standard deviations sure;
+      - idle: out IDLE_DAYS before the newest game, the data holds IDLE_DATA players following a
+        guide at a landmark, and fewer than IDLE_SHARE of them followed this one;
+      - loose: landmark boards held its core together (MIN_SHARE of it) surely fewer than LIFT
+        times as often as they would if their cards fell independently (at each landmark's card
+        frequencies), when that alone would give LIFT_CHANCE boards: random or generic cards,
+        not a comp;
+      - better: another version of it takes its place. Versions are the guides of one "基于" chain
+        and a guide whose core another one holds COVER of. Going through the guides from the
+        oldest line (its root's day; a guide without a day, the player's own, first), and in a
+        line from the latest revision, a guide stays only when it is surely better (by MARGIN)
+        than every version kept before it, and then retires the kept versions it is surely
+        better than. A version of a weak guide that is not surely better than it is weak too:
+        near copies with fewer games do not take a weak comp's place.
+    The order only decides what the data cannot: a copy never takes the original's place, a
+    revision takes its parent's place unless the games say it is worse."""
+    for cid, r in out.items():
+        c = g.comps[cid]
+        day = _day(getattr(c, "day", "") or "")
+        if r.gone:
+            _retire(r, "gone")
+        elif r.delta - SURE * r.sd > WEAK:
+            _retire(r, "weak")
+        elif day and newest and (newest - day).days >= IDLE_DAYS and data >= IDLE_DATA and r.games < IDLE_SHARE * data:
+            _retire(r, "idle")
+        elif LIFT and r.chance >= LIFT_CHANCE and r.holders + SURE * math.sqrt(r.holders + 1) < LIFT * r.chance:
+            _retire(r, "loose")
+
+    def key(cid):
+        c, root = g.comps[cid], g.comps[g.root[cid]]
+        return (getattr(root, "day", "") or "", root.id, -g.depth[cid], -(getattr(c, "likes", 0) or 0),
+                getattr(c, "day", "") or "", cid)
+
+    def need(cid):
+        return math.ceil(COVER * len(set(g.comps[cid].core)) - 1e-9)
+
+    pos: dict[str, int] = {}  # kept or weak guide -> its place in the order
+    by_card: dict[str, list] = defaultdict(list)  # card -> those guides holding it
+    by_root: dict[str, list] = defaultdict(list)
+    for cid in sorted((cid for cid, r in out.items() if r.status == "active" or r.reason == "weak"), key=key):
+        core, r = set(g.comps[cid].core), out[cid]
+        if r.status == "active":
+            shared: dict[str, int] = defaultdict(int)
+            for name in core:
+                for h in by_card[name]:
+                    shared[h] += 1
+            mine, line = need(cid), set(by_root[g.root[cid]])
+            stop = next((h for h in sorted(line | {h for h, k in shared.items() if k >= mine}, key=pos.get)
+                         if (out[h].status == "active" or out[h].reason == "weak") and not better(r, out[h])), None)
+            if stop is not None:  # a version before it is as good: kept, or weak (then so is this one)
+                if out[stop].status == "active":
+                    _retire(r, "better", stop)
+                else:
+                    _retire(r, "weak")
+                continue
+            for h in sorted(line | {h for h, k in shared.items() if k >= mine or k >= need(h)}, key=pos.get):
+                if out[h].status == "active" and better(r, out[h]):  # the kept versions it is surely better than
+                    _retire(out[h], "better", cid)
+        pos[cid] = len(pos)
+        by_root[g.root[cid]].append(cid)
+        for name in core:
+            by_card[name].append(cid)
+    for r in out.values():  # point at the version that is kept, past the ones retired since
+        hops = 0
+        while r.by and out[r.by].status == "retired" and out[r.by].reason == "better" and hops < 50:
+            r.by, hops = out[r.by].by, hops + 1

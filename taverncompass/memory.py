@@ -137,7 +137,7 @@ class Mono:
         if key not in self._fields:
             found = next(((o, s) for n, o, s in self.fields(klass) if n == name), None)
             if found is None:
-                raise OSError("no field %s" % name)
+                raise NoField("no field %s" % name)
             self._fields[key] = found
         return self._fields[key]
 
@@ -205,6 +205,10 @@ class Reading:
     rating: tuple | None = None  # (before, after) once the game has ended rated
 
 
+class NoField(OSError):
+    """The object's class has no field of that name."""
+
+
 class Hearthstone:
     """What we read from one Hearthstone process."""
 
@@ -222,7 +226,11 @@ class Hearthstone:
         ids = m.int_list(m.get(gs, "m_availableRacesInBattlegroundsExcludingAmalgam"))
         tribes = tuple(sorted(TRIBES[i] for i in ids if i in TRIBES)) if len(ids) == 5 else ()
         rating = None
-        change = m.get(gs, "m_gameEntity", "<RatingChangeData>k__BackingField")  # BattlegroundsRatingChange
+        ge = m.get(gs, "m_gameEntity")
+        try:  # BattlegroundsRatingChange: only on a Battlegrounds game's entity (not Hearthstone's own Duos)
+            change = m.get(ge, "<RatingChangeData>k__BackingField")
+        except NoField:
+            change = 0
         if change and m.read(m.at(change, "HasNewRating"), 1)[0] and m.read(m.at(change, "HasRatingChange"), 1)[0]:
             delta, after = m.i32(m.at(change, "_RatingChange")), m.i32(m.at(change, "_NewRating"))
             if after > 0:

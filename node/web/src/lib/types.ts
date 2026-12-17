@@ -62,7 +62,17 @@ export interface Rating {
 	final_top4: number | null;
 }
 
-export interface GuideSummary extends Rating {
+// "active", or "retired" with a reason (taverncompass.ratings.REASONS): gone, weak, idle, better.
+export type Status = 'active' | 'retired';
+
+export interface GuideRating extends Rating {
+	sd: number;
+	status: Status;
+	reason: string;
+	gone: string[];
+}
+
+export interface GuideSummary extends GuideRating {
 	id: string;
 	name: string;
 	author: string;
@@ -77,7 +87,7 @@ export interface GuideSummary extends Rating {
 	root: string;
 	parent: string;
 	author_rating: string;
-	expired: boolean;
+	why: string;
 	places: Places;
 }
 
@@ -102,7 +112,12 @@ export interface Version {
 	day: string;
 	likes: number;
 	parent: string;
-	expired: boolean;
+	status: Status;
+	reason: string;
+	why: string;
+	tier: string | null;
+	firm: boolean;
+	games: number;
 }
 
 export interface Guide extends Omit<GuideSummary, 'extra' | 'parent'> {
@@ -114,14 +129,13 @@ export interface Guide extends Omit<GuideSummary, 'extra' | 'parent'> {
 	source: string;
 	license: string;
 	text: string;
-	gone: string[];
 	suggest: Card[];
 	liked: boolean;
 	turns: TurnRow[];
 	final_places: Places;
 	parent: { id: string; name: string; author: string } | null;
+	by: { id: string; name: string; author: string } | null;
 	line: Version[];
-	best: string;
 }
 
 export interface CardRow {

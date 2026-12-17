@@ -321,7 +321,7 @@ class NodeTest(LowWork):
         from taverncompass.guides import parse
         self.assertEqual(parse(text)[0].id, gid)  # its name is its text's hash, the same everywhere
         g = self.client.get("/api/v2/guides").json()["guides"][0]
-        self.assertEqual((g["name"], g["likes"], g["expired"], g["text"]), ("机械圣盾", 1, False, text))
+        self.assertEqual((g["name"], g["likes"], g["status"], g["text"]), ("机械圣盾", 1, "active", text))
         # game 2 ended on a mech board holding these core cards: it counts for the guide
         self.push(self.items())
         self.push(self.items())  # a second player sends the same games
@@ -340,7 +340,7 @@ class NodeTest(LowWork):
         self.assertEqual(sum(web["guides"][0]["places"]), web["guides"][0]["games"])  # its followers' places
 
     def test_ratings_by_turn_add_up(self):
-        """The detail page splits a line's rating by landmark turn: the parts give back the rating."""
+        """The detail page splits a guide's rating by landmark turn: the parts give back the rating."""
         from taverncompass import ratings
         gid = publish(self.client)
         self.push(self.items())
@@ -348,10 +348,10 @@ class NodeTest(LowWork):
         self.assertEqual([r["turn"] for r in g["turns"]], list(ratings.LANDMARKS))
         self.assertGreaterEqual(g["games"], 1)
         self.assertEqual(sum(r["games"] for r in g["turns"]), g["games"])
-        d = self.app.db.line_details()[g["root"]]
-        sw, swr = sum(t[1] for t in d["turns"].values()), sum(t[3] for t in d["turns"].values())
+        turns = next(x for x in self.app.db.guides() if x["id"] == gid)["turns"]
+        sw, swr = sum(t[1] for t in turns.values()), sum(t[3] for t in turns.values())
         self.assertAlmostEqual(swr / (sw + ratings.PRIOR), g["delta"], places=3)
-        self.assertEqual(sum(d["final_places"]), g["final_games"])
+        self.assertEqual(sum(g["final_places"]), g["final_games"])
         self.assertEqual(g["final_places"][0], 1)  # game 2 completed it and won
         for r in g["turns"]:
             if r["games"]:
@@ -438,18 +438,21 @@ class NodeTest(LowWork):
         self.assertNotIn("作者：甲", form)  # the reviser signs their own
         self.assertNotIn("许可", form)
         better = publish(self.client, GUIDE.replace("要点：保圣盾", "要点：保圣盾，先拿偏折") + f"基于：{first}\n", author="乙")
-        self.assertEqual(len(self.client.get("/api/v2/guides").json()["guides"]), 1)  # overlays get one per line
+        # same core, no games: the revision stands in for what it revises
+        self.assertEqual([g["id"] for g in self.client.get("/api/v2/guides").json()["guides"]], [better])
         lines = {g["id"]: g for g in self.app.db.guides()}
+        self.assertEqual((lines[first]["status"], lines[first]["reason"], lines[first]["by"]), ("retired", "better", better))
         self.assertEqual((lines[better]["root"], lines[better]["versions"], lines[better]["parent"]), (first, 2, first))
         g = guide(self.client, better)
         self.assertEqual(g["parent"], {"id": first, "name": "机械圣盾", "author": "甲"})
         self.assertEqual((g["versions"], [v["id"] for v in g["line"]]), (2, [first, better]))  # oldest first
         self.assertEqual(g["line"][1]["parent"], first)
-        self.assertEqual(guide(self.client, first)["line"], g["line"])  # one line, one rating
-        like(self.client, better)
-        self.assertEqual(self.client.get("/api/v2/guides").json()["guides"][0]["id"], better)  # the liked one leads
-        self.assertEqual(guide(self.client, first)["best"], better)
-        self.assertEqual(listed(self.client), ["机械圣盾"])  # one per line
+        self.assertEqual(guide(self.client, first)["line"], g["line"])  # one line
+        self.assertEqual([(v["status"], v["why"]) for v in g["line"]], [("retired", "同类有更好的版本"), ("active", "")])
+        self.assertEqual(guide(self.client, first)["by"], {"id": better, "name": "机械圣盾", "author": "乙"})
+        like(self.client, first)  # likes do not overrule a revision
+        self.assertEqual([g["id"] for g in self.client.get("/api/v2/guides").json()["guides"]], [better])
+        self.assertEqual(listed(self.client), ["机械圣盾"])  # retired ones are not listed
         self.assertEqual(listed(self.client, all=1), ["机械圣盾", "机械圣盾"])
         self.assertEqual([g["likes"] for g in self.client.get("/api/v2/web/guides",
                                                                 params={"all": 1, "sort": "likes"}).json()["guides"]],
@@ -477,7 +480,7 @@ class NodeTest(LowWork):
         self.assertEqual(self.client.get("/api/v2/buckets").json()["buckets"], {})  # hidden: not passed on either
         shell.close()
 
-    def test_expired_guide_goes_last(self):
+    def test_gone_guide_is_retired(self):
         publish(self.client, GUIDE.replace("机械圣盾", "旧流派"), author="a")
         publish(self.client, GUIDE.replace("拔线机、", ""), author="b")
         db = self.app.db
@@ -488,8 +491,10 @@ class NodeTest(LowWork):
             st.cards.pool = lambda: [r for r in real() if r[1] != "拔线机"]
             db._cache.clear()
             gs = db.guides()
-            self.assertEqual([(g["name"], g["expired"]) for g in gs], [("机械圣盾", False), ("旧流派", True)])
+            self.assertEqual([(g["name"], g["status"], g["reason"]) for g in gs],
+                             [("机械圣盾", "active", ""), ("旧流派", "retired", "gone")])
             self.assertEqual(gs[1]["gone"], ["拔线机"])
+            self.assertEqual(guide(self.client, gs[1]["id"])["why"], "卡牌已退环境")
             self.assertEqual([g["name"] for g in self.client.get("/api/v2/guides").json()["guides"]], ["机械圣盾"])
         finally:
             st.cards.pool = real

@@ -57,7 +57,7 @@
 	<div class="title">
 		<h1>{g.name}</h1>
 		<RatingBadge tier={g.tier} firm={g.firm} games={g.games} large />
-		{#if g.expired}<span class="chip expired" title="有核心卡已经不在卡池里">过期</span>{/if}
+		{#if g.status === 'retired'}<span class="chip retired" title="已淘汰，浮窗不再推荐">{g.why}</span>{/if}
 	</div>
 	<p class="tags">
 		{#each g.tribes as t (t.key)}<a class="chip" href="/guides?tribe={t.key}">{t.zh}</a>{:else}<a
@@ -117,15 +117,24 @@
 		<button type="button" class="btn" onclick={copy}>{copied ? '已复制' : '复制原文'}</button>
 		{#if note}<span class="note">{note}</span>{/if}
 	</div>
-	{#if g.best !== g.id}
-		{@const best = g.line.find((v) => v.id === g.best)}
-		<p class="notice">
-			这篇有实战更好的版本，浮窗用的是 <a class="link" href="/guides/{g.best}">{best?.name ?? g.best}</a>
-			<span class="faint">{best?.author}</span>
+	{#if g.status === 'retired'}
+		<p class="notice" class:bad={g.reason === 'gone'}>
+			已淘汰：{g.why}
+			{#if g.reason === 'gone'}
+				{g.gone.join('、')} 不在卡池里了 可以点“改进这篇”写新赛季的版本
+			{:else if g.reason === 'weak'}
+				走它的人比同回合在走攻略的人明显更差
+			{:else if g.reason === 'idle'}
+				最近两周几乎没人走
+			{:else if g.reason === 'loose'}
+				这几张核心卡在实战阵容里很少一起出现
+			{/if}
+			{#if g.by}
+				浮窗改用 <a class="link" href="/guides/{g.by.id}">{g.by.name}</a>
+				<span class="faint">{g.by.author}</span>
+			{/if}
+			<span class="faint">数据变了会自动恢复</span>
 		</p>
-	{/if}
-	{#if g.expired}
-		<p class="notice bad">这些卡已经不在卡池里：{g.gone.join('、')} 可以点“改进这篇”写新赛季的版本</p>
 	{/if}
 </header>
 
@@ -180,7 +189,7 @@
 			<h2 class="section-title">实战</h2>
 			{#if g.tier}
 				<p class="lead">
-					比同一回合还活着的人平均{g.delta > 0 ? '差' : '好'}
+					比同一回合在走攻略的人平均{g.delta > 0 ? '差' : '好'}
 					<b class="num" style:color="var(--color-{g.tier.toLowerCase()})">{Math.abs(g.delta).toFixed(2)}</b>
 					名
 				</p>
@@ -191,7 +200,7 @@
 			<SampleMeter n={g.n_eff} />
 
 			<div class="chart">
-				<ChartFrame title="第几回合走上的" note="比同回合活着的人 负数是更好">
+				<ChartFrame title="第几回合走上的" note="比同回合在走攻略的人 负数是更好">
 					<TurnPlot rows={g.turns} />
 					{#snippet table()}
 						<table>
@@ -259,9 +268,12 @@
 				<summary>怎么算</summary>
 				<ul class="dots">
 					<li>第 6、8、10、12 回合场上有 2 张以上核心卡，就算在走这个流派</li>
-					<li>名次和同一回合还活着的人比，并扣掉英雄强弱的影响</li>
+					<li>名次和同一回合在走攻略的人比，并扣掉英雄强弱的影响</li>
 					<li>
 						局数少时评级往中间靠（先当作有 40 局不好不坏的对局）；有效局数按时间折算，两周前的一局算半局
+					</li>
+					<li>
+						同类有明显更好的一篇、明显偏弱、两周几乎没人走、核心卡很少一起出现或退环境时淘汰，浮窗不再推荐
 					</li>
 					<li><a class="link" href={COMP_RATING}>完整算法</a></li>
 				</ul>
@@ -278,8 +290,9 @@
 								<a href="/guides/{v.id}" aria-current={v.id === g.id ? 'page' : undefined}>{v.name}</a>
 								<span class="vm">
 									{v.author} <span class="num">{v.day.slice(5)}</span> <span class="num">♥ {v.likes}</span>
-									{#if v.id === g.best}<span class="best" title="实战最好的一版，浮窗用它">浮窗用</span>{/if}
-									{#if v.expired}<span class="gone">过期</span>{/if}
+									{#if v.status === 'active'}<span class="best" title="没被淘汰，浮窗会推荐">
+											在用
+										</span>{:else}<span class="gone">{v.why}</span>{/if}
 								</span>
 							</div>
 							{#if children[v.id]}{@render tree(v.id)}{/if}
@@ -319,7 +332,7 @@
 		font-weight: 750;
 		line-height: 1.3;
 	}
-	.expired {
+	.retired {
 		color: var(--color-alert);
 		border-color: var(--color-alert);
 	}

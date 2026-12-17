@@ -54,7 +54,7 @@ def I(v):
     return struct.pack("<i", v)
 
 
-def build(races=(18, 17, 23, 20, 24), rating=(103, 4603), has_rating=True, instance=True):
+def build(races=(18, 17, 23, 20, 24), rating=(103, 4603), has_rating=True, instance=True, other_mode=False):
     """A Mono module, its root domain with mscorlib and Assembly-CSharp, and a GameState whose
     instance has the lobby's tribes and a game entity with the rating change. Returns
     (memory, module address, GameState instance)."""
@@ -111,7 +111,7 @@ def build(races=(18, 17, 23, 20, 24), rating=(103, 4603), has_rating=True, insta
     gs_class = klass("GameState", fields=[("m_gameEntity", 0x28, False), ("s_instance", 8, True),
                                           ("m_availableRacesInBattlegroundsExcludingAmalgam", 0x20, False)],
                      vtable_size=3)
-    entity = klass("Entity", fields=[("<RatingChangeData>k__BackingField", 0x30, False)])
+    entity = klass("Entity", fields=[] if other_mode else [("<RatingChangeData>k__BackingField", 0x30, False)])
     game_entity = klass("GameEntity", fields=[("m_other", 0x18, False)], parent=entity)
     change_class = klass("BattlegroundsRatingChange", ns="PegasusShared", fields=[
         ("HasNewRating", 16, False), ("_NewRating", 20, False), ("HasRatingChange", 24, False), ("_RatingChange", 28, False)])
@@ -165,6 +165,10 @@ class MonoTest(unittest.TestCase):
         self.assertEqual(Hearthstone(Mono(m.read, root_domain_function(m.read, mod))).reading(), Reading(gs))
         m, mod, _ = build(instance=False)  # no game
         self.assertIsNone(Hearthstone(Mono(m.read, root_domain_function(m.read, mod))).reading())
+        # Another mode's game entity (Hearthstone's own Duos, 2026-12-17) has no rating: not a failure,
+        # which would make the reader wait longer and longer and miss the next lobby's tribes.
+        m, mod, gs = build(races=(), other_mode=True)
+        self.assertEqual(Hearthstone(Mono(m.read, root_domain_function(m.read, mod))).reading(), Reading(gs))
 
     def test_not_the_code_expected(self):
         m, mod, _ = build()

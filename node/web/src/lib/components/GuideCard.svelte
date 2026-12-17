@@ -9,7 +9,7 @@
 	const followers = $derived(sum(g.places));
 </script>
 
-<article class="gc panel" class:expired={g.expired}>
+<article class="gc panel" class:retired={g.status === 'retired'}>
 	<header>
 		<h3><a href="/guides/{g.id}" class="stretch">{g.name}</a></h3>
 		<RatingBadge tier={g.tier} firm={g.firm} games={g.games} author={g.author_rating} />
@@ -23,7 +23,7 @@
 		<span class="num" title="点赞">♥ {g.likes}</span>
 		{#if g.versions > 1}<span class="num">{g.versions} 版</span>{/if}
 		{#if role}<span class="role">{role === 'core' ? '核心' : '辅助'}</span>{/if}
-		{#if g.expired}<span class="gone" title="有核心卡已经不在卡池里">过期</span>{/if}
+		{#if g.status === 'retired'}<span class="gone" title="已淘汰，浮窗不再推荐">{g.why}</span>{/if}
 	</p>
 	<div class="cards">
 		{#each g.core as [name, tier] (name)}<CardChip {name} {tier} />{/each}
@@ -58,7 +58,7 @@
 	.gc:hover {
 		border-color: #5a4a35;
 	}
-	.expired {
+	.retired {
 		opacity: 0.62;
 	}
 	header {

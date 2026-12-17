@@ -4,7 +4,7 @@ form (items.short_key), as on every page.
 """
 from __future__ import annotations
 
-from taverncompass import cards
+from taverncompass import cards, ratings
 from taverncompass.commons import items as it
 from taverncompass.events import RACE_ZH
 from taverncompass.guides import parse
@@ -31,17 +31,17 @@ def by_tier(names) -> list[list]:
 
 
 def _rating(g: dict) -> dict:
-    return {k: g[k] for k in ("tier", "firm", "games", "n_eff", "delta", "final_games", "final_avg", "final_top4")}
+    return {k: g[k] for k in ("tier", "firm", "games", "n_eff", "delta", "sd", "final_games", "final_avg",
+                              "final_top4", "status", "reason", "gone")}
 
 
-def summary(g: dict, details: dict) -> dict:
+def summary(g: dict) -> dict:
     """A guide as a list shows it."""
-    d = details.get(g["root"])
     return {"id": g["id"], "name": g["name"], "author": g["author"], "key": it.short_key(g["key"]), "day": g["day"],
             "season": g["season"], "tribes": [tribe(t) for t in g["tribes"]], "core": by_tier(g["core"]),
             "extra": len(g["extra"]), "likes": g["likes"], "versions": g["versions"], "root": g["root"],
-            "parent": g["parent"], "author_rating": g["rating"], "expired": g["expired"], **_rating(g),
-            "places": d["places"] if d else [0] * 8}
+            "parent": g["parent"], "author_rating": g["rating"], **_rating(g),
+            "why": ratings.REASONS.get(g["reason"], ""), "places": g["places"]}
 
 
 def site(db: Db, name: str) -> dict:
@@ -65,8 +65,8 @@ def heroes(db: Db) -> dict:
 
 
 def guides(db: Db, tribe_key: str = "", sort: str = "rank", q: str = "", all_versions: bool = False) -> dict:
-    """The list page: best version per line (or every version), filtered and sorted as asked."""
-    gs = db.guides() if all_versions else db.best_versions()
+    """The list page: the guides not retired (or every guide), filtered and sorted as asked."""
+    gs = db.guides() if all_versions else db.active_guides()
     tribes = sorted({t for g in gs for t in g["tribes"]})
     if tribe_key == "NONE":
         gs = [g for g in gs if not g["tribes"]]
@@ -81,8 +81,7 @@ def guides(db: Db, tribe_key: str = "", sort: str = "rank", q: str = "", all_ver
         gs = sorted(gs, key=lambda g: (-g["likes"], -g["seq"]))
     elif sort == "games":
         gs = sorted(gs, key=lambda g: (-g["games"], -g["seq"]))
-    details = db.line_details()
-    return {"guides": [summary(g, details) for g in gs], "tribes": [tribe(t) for t in tribes]}
+    return {"guides": [summary(g) for g in gs], "tribes": [tribe(t) for t in tribes]}
 
 
 def find(db: Db, gid: str) -> dict | None:
@@ -90,25 +89,27 @@ def find(db: Db, gid: str) -> dict | None:
 
 
 def guide(db: Db, g: dict, liked: bool) -> dict:
-    """The detail page: the guide's text and fields, its line's rating by landmark turn, where its
-    followers finished, and every version of the line."""
+    """The detail page: the guide's text and fields, its rating by landmark turn, where its
+    followers finished, its status (and the guide that takes its place), and every version of its
+    line."""
     text = db.guide_text(g["id"])
     c = parse(text)[0]
-    details = db.line_details()
-    d = details.get(g["root"])
-    everyone = db.guides()
-    line = sorted((x for x in everyone if x["root"] == g["root"]), key=lambda x: x["seq"])
-    parent = next((x for x in everyone if x["id"] == g["parent"]), None)
-    return {**summary(g, details), "core": by_tier(c.core), "extra": by_tier(c.extra), "trinkets": c.trinkets,
+    everyone = {x["id"]: x for x in db.guides()}
+    line = sorted((x for x in everyone.values() if x["root"] == g["root"]), key=lambda x: x["seq"])
+
+    def ref(x):
+        return {"id": x["id"], "name": x["name"], "author": x["author"]} if x else None
+
+    return {**summary(g), "core": by_tier(c.core), "extra": by_tier(c.extra), "trinkets": c.trinkets,
             "heroes": [cards.name_of(h) or h for h in c.heroes], "timing": c.timing, "tips": c.tips,
-            "source": c.source, "license": g["license"], "text": text, "gone": g["gone"],
-            "suggest": by_tier(g["suggest"]), "liked": liked, "turns": insight.turn_rows(d),
-            "final_places": d["final_places"] if d else [0] * 8,
-            "parent": {"id": parent["id"], "name": parent["name"], "author": parent["author"]} if parent else None,
+            "source": c.source, "license": g["license"], "text": text,
+            "suggest": by_tier(g["suggest"]), "liked": liked, "turns": insight.turn_rows(g["turns"]),
+            "final_places": g["final_places"], "parent": ref(everyone.get(g["parent"])),
+            "by": ref(everyone.get(g["by"])),
             "line": [{"id": x["id"], "name": x["name"], "author": x["author"], "key": it.short_key(x["key"]),
-                      "day": x["day"], "likes": x["likes"], "parent": x["parent"], "expired": x["expired"]}
-                     for x in line],
-            "best": next(x["id"] for x in everyone if x["root"] == g["root"])}
+                      "day": x["day"], "likes": x["likes"], "parent": x["parent"], "status": x["status"],
+                      "reason": x["reason"], "why": ratings.REASONS.get(x["reason"], ""), "tier": x["tier"], "firm": x["firm"], "games": x["games"]}
+                     for x in line]}
 
 
 def draft(db: Db, g: dict) -> str:
@@ -155,12 +156,11 @@ def card_list(db: Db, tier: int = 0) -> dict:
 def card_page(db: Db, name: str) -> dict:
     rows, boards, builds = db.card_usage()
     u = next((r for r in rows if r["name"] == name), None)
-    details = db.line_details()
     uses = []
-    for g in db.best_versions():
+    for g in db.active_guides():
         role = "core" if name in g["core"] else "extra" if name in g["extra"] else ""
         if role:
-            uses.append({**summary(g, details), "role": role})
+            uses.append({**summary(g), "role": role})
     return {"name": name, "tier": cards.tier_by_name()[name],
             "tribes": [tribe(t) for t in cards.races_by_name().get(name, ()) if t != "ALL"],
             "boards": boards, "builds": builds,

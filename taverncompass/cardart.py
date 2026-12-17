@@ -84,6 +84,8 @@ class ArtCache:
             return p
         key = (plain(card_id), size)
         with self._cv:
+            if p.is_file():  # fetched just now: the file is in place before the queue lets go of it
+                return p
             if key not in self._failed and key not in self._queue:
                 self._queue.append(key)
                 self._cv.notify()

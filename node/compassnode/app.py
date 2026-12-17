@@ -263,8 +263,9 @@ def api_hero_stats():
 
 @app.get("/api/v2/guides")
 def api_guides(limit: int = 50):
-    """The best version of each guide line still in the pool, with its text (for light clients)."""
-    out = [{**g, "text": db.guide_text(g["id"])} for g in db.best_versions() if not g["expired"]]
+    """The guides not retired, best first, with their text (for light clients)."""
+    out = [{**{k: v for k, v in g.items() if k not in ("turns", "places", "final_places")},
+            "text": db.guide_text(g["id"])} for g in db.active_guides()]
     return {"guides": out[:max(1, min(limit, 200))]}
 
 

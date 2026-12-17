@@ -379,6 +379,16 @@ class SampleTest(unittest.TestCase):
         self.assertEqual(self.held(self.overlay), self.ids("00", "00b", "10") | {it.check(mine[0]).id})
 
 
+    def test_ratings_read_a_smaller_share(self):
+        """The guide ratings read the games below the day's RATE_GAMES share, and only of the
+        SAMPLE_DAYS days up to the newest game: the node and the overlays holding them read the same."""
+        with unittest.mock.patch.object(st, "RATE_GAMES", 3):  # two games in slot 0: share 1 (slot 0)
+            rated = {r["lobby"] for r in self.node.records()}
+            self.assertEqual(rated, {self.games[n]["b"]["lobby"] for n in ("00", "00b")})
+            sync.pull(self.overlay, FakePeer(self.node))
+            self.assertEqual({r["lobby"] for r in self.overlay.records()}, rated)
+
+
 class OverlaySyncTest(unittest.TestCase):
     """The overlay signs its finished games, sends them, and writes the community outputs from its
     own copy of the commons."""

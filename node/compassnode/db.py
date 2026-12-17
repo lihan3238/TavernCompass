@@ -16,7 +16,6 @@ from taverncompass.commons.store import GAME_DAYS, SEATS, ItemStore
 from taverncompass.guides import parse as parse_guide
 from taverncompass.guides import split as split_guides
 
-from . import insight
 
 Rejected = it.Rejected
 TRACES = ("keep", "relay", "drop")
@@ -94,14 +93,3 @@ class Db(ItemStore):
                     out.setdefault(n, [0] * 8)[place - 1] += 1
             return out
         return self._cached("card_places", make, slow=True)
-
-    def line_details(self) -> dict[str, dict]:
-        """insight.line_details over the guides the ratings use (one comp per text)."""
-        def make():
-            comps = []
-            for g in self.guides():
-                c = parse_guide(self.guide_text(g["id"]))[0]
-                c.id = g["id"]
-                comps.append(c)
-            return insight.line_details(self.records(), comps)
-        return self._cached("line_details", make, slow=True)
