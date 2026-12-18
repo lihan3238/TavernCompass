@@ -1,7 +1,7 @@
 """Population-based training (Jaderberg et al. 2017) across machines: each run trains on its own
 GPU; every so often the worse run takes the better run's weights, with the better run's learning
 rate and search weight c_q each multiplied by 0.8 or 1.25 (train.py picks them up at its next
-evaluation).
+evaluation). Runs are compared by vs_ref_place: both must train with the same --ref.
 
   python -m tcai.pbt RUN RUN [--every 1800] [--margin 0.15]
 
@@ -42,7 +42,9 @@ def main():
         with tempfile.TemporaryDirectory() as tmp:
             ev = [evals(r, tmp) for r in args.runs]
             if all(len(e) >= args.window for e in ev):
-                score = [sum(r["vs_bots_place"] for r in e[-args.window:]) / args.window for e in ev]
+                # Head to head against the same reference (train.py --ref): the bots measure how well the
+                # value knows them, not strength.
+                score = [sum(r["vs_ref_place"] for r in e[-args.window:]) / args.window for e in ev]
                 good, bad = sorted(range(2), key=lambda i: score[i])
                 if score[bad] - score[good] >= args.margin:
                     import torch

@@ -9,7 +9,9 @@
 //!  2. `expand(logits, root_values)`: per root, k candidate actions by Gumbel top-k on the policy
 //!     logits, each applied to copies of the game with fresh random seeds (several copies when the
 //!     action's outcome is random: a refresh, a Discover...), so the search never sees the real
-//!     game's future. Returns the copies' observations from the same seat; `refine(values)` takes
+//!     game's future. Ending the turn is never copied (its Q is the root's value): the last seat to
+//!     end it would fight the next opponent's real board in the copy, and see the outcome.
+//!     Returns the copies' observations from the same seat; `refine(values)` takes
 //!     their values, keeps the better half of the candidates (sequential halving) and returns the
 //!     next round's copies, until there are none.
 //!  3. `commit(learn)`: a candidate's Q is the mean value of its copies; the improved policy
@@ -18,8 +20,10 @@
 //!     real game.
 //!
 //! Decisions are kept until the game ends, with the seat's placement, the damage it took that
-//! turn and a TD(lambda) return as targets; `take_samples()` hands the finished ones over. A game
-//! that ends starts again with a new seed. Move actions (board order) are never chosen: they
+//! turn and a TD(lambda) return as targets; `take_samples()` hands the finished ones over. An
+//! arena with no search and `value_only` keeps a share of its decisions with an all-zero policy:
+//! samples for the value alone, from games the network plays by its policy (one forward pass a
+//! decision instead of dozens). A game that ends starts again with a new seed. Move actions (board order) are never chosen: they
 //! change nothing the recruit policy should learn and an entropy bonus drifts into them
 //! (HSBRSIM's PPO notes); positions come from where minions are played.
 //!
@@ -171,6 +175,7 @@ struct Arena {
     record: f32,
     teach: bool,
     lam: f32,
+    value_only: bool,
     order_fights: u32,
     pool: rayon::ThreadPool,
     roots: Vec<Root>,
@@ -383,9 +388,11 @@ impl Arena {
     /// adds Gumbel noise to the choice; `record` the share of decisions kept for training;
     /// `order_fights` fights per board order tried before a network seat ends its turn (0: off);
     /// `teach`: keep the bots' decisions as samples too (`record` of them), to imitate; `lam`: the
-    /// lambda of the samples' TD(lambda) value targets.
+    /// lambda of the samples' TD(lambda) value targets; `value_only`: keep decisions made without a
+    /// search too, with an all-zero policy (they teach only the value: cheap games the network
+    /// plays by its policy alone, many more of them than searched games).
     #[new]
-    #[pyo3(signature = (n_games, seed, config_json=None, bots=vec![], phases=vec![(16, 1), (8, 2), (4, 4)], c_q=8.0, explore=true, record=1.0, order_fights=8, threads=0, teach=false, lam=0.97))]
+    #[pyo3(signature = (n_games, seed, config_json=None, bots=vec![], phases=vec![(16, 1), (8, 2), (4, 4)], c_q=8.0, explore=true, record=1.0, order_fights=8, threads=0, teach=false, lam=0.97, value_only=false))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         n_games: usize,
@@ -400,6 +407,7 @@ impl Arena {
         threads: usize,
         teach: bool,
         lam: f32,
+        value_only: bool,
     ) -> PyResult<Self> {
         let cfg = match config_json {
             None => RulesConfig::default(),
@@ -425,6 +433,7 @@ impl Arena {
             record,
             teach,
             lam,
+            value_only,
             order_fights,
             pool,
             roots: vec![],
@@ -569,8 +578,20 @@ impl Arena {
                 }
             }
             for c in r.cands.iter_mut().filter(|c| c.alive) {
-                // A certain outcome needs one copy; a random one gets `copies` more each round.
-                let n = if c.n == 0 { if random_outcome(c.action) { copies.max(1) } else { 1 } } else if random_outcome(c.action) { copies } else { 0 };
+                // A certain outcome needs one copy; a random one gets `copies` more each round. Ending the
+                // turn gets none: in a copy where every other seat has ended, it fights the next opponent's
+                // real board of now (a bot's, in an evaluation, always), and its value would show the search
+                // that fight's outcome. Its Q is the root's value: the observation does not show an ended
+                // turn, so a copy that waits for the others shows the root again.
+                let n = if c.action == A_END {
+                    0
+                } else if c.n == 0 {
+                    if random_outcome(c.action) { copies.max(1) } else { 1 }
+                } else if random_outcome(c.action) {
+                    copies
+                } else {
+                    0
+                };
                 c.rows = rows..rows + n;
                 rows += n;
             }
@@ -629,7 +650,7 @@ impl Arena {
         for r in std::mem::take(&mut self.roots) {
             by_game[r.game].push(r);
         }
-        let (c_q, record, order_fights, seed, lam) = (self.c_q, self.record, self.order_fights, self.seed, self.lam);
+        let (c_q, record, order_fights, seed, lam, value_only) = (self.c_q, self.record, self.order_fights, self.seed, self.lam, self.value_only);
         let (real, real_fights) = (&self.real, self.real_fights);
         let finished: Vec<(Vec<Done>, Option<[u8; SEATS]>, bool, [u64; 3])> = py.detach(|| {
             self.pool.install(|| {
@@ -649,23 +670,28 @@ impl Arena {
                                 .max_by(|a, b| a.1.total_cmp(&b.1))
                                 .map(|x| x.0)
                                 .unwrap_or(0);
-                            if r.searched && r.learn && (record >= 1.0 || ((s.rng.next_u64() >> 40) as f32 / (1u64 << 24) as f32) < record) {
-                                let mut z: Vec<f32> = vec![f32::NEG_INFINITY; N_ACTIONS];
-                                for a in (0..N_ACTIONS).filter(|&a| r.mask[a]) {
-                                    z[a] = r.logits[a] + c_q * ri_v;
-                                }
-                                for c in r.cands.iter().filter(|c| c.n > 0) {
-                                    z[c.action] = r.logits[c.action] + c_q * q(c);
-                                }
-                                let mx = z.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-                                let sum: f32 = z.iter().map(|x| (x - mx).exp()).sum();
+                            if (r.searched || value_only) && r.learn && (record >= 1.0 || ((s.rng.next_u64() >> 40) as f32 / (1u64 << 24) as f32) < record) {
+                                let policy: Vec<f16> = if r.searched {
+                                    let mut z: Vec<f32> = vec![f32::NEG_INFINITY; N_ACTIONS];
+                                    for a in (0..N_ACTIONS).filter(|&a| r.mask[a]) {
+                                        z[a] = r.logits[a] + c_q * ri_v;
+                                    }
+                                    for c in r.cands.iter().filter(|c| c.n > 0) {
+                                        z[c.action] = r.logits[c.action] + c_q * q(c);
+                                    }
+                                    let mx = z.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+                                    let sum: f32 = z.iter().map(|x| (x - mx).exp()).sum();
+                                    z.iter().map(|x| f16::from_f32((x - mx).exp() / sum)).collect()
+                                } else {
+                                    vec![f16::ZERO; N_ACTIONS] // a value-only sample
+                                };
                                 s.recs.push(Rec {
                                     seat: r.seat as u8,
                                     turn: s.game.turn as u16,
                                     floats: r.floats.iter().map(|&x| f16::from_f32(x)).collect(),
                                     cards: r.cards.iter().map(|&x| x as u16).collect(),
                                     mask: r.mask.iter().map(|&x| x as u8).collect(),
-                                    policy: z.iter().map(|x| f16::from_f32((x - mx).exp() / sum)).collect(),
+                                    policy,
                                     q: r.cands.iter().find(|c| c.action == chosen).map(q).unwrap_or(ri_v),
                                 });
                             }

@@ -6,9 +6,13 @@
 //! training target is made of (ai/arena), and looks at them more closely: more copies of the
 //! game with fresh random seeds (the search never sees the real game's future), and a longer
 //! look ahead, the network's own best action after the candidate, up to the end of the turn.
-//! Q is the mean value of the copies of the latest round. Move actions are never candidates;
-//! when the best is to end the turn, simulated fights against the next opponent's last seen
-//! board say whether moving a minion first wins more of them (ai/arena's `order_board`).
+//! Q is the mean value of the copies of the latest round. Ending the turn is valued before the
+//! fight it starts, as ai/arena trains: its Q is the root's value, and a look-ahead stops at the
+//! state the network would end its turn in (a fight's outcome next to values taken before fights
+//! skews the comparison; in the arena that cost half a place against the bots). Move actions are
+//! never candidates; when the best is to end the turn, simulated fights against the next
+//! opponent's last seen board say whether moving a minion first wins more of them (ai/arena's
+//! `order_board`).
 
 use std::time::Instant;
 
@@ -109,8 +113,8 @@ fn run(net: &Net, jobs: &mut [Job]) -> usize {
             for (k, out) in net.forward(&xs, true).into_iter().enumerate() {
                 let j = &mut jobs[step[k]];
                 match best_legal(&out.logits, &masks[k]) {
-                    Some(a) if j.g.apply_index(0, a).is_ok() => j.steps = if a == A_END { 0 } else { j.steps - 1 },
-                    _ => j.value = Some(out.value), // nothing more it can do
+                    Some(a) if a != A_END && j.g.apply_index(0, a).is_ok() => j.steps -= 1,
+                    _ => j.value = Some(out.value), // it would end the turn here, or can do nothing more
                 }
             }
             evals += step.len();
@@ -239,16 +243,21 @@ pub fn advise(net: &Net, b: &Built, budget: &Budget) -> Value {
                 break;
             }
             let mut jobs = vec![];
+            let mut ends = vec![]; // ending the turn: the root's value, at this round's depth once it has run
             for &ci in &alive {
                 let a = cands[ci].action;
-                let n = if a == A_END || (depth == 0 && !random_outcome(a)) { 1 } else { copies };
+                if a == A_END {
+                    ends.push(ci);
+                    continue;
+                }
+                let n = if depth == 0 && !random_outcome(a) { 1 } else { copies };
                 for k in 0..n {
                     let mut c = g.clone();
                     c.rng = Rng::new(mix(budget.seed, (r as u64) << 40 ^ (a as u64) << 16 ^ k as u64));
                     if c.apply_index(0, a).is_err() {
                         continue;
                     }
-                    jobs.push(Job { g: c, cand: ci, steps: if a == A_END { 0 } else { depth }, value: None });
+                    jobs.push(Job { g: c, cand: ci, steps: depth, value: None });
                 }
             }
             // Stop before a round that would not fit in the time left.
@@ -266,6 +275,10 @@ pub fn advise(net: &Net, b: &Built, budget: &Budget) -> Value {
                     let c = &mut cands[ci];
                     (c.q, c.n, c.depth) = (vs.iter().sum::<f32>() / vs.len() as f32, vs.len(), depth);
                 }
+            }
+            for &ci in &ends {
+                let c = &mut cands[ci];
+                (c.q, c.n, c.depth) = (root.value, 1, depth);
             }
             rounds = r + 1;
         }

@@ -6,9 +6,30 @@ search over the real simulator).
 
 One process on one GPU, acting and learning in turn. A quarter of the games seat an earlier
 version of the network in seats 4-7 (a league in the spirit of AlphaStar's, so self-play does
-not only learn to beat itself); their decisions are not trained on. Every --eval-every updates
-the network plays seat 0 without search against seven of the engine's scripted bots; its mean
-placement (4.5 = as good as the bot) goes to RUN_DIR/log.jsonl with the losses and throughput.
+not only learn to beat itself); their decisions are not trained on. Beside the searched games,
+--value-games lobbies the network plays by its policy alone (one forward pass a decision, not
+dozens) give the value head many more games than the search could: a share of their decisions,
+with no policy target; in --value-bot-games of them the engine's bots play seats 4-7. Every
+--eval-every updates the network plays seat 0 against seven of the engine's scripted bots,
+without search (vs_bots_*) and with it (vs_bots_search_*, what the overlay's advisor does), and
+with --ref four seats searching against four of a fixed checkpoint (vs_ref_place); mean
+placements (4.5 = as good as the bot, or the reference) go to RUN_DIR/log.jsonl with the losses
+and throughput.
+
+The search against the bots is not the measure of strength: it measures how well the value knows
+the bots. With bot lobbies gone from training (l2, l3), the value lost a place against them in
+2000 updates, and nothing head to head against the value it started from in lobbies without
+bots (4.46 against 4.54, standard error 0.09; 2026-12-18). vs_ref_place is the one to follow.
+
+c_q weighs Q against the logits in the search's choice and target. At 8 the search barely moves
+the target off the policy (KL 0.014 nats; the policy's first two logits lie 5.3 apart, the
+candidates' values 0.21), and 190k updates learnt nothing. A larger c_q is no way out while the
+value is what it is: against the bots, 512 games, l1 placed 4.79 without search, 4.51 searching
+with c_q 8 and 2.95 with 32, but head to head with its own unsearched policy in lobbies without
+bots (96 games) it placed 4.41 with c_q 8 and 4.76 with 32. The value had learnt the bots; in
+self-play lobbies its placement loss in turns 1-9 is above a uniform guess's (ln 8). Each
+evaluation therefore also plays the network searching against itself unsearched (vs_raw_place):
+what the value adds to the policy.
 
 --human DIR (tcai.human's output) adds real players' decisions: --human-frac of every batch, the
 player's action as the policy target (smoothed as the bots' are), the game's placement as the
@@ -213,11 +234,14 @@ ACTS = {"end": (0, 1), "refresh": (1, 2), "freeze": (2, 3), "upgrade": (3, 4), "
 
 
 def recent_stats(buf, k=100_000):
-    """What the latest samples look like: their placement labels and the searched actions."""
+    """What the latest samples look like: their placement labels, the share that teaches only
+    the value, and the searched actions."""
     k = min(buf.n, k)
     idx = (buf.i - 1 - np.arange(k)) % buf.size
-    best = buf.policy[idx].argmax(1)
-    return {"places": np.bincount(buf.place[idx], minlength=8).tolist(),
+    pol = buf.policy[idx]
+    searched = pol.max(1) > 0
+    best = pol[searched].argmax(1)
+    return {"places": np.bincount(buf.place[idx], minlength=8).tolist(), "value_only": round(float(1 - searched.mean()), 3),
             "acts": {a: round(float(((best >= lo) & (best < hi)).mean()), 3) for a, (lo, hi) in ACTS.items()}}
 
 
@@ -254,11 +278,13 @@ def act(arena, nets, L, dev, league_games=0):
     return n
 
 
-def evaluate(net, L, dev, games, seed, real_boards=None):
-    """Seat 0 is the network (no search), seats 1-7 the engine's bot: mean placement and top-4
-    rate of seat 0, and with `real_boards` (boards.jsonl) the share of fights its end-of-turn
-    boards win against real boards of the same turn (ties count half), and how many."""
-    a = tcarena.Arena(games, seed, LIVE_RULES, bots=list(range(1, 8)), phases=[], explore=False, record=0.0)
+def evaluate(net, L, dev, games, seed, real_boards=None, phases=(), c_q=0.0):
+    """Seat 0 is the network (searching with `phases` and `c_q` if given), seats 1-7 the engine's
+    bot: mean placement and top-4 rate of seat 0, and with `real_boards` (boards.jsonl) the share
+    of fights its end-of-turn boards win against real boards of the same turn (ties count half),
+    and how many."""
+    a = tcarena.Arena(games, seed, LIVE_RULES, bots=list(range(1, 8)), phases=list(phases), c_q=c_q, explore=False,
+                      record=0.0)
     if real_boards:
         a.set_real_boards(real_boards, 4)
     places = []
@@ -271,13 +297,38 @@ def evaluate(net, L, dev, games, seed, real_boards=None):
     return float(places.mean()), float((places <= 4).mean()), real
 
 
+class Raw:
+    """`net` with every value 0: searching, it plays its policy's top action (UTILITY is symmetric:
+    a uniform placement distribution is worth 0)."""
+
+    def __init__(self, net):
+        self.net = net
+
+    def __call__(self, f, c):
+        logits, v, d = self.net(f, c)
+        return logits, torch.zeros_like(v), d
+
+
+def evaluate_ref(net, ref, L, dev, games, seed, phases, c_q):
+    """Head to head with a fixed network `ref`, no bots: seats 0-3 play `net`, seats 4-7 `ref`, all
+    searching. The mean placement of seats 0-3 (4.5: as strong as the reference) and its standard
+    error over games."""
+    a = tcarena.Arena(games, seed, LIVE_RULES, phases=list(phases), c_q=c_q, explore=False, record=0.0)
+    places = []
+    while len(places) < games:
+        act(a, (net, ref), L, dev, league_games=games)
+        places += a.take_placements()
+    mine = np.array([np.frombuffer(bytes(p), np.uint8)[:4].mean() for p in places[:games]])
+    return float(mine.mean()), float(mine.std() / len(mine) ** 0.5)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("run")
     ap.add_argument("--games", type=int, default=256)
     ap.add_argument("--phases", default="16x1,8x2,4x4",
                     help="sequential halving: candidates kept x copies per random action, per round")
-    ap.add_argument("--c-q", type=float, default=8.0)
+    ap.add_argument("--c-q", type=float, default=8.0, help="weight of Q against the logits in the search")
     ap.add_argument("--d", type=int, default=256)
     ap.add_argument("--layers", type=int, default=6)
     ap.add_argument("--buffer", type=int, default=1_500_000)
@@ -293,7 +344,15 @@ def main():
     ap.add_argument("--warmup", type=int, default=1000, help="steps of linear learning-rate warmup")
     ap.add_argument("--imitate", type=int, default=0, help="bot decisions to learn from before self-play (fresh runs)")
     ap.add_argument("--teach-record", type=float, default=0.05, help="share of the bots' decisions kept")
-    ap.add_argument("--teach-mix", type=int, default=16, help="bot lobbies adding samples during self-play (0: none)")
+    ap.add_argument("--value-games", type=int, default=128,
+                    help="lobbies the network plays without search for the value (0: none); 128 keep a round within "
+                         "the 1024-row inference bucket")
+    ap.add_argument("--value-rounds", type=int, default=16, help="their rounds per round of the searched games")
+    ap.add_argument("--value-record", type=float, default=0.03, help="share of their decisions kept as value samples")
+    ap.add_argument("--value-bot-games", type=int, default=64,
+                    help="more such lobbies with the engine's bots in seats 4-7: the value meets weaker players too")
+    ap.add_argument("--ref", help="a checkpoint to play head to head at each evaluation (vs_ref_place)")
+    ap.add_argument("--ref-games", type=int, default=96, help="games of vs_ref and of vs_raw")
     ap.add_argument("--td", type=float, default=1.0, help="weight of the TD(lambda) value loss")
     ap.add_argument("--value-frac", type=float, default=0.1, help="share of samples the value and damage heads learn from")
     ap.add_argument("--pool", type=int, default=20, help="past networks kept as league opponents")
@@ -342,6 +401,10 @@ def main():
     league_games = int(args.games * args.league)
     buf = Buffer(L, args.buffer)
     human = Human(args.human) if args.human else None
+    ref = None
+    if args.ref:
+        ref = Net(L, d=args.d, layers=args.layers, text=np.load(args.text) if args.text else None).to(dev).eval()
+        ref.load_state_dict(torch.load(args.ref, map_location=dev, weights_only=False)["net"])
     log = open(run / "log.jsonl", "a")
     opponent = pick_opponent()
     decisions = trained = owed = skipped = 0
@@ -354,11 +417,13 @@ def main():
     # learns from many games before self-play's few.
     teacher = (tcarena.Arena(args.games, args.seed + 1, LIVE_RULES, bots=list(range(8)), phases=[], record=args.teach_record,
                              threads=args.threads, teach=True) if args.imitate and step == 0 else None)
-    # During self-play a few bot lobbies keep adding samples (about a sixth of the new ones): many
-    # cheap games keep the value head judging positions rather than recognizing games, and the
-    # bots' choices keep the policy near them while the search finds better ones.
-    mixer = (tcarena.Arena(args.teach_mix, args.seed + 2, LIVE_RULES, bots=list(range(8)), phases=[], record=args.teach_record,
-                           threads=args.threads, teach=True) if args.teach_mix else None)
+    # During self-play, lobbies the network plays by its policy alone add value samples: many cheap
+    # games keep the value head judging positions rather than recognizing games. (Bot lobbies did
+    # this until 2026-12-18; their sharp choices also held the policy at the bots' own: it chose
+    # as the bot did in 99% of their positions after 190k updates.)
+    valuers = [tcarena.Arena(g, args.seed + k, LIVE_RULES, bots=bots, phases=[], record=args.value_record,
+                             threads=args.threads, value_only=True)
+               for k, g, bots in ((2, args.value_games, []), (3, args.value_bot_games, [4, 5, 6, 7])) if g]
     while True:
         net.eval()
         if teacher is not None and decisions < args.imitate:
@@ -374,11 +439,12 @@ def main():
             n = act(arena, (play_fn, opponent), L, dev, league_games if opponent else 0)
             decisions += n
             owed += n * args.replay
+            for v in valuers:
+                for _ in range(args.value_rounds):
+                    act(v, (play_fn, None), L, dev)
             t = time.perf_counter()
-            if mixer is not None:
-                mixer.roots()
-                mixer.commit()
-                buf.add(mixer.take_samples())
+            for v in valuers:
+                buf.add(v.take_samples())
             rows = buf.add(arena.take_samples())
         if buf.n >= 50_000 and len(rows):  # value loss on samples not trained on yet: what generalizes
             f, c, _, _, place, _, ret = buf.batch(0, dev, rows[np.random.permutation(len(rows))[:1024]])
@@ -400,10 +466,13 @@ def main():
                 logits, v, d = train_fn(f, c)
             z = logits.float().masked_fill(~m, -1e9)
             lse = torch.logsumexp(z, -1)
-            pl = -(pol * (z - lse[:, None])).sum(-1).mean()
-            # Value and damage on a random part of the samples: one game's many samples share one
-            # placement, and a network shown all of them learns to recognize the game.
+            has = (pol.sum(-1) > 0.5).float()  # the value-only samples have no policy target
+            pl = -((pol * (z - lse[:, None])).sum(-1) * has).sum() / has.sum().clamp(min=1)
+            # Value and damage on a random part of the searched games' samples: one game's many samples
+            # share one placement, and a network shown all of them learns to recognize the game. The
+            # value-only samples are few per game already: all of them.
             keep = (torch.rand(place.shape[0], device=dev) < (1.0 if teacher else args.value_frac)).float()
+            keep = torch.maximum(keep, 1.0 - has)
             # Real games (the batch's last h rows) all teach the value, --human-value times as much:
             # what the value learns from bots and self-play is too hopeful in real lobbies.
             tw = torch.ones_like(keep)
@@ -444,6 +513,13 @@ def main():
                 # alone, as much as 36k steps of training moved it (2026-12-18), and a trend could not be read.
                 place_mean, top4, real = evaluate(play_fn, L, dev, args.eval_games, EVAL_SEED,
                                                   boards.read_text() if boards and boards.exists() else None)
+                s_mean, s_top4, _ = evaluate(play_fn, L, dev, args.eval_games, EVAL_SEED, phases=phases, c_q=args.c_q)
+                real.update({"vs_bots_search_place": s_mean, "vs_bots_search_top4": s_top4})
+                if ref is not None:
+                    r_mean, r_se = evaluate_ref(play_fn, ref, L, dev, args.ref_games, EVAL_SEED, phases, args.c_q)
+                    real.update({"vs_ref_place": round(r_mean, 4), "vs_ref_se": round(r_se, 4)})
+                r_mean, r_se = evaluate_ref(play_fn, Raw(play_fn), L, dev, args.ref_games, EVAL_SEED, phases, args.c_q)
+                real.update({"vs_raw_place": round(r_mean, 4), "vs_raw_se": round(r_se, 4)})
                 if human is not None:
                     real.update(human.evaluate(net, dev))
                     human.reload()
