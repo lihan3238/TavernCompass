@@ -36,6 +36,12 @@ if IS_WIN:
     SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE = 0x1, 0x2, 0x10
     user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
     user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+    # Untyped, HWND_TOPMOST went as a 32-bit -1, which Windows rejects as a window handle (error
+    # 1400): every call failed, windows stacked in the order they were made, and the right-click
+    # menu, made first, opened under the main window (2026-12-18).
+    user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                    ctypes.c_int, ctypes.c_uint]
+    user32.SetWindowPos.restype = wintypes.BOOL
 
 
 def enable_dpi_awareness():
@@ -736,6 +742,7 @@ class PopupMenu:
         self.body = tk.Frame(win, bg=BG)
         self.body.pack(pady=3)
         win.bind("<Button-3>", lambda e: self.close())
+        win.update_idletasks()  # mapped once, as the other windows are: Windows makes its frame, whose styles are set next
         win.after(50, lambda: Overlay._apply_win_styles(self))
 
     def scale(self, factor: float):

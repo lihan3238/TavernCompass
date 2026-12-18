@@ -40,6 +40,9 @@ BUCKETS = (256, 1024, 4096)  # inference batch sizes (padded): few shapes, so CU
 F16_MAX = 65504.0
 
 
+EVAL_SEED = 10_000
+
+
 def finite(x):
     """Observations come in float16, where a number past 65504 (a minion grown past about 655,000
     Attack or Health in a long self-play game) is inf, and one inf turns the network's outputs to
@@ -437,7 +440,9 @@ def main():
                 t = tick("train", t)
                 net.eval()
                 boards = Path(args.human) / "boards.jsonl" if args.human else None
-                place_mean, top4, real = evaluate(play_fn, L, dev, args.eval_games, 10_000 + step,
+                # The same games every time: with a new seed per evaluation vs_real moved 0.03 by the seed
+                # alone, as much as 36k steps of training moved it (2026-12-18), and a trend could not be read.
+                place_mean, top4, real = evaluate(play_fn, L, dev, args.eval_games, EVAL_SEED,
                                                   boards.read_text() if boards and boards.exists() else None)
                 if human is not None:
                     real.update(human.evaluate(net, dev))

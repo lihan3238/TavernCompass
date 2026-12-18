@@ -344,7 +344,10 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
         root.after(100 if fg.hearthstone_rect() is not None else 500, hover_poll)
 
     def show_hover():
-        rect = fg.hearthstone_rect() if cfg.get("hover_boards", True) and not session.away() else None
+        # The menu opened from the main window reaches over the leaderboard: going down its rows
+        # brought up the boards (and faded the other windows) over it (2026-12-18).
+        rect = fg.hearthstone_rect() if cfg.get("hover_boards", True) and not session.away() \
+            and not popup.shown() else None
         slot = None
         if rect is not None:
             left, top, w, h = rect
@@ -371,7 +374,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
     def show_card():
         """The picture of the card whose name the mouse rests on, in any of our windows."""
         x, y = root.winfo_pointerxy()
-        w = root.winfo_containing(x, y) if cfg.get("card_art", True) else None
+        w = root.winfo_containing(x, y) if cfg.get("card_art", True) and not popup.shown() else None
         win = next((o for o in (ov, lobby_win, tiers_win, guide_win, banner_win, hover_win)
                     if w is not None and str(w).startswith(str(o.body) + ".")), None)
         card = cardart.card_at(w.cget("text"), char_at(w, x)) if win is not None and isinstance(w, tk.Label) else None
