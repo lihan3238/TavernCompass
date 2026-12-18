@@ -31,11 +31,15 @@ self-play lobbies its placement loss in turns 1-9 is above a uniform guess's (ln
 evaluation therefore also plays the network searching against itself unsearched (vs_raw_place):
 what the value adds to the policy.
 
---human DIR (tcai.human's output) adds real players' decisions: --human-frac of every batch, the
-player's action as the policy target (smoothed as the bots' are), the game's placement as the
-value. The evaluation then also reports, on the held-out lobbies, how often the network's top
-action is the player's (human_top1) and its placement loss there (human_vl), and how the boards
-it ends its turns with fare against real boards of the same turn (vs_real: wins + ties / 2).
+--human DIR (tcai.human's output) gives real players' games. The evaluation then also reports, on
+the held-out lobbies, how often the network's top action is the player's (human_top1) and its
+placement loss there (human_vl), and how the boards it ends its turns with fare against real
+boards of the same turn (vs_real: wins + ties / 2). With --human-frac, that share of every batch
+comes from them: the player's action as the policy target (smoothed as the bots' are), the game's
+placement as the value. Off by default: 42 games are too few. A tenth of every batch from them
+(4945 decisions) and the network knew all of them (top action the player's 99.8%, placement loss
+0.09, against 31% and 1.64 held out); a value that recognizes games and answers sharply misjudged
+fresh self-play games by more than a uniform guess (2026-12-18).
 """
 from __future__ import annotations
 
@@ -359,7 +363,7 @@ def main():
     ap.add_argument("--threads", type=int, default=0, help="arena threads (0: all cores)")
     ap.add_argument("--gpu-mem", type=float, help="cap on this process's share of GPU memory (a GPU that also runs a game)")
     ap.add_argument("--human", help="real players' decisions (tcai.human's output directory)")
-    ap.add_argument("--human-frac", type=float, default=0.1, help="share of each batch from --human")
+    ap.add_argument("--human-frac", type=float, default=0.0, help="share of each batch from --human")
     ap.add_argument("--place-smoothing", type=float, default=0.1,
                     help="label smoothing of the placement targets: the value head recognizes self-play games "
                          "it was shown and is sure of their placement; new positions pay for that certainty")
