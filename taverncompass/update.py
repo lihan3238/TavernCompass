@@ -19,7 +19,10 @@ the program into ROOT/.update/<version>/, writing the version into ROOT/.update/
 into ROOT/runtime/<id>/ once it has started there (SMOKE), writing the id into ROOT/runtime/ready.
 The launcher (TavernCompass.pyw) puts them in use when it next starts the overlay: the window
 restarts the overlay for that when no game is going on and Hearthstone is not in front, and an
-overlay that quits with Hearthstone (follow.py) leaves it to its next start. A git checkout never
+overlay that quits with Hearthstone (follow.py) leaves it to its next start. The waiting launcher
+also runs one check (`python -m taverncompass.update`, main below) when it starts, every EVERY
+while no overlay runs, and when Hearthstone starts, holding the overlay back until the check is
+done: a release out since the last game is in use from the first game on. A git checkout never
 updates; a folder without BUILD (a source download) counts as version 0.
 """
 from __future__ import annotations
@@ -367,3 +370,21 @@ def file_log(path: Path):
         except OSError:
             pass
     return log
+
+
+def main() -> int:
+    """One check, in a process of its own for the waiting launcher (which imports nothing of the
+    package): stages what it finds, for the overlay's next start to put in use."""
+    from .config import APP_DIR, load_config
+    log = file_log(APP_DIR / "update.log")
+    try:
+        u = Updater(load_config(), log=log)
+        if u.enabled and u.ready is None:
+            u.check()
+    except Exception as e:  # nothing to show it to: the log
+        log(f"update check failed: {e!r}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

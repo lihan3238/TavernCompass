@@ -155,6 +155,8 @@ struct Done {
     damage: u8,
     /// TD(lambda) return: the search values of the seat's next positions, then its placement.
     ret: f32,
+    /// The finished game's number in this arena (all its samples share it).
+    game: u32,
 }
 
 /// A placement as a utility, 1 for first to -1 for eighth (tcai.model.UTILITY).
@@ -181,6 +183,8 @@ struct Arena {
     roots: Vec<Root>,
     done: Vec<Done>,
     placements: Vec<[u8; SEATS]>,
+    /// Games finished so far: the next one's number (`Done::game`).
+    games_done: u32,
     stuck: u64,
     /// Real boards by turn, the fights per turn ended against them, and (wins, ties, fights).
     real: BTreeMap<u32, Vec<side::SideIn>>,
@@ -439,6 +443,7 @@ impl Arena {
             roots: vec![],
             done: vec![],
             placements: vec![],
+            games_done: 0,
             stuck: 0,
             real: BTreeMap::new(),
             real_fights: 0,
@@ -752,7 +757,7 @@ impl Arena {
                                     let i = s.hp.iter().position(|x| x.0 == rec.turn as u32);
                                     let before = i.map(|i| s.hp[i].1[p]).unwrap_or(last[p]);
                                     let after = i.and_then(|i| s.hp.get(i + 1)).map(|x| x.1[p]).unwrap_or(last[p]);
-                                    done.push(Done { rec, placement, damage: damage_bin(before - after), ret });
+                                    done.push(Done { rec, placement, damage: damage_bin(before - after), ret, game: 0 });
                                 }
                                 result = Some(pl);
                             }
@@ -762,8 +767,12 @@ impl Arena {
                     .collect()
             })
         });
-        for (i, (done, result, stuck, vs_real)) in finished.into_iter().enumerate() {
+        for (i, (mut done, result, stuck, vs_real)) in finished.into_iter().enumerate() {
             (0..3).for_each(|k| self.real_score[k] += vs_real[k]);
+            if !done.is_empty() {
+                done.iter_mut().for_each(|d| d.game = self.games_done);
+                self.games_done = self.games_done.wrapping_add(1);
+            }
             self.done.extend(done);
             if let Some(pl) = result {
                 self.placements.push(pl);
@@ -782,7 +791,9 @@ impl Arena {
 
     /// Finished decisions as training samples: floats f16 [n, OBS_FLOATS], cards u16
     /// [n, OBS_CARDS], masks u8 [n, N_ACTIONS], policy f16 [n, N_ACTIONS], placement u8 [n],
-    /// turn u16 [n], seat u8 [n], damage u8 [n] (damage_bin), ret f16 [n] (TD(lambda) return).
+    /// turn u16 [n], seat u8 [n], damage u8 [n] (damage_bin), ret f16 [n] (TD(lambda) return),
+    /// game u32 [n] (the finished game's number: train.py keeps a few of each game's samples for
+    /// the value).
     fn take_samples<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let done = std::mem::take(&mut self.done);
         let n = done.len();
@@ -810,6 +821,8 @@ impl Arena {
         d.set_item("seat", PyBytes::new(py, &seat))?;
         d.set_item("damage", PyBytes::new(py, &dmg))?;
         d.set_item("ret", PyBytes::new(py, as_bytes(&ret)))?;
+        let game: Vec<u32> = done.iter().map(|d| d.game).collect();
+        d.set_item("game", PyBytes::new(py, as_bytes(&game)))?;
         Ok(d)
     }
 

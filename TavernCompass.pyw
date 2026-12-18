@@ -318,6 +318,9 @@ WAITER, OVERLAY = "Local\\TavernCompassWaiter", "Local\\TavernCompassOverlay"  #
 RUN_KEY, RUN_VALUE = r"Software\Microsoft\Windows\CurrentVersion\Run", "TavernCompass"
 GAME = "hearthstone.exe"
 POLL = 3  # seconds between looks
+CHECK_EVERY = 6 * 3600  # seconds between update checks while no overlay runs (update.EVERY)
+FRESH = 600  # a check this recent does for a Hearthstone that starts; an older one is made again then
+HOLD = 60  # seconds a new Hearthstone's overlay waits for the update check under way
 COVER = 30  # an overlay that ran this long beside a Hearthstone serves it (it outlives a quick restart of the game)
 OPTIONS = ("--trace", "--hs-dir")  # taverncompass.app's options for the overlay, each with a value: a start
 # with anything else (a command-line mode such as --stats) runs it at once
@@ -492,13 +495,23 @@ def fix_logs():
                      stderr=sys.stderr, creationflags=DETACHED)
 
 
+def check_updates():
+    """One update check in a process of its own (update.main: the waiter imports nothing of the
+    package); it stages what it finds, which the overlay's start then puts in use."""
+    return subprocess.Popen([pythonw(), "-m", "taverncompass.update"], cwd=str(ROOT), creationflags=DETACHED,
+                            close_fds=True)
+
+
 class Waiter:
-    """Starts the overlay for each Hearthstone process once, when no overlay runs."""
+    """Starts the overlay for each Hearthstone process once, when no overlay runs. Checks for
+    updates when it starts, every CHECK_EVERY and when Hearthstone starts (the overlay waits up to
+    HOLD for that check), only while no overlay runs: the overlay checks for itself."""
 
     def __init__(self, args: list[str], config: Path, games=hearthstone_pids, overlay=lambda: mutex_exists(OVERLAY),
-                 run_key=None, clock=time.monotonic):
+                 run_key=None, clock=time.monotonic, checker=check_updates):
         self.args, self.config = args, config
         self.games, self.overlay, self.clock = games, overlay, clock
+        self.checker, self.checking, self.checked = checker, None, None  # the check under way; when the last began
         self.run_key = run_key if run_key is not None else RunKey()
         self.served: set[int] = set()  # Hearthstone processes the overlay was started for, or ran beside
         self.since: dict[int, float] = {}  # when each Hearthstone process was first seen
@@ -554,7 +567,14 @@ class Waiter:
             if want and want != running_runtime():
                 relaunch(self.args, str(RT / want / "pythonw.exe"))
                 return "moved"
-            new = self.look(self.games(), self.overlay(), self.clock())
+            overlay, now = self.overlay(), self.clock()
+            new = self.look(self.games(), overlay, now)
+            busy = self.checking is not None and self.checking.poll() is None
+            age = None if self.checked is None else now - self.checked
+            if not overlay and not busy and (age is None or age >= CHECK_EVERY or (new and age >= FRESH)):
+                self.checking, self.checked, busy = self.checker(), now, True
+            if new and busy and now - min(self.since[p] for p in new) < HOLD:
+                return None  # the overlay starts on what the check brings
             if new:
                 start(["--now", *self.args], pythonw())
                 self.served |= new

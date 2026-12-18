@@ -28,6 +28,16 @@ class FakeKey:
         self.value = command
 
 
+class FakeCheck:
+    """An update check under way until `done`."""
+
+    def __init__(self):
+        self.done = False
+
+    def poll(self):
+        return 0 if self.done else None
+
+
 class WaiterTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -41,11 +51,18 @@ class WaiterTest(unittest.TestCase):
         self.key = FakeKey()
         self.popen = mock.patch.object(self.launcher.subprocess, "Popen").start()
         self.addCleanup(mock.patch.stopall)
+        self.checks = []  # the update checks started, in order
         self.waiter = self.new_waiter()
+
+    def check(self):
+        c = FakeCheck()
+        c.done = True  # most tests: over at once
+        self.checks.append(c)
+        return c
 
     def new_waiter(self):
         return self.launcher.Waiter(ARGS, self.cfg, games=lambda: set(self.pids), overlay=lambda: self.overlay,
-                                    run_key=self.key, clock=lambda: self.now)
+                                    run_key=self.key, clock=lambda: self.now, checker=lambda: self.check())
 
     def look(self, seconds: float = 3):
         self.now += seconds
@@ -76,13 +93,58 @@ class WaiterTest(unittest.TestCase):
         self.look()
         self.assertEqual(len(self.started()), 1)
 
+    def test_checks_for_updates_before_the_overlay_starts(self):
+        """A check when the waiter starts, again when Hearthstone starts unless one is recent, and every
+        few hours, never while an overlay runs; a new Hearthstone's overlay waits for the check under
+        way, up to HOLD."""
+        L = self.launcher
+        self.look()
+        self.assertEqual(len(self.checks), 1)  # the logon start
+        self.now += L.FRESH
+        self.checks[0].done = True
+        slow = FakeCheck()
+        self.waiter.checker = lambda: (self.checks.append(slow), slow)[1]
+        self.pids = {100}
+        self.look()  # Hearthstone starts: a check, and the overlay waits for it
+        self.assertEqual((len(self.checks), self.started()), (2, []))
+        self.look()
+        self.assertEqual(self.started(), [])
+        slow.done = True  # staged (or nothing new): now the overlay, which puts it in use
+        self.look()
+        self.assertEqual(self.started(), [[L.pythonw(), str(self.root / "TavernCompass.pyw"), "--now", *ARGS]])
+        self.overlay = True
+        self.now += L.CHECK_EVERY
+        self.look()
+        self.assertEqual(len(self.checks), 2)  # the overlay checks for itself
+        self.overlay, self.pids = False, set()
+        self.look()
+        self.assertEqual(len(self.checks), 3)  # overdue, once no overlay runs
+
+        stuck = FakeCheck()  # one that never ends does not keep the overlay away
+        self.waiter.checker = lambda: (self.checks.append(stuck), stuck)[1]
+        self.now += L.FRESH
+        self.pids = {200}
+        for _ in range(L.HOLD // 3 - 1):
+            self.look()
+        self.assertEqual(self.started(), [])
+        self.look()
+        self.look()
+        self.assertEqual(len(self.started()), 1)
+
+    def test_a_recent_check_does_for_hearthstone(self):
+        self.look()
+        self.pids = {100}
+        self.look()  # the check at the start was moments ago
+        self.assertEqual((len(self.checks), len(self.started())), (1, 1))
+
     def test_not_while_an_overlay_runs(self):
         self.overlay, self.pids = True, {100}  # e.g. one that stays with a Hearthstone started again quickly
         self.look()
         self.assertEqual(self.started(), [])
-        self.overlay = False  # it quit before it had served this one: start one
+        self.overlay = False  # it quit before it had served this one: start one (after the update
+        self.look()  # check it could not make while the overlay ran)
         self.look()
-        self.assertEqual(len(self.started()), 1)
+        self.assertEqual((len(self.checks), len(self.started())), (1, 1))
 
         self.overlay, self.pids = True, {300}
         for _ in range(11):  # it ran beside this Hearthstone longer than COVER: it serves it

@@ -77,10 +77,17 @@ def finite(x):
 
 
 class Buffer:
-    """The last `size` decisions, in host memory as the arena hands them over."""
+    """The last `size` decisions, in host memory as the arena hands them over. `value` marks the
+    samples the placement loss learns from: `per_seat` of each searched game's seats' decisions,
+    picked at random, and every value-only sample (a few per game already). A searched game gives
+    each seat a hundred or more decisions that share one placement: shown a tenth of them, the
+    value learnt the games by heart (placement loss 0.8 on what it trained on, 2.16 on fresh
+    samples) and judged fresh self-play games worse than a uniform guess. AlphaGo's value network
+    met the same and took one position a game."""
 
-    def __init__(self, L, size):
-        self.size, self.n, self.i = size, 0, 0
+    def __init__(self, L, size, per_seat=2):
+        self.size, self.n, self.i, self.per_seat = size, 0, 0, per_seat
+        self.value = np.zeros(size, np.bool_)
         self.floats = np.zeros((size, L["OBS_FLOATS"]), np.float16)
         self.cards = np.zeros((size, L["OBS_CARDS"]), np.int16)
         self.masks = np.zeros((size, L["N_ACTIONS"]), np.bool_)
@@ -102,6 +109,19 @@ class Buffer:
         self.place[rows] = np.frombuffer(s["placement"], np.uint8).astype(np.int64) - 1
         self.damage[rows] = np.frombuffer(s["damage"], np.uint8)
         self.ret[rows] = np.frombuffer(s["ret"], np.float16)
+        searched = self.policy[rows].astype(np.float32).sum(1) > 0.5
+        keep = ~searched
+        if "game" in s:
+            key = np.frombuffer(s["game"], np.uint32).astype(np.int64) * 8 + np.frombuffer(s["seat"], np.uint8)
+            idx = np.flatnonzero(searched)
+            order = idx[np.lexsort((np.random.random(len(idx)), key[idx]))]  # by game and seat, shuffled within
+            k = key[order]
+            first = np.r_[0, np.flatnonzero(k[1:] != k[:-1]) + 1]
+            rank = np.arange(len(order)) - np.repeat(first, np.diff(np.r_[first, len(order)]))
+            keep[order[rank < self.per_seat]] = True
+        else:
+            keep[:] = True
+        self.value[rows] = keep
         self.i = (self.i + n) % self.size
         self.n = min(self.size, self.n + n)
         return rows
@@ -110,7 +130,8 @@ class Buffer:
         idx = np.random.randint(0, self.n, b) if idx is None else idx
         t = lambda a, dt: torch.from_numpy(a[idx]).to(dev, non_blocking=True).to(dt)  # noqa: E731
         return (t(self.floats, torch.float32), t(self.cards, torch.long), t(self.masks, torch.bool),
-                t(self.policy, torch.float32), t(self.place, torch.long), t(self.damage, torch.long), t(self.ret, torch.float32))
+                t(self.policy, torch.float32), t(self.place, torch.long), t(self.damage, torch.long), t(self.ret, torch.float32),
+                t(self.value, torch.float32))
 
 
 class Human:
@@ -358,7 +379,7 @@ def main():
     ap.add_argument("--ref", help="a checkpoint to play head to head at each evaluation (vs_ref_place)")
     ap.add_argument("--ref-games", type=int, default=96, help="games of vs_ref and of vs_raw")
     ap.add_argument("--td", type=float, default=1.0, help="weight of the TD(lambda) value loss")
-    ap.add_argument("--value-frac", type=float, default=0.1, help="share of samples the value and damage heads learn from")
+    ap.add_argument("--value-per-seat", type=int, default=2, help="decisions of each searched game's seat the placement loss learns from")
     ap.add_argument("--pool", type=int, default=20, help="past networks kept as league opponents")
     ap.add_argument("--threads", type=int, default=0, help="arena threads (0: all cores)")
     ap.add_argument("--gpu-mem", type=float, help="cap on this process's share of GPU memory (a GPU that also runs a game)")
@@ -403,7 +424,7 @@ def main():
     phases = [tuple(int(x) for x in p.split("x")) for p in args.phases.split(",")]
     arena = tcarena.Arena(args.games, args.seed + step, LIVE_RULES, phases=phases, c_q=args.c_q, threads=args.threads)
     league_games = int(args.games * args.league)
-    buf = Buffer(L, args.buffer)
+    buf = Buffer(L, args.buffer, args.value_per_seat)
     human = Human(args.human) if args.human else None
     ref = None
     if args.ref:
@@ -451,7 +472,7 @@ def main():
                 buf.add(v.take_samples())
             rows = buf.add(arena.take_samples())
         if buf.n >= 50_000 and len(rows):  # value loss on samples not trained on yet: what generalizes
-            f, c, _, _, place, _, ret = buf.batch(0, dev, rows[np.random.permutation(len(rows))[:1024]])
+            f, c, _, _, place, _, ret, _ = buf.batch(0, dev, rows[np.random.permutation(len(rows))[:1024]])
             with torch.inference_mode(), torch.autocast("cuda", torch.bfloat16):
                 v = net(f, c)[1].float()
                 acc["vn"] += F.cross_entropy(v, place).item()
@@ -463,20 +484,19 @@ def main():
         net.train()
         while trained < owed:  # keep the replay ratio (of the arena's samples)
             h = int(args.batch * args.human_frac) if human is not None and len(human.train.get("action", ())) else 0
-            f, c, m, pol, place, dmg, ret = buf.batch(args.batch - h, dev)
+            f, c, m, pol, place, dmg, ret, vk = buf.batch(args.batch - h, dev)
             if h:
                 f, c, m, pol, place, dmg, ret = (torch.cat(x) for x in zip((f, c, m, pol, place, dmg, ret), human.batch(h, dev)))
+                vk = torch.cat([vk, vk.new_ones(h)])
             with torch.autocast("cuda", torch.bfloat16):
                 logits, v, d = train_fn(f, c)
             z = logits.float().masked_fill(~m, -1e9)
             lse = torch.logsumexp(z, -1)
             has = (pol.sum(-1) > 0.5).float()  # the value-only samples have no policy target
             pl = -((pol * (z - lse[:, None])).sum(-1) * has).sum() / has.sum().clamp(min=1)
-            # Value and damage on a random part of the searched games' samples: one game's many samples
-            # share one placement, and a network shown all of them learns to recognize the game. The
-            # value-only samples are few per game already: all of them.
-            keep = (torch.rand(place.shape[0], device=dev) < (1.0 if teacher else args.value_frac)).float()
-            keep = torch.maximum(keep, 1.0 - has)
+            # The placement loss on the samples Buffer marked (a few per game and seat; all of the
+            # bots' while imitating).
+            keep = torch.ones_like(vk) if teacher else vk.clone()
             # Real games (the batch's last h rows) all teach the value, --human-value times as much:
             # what the value learns from bots and self-play is too hopeful in real lobbies.
             tw = torch.ones_like(keep)
@@ -484,9 +504,10 @@ def main():
                 keep[-h:] = args.human_value
                 tw[-h:] = args.human_value
             vl = (F.cross_entropy(v.float(), place, reduction="none", label_smoothing=args.place_smoothing) * keep).sum() / keep.sum().clamp(min=1)
-            dl = (F.cross_entropy(d.float(), dmg, reduction="none") * keep).sum() / keep.sum().clamp(min=1)
-            # TD(lambda) target for the expected utility, on every sample: it differs from position to
-            # position within a game, so it cannot be met by recognizing the game.
+            # Damage and the TD(lambda) target for the expected utility, on every sample: they differ
+            # from turn to turn and from position to position within a game, so they cannot be met by
+            # recognizing the game.
+            dl = (F.cross_entropy(d.float(), dmg, reduction="none") * tw).sum() / tw.sum()
             tl = ((expected_utility(v.float()) - ret) ** 2 * tw).sum() / tw.sum()
             # z-loss (PaLM): keeps the policy's logits from growing without bound on sharp targets.
             loss = pl + vl + args.aux * dl + args.td * tl + 1e-4 * (lse ** 2).mean()
