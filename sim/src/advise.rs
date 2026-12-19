@@ -23,6 +23,7 @@ use hsbg_engine::rng::Rng;
 use hsbg_engine::state::{Item, Pending};
 use serde_json::{Value, json};
 
+use crate::comp::Comp;
 use crate::net::{Input, Net};
 use crate::recruit::Built;
 
@@ -35,6 +36,8 @@ pub struct Budget {
     pub width: usize,
     /// Simulated fights per board order tried before the turn ends.
     pub fights: u32,
+    /// The comp the player follows: its bias on the logits, at the root and in the look-ahead.
+    pub comp: Option<Comp>,
 }
 
 /// (candidates kept, copies of each, actions looked ahead after it) per round.
@@ -85,9 +88,9 @@ struct Job {
     value: Option<f32>,
 }
 
-/// Plays each job's look-ahead with the network's best action, in lockstep so that each step is
-/// one batched evaluation; returns the evaluations made.
-fn run(net: &Net, jobs: &mut [Job]) -> usize {
+/// Plays each job's look-ahead with the network's best action (biased toward `comp`), in lockstep
+/// so that each step is one batched evaluation; returns the evaluations made.
+fn run(net: &Net, jobs: &mut [Job], comp: Option<&Comp>) -> usize {
     let mut evals = 0;
     loop {
         let (mut step, mut end) = (vec![], vec![]);
@@ -112,7 +115,11 @@ fn run(net: &Net, jobs: &mut [Job]) -> usize {
                 obs.iter().zip(&masks).map(|(o, m)| Input { floats: &o.floats, cards: &o.cards, legal: Some(m) }).collect();
             for (k, out) in net.forward(&xs, true).into_iter().enumerate() {
                 let j = &mut jobs[step[k]];
-                match best_legal(&out.logits, &masks[k]) {
+                let mut logits = out.logits;
+                if let Some(c) = comp {
+                    c.bias(&j.g, 0, &mut logits, &masks[k]);
+                }
+                match best_legal(&logits, &masks[k]) {
                     Some(a) if a != A_END && j.g.apply_index(0, a).is_ok() => j.steps -= 1,
                     _ => j.value = Some(out.value), // it would end the turn here, or can do nothing more
                 }
@@ -216,7 +223,10 @@ pub fn advise(net: &Net, b: &Built, budget: &Budget) -> Value {
     let g = &b.game;
     let mask = legal(g);
     let o = observe(g, 0);
-    let root = net.forward(&[Input { floats: &o.floats, cards: &o.cards, legal: Some(&mask) }], true).remove(0);
+    let mut root = net.forward(&[Input { floats: &o.floats, cards: &o.cards, legal: Some(&mask) }], true).remove(0);
+    if let Some(c) = &budget.comp {
+        c.bias(g, 0, &mut root.logits, &mask);
+    }
     let mut evals = 1;
     let mut order: Vec<usize> = (0..mask.len()).filter(|&a| mask[a]).collect();
     if order.is_empty() {
@@ -266,7 +276,7 @@ pub fn advise(net: &Net, b: &Built, budget: &Budget) -> Value {
                 break;
             }
             let t = Instant::now();
-            let n = run(net, &mut jobs);
+            let n = run(net, &mut jobs, budget.comp.as_ref());
             evals += n;
             per_eval = t.elapsed().as_secs_f64() / n.max(1) as f64;
             for &ci in &alive {

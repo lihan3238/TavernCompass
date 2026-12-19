@@ -24,14 +24,16 @@ from .events import RACE_ZH
 KEYS = {
     "流派": "name", "名称": "name", "作者": "author", "来源": "source", "许可": "license",
     "赛季": "season", "版本": "season", "种族": "tribes", "核心": "core", "核心卡": "core",
-    "辅助": "extra", "辅助卡": "extra", "过渡": "extra", "可选": "extra", "饰品": "trinkets",
+    "辅助": "extra", "辅助卡": "extra", "过渡": "early", "可选": "extra", "饰品": "trinkets",
     "英雄": "heroes", "推荐英雄": "heroes", "成型": "timing", "时机": "timing",
     "要点": "tips", "思路": "tips", "运营": "tips", "评级": "rating", "强度": "rating", "基于": "parent",
 }
 FILE_KEYS = ("author", "source", "license", "season")
-LIST_KEYS = ("tribes", "core", "extra", "trinkets", "heroes")
+LIST_KEYS = ("tribes", "core", "extra", "early", "trinkets", "heroes")
 TRIBES = {**{v: k for k, v in RACE_ZH.items() if k not in ("MIXED", "ALL")},
           "龙族": "DRAGON", "野猪": "QUILBOAR", "畸变": "ABERRATION", "纳迦": "NAGA", "机甲": "MECHANICAL"}
+TIER_RE = re.compile(r"([1-7])\s*本")
+TURN_RE = re.compile(r"(?:第\s*)?(\d{1,2})\s*回合")
 LINE_RE = re.compile(r"^\s*([^\s:：]{1,6})\s*[:：]\s*(.*)$")
 SPLIT_RE = re.compile(r"[、，,；;/／|]+|\s{2,}")
 WORD_RE = re.compile(r"[、，,；;/／|：:\s]+")  # what separates the names a tip mentions
@@ -76,7 +78,8 @@ class Comp:
     season: str = ""
     tribes: list = field(default_factory=list)  # race keys, e.g. ["UNDEAD"]
     core: list = field(default_factory=list)  # official card names
-    extra: list = field(default_factory=list)
+    extra: list = field(default_factory=list)  # support cards, the early ones (过渡) among them
+    early: list = field(default_factory=list)  # the early cards (过渡): bought on the way, sold once it is together
     trinkets: list = field(default_factory=list)
     heroes: list = field(default_factory=list)  # base hero card ids
     timing: str = ""
@@ -96,6 +99,20 @@ class Comp:
     def mentioned(self) -> set:
         """The words of the tips: a card the tips name in full ("小时空扭曲可选：时空扭曲匪贼、…")."""
         return {w for w in WORD_RE.split(self.tips) if w}
+
+    @property
+    def shape(self) -> tuple[int, int]:
+        """(tavern tier, turn) it is together by, read from 成型 ("6 本，第 10 回合前后": the highest
+        tier and the first turn named); 0 for what it does not say."""
+        tiers = [int(t) for t in TIER_RE.findall(self.timing)]
+        turn = TURN_RE.search(self.timing)
+        return (max(tiers) if tiers else 0, int(turn.group(1)) if turn else 0)
+
+    def support_at(self, turn: int) -> list:
+        """The support cards worth a look on `turn`: the early ones (过渡) only before the turn the
+        comp is together by."""
+        done = self.shape[1]
+        return [n for n in self.extra if not (done and turn >= done and n in self.early)]
 
     @property
     def key(self) -> str:
@@ -223,10 +240,12 @@ def _build(raw: dict, defaults: dict, file: str) -> Comp:
     for n in names("tribes"):
         t = TRIBES.get(IGNORED.sub("", n))
         (c.tribes.append(t) if t else c.unknown.append(n))
-    for key, table in (("core", pool), ("extra", pool), ("trinkets", trinkets)):
+    for key, table in (("core", pool), ("extra", pool), ("early", pool), ("trinkets", trinkets)):
         for n in names(key):
             hit = _resolve(n, table)
             (getattr(c, key).append(hit) if hit else c.unknown.append(n))
+            if hit and key == "early":  # support cards too, as they were before 过渡 had a list of its own
+                c.extra.append(hit)
             if not hit and key == "core" and out.get(_key(n)):  # a card that left the pool (a new season)
                 c.lost.append(out[_key(n)])
     for n in names("heroes"):

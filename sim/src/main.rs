@@ -35,6 +35,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 mod advise;
+mod comp;
 mod net;
 mod plan;
 mod recruit;
@@ -224,8 +225,23 @@ fn dump(b: &recruit::Built) -> Value {
            "unknown": b.unknown, "unmatched": b.unmatched})
 }
 
-/// `{"advise": SNAPSHOT, "net": PATH, "ms": 150, "seed": 1}`: the advisor's answer (advise.rs);
-/// with `"dump": true` instead the engine state the snapshot became.
+/// The comp to follow, from `"comp": {"core": [card ids], ...}` (comp.rs `Comp::from_json`; none
+/// without the key), and the ids the engine does not have.
+fn comp_of(v: &Value) -> (Option<comp::Comp>, Vec<String>) {
+    comp_from(&v["comp"])
+}
+
+fn comp_from(c: &Value) -> (Option<comp::Comp>, Vec<String>) {
+    if !c.is_object() {
+        return (None, vec![]);
+    }
+    let (comp, unknown) = comp::Comp::from_json(c);
+    (Some(comp), unknown)
+}
+
+/// `{"advise": SNAPSHOT, "net": PATH, "ms": 150, "seed": 1, "comp": COMP}`: the advisor's answer
+/// (advise.rs), following the comp when there is one; with `"dump": true` instead the engine state
+/// the snapshot became.
 fn advise(nets: &mut Nets, v: &Value) -> Result<Value, String> {
     let snap: recruit::Snapshot = serde_json::from_value(v["advise"].clone()).map_err(|e| format!("bad snapshot: {e}"))?;
     let seed = v["seed"].as_u64().unwrap_or(1);
@@ -234,22 +250,35 @@ fn advise(nets: &mut Nets, v: &Value) -> Result<Value, String> {
         return Ok(dump(&built));
     }
     let net = nets.get(v["net"].as_str().ok_or("no net")?)?;
-    let budget = advise::Budget { ms: v["ms"].as_u64().unwrap_or(150), seed, c_q: net.c_q, width: 16, fights: 16 };
-    Ok(advise::advise(net, &built, &budget))
+    let (comp, comp_unknown) = comp_of(v);
+    let budget = advise::Budget { ms: v["ms"].as_u64().unwrap_or(150), seed, c_q: net.c_q, width: 16, fights: 16, comp };
+    let mut out = advise::advise(net, &built, &budget);
+    if !comp_unknown.is_empty() {
+        out["comp_unknown"] = json!(comp_unknown);
+    }
+    Ok(out)
 }
 
-/// `{"plan": SNAPSHOT, "net": PATH, "ms": 15000, "rollouts": 16, "seed": 1}`: the network's rollouts
-/// from the snapshot to the end of the game (plan.rs).
+/// `{"plan": SNAPSHOT, "net": PATH, "ms": 15000, "rollouts": 16, "seed": 1, "comp": COMP}`: the
+/// network's rollouts from the snapshot to the end of the game (plan.rs), following the comp when
+/// there is one. With `"comps": [COMP or null, ...]` instead: `{"plans": [answer, ...]}`, one plan
+/// per comp (null: the network's own), each with `rollouts` rollouts on the same seeds (the comps
+/// meet the same draws) and its share of `ms`.
 fn plan(nets: &mut Nets, v: &Value) -> Result<Value, String> {
     let snap: recruit::Snapshot = serde_json::from_value(v["plan"].clone()).map_err(|e| format!("bad snapshot: {e}"))?;
     let seed = v["seed"].as_u64().unwrap_or(1);
     let built = recruit::build(&snap, seed)?;
     let net = nets.get(v["net"].as_str().ok_or("no net")?)?;
-    let budget = plan::Budget {
-        ms: v["ms"].as_u64().unwrap_or(15000),
-        rollouts: v["rollouts"].as_u64().unwrap_or(16) as usize,
-        seed,
-    };
+    let (ms, rollouts) = (v["ms"].as_u64().unwrap_or(15000), v["rollouts"].as_u64().unwrap_or(16) as usize);
+    if let Some(list) = v["comps"].as_array() {
+        let share = ms / list.len().max(1) as u64;
+        let plans: Vec<Value> = list
+            .iter()
+            .map(|c| plan::plan(net, &built, &plan::Budget { ms: share, rollouts, seed, comp: comp_from(c).0 }))
+            .collect();
+        return Ok(json!({"plans": plans}));
+    }
+    let budget = plan::Budget { ms, rollouts, seed, comp: comp_of(v).0 };
     Ok(plan::plan(net, &built, &budget))
 }
 

@@ -131,8 +131,8 @@ def check(text: str, author: str, license: str) -> dict:
     c = comps[0]
     tiers = cards.tier_by_name()
     parts = [(len(c.core) >= 3, 30, "核心卡写 3 张以上"), (len(c.tips) >= 40, 25, "要点写写怎么运营（40 字以上）"),
-             (bool(c.timing), 15, "写成型时机，比如“6 本，第 9 回合前后”"), (bool(c.heroes), 15, "写适合的英雄"),
-             (bool(c.extra), 15, "写辅助卡（过渡或加分的）")]
+             (all(c.shape), 15, "成型写几本、第几回合，比如“6 本，第 9 回合前后”"), (bool(c.heroes), 15, "写适合的英雄"),
+             (bool(c.extra), 15, "写辅助卡或过渡卡")]
     return {"error": error, "name": c.name, "tribes": [RACE_ZH.get(t, t) for t in c.tribes],
             "core": [(n, tiers.get(n, 0)) for n in c.core], "extra": [(n, tiers.get(n, 0)) for n in c.extra],
             "heroes": [cards.name_of(h) for h in c.heroes], "unknown": c.unknown,

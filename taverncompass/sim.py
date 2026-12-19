@@ -15,6 +15,7 @@ import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import cards
 from .events import base_hero_id
 from .game import COUNTER_TAGS, PLAYER_ENCHANTS
 
@@ -243,9 +244,31 @@ class LatestWorker:
                 self._running = False
 
 
+def comp_request(comp) -> dict | None:
+    """A guide's comp (guides.Comp) for bgsim to follow (sim/src/comp.rs): its core, support and
+    early cards and trinkets by id, and the tier and turn it is together by (0: not said); None
+    for no comp."""
+    if comp is None:
+        return None
+    ids = cards.ids_by_name()
+    tier, turn = comp.shape
+    out = {"core": [ids[n] for n in comp.core if n in ids],
+           "support": [ids[n] for n in comp.extra if n in ids and n not in comp.early]}
+    if comp.early:
+        out["early"] = [ids[n] for n in comp.early if n in ids]
+    if comp.trinkets:
+        tr = cards.trinket_ids_by_name()
+        out["trinkets"] = [cid for n in comp.trinkets for cid in tr.get(n, [])]
+    if tier:
+        out["tier"] = tier
+    if turn:
+        out["turn"] = turn
+    return out
+
+
 class AdviceWorker(LatestWorker):
     """The advisor (sim/src/advise.rs: the network in bgsim, searching in the engine) for a recruit
-    snapshot (Tracker.recruit_snapshot)."""
+    snapshot (Tracker.recruit_snapshot) and the comp the player follows (comp_request, or None)."""
 
     name = "advisor"
 
@@ -253,8 +276,9 @@ class AdviceWorker(LatestWorker):
         self.net, self.ms = str(net), ms
         super().__init__(sim)
 
-    def request(self, snap: dict) -> dict:
-        return {"advise": snap, "net": self.net, "ms": self.ms, "seed": 1}
+    def request(self, payload) -> dict:
+        snap, comp = payload
+        return {"advise": snap, "net": self.net, "ms": self.ms, "seed": 1, **({"comp": comp} if comp else {})}
 
 
 class PlanWorker(LatestWorker):
@@ -268,5 +292,11 @@ class PlanWorker(LatestWorker):
         self.net, self.rollouts, self.ms = str(net), rollouts, ms
         super().__init__(sim)
 
-    def request(self, snap: dict) -> dict:
-        return {"plan": snap, "net": self.net, "rollouts": self.rollouts, "ms": self.ms, "seed": 1}
+    def request(self, payload) -> dict:
+        """payload: (snapshot, comp): comp as AdviceWorker's, or a list of them to compare (one
+        plan each, with rollouts // 2 rollouts on the same draws, answered as {"plans": [...]})."""
+        snap, comp = payload
+        req = {"plan": snap, "net": self.net, "rollouts": self.rollouts, "ms": self.ms, "seed": 1}
+        if isinstance(comp, list):
+            return {**req, "comps": comp, "rollouts": max(4, self.rollouts // 2), "ms": self.ms * 2}
+        return {**req, **({"comp": comp} if comp else {})}

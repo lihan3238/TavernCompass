@@ -14,7 +14,9 @@ FILES=(taverncompass guides TavernCompass.pyw run-console.bat README.md LICENSE)
 build=$(mktemp -d) && trap 'rm -rf "$build"' EXIT
 date -u +%Y%m%d.%H%M > "$build/BUILD"
 sim_exe=sim/target/x86_64-pc-windows-gnu/release/bgsim.exe
-net=ai/advisor.safetensors  # the advisor's network (ai/tcai/export.py), when there is one
+# The advisor's network (ai/tcai/export.py), when there is one. TC_NET names another file: a network
+# on trial in this copy only (tools/release.py ships ai/advisor.safetensors to every player).
+net=${TC_NET:-ai/advisor.safetensors}
 if [[ $HOST == local ]]; then  # the Windows this WSL runs on: copy directly, start in this desktop session
     . tools/remote/local.sh
     dest="$(win_env USERPROFILE)/TavernCompass"
@@ -25,7 +27,7 @@ if [[ $HOST == local ]]; then  # the Windows this WSL runs on: copy directly, st
         cp "$sim_exe" sim/NOTICE.txt "$dest/"
     fi
     if [[ -f "$net" ]] && ! cmp -s "$net" "$dest/advisor.safetensors"; then
-        cp "$net" "$dest/"
+        cp "$net" "$dest/advisor.safetensors"  # the name the overlay loads, whatever TC_NET names
     fi
     echo "deployed to local:%USERPROFILE%\\TavernCompass"
     [[ "${1:-}" == "--restart" ]] && win_ps tools/remote/restart.ps1 '$local = $true' | grep -av "CLIXML\|<Objs"
@@ -48,7 +50,7 @@ if [[ -f "$sim_exe" ]] && differs "$sim_exe" bgsim.exe; then
     scp -q -o BatchMode=yes "$sim_exe" sim/NOTICE.txt "$HOST:TavernCompass/" 2>&1 | quiet
 fi
 if [[ -f "$net" ]] && differs "$net" advisor.safetensors; then
-    scp -q -o BatchMode=yes "$net" "$HOST:TavernCompass/" 2>&1 | quiet
+    scp -q -o BatchMode=yes "$net" "$HOST:TavernCompass/advisor.safetensors" 2>&1 | quiet
 fi
 echo "deployed to $HOST:%USERPROFILE%\\TavernCompass"
 if [[ "${1:-}" == "--restart" ]]; then

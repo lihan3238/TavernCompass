@@ -45,11 +45,13 @@ def guide_rows(game: BgGame, matches, pinned: str | None = None, listing: bool =
     # Core cards of tribes this lobby does not have: they cannot come (guessed tribes: may not)
     rows += card_rows("本局没有" if game.races_certain else "可能没有", top.gone, "dim")
     # Support cards in the shop stand out less than core ones: worth a look, not a sure buy
-    extra = {n for n in game.shop if n in c.extra and n not in game.golden}
+    # Early cards (过渡) only until the comp should be together
+    support = c.support_at(game.turn)
+    extra = {n for n in game.shop if n in support and n not in game.golden}
     if chosen:  # the full list only for a comp you picked
-        rows += card_rows("辅助", c.extra, "dim", extra, "gold")
+        rows += card_rows("辅助", support, "dim", extra, "gold")
     elif extra:
-        rows += card_rows("辅助", [n for n in c.extra if n in extra], "dim", extra, "gold")
+        rows += card_rows("辅助", [n for n in support if n in extra], "dim", extra, "gold")
     if c.timing:
         rows += text_rows("成型", c.timing)
     if not chosen and len(matches) > 1:
@@ -79,15 +81,41 @@ def plan_tribes(plan: dict) -> str:
     return " ".join(f"{RACE_ZH.get(t, t)}×{round(m)}" for t, m in main) or "混合"
 
 
-def plan_rows(game: BgGame, plan: dict | None) -> list:
+PLAN_MODES = (("free", "自由", "AI 自己打"), ("auto", "自动", "AI 挑攻略"))
+
+
+def plan_rows(game: BgGame, plan: dict | None, matches=(), mode: str = "free", listing: bool = False,
+              follow: Comp | None = None) -> list:
     """This game's plan from the network's rollouts (None: still rolling out): the tribes its good
     rollouts end with, its core cards owned and missing (those in the shop lit: buy before you
     refresh), supporting cards in the shop, and the turn its core is usually together by. How often
-    the rollouts reach the top four stays out: a prediction, and unreliable early."""
+    the rollouts reach the top four stays out: a prediction, and unreliable early.
+
+    `mode`: "free" (the network's own way), "auto" (the comp the plan found best among those that
+    fit) or "pin" (a comp the player picked); `follow` is the comp followed, whose cards are then
+    listed. A click on the title lists the modes and the comps that fit (`matches`), to pick one."""
+    if listing:
+        rows = text_rows("流派", "选一个 ▾", "bold", "guide:list")
+        for key, name, what in PLAN_MODES:
+            rows += text_rows("", f"{'✓ ' if mode == key else ''}{name}  {what}", "gold" if mode == key else "",
+                              f"guide:{key}")
+        for m in matches:
+            mark = "✓ " if mode == "pin" and follow is not None and m.comp.key == follow.key else ""
+            r = ratings.text(m.comp.learned, m.comp.rating)
+            rows += text_rows("", f"{mark}{m.comp.name}  {len(m.have)}/{m.core}{f'  {r}' if r else ''}",
+                              "gold" if mark else "", f"guide:pick:{m.comp.key}")
+        return rows
+    tag = "guide:list" if matches else None
+    if follow is not None:
+        title = f"{'✓' if mode == 'pin' else '自动 '}{follow.name}"
+    elif mode == "auto" and matches:
+        title = "自动 挑选中…"
+    else:
+        title = plan_tribes(plan) if plan is not None else ""
     if plan is None:
-        return [[Cell("推演中…", "dim")]]
-    comp = plan_comp(plan)
-    rows = text_rows("流派", plan_tribes(plan), "bold")
+        return (text_rows("流派", title, "bold", tag) if title else []) + [[Cell("推演中…", "dim")]]
+    comp = follow if follow is not None else plan_comp(plan)
+    rows = text_rows("流派", f"{title}  ▾" if tag else title, "gold" if mode == "pin" else "bold", tag)
     lit = {n for n in game.shop if wanted(game, comp, n)}
     missing = [n for n in comp.core if n not in game.owned]
     rows += card_rows("有", [n for n in comp.core if n in game.owned], "good", lit)
@@ -95,24 +123,26 @@ def plan_rows(game: BgGame, plan: dict | None) -> list:
     p = refresh_any(game, missing) if missing else 0.0
     if p > 0:
         rows += text_rows("刷新", f"{p:.0%} 出货" if p >= 0.01 else "不到 1% 出货")
-    extra = {n for n in game.shop if n in comp.extra and n not in game.golden}
+    support = comp.support_at(game.turn)
+    extra = {n for n in game.shop if n in support and n not in game.golden}
     if extra:
-        rows += card_rows("辅助", [n for n in comp.extra if n in extra], "dim", extra, "gold")
+        rows += card_rows("辅助", [n for n in support if n in extra], "dim", extra, "gold")
     if (plan.get("complete") or 0) > game.turn:
         rows += text_rows("成型", f"第 {plan['complete']} 回合")
     return rows
 
 
-def plan_block(game: BgGame, plan: dict | None) -> Panel:
-    """The right strip with a network beside bgsim: the plan in the guide's place."""
-    return Panel("guide", "推演", rows=plan_rows(game, plan), compact=True)
+def plan_block(game: BgGame, plan: dict | None, matches=(), mode: str = "free", listing: bool = False,
+               follow: Comp | None = None) -> Panel:
+    """The right strip with a network beside bgsim: the plan in the guide's place (see plan_rows)."""
+    return Panel("guide", "推演", rows=plan_rows(game, plan, matches, mode, listing, follow), compact=True)
 
 
-def plan_marks(game: BgGame, plan: dict | None) -> list[tuple[int, int, str]]:
-    """(slot, slots, label) for each shop card the plan still wants (see `wanted`)."""
+def plan_marks(game: BgGame, plan: dict | None, follow: Comp | None = None) -> list[tuple[int, int, str]]:
+    """(slot, slots, label) for each shop card the plan (or the comp it follows) still wants (see `wanted`)."""
     if plan is None or not game.shop_slots:
         return []
-    comp, n = plan_comp(plan), len(game.shop_slots)
+    comp, n = follow if follow is not None else plan_comp(plan), len(game.shop_slots)
     return [(k, n, "核心") for k, name in enumerate(game.shop_slots) if wanted(game, comp, name)]
 
 

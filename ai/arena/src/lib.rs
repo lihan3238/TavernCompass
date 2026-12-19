@@ -13,7 +13,11 @@
 //!     end it would fight the next opponent's real board in the copy, and see the outcome.
 //!     Returns the copies' observations from the same seat; `refine(values)` takes
 //!     their values, keeps the better half of the candidates (sequential halving) and returns the
-//!     next round's copies, until there are none.
+//!     next round's copies, until there are none. With a `depth` for the seat, each copy then plays
+//!     on by the policy's first choice until it would end the turn (at most `depth` more actions)
+//!     and its value is that of the board it would end the turn with: `refine(values, logits)`
+//!     plays the next action of every copy still going and returns their observations, and the
+//!     round's values are complete once none is.
 //!  3. `commit(learn)`: a candidate's Q is the mean value of its copies; the improved policy
 //!     softmax(logit + c·Q), with the root value standing in for the Q of actions not tried, is
 //!     the training target, and the candidate with the best Gumbel + logit + c·Q is played in the
@@ -27,6 +31,11 @@
 //! change nothing the recruit policy should learn and an entropy bonus drifts into them
 //! (HSBRSIM's PPO notes); positions come from where minions are played.
 //!
+//! `set_comps` gives seats a comp to follow (sim/src/comp.rs, the bias the overlay's advice and plan
+//! put on a comp the player follows): its bias on their logits, at the root and in the look-ahead,
+//! to measure a guide played by the network; `take_finals()` then gives each finished game's final
+//! boards. The bias is in the logits a sample's policy target is made of: not for training.
+//!
 //! `set_real_boards` gives an arena real boards by turn (tcai.human's boards.jsonl): each time a
 //! network seat ends a turn, its board fights some of that turn's, and `take_real()` counts the
 //! results (how the boards it builds compare with real players' at the same point of a game).
@@ -34,6 +43,9 @@
 #[path = "../../../sim/src/side.rs"]
 #[allow(dead_code)]
 mod side;
+
+#[path = "../../../sim/src/comp.rs"]
+mod comp;
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -58,6 +70,16 @@ fn as_bytes<T: Copy>(v: &[T]) -> &[u8] {
 
 fn f32s(b: &[u8]) -> Vec<f32> {
     b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+}
+
+/// An observation into a row of the output: f16 floats (little-endian bytes) and i16 cards.
+fn put_obs(floats: &mut [u8], cards: &mut [i16], o: &hsbg_engine::obs::Observation) {
+    for (b, &x) in floats.chunks_exact_mut(2).zip(&o.floats) {
+        b.copy_from_slice(&f16::from_f32(x).to_le_bytes());
+    }
+    for (d, &x) in cards.iter_mut().zip(&o.cards) {
+        *d = x as i16;
+    }
 }
 
 fn mix(a: u64, b: u64) -> u64 {
@@ -101,6 +123,13 @@ struct Slot {
     hp: Vec<(u32, [i32; SEATS])>,
     /// (turn, actions taken that turn) per seat: a turn longer than MAX_ACTS may only end.
     acts: [(u32, u16); SEATS],
+    /// Every seat's (tavern tier, board) when the recruit phase of each of the arena's `marks`
+    /// turns was first seen (the boards that fought the turn before), for `take_marks`.
+    marked: Vec<Vec<(u8, Vec<String>)>>,
+}
+
+fn boards(g: &Game) -> Vec<(u8, Vec<String>)> {
+    g.players.iter().map(|p| (p.tier, p.board.iter().map(|m| db().get(m.card).id.clone()).collect())).collect()
 }
 
 /// Actions a seat may take in one turn. Some pairs undo each other for free (freeze twice),
@@ -134,6 +163,14 @@ struct Cand {
     n: u32,
     alive: bool,
     rows: Range<usize>, // its copies in the current round
+}
+
+/// A copy still playing out its turn (a `depth` search): its row in the round and its root.
+struct Pend {
+    row: usize,
+    root: u32,
+    game: Game,
+    steps: usize,
 }
 
 struct Root {
@@ -172,6 +209,17 @@ struct Arena {
     bots: [bool; SEATS],
     phases: Vec<(usize, usize)>,
     phase: usize,
+    /// Per seat: actions a copy plays on by the policy before its value is taken (0: none).
+    depth: [usize; SEATS],
+    pending: Vec<Pend>,
+    /// The values of the round's rows so far (a `depth` search).
+    vals: Vec<f32>,
+    /// Per seat: the comp it follows (`set_comps`), and the final boards kept since then.
+    comps: Vec<Option<comp::Comp>>,
+    finals: Option<Vec<Vec<Vec<String>>>>,
+    /// Turns whose boards each game keeps for `take_marks` (set_comps(..., marks)).
+    marks: Vec<u32>,
+    marks_done: Vec<Vec<Vec<(u8, Vec<String>)>>>,
     c_q: f32,
     explore: bool,
     record: f32,
@@ -193,9 +241,151 @@ struct Arena {
 }
 
 impl Arena {
+    /// The observations of the copies still playing out their turn (a `depth` search).
+    fn emit<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let n = self.pending.len();
+        let mut cards = vec![0i16; n * OBS_CARDS];
+        let (roots, pend, pool) = (&self.roots, &self.pending, &self.pool);
+        let floats = PyBytes::new_with(py, n * OBS_FLOATS * 2, |out| {
+            pool.install(|| {
+                out.par_chunks_mut(OBS_FLOATS * 2).zip(cards.par_chunks_mut(OBS_CARDS)).zip(pend).for_each(|((fo, co), p)| {
+                    let o = observe(&p.game, roots[p.root as usize].seat);
+                    put_obs(fo, co, &o);
+                });
+            });
+            Ok(())
+        })?;
+        let root: Vec<u32> = pend.iter().map(|p| p.root).collect();
+        let d = PyDict::new(py);
+        d.set_item("n", n)?;
+        d.set_item("floats", floats)?;
+        d.set_item("cards", PyBytes::new(py, as_bytes(&cards)))?;
+        d.set_item("root", PyBytes::new(py, as_bytes(&root)))?;
+        d.set_item("rollout", true)?;
+        Ok(d)
+    }
+
+    /// The round's values are in: on to the next round of sequential halving.
+    fn next<'py>(&mut self, py: Python<'py>, v: &[f32]) -> PyResult<Bound<'py, PyDict>> {
+        for r in &mut self.roots {
+            for c in &mut r.cands {
+                for i in c.rows.clone() {
+                    c.sum += v[i];
+                    c.n += 1;
+                }
+                c.rows = 0..0;
+            }
+        }
+        self.phase += 1;
+        while self.phase < self.phases.len() {
+            let d = self.round(py, false)?;
+            if d.get_item("n")?.map(|x| x.extract::<usize>()).transpose()?.unwrap_or(0) > 0 {
+                return Ok(d);
+            }
+            self.phase += 1;
+        }
+        self.round(py, true) // nothing left: an empty answer
+    }
+
+    /// Choose this round's survivors (after the first) and make their copies.
+    fn round<'py>(&mut self, py: Python<'py>, first: bool) -> PyResult<Bound<'py, PyDict>> {
+        let (c_q, done, depth) = (self.c_q, self.phase >= self.phases.len(), self.depth);
+        let (keep, copies) = self.phases.get(self.phase).copied().unwrap_or((0, 0));
+        let mut rows = 0;
+        for r in &mut self.roots {
+            if !r.searched || done {
+                continue;
+            }
+            if !first {
+                let mut order: Vec<usize> = (0..r.cands.len()).filter(|&i| r.cands[i].alive).collect();
+                order.sort_by(|&a, &b| {
+                    let s = |c: &Cand| c.score + c_q * if c.n > 0 { c.sum / c.n as f32 } else { r.value };
+                    s(&r.cands[b]).total_cmp(&s(&r.cands[a]))
+                });
+                for (j, &i) in order.iter().enumerate() {
+                    r.cands[i].alive = j < keep.max(1);
+                }
+            }
+            for c in r.cands.iter_mut().filter(|c| c.alive) {
+                // A certain outcome needs one copy; a random one gets `copies` more each round. Ending the
+                // turn gets none: in a copy where every other seat has ended, it fights the next opponent's
+                // real board of now (a bot's, in an evaluation, always), and its value would show the search
+                // that fight's outcome. Its Q is the root's value: the observation does not show an ended
+                // turn, so a copy that waits for the others shows the root again.
+                // A copy that plays on is random whatever the candidate (the rest of its turn is drawn).
+                let random = random_outcome(c.action) || depth[r.seat] > 0;
+                let n = if c.action == A_END {
+                    0
+                } else if c.n == 0 {
+                    if random { copies.max(1) } else { 1 }
+                } else if random {
+                    copies
+                } else {
+                    0
+                };
+                c.rows = rows..rows + n;
+                rows += n;
+            }
+        }
+        // Copies, in parallel, each writing its observation (f16 floats, i16 cards) straight into
+        // the output. Rows were numbered in this order: roots, then their candidates.
+        let phase = self.phase as u64;
+        let jobs: Vec<(u32, usize, usize)> = self
+            .roots
+            .iter()
+            .enumerate()
+            .flat_map(|(ri, r)| r.cands.iter().flat_map(move |c| c.rows.clone().map(move |row| (ri as u32, c.action, row))))
+            .collect();
+        let n = jobs.len();
+        let (roots, slots, seed, pool) = (&self.roots, &self.slots, self.seed, &self.pool);
+        let copy_of = |ri: u32, a: usize, row: usize| -> Game {
+            let r = &roots[ri as usize];
+            let g = &slots[r.game].game;
+            let mut copy = g.clone();
+            copy.rng = Rng::new(mix(seed ^ 0x5EED ^ phase << 56, (row as u64) << 20 ^ g.turn as u64 ^ slots[r.game].episode << 40));
+            let _ = copy.apply_index(r.seat, a);
+            copy
+        };
+        if n > 0 && depth.iter().any(|&d| d > 0) {
+            // Every copy is kept (the seats without a depth stop at once, in refine).
+            let pend: Vec<Pend> = py.detach(|| {
+                pool.install(|| jobs.par_iter().map(|&(ri, a, row)| Pend { row, root: ri, game: copy_of(ri, a, row), steps: 0 }).collect())
+            });
+            self.pending = pend;
+            self.vals = vec![0.0; n];
+            return self.emit(py);
+        }
+        let mut cards = vec![0i16; n * OBS_CARDS];
+        let floats = PyBytes::new_with(py, n * OBS_FLOATS * 2, |out| {
+            pool.install(|| {
+                out.par_chunks_mut(OBS_FLOATS * 2).zip(cards.par_chunks_mut(OBS_CARDS)).zip(&jobs).for_each(|((fo, co), &(ri, a, row))| {
+                    let o = observe(&copy_of(ri, a, row), roots[ri as usize].seat);
+                    put_obs(fo, co, &o);
+                });
+            });
+            Ok(())
+        })?;
+        let root: Vec<u32> = jobs.iter().map(|j| j.0).collect();
+        let d = PyDict::new(py);
+        d.set_item("n", n)?;
+        d.set_item("floats", floats)?;
+        d.set_item("cards", PyBytes::new(py, as_bytes(&cards)))?;
+        d.set_item("root", PyBytes::new(py, as_bytes(&root)))?;
+        Ok(d)
+    }
+
+
     fn fresh(&self, i: usize, episode: u64) -> Slot {
         let s = mix(mix(self.seed, i as u64), episode);
-        Slot { game: Game::new(s, self.cfg.clone()), episode, recs: vec![], rng: Rng::new(s ^ 0xA5A5), hp: vec![], acts: [(0, 0); SEATS] }
+        Slot {
+            game: Game::new(s, self.cfg.clone()),
+            episode,
+            recs: vec![],
+            rng: Rng::new(s ^ 0xA5A5),
+            hp: vec![],
+            acts: [(0, 0); SEATS],
+            marked: vec![],
+        }
     }
 }
 
@@ -394,9 +584,11 @@ impl Arena {
     /// `teach`: keep the bots' decisions as samples too (`record` of them), to imitate; `lam`: the
     /// lambda of the samples' TD(lambda) value targets; `value_only`: keep decisions made without a
     /// search too, with an all-zero policy (they teach only the value: cheap games the network
-    /// plays by its policy alone, many more of them than searched games).
+    /// plays by its policy alone, many more of them than searched games); `depth`: one number for
+    /// every seat or one per seat, the actions each copy of that seat's search plays on by the
+    /// policy's first choice before its value is taken (0: the value right after the candidate).
     #[new]
-    #[pyo3(signature = (n_games, seed, config_json=None, bots=vec![], phases=vec![(16, 1), (8, 2), (4, 4)], c_q=8.0, explore=true, record=1.0, order_fights=8, threads=0, teach=false, lam=0.97, value_only=false))]
+    #[pyo3(signature = (n_games, seed, config_json=None, bots=vec![], phases=vec![(16, 1), (8, 2), (4, 4)], c_q=8.0, explore=true, record=1.0, order_fights=8, threads=0, teach=false, lam=0.97, value_only=false, depth=vec![]))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         n_games: usize,
@@ -412,7 +604,14 @@ impl Arena {
         teach: bool,
         lam: f32,
         value_only: bool,
+        depth: Vec<usize>,
     ) -> PyResult<Self> {
+        let depth: [usize; SEATS] = match depth.len() {
+            0 => [0; SEATS],
+            1 => [depth[0]; SEATS],
+            SEATS => depth.try_into().unwrap(),
+            _ => return Err(PyValueError::new_err("depth: one number, or one per seat")),
+        };
         let cfg = match config_json {
             None => RulesConfig::default(),
             Some(s) => RulesConfig::from_json(s).map_err(PyValueError::new_err)?,
@@ -432,6 +631,13 @@ impl Arena {
             bots: b,
             phases,
             phase: 0,
+            depth,
+            pending: vec![],
+            vals: vec![],
+            comps: vec![None; SEATS],
+            finals: None,
+            marks: vec![],
+            marks_done: vec![],
             c_q,
             explore,
             record,
@@ -521,6 +727,9 @@ impl Arena {
         for (ri, r) in self.roots.iter_mut().enumerate() {
             r.logits = lg[ri * N_ACTIONS..(ri + 1) * N_ACTIONS].to_vec();
             r.value = rv[ri];
+            if let Some(c) = &self.comps[r.seat] {
+                c.bias(&self.slots[r.game].game, r.seat, &mut r.logits, &r.mask);
+            }
             let slot = &mut self.slots[r.game];
             let mut scored: Vec<(usize, f32)> = (0..N_ACTIONS)
                 .filter(|&a| r.mask[a])
@@ -540,107 +749,59 @@ impl Arena {
     }
 
     /// Step 2b: the values of the last copies. Keeps the better half (by Gumbel + logit + c·Q)
-    /// and returns the next round's copies; none when the search is done.
-    fn refine<'py>(&mut self, py: Python<'py>, values: &[u8]) -> PyResult<Bound<'py, PyDict>> {
+    /// and returns the next round's copies; none when the search is done. In a `depth` search
+    /// `logits` f32 [n, N_ACTIONS] are the last copies' too: the ones that play on come back first.
+    #[pyo3(signature = (values, logits=None))]
+    fn refine<'py>(&mut self, py: Python<'py>, values: &[u8], logits: Option<&[u8]>) -> PyResult<Bound<'py, PyDict>> {
         let v = f32s(values);
-        for r in &mut self.roots {
-            for c in &mut r.cands {
-                for i in c.rows.clone() {
-                    c.sum += v[i];
-                    c.n += 1;
-                }
-                c.rows = 0..0;
+        if !self.pending.is_empty() {
+            let lg = f32s(logits.ok_or_else(|| PyValueError::new_err("a depth search needs the copies' logits"))?);
+            if v.len() != self.pending.len() || lg.len() != v.len() * N_ACTIONS {
+                return Err(PyValueError::new_err("values or logits do not match the copies"));
             }
-        }
-        self.phase += 1;
-        while self.phase < self.phases.len() {
-            let d = self.round(py, false)?;
-            if d.get_item("n")?.map(|x| x.extract::<usize>()).transpose()?.unwrap_or(0) > 0 {
-                return Ok(d);
-            }
-            self.phase += 1;
-        }
-        self.round(py, true) // nothing left: an empty answer
-    }
-
-    /// Choose this round's survivors (after the first) and make their copies.
-    fn round<'py>(&mut self, py: Python<'py>, first: bool) -> PyResult<Bound<'py, PyDict>> {
-        let (c_q, done) = (self.c_q, self.phase >= self.phases.len());
-        let (keep, copies) = self.phases.get(self.phase).copied().unwrap_or((0, 0));
-        let mut rows = 0;
-        for r in &mut self.roots {
-            if !r.searched || done {
-                continue;
-            }
-            if !first {
-                let mut order: Vec<usize> = (0..r.cands.len()).filter(|&i| r.cands[i].alive).collect();
-                order.sort_by(|&a, &b| {
-                    let s = |c: &Cand| c.score + c_q * if c.n > 0 { c.sum / c.n as f32 } else { r.value };
-                    s(&r.cands[b]).total_cmp(&s(&r.cands[a]))
-                });
-                for (j, &i) in order.iter().enumerate() {
-                    r.cands[i].alive = j < keep.max(1);
-                }
-            }
-            for c in r.cands.iter_mut().filter(|c| c.alive) {
-                // A certain outcome needs one copy; a random one gets `copies` more each round. Ending the
-                // turn gets none: in a copy where every other seat has ended, it fights the next opponent's
-                // real board of now (a bot's, in an evaluation, always), and its value would show the search
-                // that fight's outcome. Its Q is the root's value: the observation does not show an ended
-                // turn, so a copy that waits for the others shows the root again.
-                let n = if c.action == A_END {
-                    0
-                } else if c.n == 0 {
-                    if random_outcome(c.action) { copies.max(1) } else { 1 }
-                } else if random_outcome(c.action) {
-                    copies
-                } else {
-                    0
-                };
-                c.rows = rows..rows + n;
-                rows += n;
-            }
-        }
-        // Copies, in parallel, each writing its observation (f16 floats, i16 cards) straight into
-        // the output. Rows were numbered in this order: roots, then their candidates.
-        let phase = self.phase as u64;
-        let jobs: Vec<(u32, usize, usize)> = self
-            .roots
-            .iter()
-            .enumerate()
-            .flat_map(|(ri, r)| r.cands.iter().flat_map(move |c| c.rows.clone().map(move |row| (ri as u32, c.action, row))))
-            .collect();
-        let n = jobs.len();
-        let (roots, slots, seed, pool) = (&self.roots, &self.slots, self.seed, &self.pool);
-        let mut cards = vec![0i16; n * OBS_CARDS];
-        let floats = PyBytes::new_with(py, n * OBS_FLOATS * 2, |out| {
-            pool.install(|| {
-                out.par_chunks_mut(OBS_FLOATS * 2).zip(cards.par_chunks_mut(OBS_CARDS)).zip(&jobs).for_each(|((fo, co), &(ri, a, row))| {
-                    let r = &roots[ri as usize];
-                    let g = &slots[r.game].game;
-                    let mut copy = g.clone();
-                    copy.rng = Rng::new(mix(seed ^ 0x5EED ^ phase << 56, (row as u64) << 20 ^ g.turn as u64 ^ slots[r.game].episode << 40));
-                    let _ = copy.apply_index(r.seat, a);
-                    let o = observe(&copy, r.seat);
-                    for (b, &x) in fo.chunks_exact_mut(2).zip(&o.floats) {
-                        b.copy_from_slice(&f16::from_f32(x).to_le_bytes());
-                    }
-                    for (d, &x) in co.iter_mut().zip(&o.cards) {
-                        *d = x as i16;
-                    }
-                });
+            let (roots, depth, pool, comps) = (&self.roots, self.depth, &self.pool, &self.comps);
+            let mut pend = std::mem::take(&mut self.pending);
+            let going: Vec<bool> = py.detach(|| {
+                pool.install(|| {
+                    pend.par_iter_mut()
+                        .enumerate()
+                        .map(|(i, p)| {
+                            let seat = roots[p.root as usize].seat;
+                            if p.steps >= depth[seat] || over(&p.game) || !p.game.needs_action(seat) {
+                                return false;
+                            }
+                            let mask = net_mask(&p.game, seat);
+                            let mut l = lg[i * N_ACTIONS..(i + 1) * N_ACTIONS].to_vec();
+                            if let Some(c) = &comps[seat] {
+                                c.bias(&p.game, seat, &mut l, &mask);
+                            }
+                            let best = (0..N_ACTIONS).filter(|&a| mask[a]).max_by(|&a, &b| l[a].total_cmp(&l[b]));
+                            match best {
+                                Some(a) if a != A_END => {
+                                    let _ = p.game.apply_index(seat, a);
+                                    p.steps += 1;
+                                    true
+                                }
+                                _ => false,
+                            }
+                        })
+                        .collect()
+                })
             });
-            Ok(())
-        })?;
-        let root: Vec<u32> = jobs.iter().map(|j| j.0).collect();
-        let d = PyDict::new(py);
-        d.set_item("n", n)?;
-        d.set_item("floats", floats)?;
-        d.set_item("cards", PyBytes::new(py, as_bytes(&cards)))?;
-        d.set_item("root", PyBytes::new(py, as_bytes(&root)))?;
-        Ok(d)
+            for (i, p) in pend.iter().enumerate() {
+                if !going[i] {
+                    self.vals[p.row] = v[i];
+                }
+            }
+            self.pending = pend.into_iter().zip(going).filter(|x| x.1).map(|x| x.0).collect();
+            if !self.pending.is_empty() {
+                return self.emit(py);
+            }
+            let vals = std::mem::take(&mut self.vals);
+            return self.next(py, &vals);
+        }
+        self.next(py, &v)
     }
-
     /// Step 3: play the chosen actions (values are expected utilities in [-1, 1] from the
     /// acting seat's view). `learn` u8 [n_roots] (optional): 0 for a root whose decision is not
     /// kept (a seat played by an older network).
@@ -656,7 +817,7 @@ impl Arena {
             by_game[r.game].push(r);
         }
         let (c_q, record, order_fights, seed, lam, value_only) = (self.c_q, self.record, self.order_fights, self.seed, self.lam, self.value_only);
-        let (real, real_fights) = (&self.real, self.real_fights);
+        let (real, real_fights, marks) = (&self.real, self.real_fights, &self.marks);
         let finished: Vec<(Vec<Done>, Option<[u8; SEATS]>, bool, [u64; 3])> = py.detach(|| {
             self.pool.install(|| {
                 self.slots
@@ -725,6 +886,9 @@ impl Arena {
                         let g = &s.game;
                         if s.hp.last().is_none_or(|x| x.0 != g.turn) {
                             s.hp.push((g.turn, health(g)));
+                            if marks.contains(&g.turn) {
+                                s.marked.push(boards(g));
+                            }
                         }
                         let ended = over(g);
                         let nobody = !ended && !(0..g.players.len()).any(|p| g.needs_action(p));
@@ -776,6 +940,11 @@ impl Arena {
             self.done.extend(done);
             if let Some(pl) = result {
                 self.placements.push(pl);
+                if let Some(f) = &mut self.finals {
+                    let b = boards(&self.slots[i].game);
+                    f.push(b.into_iter().map(|x| x.1).collect());
+                    self.marks_done.push(std::mem::take(&mut self.slots[i].marked));
+                }
             }
             let restart = result.is_some() || stuck;
             if stuck {
@@ -845,6 +1014,41 @@ impl Arena {
     fn take_real(&mut self) -> (u64, u64, u64) {
         let [w, t, n] = std::mem::take(&mut self.real_score);
         (w, t, n)
+    }
+
+    /// Seats' comps: a JSON list, one entry per seat, null or a comp as sim/src/comp.rs reads it
+    /// (`Comp::from_json`). Returns the ids the engine does not have. From now on the final boards
+    /// are kept for `take_finals`, and the boards of the `marks` turns for `take_marks`.
+    #[pyo3(signature = (comps_json, marks=vec![]))]
+    fn set_comps(&mut self, comps_json: &str, marks: Vec<u32>) -> PyResult<Vec<String>> {
+        self.marks = marks;
+        let v: serde_json::Value = serde_json::from_str(comps_json).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let list = v.as_array().filter(|a| a.len() == SEATS).ok_or_else(|| PyValueError::new_err("one entry per seat"))?;
+        let mut unknown = vec![];
+        self.comps = list
+            .iter()
+            .map(|c| {
+                c.is_object().then(|| {
+                    let (comp, u) = comp::Comp::from_json(c);
+                    unknown.extend(u);
+                    comp
+                })
+            })
+            .collect();
+        self.finals.get_or_insert_with(Vec::new);
+        Ok(unknown)
+    }
+
+    /// The final boards (card ids, left to right) of every seat of each game finished since the
+    /// last call, in the order of `take_placements` (kept once `set_comps` was called).
+    fn take_finals(&mut self) -> Vec<Vec<Vec<String>>> {
+        self.finals.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    /// For each game of `take_finals`, in its order: the `marks` turns the game reached, each
+    /// every seat's (tavern tier, board) at the start of that turn's recruit phase.
+    fn take_marks(&mut self) -> Vec<Vec<Vec<(u8, Vec<String>)>>> {
+        std::mem::take(&mut self.marks_done)
     }
 
     /// Placements of the games finished since the last call, one row of eight per game.

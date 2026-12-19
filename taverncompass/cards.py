@@ -57,6 +57,25 @@ def pool() -> list[tuple]:
 
 
 @lru_cache(maxsize=1)
+def ids_by_name() -> dict[str, str]:
+    """Shop pool card name -> its card id."""
+    out = {}
+    for cid, name, *_ in pool():
+        out.setdefault(name, cid)
+    return out
+
+
+@lru_cache(maxsize=1)
+def trinket_ids_by_name() -> dict[str, list[str]]:
+    """Trinket name -> its card ids."""
+    out: dict[str, list[str]] = {}
+    for cid, row in _table()[0].items():
+        if row.get("type") == "BATTLEGROUND_TRINKET" and row.get("name"):
+            out.setdefault(row["name"], []).append(cid)
+    return out
+
+
+@lru_cache(maxsize=1)
 def tier_by_name() -> dict[str, int]:
     """Shop pool name -> tavern tier (the lowest, if two cards share a name)."""
     out: dict[str, int] = {}

@@ -25,6 +25,7 @@ use hsbg_engine::types::Races;
 use serde_json::{Value, json};
 
 use crate::advise::{legal, mix};
+use crate::comp::Comp;
 use crate::net::{Input, Net};
 use crate::recruit::Built;
 
@@ -32,6 +33,8 @@ pub struct Budget {
     pub ms: u64,
     pub rollouts: usize,
     pub seed: u64,
+    /// The comp the player follows: our seat's policy is biased toward it (comp.rs).
+    pub comp: Option<Comp>,
 }
 
 /// Softmax temperature of our seat's policy.
@@ -225,7 +228,11 @@ pub fn plan(net: &Net, b: &Built, budget: &Budget) -> Value {
             r.places = out.places;
             let turn = r.g.turn;
             r.acts = if r.acts.0 == turn { (turn, r.acts.1 + 1) } else { (turn, 1) };
-            let a = sample(&out.logits, &masks[j], TEMP, &mut r.rng).unwrap_or(A_END);
+            let mut logits = out.logits;
+            if let Some(c) = &budget.comp {
+                c.bias(&r.g, 0, &mut logits, &masks[j]);
+            }
+            let a = sample(&logits, &masks[j], TEMP, &mut r.rng).unwrap_or(A_END);
             if a == A_END {
                 r.boards.push((turn, board_cards(&r.g)));
             }

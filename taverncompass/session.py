@@ -7,7 +7,7 @@ import sys
 import time
 from datetime import datetime
 
-from . import cards
+from . import cards, sim
 from . import events as ev
 from .events import base_hero_id
 from .game import Tracker
@@ -70,6 +70,11 @@ class Session:
         self._fight_odds = None  # sim.Odds for it, once known
         self._guide_pin: str | None = None  # Comp.key of the comp the player picked this game
         self._guide_list = False  # listing every comp that fits, to pick one
+        # Without a pinned comp, with the plan: "free", the network's own way, or "auto", the comp
+        # the plan finds best among those that fit (AUTO_CANDIDATES of them), kept until another
+        # places AUTO_MARGIN better on the same draws.
+        self.guide_mode = "free"
+        self._auto: tuple | None = None  # (game seed, Comp.key) the auto mode follows
         self._game_shown: str | None = None  # seed of the past game whose final board is spelled out
         if hdt is not None:
             hdt.refresh()
@@ -156,6 +161,9 @@ class Session:
         if self.planner is not None:
             done = self.planner.result()
             if done is not None and done[1] is not None and all(done is not p for p in self._plans):
+                if "plans" in done[1]:  # the auto mode's comps compared: the one it follows from now on
+                    done = (done[0], self._auto_pick(done[0], done[1]["plans"]))
+                    self._request_advice()
                 self._plans = self._plans[-1:] + [done]
                 a = done[1]
                 self._trace({"event": "Plan", "seed": done[0][0], "turn": done[0][1], "places": a.get("places"),
@@ -259,21 +267,69 @@ class Session:
         """The right strip, the shop marks that go with it, and the comp followed: this game's plan
         when the network is there and the player wants it (until it fails), else the closest
         hand-written comp."""
-        if self.planner is not None and self.plan_on and (self._plan_of(g) is not None or not self.planner.error):
-            plan = self._plan_of(g)
-            return (ingame.plan_block(g, plan), ingame.plan_marks(g, plan),
-                    ingame.plan_comp(plan) if plan is not None else None)
+        if self._planning(g):
+            plan, follow = self._plan_of(g), self._follow(g)
+            mode = self._mode_key() if self._guide_pin is None else "pin"
+            return (ingame.plan_block(g, plan, self._matches(g), mode, self._guide_list, follow),
+                    ingame.plan_marks(g, plan, follow),
+                    follow if follow is not None else ingame.plan_comp(plan) if plan is not None else None)
         matches = self._matches(g)
         top = matches[0] if matches else None
         follow = top.comp if top is not None and (top.have or top.comp.key == self._guide_pin) else None
         return (ingame.guide_block(g, matches, (self._guide_pin, self._guide_list)),
                 ingame.shop_marks(g, matches, self._guide_pin), follow)
 
+    def _planning(self, g) -> bool:
+        """The plan fills the right strip (until bgsim fails)."""
+        return (self.planner is not None and self.plan_on
+                and (self._plan_of(g) is not None or not self.planner.error))
+
+    def _mode_key(self) -> str:
+        """What the plan is made for: the pinned comp's key, "auto" or "free"."""
+        return self._guide_pin if self._guide_pin is not None else self.guide_mode
+
     def _plan_of(self, g):
-        """The latest plan made for this game by its turn: a combat still on screen does not show the
-        plan made after it (from the health it left)."""
-        return next((answer for key, answer in reversed(self._plans) if key[0] == g.game_seed and key[1] <= g.turn),
-                    None)
+        """The latest plan made for this game by its turn and for the mode now: a combat still on
+        screen does not show the plan made after it (from the health it left)."""
+        mode = self._mode_key()
+        return next((answer for key, answer in reversed(self._plans)
+                     if key[0] == g.game_seed and key[1] <= g.turn and key[4] == mode), None)
+
+    AUTO_CANDIDATES = 3
+    AUTO_MARGIN = 0.3  # mean placement on the same draws
+
+    def _follow(self, g):
+        """The comp the advice and the plan follow: the pinned one, the auto mode's pick, or None
+        (the network's own way; without the plan, the guides' closest comp shows as before)."""
+        if self._guide_pin is not None:
+            return next((m.comp for m in self._matches(g) if m.comp.key == self._guide_pin), None)
+        if self.guide_mode == "auto" and self._auto is not None and self._auto[0] == g.game_seed:
+            return next((m.comp for m in self._matches(g) if m.comp.key == self._auto[1]), None)
+        return None
+
+    def _auto_candidates(self, g) -> list:
+        """The comps the auto mode compares: the closest that fit this lobby, and the one it follows."""
+        ms = self._matches(g)[:self.AUTO_CANDIDATES]
+        now = self._follow(g)
+        if now is not None and all(m.comp.key != now.key for m in ms):
+            ms = ms[:-1] + [m for m in self._matches(g) if m.comp.key == now.key]
+        return [m.comp for m in ms]
+
+    def _auto_pick(self, key, plans: list) -> dict:
+        """The auto mode's comp from its plans (key[5]: their comps' keys): the best mean placement,
+        the one it follows unless another is AUTO_MARGIN better. Returns that comp's plan."""
+        def mean(p):
+            return sum((i + 1) * x for i, x in enumerate(p.get("places") or [0] * 7 + [1]))
+        keys, means = key[5], [mean(p) for p in plans]
+        best = min(range(len(plans)), key=means.__getitem__)
+        if self._auto is not None and self._auto[0] == key[0] and self._auto[1] in keys:
+            now = keys.index(self._auto[1])
+            if means[now] - means[best] < self.AUTO_MARGIN:
+                best = now
+        self._auto = (key[0], keys[best])
+        self._trace({"event": "AutoComp", "seed": key[0], "turn": key[1], "comps": list(keys),
+                     "means": [round(m, 2) for m in means], "chosen": keys[best]})
+        return plans[best]
 
     def _set_marks(self, marks: list):
         if marks != self.marks:
@@ -325,10 +381,11 @@ class Session:
                 self._advice_key = self._advice = None
                 self.refresh()
             return
-        key = json.dumps(snap, sort_keys=True)
+        comp = sim.comp_request(self._follow(self.tracker.game))
+        key = json.dumps([snap, comp], sort_keys=True)
         if key != self._advice_key:
             self._advice_key = key
-            self.advisor.want(key, snap)
+            self.advisor.want(key, (snap, comp))
             if self._advice is not None and self._advice[1]:
                 self._advice = (self._advice[0], False)
                 self.refresh()
@@ -348,14 +405,20 @@ class Session:
         if (self.planner is None or not self.plan_on or not self.live or g is None or g.finished or g.won_already
                 or not g.hero_card):
             return
-        key = (g.game_seed, g.turn, g.hero_card, tuple(sorted(g.confirmed_races | g.declared_races)))
+        mode = self._mode_key()
+        comps = self._auto_candidates(g) if self._guide_pin is None and mode == "auto" else None
+        if comps == []:  # no comp fits: the network's own way
+            comps = None
+        key = (g.game_seed, g.turn, g.hero_card, tuple(sorted(g.confirmed_races | g.declared_races)), mode,
+               tuple(c.key for c in comps) if comps else ())
         if key == self._plan_key:
             return
         snap = self.tracker.recruit_snapshot()
         seen = json.dumps(snap, sort_keys=True) if snap is not None and snap["shop"] else None
         if seen is not None and seen == self._plan_seen:
             self._plan_key = key
-            self.planner.want(key, snap)
+            follow = [sim.comp_request(c) for c in comps] if comps else sim.comp_request(self._follow(g))
+            self.planner.want(key, (snap, follow))
         self._plan_seen = seen
 
     def _fight_panel(self):
@@ -482,7 +545,7 @@ class Session:
         if isinstance(e, (ev.GameStarted, ev.TurnChanged)):
             self._seat_shown = None  # back to following the next opponent
         if isinstance(e, ev.GameStarted):
-            self._guide_pin, self._guide_list = None, False
+            self._guide_pin, self._guide_list, self._auto = None, False, None
         self._set_lobby(lobby.lobby(g, self._seat_shown) or (between.review(g) if g.finished else None), e)
         if isinstance(e, (ev.GameStarted, ev.TierChanged)):
             self._tier_shown = None
@@ -527,10 +590,14 @@ class Session:
         elif name == "guide:list":
             self._guide_list = not self._guide_list
             self.refresh()
-        elif name.startswith("guide:pick:") or name == "guide:auto":
-            key = name[11:] if name != "guide:auto" else None
+        elif name.startswith("guide:pick:") or name in ("guide:auto", "guide:free"):
+            key = name[11:] if name.startswith("guide:pick:") else None
             self._guide_pin = None if key == self._guide_pin else key
+            if key is None:
+                self.guide_mode = name[6:]
             self._guide_list = False
+            self._request_plan()
+            self._request_advice()
             self.refresh()
         elif name.startswith("game:"):  # a game of the session: its final board, or fold it
             self._game_shown = None if self._game_shown == name[5:] else name[5:]
