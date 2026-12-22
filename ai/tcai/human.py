@@ -17,7 +17,9 @@ floats f16, cards i16, masks, action, place (1-8), turn, damage (the bin of the 
 that turn's combat, as the arena's samples), game (index into lobby, hero, v, held). One lobby in
 every ten is held out (`held`): tcai.train does not train on it and reports how often the network
 picks the player's action there. boards.jsonl gets both boards of every combat (not ghosts),
-{"turn", "place", "side": sim.side_input}: the arena's evaluation against real boards.
+{"turn", "place", "side": sim.side_input, "who": the player (a hash of lobby and hero), "held":
+its lobby held out}: the arena's evaluation against real boards, and its seats that follow real
+players.
 """
 from __future__ import annotations
 
@@ -181,9 +183,13 @@ def main():
         with np.load(args.out / v["npz"]) as z:
             for bs in z["boards"]:
                 for b in json.loads(str(bs)):
-                    k = (b.pop("lobby"), b["turn"], b["side"].get("hero"))
+                    lobby = b.pop("lobby")
+                    k = (lobby, b["turn"], b["side"].get("hero"))
                     if k not in seen:
                         seen.add(k)
+                        # the player, not the lobby: the arena's seats follow one (set_real_seats)
+                        b["who"] = hashlib.sha1(f"{lobby}|{k[2]}".encode()).hexdigest()[:12]
+                        b["held"] = held_out(lobby)
                         lines.append(json.dumps(b, ensure_ascii=False))
     (args.out / "boards.jsonl").write_text("\n".join(lines) + "\n" if lines else "")
 

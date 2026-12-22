@@ -385,11 +385,14 @@ def advice_rows(advice) -> list:
 
 
 def advice_marks(game: BgGame, advice) -> list[tuple[int, int, str]]:
-    """(slot, slots, label) on the shop card the advisor would buy."""
+    """(slot, slots, label) on the shop card the advisor would buy: its best action, or else its
+    runner-up. A player who does not take the best (keeps a card in hand the advisor would play,
+    say) still sees what to buy; the advice row was the same for minutes otherwise."""
     if advice is None or advice[0] is None or not advice[1] or not game.shop_slots:
         return []
-    best = advice[0]["best"]
-    if best.get("kind") != "buy":
+    answer = advice[0]
+    best = next((c for c in [answer["best"], *(answer.get("cands") or [])[1:2]] if c.get("kind") == "buy"), None)
+    if best is None:
         return []
     i, n = best.get("i"), len(game.shop_slots)
     return [(i, n, "买")] if isinstance(i, int) and 0 <= i < n else []

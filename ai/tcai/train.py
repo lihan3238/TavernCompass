@@ -55,6 +55,7 @@ import copy
 import json
 import random
 import time
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -78,6 +79,19 @@ EVAL_SEED = 10_000
 # turn 8; the bots 4.0). Its boards there were tier 1-3 cards no real late board held. The log
 # keeps every lobby kind's mean tier on this turn (tier8_self, tier8_anchor).
 TIER_TURN = 8
+# A player's levelling schedule as a comp with no cards (sim/src/comp.rs): 6 本 by turn 10. Among
+# l12 at 257000's own seats (policy only, 512 games a weight), four seats levelling on it placed
+# 4.41 against the free seats' 4.59 at weight 4 (se 0.07; tier 3.3 on turn 10), 4.43 against 4.57
+# at 8 (3.9), 4.46 against 4.54 at 12 (4.6, and 5.2 on turn 12): the drift is a blind spot of
+# self-play, not the engine's best play. --level-seats puts it on self-play seats, whose games then teach the value
+# what levelling is worth (the arena keeps no policy target of a seat following a comp). It did not
+# make the network level: l13 (2 such seats) after 9000 steps still stopped at tier 3 among networks
+# and beside four bots reached 4.3 on turn 12 (l11: 5.7), while it got stronger against l1, the bots
+# and real boards.
+LEVEL = {"core": [], "tier": 6, "turn": 10}
+# Real players with this many boards (combats seen) a seat can follow (--real-seats): the overlay's
+# own player in almost every game, an opponent seldom.
+REAL_MIN = 6
 
 
 def finite(x):
@@ -455,6 +469,13 @@ def main():
     ap.add_argument("--anchor-games", type=int, default=0,
                     help="searched self-play lobbies with engine bots on seats 4-7 (their decisions not kept): "
                          "opponents who level, against the self-play meta's drift (see TIER_TURN)")
+    ap.add_argument("--real-seats", type=int, default=0,
+                    help="the anchor lobbies' last bot seats that follow real players (--human's boards.jsonl, lobbies "
+                         "not held out; tcarena set_real_seats): late opponents as strong as a real lobby's")
+    ap.add_argument("--level-seats", type=int, default=0,
+                    help="self-play seats (the first ones) that level on a player's schedule (LEVEL): value samples only")
+    ap.add_argument("--level-weight", type=float, default=12.0,
+                    help="the schedule's bias on levelling (sim/src/comp.rs): 12 is about a player's pace, at no cost")
     ap.add_argument("--value-bot-games", type=int, default=64,
                     help="more such lobbies with the engine's bots in seats 4-7: the value meets weaker players too")
     ap.add_argument("--ref", help="a checkpoint to play head to head at each evaluation (vs_ref_place)")
@@ -510,9 +531,23 @@ def main():
     anchor = (tcarena.Arena(args.anchor_games, args.seed + step + 7, LIVE_RULES, bots=[4, 5, 6, 7], phases=phases,
                             c_q=args.c_q, threads=args.threads, depth=[args.depth]) if args.anchor_games else None)
     lobbies = {"self": arena, **({"anchor": anchor} if anchor else {})}
+    real_lines = real_late = None
+    if args.human and (Path(args.human) / "boards.jsonl").exists():
+        rows = [json.loads(x) for x in (Path(args.human) / "boards.jsonl").read_text().splitlines() if x.strip()]
+        boards_of = Counter(r["who"] for r in rows if not r["held"])
+        real_lines = "\n".join(json.dumps(r) for r in rows if not r["held"])
+        # Boards from turn 10 on that no seat follows (held-out lobbies, players seen in fewer than
+        # REAL_MIN combats): vs_real_late, how the network's late boards fare against real ones.
+        real_late = "\n".join(json.dumps(r) for r in rows
+                               if r["turn"] >= 10 and (r["held"] or boards_of[r["who"]] < REAL_MIN))
+    if args.real_seats:
+        assert anchor is not None and real_lines, "--real-seats needs --anchor-games and --human's boards.jsonl"
+        n = anchor.set_real_seats(real_lines, list(range(8 - args.real_seats, 8)), REAL_MIN)
+        print(json.dumps({"real players": n}), flush=True)
     tiers = {k: [] for k in lobbies}
-    for a in lobbies.values():
-        a.set_comps(json.dumps([None] * 8), [TIER_TURN])  # no comps: the boards of TIER_TURN, for tier_at
+    for k, a in lobbies.items():  # the boards of TIER_TURN, for tier8_*
+        level = args.level_seats if k == "self" else 0
+        a.set_comps(json.dumps([dict(LEVEL, weight=args.level_weight)] * level + [None] * (8 - level)), [TIER_TURN])
     league_games = int(args.games * args.league)
     buf = Buffer(L, args.buffer, args.value_per_seat)
     fresh = Fresh(per_seat=args.fresh_per_seat)
@@ -651,6 +686,9 @@ def main():
                 s_mean, s_top4, _ = evaluate(play_fn, L, dev, args.eval_games, EVAL_SEED, phases=phases, c_q=args.c_q,
                                              depth=args.depth)
                 real.update({"vs_bots_search_place": s_mean, "vs_bots_search_top4": s_top4})
+                if real_late:
+                    _, _, late = evaluate(play_fn, L, dev, args.eval_games // 2, EVAL_SEED, real_late)
+                    real.update({"vs_real_late": late.get("vs_real"), "vs_real_late_n": late.get("vs_real_n")})
                 if ref is not None:
                     r_mean, r_se = evaluate_ref(play_fn, ref, L, dev, args.ref_games, EVAL_SEED, phases, args.c_q,
                                                 (args.depth, args.depth))

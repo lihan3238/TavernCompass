@@ -39,6 +39,11 @@
 //! `set_real_boards` gives an arena real boards by turn (tcai.human's boards.jsonl): each time a
 //! network seat ends a turn, its board fights some of that turn's, and `take_real()` counts the
 //! results (how the boards it builds compare with real players' at the same point of a game).
+//!
+//! `set_real_seats` makes bot seats follow real players (boards.jsonl's "who"): each game such a
+//! seat follows one player's boards, turn by turn (`real_turn`). The self-play lobbies stay at
+//! tavern tier 3 and their boards from turn 10 on lose to real ones of the same turn (13+: 92% of
+//! fights, 2026-12-22); nothing else in training is as strong as a real lobby late.
 
 #[path = "../../../sim/src/side.rs"]
 #[allow(dead_code)]
@@ -55,6 +60,8 @@ use hsbg_engine::actions::{A_CANCEL, A_END, A_MOVE, N_ACTIONS, N_BOARD};
 use hsbg_engine::cards::db;
 use hsbg_engine::obs::{OBS_CARDS, OBS_FLOATS, observe};
 use hsbg_engine::rng::Rng;
+use hsbg_engine::engine::Phase;
+use hsbg_engine::state::Item;
 use hsbg_engine::{Action, Game, RulesConfig, bot};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -126,7 +133,12 @@ struct Slot {
     /// Every seat's (tavern tier, board) when the recruit phase of each of the arena's `marks`
     /// turns was first seen (the boards that fought the turn before), for `take_marks`.
     marked: Vec<Vec<(u8, Vec<String>)>>,
+    /// Per seat: the real player it follows (an index into Arena::tracks), if any.
+    track: [Option<usize>; SEATS],
 }
+
+/// One real player's boards, by turn.
+type Track = Vec<(u32, side::SideIn)>;
 
 fn boards(g: &Game) -> Vec<(u8, Vec<String>)> {
     g.players.iter().map(|p| (p.tier, p.board.iter().map(|m| db().get(m.card).id.clone()).collect())).collect()
@@ -238,6 +250,9 @@ struct Arena {
     real: BTreeMap<u32, Vec<side::SideIn>>,
     real_fights: u32,
     real_score: [u64; 3],
+    /// Seats that follow real players, and the players (`set_real_seats`).
+    real_seats: [bool; SEATS],
+    tracks: Vec<Track>,
 }
 
 impl Arena {
@@ -385,8 +400,92 @@ impl Arena {
             hp: vec![],
             acts: [(0, 0); SEATS],
             marked: vec![],
+            track: self.pick_tracks(s),
         }
     }
+
+    /// The real player each seat that follows one follows in the game of seed `s`.
+    fn pick_tracks(&self, s: u64) -> [Option<usize>; SEATS] {
+        std::array::from_fn(|p| {
+            (self.real_seats[p] && !self.tracks.is_empty()).then(|| mix(s, 0x7E41 + p as u64) as usize % self.tracks.len())
+        })
+    }
+}
+
+/// A seat that follows a real player buys nothing: when it ends its turn, its side becomes the
+/// player's latest board up to this turn (as `fight_real` puts a real board in a copy). That is
+/// after its end of turn effects (real boards are taken at combat), unless its turn ending starts
+/// the combat. While the player's game went on, the seat has their health and armor too: it lives
+/// as long as they did, unless one fight here kills it. With the arena's own, the network seats'
+/// strong early boards (they beat three real ones in four up to turn 9) killed these seats before
+/// their boards were strong: they placed 5.5 beside 4 network seats' 3.2 (2026-12-22). After the
+/// player's last combat the seat keeps the arena's, and the network seats must outlast it,
+/// a winner's last board included. The choices it is offered (its hero, a Discover) are the bot's.
+fn real_turn(g: &mut Game, p: usize, track: &Track) -> bool {
+    if g.phase != Phase::Recruit {
+        return bot::play_turn(g, p);
+    }
+    let mut guard = 0;
+    while !g.players[p].pending.is_empty() && guard < 50 {
+        guard += 1;
+        let a = bot::choose_action(g, p);
+        if g.apply(p, a).is_err() {
+            g.players[p].pending.clear();
+        }
+    }
+    if !g.needs_action(p) {
+        return guard > 0;
+    }
+    let side = track.iter().rev().find(|(t, _)| *t <= g.turn).map(|(_, s)| s);
+    let theirs = track.last().is_some_and(|(t, _)| *t >= g.turn);
+    let last = g.players.iter().enumerate().all(|(q, pl)| q == p || !pl.alive || pl.ended_turn);
+    if let (Some(s), true) = (side, last) {
+        put_real(g, p, s, theirs);
+    }
+    if g.apply(p, Action::EndTurn).is_err() {
+        return false;
+    }
+    if let (Some(s), false) = (side, last) {
+        put_real(g, p, s, theirs);
+    }
+    true
+}
+
+/// `health`: keep the real player's health and armor, else the arena's.
+fn put_real(g: &mut Game, p: usize, s: &side::SideIn, health: bool) {
+    let pl = &mut g.players[p];
+    let (hp, armor) = (pl.health, pl.armor);
+    let mut returned = vec![];
+    for m in pl.board.iter().chain(pl.hand.iter().filter_map(|h| match &h.item {
+        Item::Minion(m) => Some(m),
+        _ => None,
+    })) {
+        m.visit_pool_parts(|c, n| returned.push((c, n)));
+    }
+    pl.pending.clear();
+    pl.hand.clear();
+    pl.stats = Default::default();
+    pl.effects.clear();
+    pl.quests.clear();
+    pl.counters.clear();
+    pl.board.clear();
+    pl.powers.clear();
+    pl.trinkets.clear();
+    pl.rewards.clear();
+    pl.secrets.clear();
+    pl.owed.clear();
+    pl.deity = None;
+    for (c, n) in returned {
+        g.pool.put(c, n);
+    }
+    let (mut unknown, mut unmatched) = (vec![], vec![]);
+    side::set_side(g, p, s, &mut unknown, &mut unmatched);
+    let pl = &mut g.players[p];
+    if !health || s.health.is_none() {
+        pl.health = hp;
+        pl.armor = armor;
+    }
+    pl.last_board = pl.board.clone();
 }
 
 fn over(g: &Game) -> bool {
@@ -499,8 +598,9 @@ struct Teach<'a> {
     record: f32,
 }
 
-/// The bot seats act until a network seat must act or the game is over.
-fn advance_bots(g: &mut Game, bots: &[bool; SEATS], mut teach: Option<Teach>) {
+/// The bot seats act until a network seat must act or the game is over (`track`: the real
+/// player a seat follows, see `real_turn`).
+fn advance_bots(g: &mut Game, bots: &[bool; SEATS], track: [Option<&Track>; SEATS], mut teach: Option<Teach>) {
     for _ in 0..10_000 {
         if over(g) {
             return;
@@ -508,9 +608,10 @@ fn advance_bots(g: &mut Game, bots: &[bool; SEATS], mut teach: Option<Teach>) {
         let mut progressed = false;
         for p in 0..g.players.len() {
             if bots[p] && g.needs_action(p) {
-                progressed |= match teach.as_mut() {
-                    Some(t) => bot_turn(g, p, t),
-                    None => bot::play_turn(g, p),
+                progressed |= match (track[p], teach.as_mut()) {
+                    (Some(tr), _) => real_turn(g, p, tr),
+                    (None, Some(t)) => bot_turn(g, p, t),
+                    (None, None) => bot::play_turn(g, p),
                 };
             }
         }
@@ -654,6 +755,8 @@ impl Arena {
             real: BTreeMap::new(),
             real_fights: 0,
             real_score: [0; 3],
+            real_seats: [false; SEATS],
+            tracks: vec![],
         };
         a.slots = (0..n_games).map(|i| a.fresh(i, 0)).collect();
         Ok(a)
@@ -662,7 +765,7 @@ impl Arena {
     /// Step 1: the seats that must act now. Returns (floats f16 [n, OBS_FLOATS], cards i16
     /// [n, OBS_CARDS], masks u8 [n, N_ACTIONS], game index u32 [n], seat u8 [n]).
     fn roots<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        let (bots, teach, record) = (self.bots, self.teach, self.record);
+        let (bots, teach, record, tracks) = (self.bots, self.teach, self.record, &self.tracks);
         let per_game: Vec<Vec<Root>> = py.detach(|| {
             self.pool.install(|| {
                 self.slots
@@ -670,7 +773,8 @@ impl Arena {
                     .enumerate()
                     .map(|(gi, s)| {
                         let t = teach.then(|| Teach { recs: &mut s.recs, hp: &mut s.hp, rng: &mut s.rng, record });
-                        advance_bots(&mut s.game, &bots, t);
+                        let track = s.track.map(|k| k.map(|k| &tracks[k]));
+                        advance_bots(&mut s.game, &bots, track, t);
                         let g = &s.game;
                         if over(g) {
                             return vec![];
@@ -817,7 +921,7 @@ impl Arena {
             by_game[r.game].push(r);
         }
         let (c_q, record, order_fights, seed, lam, value_only) = (self.c_q, self.record, self.order_fights, self.seed, self.lam, self.value_only);
-        let (real, real_fights, marks) = (&self.real, self.real_fights, &self.marks);
+        let (real, real_fights, marks, comps) = (&self.real, self.real_fights, &self.marks, &self.comps);
         let finished: Vec<(Vec<Done>, Option<[u8; SEATS]>, bool, [u64; 3])> = py.detach(|| {
             self.pool.install(|| {
                 self.slots
@@ -837,7 +941,9 @@ impl Arena {
                                 .map(|x| x.0)
                                 .unwrap_or(0);
                             if (r.searched || value_only) && r.learn && (record >= 1.0 || ((s.rng.next_u64() >> 40) as f32 / (1u64 << 24) as f32) < record) {
-                                let policy: Vec<f16> = if r.searched {
+                                // A seat following a comp searched with its bias in the logits: what it chose is
+                                // not the network's to learn, but its game is the value's.
+                                let policy: Vec<f16> = if r.searched && comps[r.seat].is_none() {
                                     let mut z: Vec<f32> = vec![f32::NEG_INFINITY; N_ACTIONS];
                                     for a in (0..N_ACTIONS).filter(|&a| r.mask[a]) {
                                         z[a] = r.logits[a] + c_q * ri_v;
@@ -849,7 +955,7 @@ impl Arena {
                                     let sum: f32 = z.iter().map(|x| (x - mx).exp()).sum();
                                     z.iter().map(|x| f16::from_f32((x - mx).exp() / sum)).collect()
                                 } else {
-                                    vec![f16::ZERO; N_ACTIONS] // a value-only sample
+                                    vec![f16::ZERO; N_ACTIONS] // a value-only sample (no search, or a comp's seat)
                                 };
                                 s.recs.push(Rec {
                                     seat: r.seat as u8,
@@ -1008,6 +1114,38 @@ impl Arena {
         self.real = real;
         self.real_fights = fights;
         Ok(())
+    }
+
+    /// Bot seats that follow real players from now on (each new game one player a seat, see
+    /// `real_turn`): JSON lines {"who", "turn", "side"}, a player's boards those with one "who";
+    /// players with fewer than `min_boards` are left out.
+    #[pyo3(signature = (lines, seats, min_boards=6))]
+    fn set_real_seats(&mut self, lines: &str, seats: Vec<usize>, min_boards: usize) -> PyResult<usize> {
+        let mut by: BTreeMap<String, Track> = BTreeMap::new();
+        for l in lines.lines().filter(|l| !l.trim().is_empty()) {
+            let v: serde_json::Value = serde_json::from_str(l).map_err(|e| PyValueError::new_err(e.to_string()))?;
+            let (Some(who), Some(turn)) = (v["who"].as_str(), v["turn"].as_u64()) else {
+                return Err(PyValueError::new_err("a board without its player or turn"));
+            };
+            let side = serde_json::from_value(v["side"].clone()).map_err(|e| PyValueError::new_err(e.to_string()))?;
+            by.entry(who.to_string()).or_default().push((turn as u32, side));
+        }
+        self.tracks = by.into_values().filter(|t| t.len() >= min_boards).collect();
+        for t in &mut self.tracks {
+            t.sort_by_key(|x| x.0);
+        }
+        for p in seats {
+            if p >= SEATS {
+                return Err(PyValueError::new_err(format!("no seat {p}")));
+            }
+            self.real_seats[p] = true;
+            self.bots[p] = true;
+        }
+        for i in 0..self.slots.len() {  // the games already begun follow them too
+            let t = self.pick_tracks(mix(mix(self.seed, i as u64), self.slots[i].episode));
+            self.slots[i].track = t;
+        }
+        Ok(self.tracks.len())
     }
 
     /// (wins, ties, fights) against the real boards since the last call.

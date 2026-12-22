@@ -48,6 +48,7 @@ class Session:
         self._plan_key = None  # what the last plan request was made for (see _request_plan)
         self._plan_seen = None  # the recruit snapshot at the last poll, until it is asked about
         self._plans = []  # (key, answer) of the last two plans: a combat on screen shows the one before
+        self._plan_taken = None  # the planner's last answer, once handled (it keeps returning it)
         self.guides = guides
         self._guides_checked = 0.0
         if guides is not None:
@@ -71,10 +72,11 @@ class Session:
         self._guide_pin: str | None = None  # Comp.key of the comp the player picked this game
         self._guide_list = False  # listing every comp that fits, to pick one
         # Without a pinned comp, with the plan: "free", the network's own way, or "auto", the comp
-        # the plan finds best among those that fit (AUTO_CANDIDATES of them), kept until another
-        # places AUTO_MARGIN better on the same draws.
+        # the closest comp that fits, until the plans, added up over the game, find another of the
+        # AUTO_CANDIDATES closest better by AUTO_SE standard errors (_auto_pick).
         self.guide_mode = "free"
         self._auto: tuple | None = None  # (game seed, Comp.key) the auto mode follows
+        self._auto_seen: tuple | None = None  # (game seed, {Comp.key: [rollouts, sum, sum of squares]})
         self._game_shown: str | None = None  # seed of the past game whose final board is spelled out
         if hdt is not None:
             hdt.refresh()
@@ -160,7 +162,8 @@ class Session:
                 self.refresh()
         if self.planner is not None:
             done = self.planner.result()
-            if done is not None and done[1] is not None and all(done is not p for p in self._plans):
+            if done is not None and done[1] is not None and done is not self._plan_taken:
+                self._plan_taken = done
                 if "plans" in done[1]:  # the auto mode's comps compared: the one it follows from now on
                     done = (done[0], self._auto_pick(done[0], done[1]["plans"]))
                     self._request_advice()
@@ -296,7 +299,11 @@ class Session:
                      if key[0] == g.game_seed and key[1] <= g.turn and key[4] == mode), None)
 
     AUTO_CANDIDATES = 3
-    AUTO_MARGIN = 0.3  # mean placement on the same draws
+    # One plan of 8 rollouts a comp leaves the difference of two comps' mean placements a standard
+    # error of about 1.2 places: picked by it, the comp was a different one with each seed (the
+    # turn-7 fixture, 8 seeds, 2026-12-22). So the closest comp stays, unless another, by all the
+    # rollouts of the game so far, places this many standard errors better.
+    AUTO_SE = 2.0
 
     def _follow(self, g):
         """The comp the advice and the plan follow: the pinned one, the auto mode's pick, or None
@@ -316,20 +323,37 @@ class Session:
         return [m.comp for m in ms]
 
     def _auto_pick(self, key, plans: list) -> dict:
-        """The auto mode's comp from its plans (key[5]: their comps' keys): the best mean placement,
-        the one it follows unless another is AUTO_MARGIN better. Returns that comp's plan."""
-        def mean(p):
-            return sum((i + 1) * x for i, x in enumerate(p.get("places") or [0] * 7 + [1]))
-        keys, means = key[5], [mean(p) for p in plans]
-        best = min(range(len(plans)), key=means.__getitem__)
-        if self._auto is not None and self._auto[0] == key[0] and self._auto[1] in keys:
-            now = keys.index(self._auto[1])
-            if means[now] - means[best] < self.AUTO_MARGIN:
-                best = now
-        self._auto = (key[0], keys[best])
+        """The auto mode's comp from its plans (key[5]: their comps' keys, the closest first): the
+        closest, unless another's mean placement over all its rollouts this game is AUTO_SE
+        standard errors better. Returns that comp's plan."""
+        if self._auto_seen is None or self._auto_seen[0] != key[0]:
+            self._auto_seen = (key[0], {})
+        seen = self._auto_seen[1]
+        keys = key[5]
+        for k, p in zip(keys, plans):
+            n, places = p.get("n") or 0, p.get("places")
+            if n and places:
+                s = seen.setdefault(k, [0, 0.0, 0.0])
+                s[0] += n
+                s[1] += n * sum((i + 1) * x for i, x in enumerate(places))
+                s[2] += n * sum((i + 1) ** 2 * x for i, x in enumerate(places))
+
+        def mean_var(k):  # the mean placement and its variance
+            n, a, b = seen[k]
+            m = a / n
+            return m, max(b / n - m * m, 0.0) / n
+        pick = keys[0]
+        known = [k for k in keys if k in seen]
+        if keys[0] in seen:
+            best = min(known, key=lambda k: mean_var(k)[0])
+            (m0, v0), (m1, v1) = mean_var(keys[0]), mean_var(best)
+            if m0 - m1 > self.AUTO_SE * (v0 + v1) ** 0.5:
+                pick = best
+        self._auto = (key[0], pick)
         self._trace({"event": "AutoComp", "seed": key[0], "turn": key[1], "comps": list(keys),
-                     "means": [round(m, 2) for m in means], "chosen": keys[best]})
-        return plans[best]
+                     "means": [round(mean_var(k)[0], 2) if k in seen else None for k in keys],
+                     "rollouts": [seen[k][0] if k in seen else 0 for k in keys], "chosen": pick})
+        return plans[keys.index(pick)]
 
     def _set_marks(self, marks: list):
         if marks != self.marks:

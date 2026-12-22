@@ -98,6 +98,11 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(ingame.advice_rows((ANSWER, False))[0][1].style, "dim")  # a newer state is being looked at
         self.assertEqual(ingame.advice_marks(g, (ANSWER, True)), [(2, 4, "买")])
         self.assertEqual(ingame.advice_marks(g, (ANSWER, False)), [])
+        play = {"kind": "play", "i": 0, "card": "BG32_330"}
+        later = {"best": play, "cands": [play, {"kind": "buy", "i": 1, "card": "BG31_301"}, {"kind": "end"}]}
+        self.assertEqual(ingame.advice_marks(g, (later, True)), [(1, 4, "买")])  # the runner-up
+        ending = {"best": play, "cands": [play, {"kind": "end"}, {"kind": "buy", "i": 1, "card": "BG31_301"}]}
+        self.assertEqual(ingame.advice_marks(g, (ending, True)), [])
         self.assertEqual(ingame.advice_rows((None, True)), [])  # the advisor failed
 
 

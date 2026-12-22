@@ -262,15 +262,15 @@ class FollowTest(unittest.TestCase):
             self.assertEqual((key[4], key[5], len(comps)), ("auto", ("t.txt|甲", "t.txt|乙"), 2))
             self.assertIn("自动 挑选中…", s.guide_panel.text())
 
-            def placed(first):  # a plan that places `first` on average
-                return dict(PLAN, places=[0.0] * (first - 1) + [1.0] + [0.0] * (8 - first))
-            p.done = (key, {"plans": [placed(4), placed(3)]})
-            s.tick()
-            self.assertIn("自动 乙", s.guide_panel.text())
-            self.assertEqual(a.asked[-1][1][1]["core"], ["BG26_147", "BG37_180"])
-            p.done = (key + ("again",), {"plans": [placed(3), placed(3)]})  # not better by AUTO_MARGIN
-            s.tick()
-            self.assertIn("自动 乙", s.guide_panel.text())
+            def placed(m):  # 4 rollouts placing m - 1 and m + 1 as often: mean m, variance 1
+                return dict(PLAN, n=4, places=[0.5 if i + 1 in (m - 1, m + 1) else 0.0 for i in range(8)])
+            for k in range(3):  # 乙 a place better each time: by all the rollouts, 1.41, 1, 0.82 se apart
+                p.done = (key + (k,), {"plans": [placed(4), placed(3)]})
+                s.tick()
+                self.assertIn("自动 乙" if k == 2 else "自动 甲", s.guide_panel.text())  # 甲 the closest until then
+            self.assertEqual(a.asked[-1][1][1]["core"], ["BG26_147", "BG37_180"])  # the advice follows 乙
+            s.tick()  # the planner still returns the same answer: handled once, its rollouts counted once
+            self.assertEqual({k: v[0] for k, v in s._auto_seen[1].items()}, {"t.txt|甲": 12, "t.txt|乙": 12})
             s.action("guide:free")
             self.assertEqual((p.asked[-1][0][4], p.asked[-1][1][1]), ("free", None))
             store.close()
