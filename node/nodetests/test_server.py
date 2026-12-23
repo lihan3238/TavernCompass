@@ -508,6 +508,10 @@ class NodeTest(LowWork):
         self.assertEqual(d["core"][0], ["拔线机", 1])
         self.assertEqual(d["completeness"], 30)  # core cards only: the rest is hinted
         self.assertEqual(len(d["hints"]), 4)
+        odd = self.client.post("/api/v2/check", json={"text": "流派：甲\n核心：拔线机、偏折机器人\n", "author": "x",
+                                                      "license": "CC0 1.0"}).json()
+        self.assertEqual(odd["error"], "")  # a hint, not a refusal
+        self.assertIn("没写的种族", odd["hints"][0])
         bad = self.client.post("/api/v2/check", json={"text": GUIDE.replace("拔线机", "拔线鸡"), "author": "x",
                                                       "license": "CC0 1.0"}).json()
         self.assertEqual(bad["unknown"], ["拔线鸡"])

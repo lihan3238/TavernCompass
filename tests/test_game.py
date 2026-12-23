@@ -3,11 +3,13 @@
 Expected values were checked against HDT, which reads results and lobby tribes from game memory:
 game 1 Maiev finished 8th, game 2 Chef Nomi finished 1st with demon/pirate/mech/beast/quilboar.
 """
+import copy
 import time
 import unittest
 
-from taverncompass import events as ev
-from taverncompass.game import Tracker
+from taverncompass import events as ev, pool
+from taverncompass.game import Tracker, _merged, _minion_input
+from taverncompass.logparse import Entity, PowerLog
 from taverncompass.panels import between, ingame
 
 from .helpers import (AKAZAMZARAK, AKAZAMZARAK_FOLDER, CONCEDE, CONCEDE_FOLDER, HAND_SCOUT, HAND_SCOUT_FOLDER,
@@ -356,6 +358,66 @@ class MagnetizedTest(unittest.TestCase):
                  and e.tag("ZONE") in ("PLAY", "HAND")]
         self.assertEqual(loose, [])  # no Auto Assembler minion of ours left
         self.assertIn("自动装配机", t.game.owned)
+        self.assertIn("自动装配机", t.game.merged)
+        without = pool.taken(t.game).get("自动装配机", 0)
+        t.game.merged = []
+        self.assertGreater(pool.taken(t.game)["自动装配机"], without)  # it went back to the pool
+
+    def test_what_a_magnetic_minion_does_itself_is_not_a_copy(self):
+        def ench(card, **tags):
+            e = Entity(1, card)
+            e.tags.update({"CARDTYPE": "ENCHANTMENT", **tags})
+            return e
+        own = ench("BG26_146e3")  # Annoy-o-Tron-like cards mark their own effect too
+        copy = ench("BG26_146e2", MAGNETIC="1", **{"1489": "98582"})
+        self.assertEqual((_merged(own), _merged(copy)), ("", "催眠机器人"))
+        host = Entity(2, "BG26_146")
+        self.assertEqual(_minion_input(host, [own, copy])["ench"], ["BG26_146e2"])
+        self.assertNotIn("ench", _minion_input(host, [own]))
+
+
+class TransformTest(unittest.TestCase):
+    """2026-12-23: a spell turned a minion into another and the guide area kept the old one: the log's
+    next lines still name the entity by its old card, as the client has not animated the change."""
+
+    def test_a_changed_card_stays_changed(self):
+        class Quiet: pass
+        p = PowerLog(Quiet())
+        head = "D 20:00:00.0000000 GameState.DebugPrintPower() - "
+        old = "[entityName=旧 id=50 zone=PLAY zonePos=1 cardId=BG26_146 player=1]"
+        for body in ("CREATE_GAME", "    FULL_ENTITY - Creating ID=50 CardID=BG26_146", "        tag=ZONE value=PLAY",
+                     f"    CHANGE_ENTITY - Updating Entity={old} CardID=BG32_172", "        tag=ATK value=2",
+                     f"    TAG_CHANGE Entity={old} tag=ATK value=9 "):
+            p.feed(head + body + "\n")
+        e = p.game.entity(50)
+        self.assertEqual((e.card_id, e.tag("ATK")), ("BG32_172", "9"))
+        self.assertNotEqual(e.name, "旧")
+
+
+class NothingMissedTest(unittest.TestCase):
+    """What is shown is kept up to date from the lines that change it. 2026-12-23: stats, keywords, health
+    and a Magnetic enchantment in a later batch waited for the next card bought or sold. Reading everything
+    again after any batch must find nothing new."""
+
+    FIELDS = ("owned", "golden", "merged", "shop", "shop_slots", "my_board", "health", "armor", "my_side", "counters")
+
+    def test_reading_all_again_changes_nothing(self):
+        checked = 0
+        for path, folder in ((CONCEDE, CONCEDE_FOLDER), (HAND_SCOUT, HAND_SCOUT_FOLDER), (FIXTURE, FOLDER)):
+            t = Tracker()
+            t.set_log_path(folder)
+            lines = fixture_bytes(path).decode("utf-8", "replace").splitlines(keepends=True)
+            for i in range(0, len(lines), 97):
+                t.feed_lines(lines[i:i + 97])
+                g, pg = t.game, t.parser.game
+                if g is None or g.finished or pg is None or not t._shop_phase(pg) or t.parser._block is not None:
+                    continue  # an entity whose lines a batch cut in two is read with the next one
+                shown = {k: copy.copy(getattr(g, k)) for k in self.FIELDS}
+                t._scan_board(pg)
+                g.counters = t._counters(pg)
+                self.assertEqual(shown, {k: getattr(g, k) for k in self.FIELDS}, (path.name, i))
+                checked += 1
+        self.assertGreater(checked, 100)
 
 
 class ShopRowTest(unittest.TestCase):

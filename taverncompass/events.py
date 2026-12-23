@@ -128,6 +128,7 @@ class BgGame:
     tier_turns: dict = field(default_factory=dict)  # tier -> turn reached
     owned: list = field(default_factory=list)  # names of our minions in play and hand, and Magnetic ones merged in
     golden: list = field(default_factory=list)  # those of them that are golden (tripled)
+    merged: list = field(default_factory=list)  # the Magnetic ones of owned: merged into a minion, so back in the pool
     shop: list = field(default_factory=list)  # names of the minions in the shop (empty in combat)
     shop_slots: list = field(default_factory=list)  # the shop row left to right: minions and Tavern spells
     turns: dict = field(default_factory=dict)  # turn -> TurnRecord

@@ -37,6 +37,7 @@ def tiny_net(path: Path, d: int = 16, heads: int = 2, seed: int = 1):
             shapes[f"{name}.bias"] = [out]
     for name, n in (("n1", d), ("n2", d), ("qn", d // heads), ("kn", d // heads)):
         shapes[f"blocks.0.{name}.weight"] = [n]
+    shapes.update({"goal.weight": [d, L["GOAL_G"]], "goal.bias": [d], "goal_card.weight": [d, d], "worth": [d], "copies": [d]})
     rng = random.Random(seed)
     header, blobs, off = {"__metadata__": {"d": str(d), "layers": "1", "heads": str(heads)}}, [], 0
     for name, shape in shapes.items():
@@ -99,18 +100,19 @@ class PlanPanelTest(unittest.TestCase):
     def test_rows_and_marks(self):
         shop = [name(c) for c in ("BG26_147", "BG31_301", "BG37_180", "BG28_300")]
         g = ev.BgGame(hero_card="H", turn=7, owned=[name("BG30_123")], shop=shop, shop_slots=shop + ["spell"])
-        rows = ingame.plan_rows(g, PLAN)
+        m = ingame.plan_target(g, PLAN)
+        rows = ingame.target_block(g, m, plan=PLAN, planning=True).rows
         text = {r[0].text: r[1] for r in rows if r[0].text}
-        self.assertEqual(text["流派"].text, "龙×3")  # beasts: one on a good board, not a tribe of the comp
+        self.assertEqual(text["阵容"].text, "龙")  # beasts: one on a good board, not a tribe of the comp
         self.assertIn(name("BG30_123"), text["有"].text)
         self.assertEqual(text["有"].style, "good")
         lit = {p.text.lstrip("①②③④⑤⑥⑦"): p.style for r in rows for c in r for p in c.parts if p.style != c.style}
         # missing and in the shop: buy (hot); a supporting card in the shop: worth a look (gold)
         self.assertEqual(lit, {name("BG31_301"): "hot", name("BG28_300"): "hot", name("BG37_180"): "gold"})
         self.assertEqual(text["成型"].text, "第 9 回合")
-        self.assertEqual(ingame.plan_marks(g, PLAN), [(1, 5, "核心"), (3, 5, "核心")])
-        self.assertEqual(ingame.plan_block(g, None).rows, [[ingame.Cell("推演中…", "dim")]])  # still rolling out
-        self.assertEqual(ingame.plan_marks(g, None), [])
+        self.assertEqual(ingame.target_marks(g, m), [(1, 5, "核心"), (3, 5, "核心")])
+        self.assertEqual(ingame.target_block(g, None, planning=True).rows, [[ingame.Cell("计算中…", "dim")]])  # still rolling out
+        self.assertEqual(ingame.target_marks(g, None), [])
 
 
 class FakePlanner:
@@ -140,21 +142,21 @@ class SessionPlanTest(unittest.TestCase):
             self.assertEqual(w.asked, [])  # not live yet: catching up on the log
             s.caught_up()
             self.assertEqual(w.asked, [])  # once the snapshot is the same at the next poll
-            self.assertEqual(s.guide_panel.text(), "[推演] 推演中…")
+            self.assertEqual(s.guide_panel.text(), "[推荐阵容] 计算中…")
             s.feed(["\n"])
             self.assertEqual(len(w.asked), 1)
             s.feed(["\n"])
             self.assertEqual(len(w.asked), 1)  # the same turn: not asked again
             w.done = (w.asked[0][0], PLAN)
             s.tick()
-            self.assertIn("流派 龙×3", s.guide_panel.text())
+            self.assertIn("阵容 龙", s.guide_panel.text())
             self.assertNotIn("%", s.guide_panel.text().split("刷新")[0])  # no placement: a prediction
             self.assertIn(("shop", 2, 5, "核心"), s.marks)  # BG31_301, missing, third in the shop
             g = s.tracker.game
             w.done = ((g.game_seed, g.turn + 1) + w.asked[0][0][2:], dict(PLAN, top4=0.1))
             s.tick()
             self.assertIs(s._plan_of(g), PLAN)  # the next turn's plan waits for the combat on screen
-            s.set_plan(False)  # the menu's 用攻略代替推演: the guides as before, no more requests
+            s.set_plan(False)  # the menu's 推荐阵容 off: guides only, no more requests
             self.assertIsNone(s.guide_panel)  # no guides in this session: as without a network
             self.assertEqual(s.marks, [])
             s.feed(["\n"])
@@ -167,15 +169,18 @@ GUIDES = ("流派：甲\n种族：龙\n核心：高效机师、无害的骨颅\n
 
 
 class FollowTest(unittest.TestCase):
-    """A comp the advice and the plan follow (sim/src/comp.rs): one the player pins, or in the auto
-    mode the one the plan finds best among those that fit; the free mode follows none."""
+    """What the advice plays toward (sim/src/comp.rs): the guide the player pins, else the one taken
+    up once it fits, else the comp of the network's plan."""
 
     def test_comp_request(self):
         from taverncompass.guides import Comp
         from taverncompass.sim import comp_request
-        c = Comp(name="x", core=[name("BG31_301"), "没有这张"], extra=[name("BG28_300")])
-        self.assertEqual(comp_request(c), {"core": ["BG31_301"], "support": ["BG28_300"]})
-        self.assertIsNone(comp_request(None))
+        c = Comp(name="x", file="x.txt", core=[name("BG31_301"), "没有这张"], extra=[name("BG28_300")])
+        cards_ = {"core": ["BG31_301"], "support": ["BG28_300"]}
+        self.assertEqual(comp_request(c), cards_)
+        # The network's own comp, and none yet, level as a real player does: its cards are of low tiers.
+        self.assertEqual(comp_request(ingame.plan_comp(PLAN))["tier"], 6)
+        self.assertEqual(comp_request(None), {"core": [], "tier": 6, "turn": 10})
 
     def test_early_cards_and_shape(self):
         """过渡 cards are support cards as before (ratings and the community site read those) and
@@ -196,8 +201,7 @@ class FollowTest(unittest.TestCase):
 
     @unittest.skipUnless(BGSIM.exists(), "bgsim not built (cd sim && cargo build --release)")
     def test_bgsim_follows(self):
-        """A heavy bias on a card in the shop makes buying it the advice, whichever card it is; a
-        list of comps gives a plan each."""
+        """A heavy bias on a card in the shop makes buying it the advice, whichever card it is."""
         from taverncompass.sim import Simulator
         snap = turn7().recruit_snapshot()
         with tempfile.TemporaryDirectory() as d:
@@ -209,12 +213,12 @@ class FollowTest(unittest.TestCase):
                     a = sim.ask({"advise": snap, "net": str(net), "seed": 1, "ms": 2000,
                                  "comp": {"core": [card], "support": [], "weight": 30}})
                     self.assertEqual((a["best"]["kind"], a["best"]["card"]), ("buy", card))
-                p = sim.ask({"plan": snap, "net": str(net), "seed": 3, "rollouts": 4, "ms": 60000,
-                             "comps": [None, {"core": ["BG31_301"], "support": []}]})
+                paced = sim.ask({"advise": snap, "net": str(net), "seed": 1, "ms": 2000,
+                                 "comp": {"core": [], "tier": 6, "turn": 7, "refresh": 40}})
                 bad = sim.ask({"advise": snap, "net": str(net), "comp": {"core": ["NOPE_1"]}})
             finally:
                 sim.close()
-        self.assertEqual([x["n"] for x in p["plans"]], [4, 4])
+        self.assertEqual(paced["best"]["kind"], "refresh")  # without a core card named, any card may be missing
         self.assertEqual(bad["comp_unknown"], ["NOPE_1"])
 
     def test_rows(self):
@@ -224,15 +228,23 @@ class FollowTest(unittest.TestCase):
         a = Comp(name="甲", file="t.txt", core=[name("BG31_301"), name("BG28_300")], extra=[name("BG37_180")])
         matches = [Match(a, [], a.core, [])]
         text = lambda rows: [" ".join(c.text for c in r if c.text) for r in rows]  # noqa: E731
-        listed = ingame.plan_rows(g, PLAN, matches, "free", listing=True)
-        self.assertEqual(text(listed)[1:], ["✓ 自由  AI 自己打", "自动  AI 挑攻略", "甲  0/2"])
-        self.assertEqual([r[1].action for r in listed[1:]], ["guide:free", "guide:auto", "guide:pick:t.txt|甲"])
-        pinned = ingame.plan_rows(g, PLAN, matches, "pin", follow=a)
-        self.assertEqual(text(pinned)[0], "流派 ✓甲  ▾")
+        def rows(ms, m=None, pinned=None, listing=False, **kw):
+            return ingame.target_block(g, m, ms, pinned, listing, **kw).rows
+        listed = rows(matches, listing=True)
+        self.assertEqual(text(listed), ["选阵容 收起", "✓ 自动选", "", "攻略 已有核心", "甲  0/2"])
+        self.assertEqual([r[1].action for r in listed[1:] if len(r) > 1 and r[1].action], ["guide:auto", "guide:pick:t.txt|甲"])
+        many = [Match(Comp(name=n, file=f"{k}.txt", core=a.core), [], a.core, []) for k, n in enumerate("甲甲乙丙丁戊己庚")]
+        many.append(Match(Comp(name="辛（某卡）", file="x.txt", core=a.core), [], a.core, []))
+        self.assertEqual(text(rows(many, listing=True))[4:], [f"{n}  0/2" for n in "甲乙丙丁戊己"] + ["全部 8 篇 ▾"])  # one of a name
+        self.assertEqual(text(rows(many, listing="all"))[4:], [f"{n}  0/2" for n in "甲乙丙丁戊己庚辛"])
+        pinned = rows(matches, matches[0], a.key)
+        self.assertEqual(text(pinned)[0], "攻略 甲  0/2  换")
         self.assertIn(f"缺 ①{name('BG28_300')} | ⑤{name('BG31_301')}", " | ".join(text(pinned)))  # the comp's own cards
-        self.assertEqual(ingame.plan_marks(g, PLAN, a), [(1, 5, "核心"), (3, 5, "核心")])
-        self.assertEqual(text(ingame.plan_rows(g, None, matches, "auto")), ["流派 自动 挑选中…", "推演中…"])
-        self.assertEqual(text(ingame.plan_rows(g, PLAN, (), "free"))[0], "流派 龙×3")  # nothing to pick from
+        self.assertEqual(ingame.target_marks(g, matches[0]), [(1, 5, "核心"), (3, 5, "核心")])
+        own = ingame.plan_target(g, PLAN)
+        self.assertEqual(text(rows(matches, own, plan=PLAN))[0], "阵容 龙  换")
+        self.assertEqual(text(rows((), own, plan=PLAN))[0], "阵容 龙")  # nothing to pick from
+        self.assertEqual(text(rows(matches)), ["攻略 选一篇 ▾"])  # no network, nothing fits yet
 
     def test_session(self):
         from taverncompass.guides import GuideBook
@@ -250,27 +262,27 @@ class FollowTest(unittest.TestCase):
             s.feed(turn7_lines())
             s.caught_up()
             s.feed(["\n"])
-            self.assertEqual([(k[4], x[1]) for k, x in p.asked], [("free", None)])  # the network's own way
-            self.assertIsNone(a.asked[-1][1][1])
+            pace = {"core": [], "tier": 6, "turn": 10}
+            self.assertEqual([x[1] for k, x in p.asked], [pace])  # no guide fits yet: the network plans
+            self.assertEqual(a.asked[-1][1][1], pace)
+            p.done = (p.asked[0][0], PLAN)
+            s.tick()
+            self.assertIn("阵容 龙  换", s.guide_panel.text())
+            self.assertEqual(a.asked[-1][1][1]["core"], PLAN["core"])  # the advice plays toward its comp
             s.action("guide:pick:t.txt|甲")
             want = {"core": ["BG31_301", "BG28_300"], "support": ["BG37_180"]}
-            self.assertEqual((p.asked[-1][0][4], p.asked[-1][1][1]), ("t.txt|甲", want))
-            self.assertEqual(a.asked[-1][1][1], want)  # the advice follows it too
-            self.assertIn("✓甲", s.guide_panel.text())
-            s.action("guide:auto")  # unpinned (a second click on it would too), the auto mode
-            key, (_, comps) = p.asked[-1]
-            self.assertEqual((key[4], key[5], len(comps)), ("auto", ("t.txt|甲", "t.txt|乙"), 2))
-            self.assertIn("自动 挑选中…", s.guide_panel.text())
-
-            def placed(m):  # 4 rollouts placing m - 1 and m + 1 as often: mean m, variance 1
-                return dict(PLAN, n=4, places=[0.5 if i + 1 in (m - 1, m + 1) else 0.0 for i in range(8)])
-            for k in range(3):  # 乙 a place better each time: by all the rollouts, 1.41, 1, 0.82 se apart
-                p.done = (key + (k,), {"plans": [placed(4), placed(3)]})
-                s.tick()
-                self.assertIn("自动 乙" if k == 2 else "自动 甲", s.guide_panel.text())  # 甲 the closest until then
-            self.assertEqual(a.asked[-1][1][1]["core"], ["BG26_147", "BG37_180"])  # the advice follows 乙
-            s.tick()  # the planner still returns the same answer: handled once, its rollouts counted once
-            self.assertEqual({k: v[0] for k, v in s._auto_seen[1].items()}, {"t.txt|甲": 12, "t.txt|乙": 12})
-            s.action("guide:free")
-            self.assertEqual((p.asked[-1][0][4], p.asked[-1][1][1]), ("free", None))
+            self.assertEqual(a.asked[-1][1][1], want)  # and toward a guide once there is one
+            self.assertEqual(len(p.asked), 1)  # which needs no plan
+            self.assertIn("甲  0/2  换", s.guide_panel.text())
+            s.action("guide:auto")
+            self.assertIn("阵容 龙  换", s.guide_panel.text())
+            g = s.tracker.game
+            g.owned = [name("BG26_147")]  # a core card of 乙: not enough
+            self.assertIsNone(s._chosen(g))
+            g.owned = [name("BG26_147"), name("BG37_180")]
+            self.assertEqual(s._chosen(g).comp.name, "乙")
+            g.owned = [name("BG26_147"), name("BG37_180"), name("BG31_301")]  # 甲 nearly as close: not worth leaving 乙 for
+            self.assertEqual(s._chosen(g).comp.name, "乙")
+            g.owned = [name("BG31_301"), name("BG28_300")]
+            self.assertEqual(s._chosen(g).comp.name, "甲")
             store.close()

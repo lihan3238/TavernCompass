@@ -189,10 +189,13 @@ class PowerLog:
         if m:
             e = g.entity(int(m.group("id")))
             name, card = m.group("name"), m.group("card")
-            if card:
+            # The reference is the client's, which is behind the log until it has animated this: after a
+            # CHANGE_ENTITY it still names the old card, so it only fills in a card not known yet.
+            if card and not e.card_id:
                 e.card_id = card
             if name and not name.startswith("UNKNOWN"):
-                e.name = name
+                if card in ("", e.card_id):
+                    e.name = name
                 if card:
                     g.card_names[card] = name
             return e.id

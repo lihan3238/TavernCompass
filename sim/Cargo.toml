@@ -11,7 +11,7 @@ description = "Combat odds for the overlay: a JSON-lines front end to the HSBRSI
 # HSBRSIM's engine (MIT), our fork's tc-pin branch: card data of the live servers (HearthstoneJSON
 # 260263) and the fixes offered upstream (Gallo13th/HSBRSIM#2-#9). The revision ai/ trains the
 # advisor's network on, whose card table and observation the network reads, so the two move together.
-hsbg-engine = { git = "https://github.com/lihan3238/HSBRSIM", rev = "ddab77eeacf3f638d964157035d7ff3226ff9975" }
+hsbg-engine = { git = "https://github.com/lihan3238/HSBRSIM", rev = "4375c639f766979b2c35589b5dd77e98bd0d78ee" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The advisor's network on the CPU: one sgemm kernel (runtime AVX2/FMA dispatch), f16 weights.

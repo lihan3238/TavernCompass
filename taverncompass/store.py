@@ -39,10 +39,6 @@ CREATE TABLE IF NOT EXISTS traces (lobby TEXT NOT NULL, v INTEGER NOT NULL, data
     PRIMARY KEY (lobby, v));
 CREATE TABLE IF NOT EXISTS traced_logs (name TEXT PRIMARY KEY, size INTEGER NOT NULL, v INTEGER NOT NULL);
 """
-# Version 1 is SCHEMA above. To change the table later, change SCHEMA (what a new file gets), raise
-# SCHEMA_VERSION, and add the SQL that takes an existing file from version v to v + 1 as MIGRATIONS[v].
-SCHEMA_VERSION = 1
-MIGRATIONS = [""]  # 0 -> 1: files from before versioning already have every column of SCHEMA
 SOLO = ("GT_BATTLEGROUNDS",)
 
 
@@ -82,17 +78,7 @@ def lobby_record(bg) -> list:
 class Store:
     def __init__(self, path):
         self.db = sqlite3.connect(str(path))
-        fresh = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'games'").fetchone() is None
         self.db.executescript(SCHEMA)
-        self._migrate(SCHEMA_VERSION if fresh else self.db.execute("PRAGMA user_version").fetchone()[0])
-
-    def _migrate(self, v: int):
-        """Bring a file at version v to SCHEMA_VERSION (PRAGMA user_version)."""
-        for step in MIGRATIONS[v:SCHEMA_VERSION]:
-            self.db.executescript(step)
-        if self.db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
-            self.db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-            self.db.commit()
 
     def record(self, bg) -> bool:
         """Save a finished game; returns True if it was new.

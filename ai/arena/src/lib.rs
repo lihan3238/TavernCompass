@@ -31,10 +31,18 @@
 //! change nothing the recruit policy should learn and an entropy bonus drifts into them
 //! (HSBRSIM's PPO notes); positions come from where minions are played.
 //!
+//! With `on_policy` (no search; `explore` samples the action from the policy) every decision with
+//! more than one legal action is kept with what policy gradients need (tcai.ppo): the action, its
+//! log-probability and the value of the position when it was made; `ret` is then the TD(lambda)
+//! return of those values.
+//!
 //! `set_comps` gives seats a comp to follow (sim/src/comp.rs, the bias the overlay's advice and plan
 //! put on a comp the player follows): its bias on their logits, at the root and in the look-ahead,
 //! to measure a guide played by the network; `take_finals()` then gives each finished game's final
-//! boards. The bias is in the logits a sample's policy target is made of: not for training.
+//! boards. `set_book` makes the other network seats play as the overlay plays: by the guide that
+//! fits their cards, at a player's pace before one does. With `on_policy` each sample carries the
+//! bias, a fixed part of the policy that acted, and the network learns to play with it; a searched
+//! decision made with a bias is the value's only.
 //!
 //! `set_real_boards` gives an arena real boards by turn (tcai.human's boards.jsonl): each time a
 //! network seat ends a turn, its board fights some of that turn's, and `take_real()` counts the
@@ -54,14 +62,17 @@ mod comp;
 
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use half::f16;
 use hsbg_engine::actions::{A_CANCEL, A_END, A_MOVE, N_ACTIONS, N_BOARD};
 use hsbg_engine::cards::db;
-use hsbg_engine::obs::{OBS_CARDS, OBS_FLOATS, observe};
+use comp::{NET_CARDS, NET_FLOATS, observe};
+use hsbg_engine::debug::{DebugCmd, run_debug};
 use hsbg_engine::rng::Rng;
 use hsbg_engine::engine::Phase;
 use hsbg_engine::state::Item;
+use hsbg_engine::types::Races;
 use hsbg_engine::{Action, Game, RulesConfig, bot};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -101,6 +112,13 @@ fn gumbel(rng: &mut Rng) -> f32 {
     -(-u.ln()).ln() as f32
 }
 
+/// log softmax(logits)[a] over the legal actions.
+fn log_prob(logits: &[f32], mask: &[bool], a: usize) -> f32 {
+    let legal = || (0..logits.len()).filter(|&i| mask[i]).map(|i| logits[i]);
+    let mx = legal().fold(f32::NEG_INFINITY, f32::max);
+    logits[a] - mx - legal().map(|x| (x - mx).exp()).sum::<f32>().ln()
+}
+
 /// Whether an action's outcome depends on the random generator, so that one copy would show
 /// one draw of it as if it were certain.
 fn random_outcome(a: usize) -> bool {
@@ -119,6 +137,9 @@ struct Rec {
     policy: Vec<f16>,
     /// The search's value of the position (the chosen action's Q); NaN for a bot's decision.
     q: f32,
+    /// `on_policy`: the action played and its log-probability under the policy that played it.
+    action: u8,
+    logp: f32,
 }
 
 struct Slot {
@@ -135,6 +156,61 @@ struct Slot {
     marked: Vec<Vec<(u8, Vec<String>)>>,
     /// Per seat: the real player it follows (an index into Arena::tracks), if any.
     track: [Option<usize>; SEATS],
+    /// Per seat: the guide of the arena's book it has taken up (`set_book`).
+    guide: [Option<usize>; SEATS],
+    /// Per seat: the turn it is given tavern tiers for free, and how many (`set_gifts`).
+    gift: [Option<(u32, u8)>; SEATS],
+    /// The deal seat 0 is given in this game (`set_deals`).
+    deal: Option<usize>,
+}
+
+/// Raise the tavern tier of the seats whose turn for it this is (up to the top tier), as if they had levelled.
+fn give(g: &mut Game, gifts: &[Option<(u32, u8)>; SEATS]) {
+    for (p, x) in gifts.iter().enumerate() {
+        let Some((turn, n)) = *x else { continue };
+        if turn != g.turn || !g.players[p].alive {
+            continue;
+        }
+        let top = g.cfg.max_regular_tier;
+        for _ in 0..n {
+            let t = g.players[p].tier;
+            if t < top {
+                g.players[p].tier = t + 1;
+                g.players[p].upgrade_cost = if t + 1 < top { g.cfg.upgrade_costs[t as usize] } else { 0 };
+            }
+        }
+    }
+}
+
+/// Seat 0 starts over from a comp's core cards: they are all it has in hand, its board is empty, and
+/// its tavern is at this tier at least.
+fn deal(g: &mut Game, c: &comp::Comp, tier: u8) {
+    if !g.players[0].alive {
+        return;
+    }
+    g.players[0].tier = g.players[0].tier.max(tier.min(g.cfg.max_regular_tier));
+    for zone in ["board", "hand"] {
+        let _ = run_debug(g, DebugCmd::ClearZone { p: 0, zone: zone.into() });
+    }
+    for c in &c.core {
+        let card = db().get(*c).id.clone();
+        let _ = run_debug(g, DebugCmd::AddMinion { p: 0, zone: "hand".into(), card, pos: None, golden: false, atk: None, hp: None });
+    }
+}
+
+/// When a seat takes up a guide, and leaves it for another (taverncompass.session.Session).
+const ADOPT: f32 = 1.5;
+const SWITCH: f32 = 1.0;
+
+/// The guide seat `p` plays by now (an index into `book`), kept in `held`.
+fn take_up(g: &Game, p: usize, book: &[(Arc<comp::Comp>, Races)], held: &mut Option<usize>) -> Option<usize> {
+    let fits = book.iter().enumerate().filter(|(_, b)| b.0.core.len() > 1 && b.1.0 & !g.lobby_races.0 == 0 && b.0.possible(g, p)).map(|(i, b)| (i, b.0.fit(g, p, b.1)));
+    let need = held.map_or(ADOPT, |i| book[i].0.fit(g, p, book[i].1) + SWITCH);
+    let best = fits.fold(None, |b: Option<(usize, f32)>, x| if b.is_none_or(|b| x.1 > b.1) { Some(x) } else { b });
+    if let Some((i, f)) = best && f >= need - 1e-4 {
+        *held = Some(i);
+    }
+    *held
 }
 
 /// One real player's boards, by turn.
@@ -196,6 +272,9 @@ struct Root {
     value: f32,
     learn: bool,
     searched: bool,
+    /// The comp this decision is played by, and its bias on the logits (`expand`).
+    comp: Option<Arc<comp::Comp>>,
+    bias: Vec<f32>,
 }
 
 struct Done {
@@ -227,7 +306,11 @@ struct Arena {
     /// The values of the round's rows so far (a `depth` search).
     vals: Vec<f32>,
     /// Per seat: the comp it follows (`set_comps`), and the final boards kept since then.
-    comps: Vec<Option<comp::Comp>>,
+    comps: Vec<Option<Arc<comp::Comp>>>,
+    /// The guides the network seats without a comp of their own play by (`set_book`), as the overlay
+    /// does, and what they play by before one fits.
+    book: Vec<(Arc<comp::Comp>, Races)>,
+    pace: Option<Arc<comp::Comp>>,
     finals: Option<Vec<Vec<Vec<String>>>>,
     /// Turns whose boards each game keeps for `take_marks` (set_comps(..., marks)).
     marks: Vec<u32>,
@@ -238,6 +321,7 @@ struct Arena {
     teach: bool,
     lam: f32,
     value_only: bool,
+    on_policy: bool,
     order_fights: u32,
     pool: rayon::ThreadPool,
     roots: Vec<Root>,
@@ -252,6 +336,13 @@ struct Arena {
     real_score: [u64; 3],
     /// Seats that follow real players, and the players (`set_real_seats`).
     real_seats: [bool; SEATS],
+    /// The share of the other seats given tavern tiers for free (`set_gifts`).
+    gifts: f32,
+    /// The comps seat 0 is dealt the core cards of (`set_deals`), and the turn and tavern tier.
+    deals: Vec<Arc<comp::Comp>>,
+    deal_at: (u32, u8),
+    /// The deal of each finished game, in the order of `placements` (None: not a slot's first).
+    dealt: Vec<Option<usize>>,
     tracks: Vec<Track>,
 }
 
@@ -259,12 +350,12 @@ impl Arena {
     /// The observations of the copies still playing out their turn (a `depth` search).
     fn emit<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let n = self.pending.len();
-        let mut cards = vec![0i16; n * OBS_CARDS];
+        let mut cards = vec![0i16; n * NET_CARDS];
         let (roots, pend, pool) = (&self.roots, &self.pending, &self.pool);
-        let floats = PyBytes::new_with(py, n * OBS_FLOATS * 2, |out| {
+        let floats = PyBytes::new_with(py, n * NET_FLOATS * 2, |out| {
             pool.install(|| {
-                out.par_chunks_mut(OBS_FLOATS * 2).zip(cards.par_chunks_mut(OBS_CARDS)).zip(pend).for_each(|((fo, co), p)| {
-                    let o = observe(&p.game, roots[p.root as usize].seat);
+                out.par_chunks_mut(NET_FLOATS * 2).zip(cards.par_chunks_mut(NET_CARDS)).zip(pend).for_each(|((fo, co), p)| {
+                    let o = observe(&p.game, roots[p.root as usize].seat, roots[p.root as usize].comp.as_deref());
                     put_obs(fo, co, &o);
                 });
             });
@@ -370,11 +461,11 @@ impl Arena {
             self.vals = vec![0.0; n];
             return self.emit(py);
         }
-        let mut cards = vec![0i16; n * OBS_CARDS];
-        let floats = PyBytes::new_with(py, n * OBS_FLOATS * 2, |out| {
+        let mut cards = vec![0i16; n * NET_CARDS];
+        let floats = PyBytes::new_with(py, n * NET_FLOATS * 2, |out| {
             pool.install(|| {
-                out.par_chunks_mut(OBS_FLOATS * 2).zip(cards.par_chunks_mut(OBS_CARDS)).zip(&jobs).for_each(|((fo, co), &(ri, a, row))| {
-                    let o = observe(&copy_of(ri, a, row), roots[ri as usize].seat);
+                out.par_chunks_mut(NET_FLOATS * 2).zip(cards.par_chunks_mut(NET_CARDS)).zip(&jobs).for_each(|((fo, co), &(ri, a, row))| {
+                    let o = observe(&copy_of(ri, a, row), roots[ri as usize].seat, roots[ri as usize].comp.as_deref());
                     put_obs(fo, co, &o);
                 });
             });
@@ -401,7 +492,19 @@ impl Arena {
             acts: [(0, 0); SEATS],
             marked: vec![],
             track: self.pick_tracks(s),
+            guide: [None; SEATS],
+            gift: self.pick_gifts(s),
+            deal: (!self.deals.is_empty()).then(|| i % self.deals.len()),
         }
+    }
+
+    /// The free tiers of the game of seed `s`: 1 or 2, on turn 3 to 10.
+    fn pick_gifts(&self, s: u64) -> [Option<(u32, u8)>; SEATS] {
+        std::array::from_fn(|p| {
+            let r = mix(s, 0x61F7 + p as u64);
+            let given = (r % 10_000) as f32 / 10_000.0 < self.gifts && !self.real_seats[p];
+            given.then(|| (3 + (r >> 20) as u32 % 8, 1 + (r >> 40) as u8 % 2))
+        })
     }
 
     /// The real player each seat that follows one follows in the game of seed `s`.
@@ -635,7 +738,7 @@ fn bot_turn(g: &mut Game, p: usize, t: &mut Teach) -> bool {
             t.hp.push((g.turn, health(g)));
         }
         let keep = ((t.rng.next_u64() >> 40) as f32 / (1u64 << 24) as f32) < t.record;
-        let seen = keep.then(|| (observe(g, p), net_mask(g, p)));
+        let seen = keep.then(|| (observe(g, p, None), net_mask(g, p)));
         let a = bot::choose_action(g, p);
         if let Some((o, mask)) = seen {
             let i = a.encode();
@@ -651,6 +754,8 @@ fn bot_turn(g: &mut Game, p: usize, t: &mut Teach) -> bool {
                         .map(|j| f16::from_f32(if !mask[j] { 0.0 } else { 0.05 / legal + if j == i { 0.95 } else { 0.0 } }))
                         .collect(),
                     q: f32::NAN,
+                    action: i as u8,
+                    logp: 0.0,
                 });
             }
         }
@@ -687,9 +792,10 @@ impl Arena {
     /// search too, with an all-zero policy (they teach only the value: cheap games the network
     /// plays by its policy alone, many more of them than searched games); `depth`: one number for
     /// every seat or one per seat, the actions each copy of that seat's search plays on by the
-    /// policy's first choice before its value is taken (0: the value right after the candidate).
+    /// policy's first choice before its value is taken (0: the value right after the candidate);
+    /// `on_policy`: play actions sampled from the policy and keep them for policy gradients.
     #[new]
-    #[pyo3(signature = (n_games, seed, config_json=None, bots=vec![], phases=vec![(16, 1), (8, 2), (4, 4)], c_q=8.0, explore=true, record=1.0, order_fights=8, threads=0, teach=false, lam=0.97, value_only=false, depth=vec![]))]
+    #[pyo3(signature = (n_games, seed, config_json=None, bots=vec![], phases=vec![(16, 1), (8, 2), (4, 4)], c_q=8.0, explore=true, record=1.0, order_fights=8, threads=0, teach=false, lam=0.97, value_only=false, depth=vec![], on_policy=false))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         n_games: usize,
@@ -706,7 +812,11 @@ impl Arena {
         lam: f32,
         value_only: bool,
         depth: Vec<usize>,
+        on_policy: bool,
     ) -> PyResult<Self> {
+        if on_policy && (!phases.is_empty() || !explore || record < 1.0) {
+            return Err(PyValueError::new_err("on_policy: no phases, explore, and record 1"));
+        }
         let depth: [usize; SEATS] = match depth.len() {
             0 => [0; SEATS],
             1 => [depth[0]; SEATS],
@@ -736,6 +846,8 @@ impl Arena {
             pending: vec![],
             vals: vec![],
             comps: vec![None; SEATS],
+            book: vec![],
+            pace: None,
             finals: None,
             marks: vec![],
             marks_done: vec![],
@@ -745,6 +857,7 @@ impl Arena {
             teach,
             lam,
             value_only,
+            on_policy,
             order_fights,
             pool,
             roots: vec![],
@@ -756,6 +869,10 @@ impl Arena {
             real_fights: 0,
             real_score: [0; 3],
             real_seats: [false; SEATS],
+            gifts: 0.0,
+            deals: vec![],
+            deal_at: (0, 0),
+            dealt: vec![],
             tracks: vec![],
         };
         a.slots = (0..n_games).map(|i| a.fresh(i, 0)).collect();
@@ -765,7 +882,9 @@ impl Arena {
     /// Step 1: the seats that must act now. Returns (floats f16 [n, OBS_FLOATS], cards i16
     /// [n, OBS_CARDS], masks u8 [n, N_ACTIONS], game index u32 [n], seat u8 [n]).
     fn roots<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        let (bots, teach, record, tracks) = (self.bots, self.teach, self.record, &self.tracks);
+        let (bots, teach, record, tracks, comps) = (self.bots, self.teach, self.record, &self.tracks, &self.comps);
+        let (book, pace) = (&self.book, &self.pace);
+        let (deals, deal_at) = (&self.deals, self.deal_at);
         let per_game: Vec<Vec<Root>> = py.detach(|| {
             self.pool.install(|| {
                 self.slots
@@ -782,14 +901,18 @@ impl Arena {
                         (0..g.players.len())
                             .filter(|&p| !bots[p] && g.needs_action(p))
                             .map(|p| {
-                                let o = observe(g, p);
                                 let mut mask = net_mask(g, p);
                                 let (t, k) = s.acts[p];
                                 if t == g.turn as u32 && k >= MAX_ACTS && mask[A_END] {
                                     mask = vec![false; N_ACTIONS];
                                     mask[A_END] = true;
                                 }
-                                Root { game: gi, seat: p, floats: o.floats, cards: o.cards, mask, logits: vec![], cands: vec![], value: 0.0, learn: true, searched: false }
+                                let dealt = s.deal.filter(|_| p == 0 && g.turn >= deal_at.0).map(|i| deals[i].clone());
+                                let comp = dealt.or_else(|| comps[p].clone()).or_else(|| {
+                                    take_up(g, p, book, &mut s.guide[p]).map(|i| book[i].0.clone()).or_else(|| pace.clone())
+                                });
+                                let o = observe(g, p, comp.as_deref());
+                                Root { game: gi, seat: p, floats: o.floats, cards: o.cards, mask, logits: vec![], cands: vec![], value: 0.0, learn: true, searched: false, comp, bias: vec![] }
                             })
                             .collect()
                     })
@@ -798,7 +921,7 @@ impl Arena {
         });
         self.roots = per_game.into_iter().flatten().collect();
         let n = self.roots.len();
-        let (mut f, mut c, mut m) = (Vec::with_capacity(n * OBS_FLOATS), Vec::with_capacity(n * OBS_CARDS), Vec::with_capacity(n * N_ACTIONS));
+        let (mut f, mut c, mut m) = (Vec::with_capacity(n * NET_FLOATS), Vec::with_capacity(n * NET_CARDS), Vec::with_capacity(n * N_ACTIONS));
         let (mut gi, mut seat) = (Vec::with_capacity(n), Vec::with_capacity(n));
         for r in &self.roots {
             f.extend(r.floats.iter().map(|&x| f16::from_f32(x)));
@@ -831,8 +954,10 @@ impl Arena {
         for (ri, r) in self.roots.iter_mut().enumerate() {
             r.logits = lg[ri * N_ACTIONS..(ri + 1) * N_ACTIONS].to_vec();
             r.value = rv[ri];
-            if let Some(c) = &self.comps[r.seat] {
-                c.bias(&self.slots[r.game].game, r.seat, &mut r.logits, &r.mask);
+            if let Some(c) = &r.comp {
+                r.bias = vec![0.0; N_ACTIONS];
+                c.bias(&self.slots[r.game].game, r.seat, &mut r.bias, &r.mask);
+                r.logits.iter_mut().zip(&r.bias).for_each(|(l, b)| *l += b);
             }
             let slot = &mut self.slots[r.game];
             let mut scored: Vec<(usize, f32)> = (0..N_ACTIONS)
@@ -863,7 +988,7 @@ impl Arena {
             if v.len() != self.pending.len() || lg.len() != v.len() * N_ACTIONS {
                 return Err(PyValueError::new_err("values or logits do not match the copies"));
             }
-            let (roots, depth, pool, comps) = (&self.roots, self.depth, &self.pool, &self.comps);
+            let (roots, depth, pool) = (&self.roots, self.depth, &self.pool);
             let mut pend = std::mem::take(&mut self.pending);
             let going: Vec<bool> = py.detach(|| {
                 pool.install(|| {
@@ -876,7 +1001,7 @@ impl Arena {
                             }
                             let mask = net_mask(&p.game, seat);
                             let mut l = lg[i * N_ACTIONS..(i + 1) * N_ACTIONS].to_vec();
-                            if let Some(c) = &comps[seat] {
+                            if let Some(c) = &roots[p.root as usize].comp {
                                 c.bias(&p.game, seat, &mut l, &mask);
                             }
                             let best = (0..N_ACTIONS).filter(|&a| mask[a]).max_by(|&a, &b| l[a].total_cmp(&l[b]));
@@ -920,8 +1045,10 @@ impl Arena {
         for r in std::mem::take(&mut self.roots) {
             by_game[r.game].push(r);
         }
-        let (c_q, record, order_fights, seed, lam, value_only) = (self.c_q, self.record, self.order_fights, self.seed, self.lam, self.value_only);
-        let (real, real_fights, marks, comps) = (&self.real, self.real_fights, &self.marks, &self.comps);
+        let (c_q, record, order_fights, seed, lam, value_only, on_policy) =
+            (self.c_q, self.record, self.order_fights, self.seed, self.lam, self.value_only, self.on_policy);
+        let (real, real_fights, marks) = (&self.real, self.real_fights, &self.marks);
+        let (deals, deal_at) = (&self.deals, self.deal_at);
         let finished: Vec<(Vec<Done>, Option<[u8; SEATS]>, bool, [u64; 3])> = py.detach(|| {
             self.pool.install(|| {
                 self.slots
@@ -940,10 +1067,15 @@ impl Arena {
                                 .max_by(|a, b| a.1.total_cmp(&b.1))
                                 .map(|x| x.0)
                                 .unwrap_or(0);
-                            if (r.searched || value_only) && r.learn && (record >= 1.0 || ((s.rng.next_u64() >> 40) as f32 / (1u64 << 24) as f32) < record) {
+                            // A forced move teaches nothing.
+                            let sampled = on_policy && r.mask.iter().filter(|&&x| x).count() > 1;
+                            if (r.searched || value_only || sampled) && r.learn && (record >= 1.0 || ((s.rng.next_u64() >> 40) as f32 / (1u64 << 24) as f32) < record) {
                                 // A seat following a comp searched with its bias in the logits: what it chose is
                                 // not the network's to learn, but its game is the value's.
-                                let policy: Vec<f16> = if r.searched && comps[r.seat].is_none() {
+                                let policy: Vec<f16> = if sampled {
+                                    // The bias is part of the policy that acted: the learner adds it too.
+                                    if r.bias.is_empty() { vec![f16::ZERO; N_ACTIONS] } else { r.bias.iter().map(|&x| f16::from_f32(x)).collect() }
+                                } else if r.searched && r.comp.is_none() {
                                     let mut z: Vec<f32> = vec![f32::NEG_INFINITY; N_ACTIONS];
                                     for a in (0..N_ACTIONS).filter(|&a| r.mask[a]) {
                                         z[a] = r.logits[a] + c_q * ri_v;
@@ -965,6 +1097,8 @@ impl Arena {
                                     mask: r.mask.iter().map(|&x| x as u8).collect(),
                                     policy,
                                     q: r.cands.iter().find(|c| c.action == chosen).map(q).unwrap_or(ri_v),
+                                    action: chosen as u8,
+                                    logp: if sampled { log_prob(&r.logits, &r.mask, chosen) } else { 0.0 },
                                 });
                             }
                             if chosen == A_END && order_fights > 0 {
@@ -989,6 +1123,12 @@ impl Arena {
                         let mut done = vec![];
                         let mut result = None;
                         let mut stuck = false;
+                        if s.hp.last().is_none_or(|x| x.0 != s.game.turn) {
+                            give(&mut s.game, &s.gift);
+                            if s.game.turn == deal_at.0 && let Some(i) = s.deal {
+                                deal(&mut s.game, &deals[i], deal_at.1);
+                            }
+                        }
                         let g = &s.game;
                         if s.hp.last().is_none_or(|x| x.0 != g.turn) {
                             s.hp.push((g.turn, health(g)));
@@ -1046,6 +1186,9 @@ impl Arena {
             self.done.extend(done);
             if let Some(pl) = result {
                 self.placements.push(pl);
+                if !self.deals.is_empty() {
+                    self.dealt.push(self.slots[i].deal.filter(|_| self.slots[i].episode == 0));
+                }
                 if let Some(f) = &mut self.finals {
                     let b = boards(&self.slots[i].game);
                     f.push(b.into_iter().map(|x| x.1).collect());
@@ -1068,11 +1211,12 @@ impl Arena {
     /// [n, OBS_CARDS], masks u8 [n, N_ACTIONS], policy f16 [n, N_ACTIONS], placement u8 [n],
     /// turn u16 [n], seat u8 [n], damage u8 [n] (damage_bin), ret f16 [n] (TD(lambda) return),
     /// game u32 [n] (the finished game's number: train.py keeps a few of each game's samples for
-    /// the value).
+    /// the value). With `on_policy` the policy is the bias of the seat's comp on the logits instead, and action u8 [n], logp f32 [n] and value
+    /// f32 [n] come too.
     fn take_samples<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let done = std::mem::take(&mut self.done);
         let n = done.len();
-        let (mut f, mut c, mut m, mut pol) = (Vec::with_capacity(n * OBS_FLOATS), Vec::with_capacity(n * OBS_CARDS), Vec::with_capacity(n * N_ACTIONS), Vec::with_capacity(n * N_ACTIONS));
+        let (mut f, mut c, mut m, mut pol) = (Vec::with_capacity(n * NET_FLOATS), Vec::with_capacity(n * NET_CARDS), Vec::with_capacity(n * N_ACTIONS), Vec::with_capacity(n * N_ACTIONS));
         let (mut pl, mut turn, mut seat, mut dmg) = (Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n));
         let ret: Vec<f16> = done.iter().map(|d| f16::from_f32(d.ret)).collect();
         for d in &done {
@@ -1096,6 +1240,14 @@ impl Arena {
         d.set_item("seat", PyBytes::new(py, &seat))?;
         d.set_item("damage", PyBytes::new(py, &dmg))?;
         d.set_item("ret", PyBytes::new(py, as_bytes(&ret)))?;
+        if self.on_policy {
+            let action: Vec<u8> = done.iter().map(|d| d.rec.action).collect();
+            let logp: Vec<f32> = done.iter().map(|d| d.rec.logp).collect();
+            let value: Vec<f32> = done.iter().map(|d| d.rec.q).collect();
+            d.set_item("action", PyBytes::new(py, &action))?;
+            d.set_item("logp", PyBytes::new(py, as_bytes(&logp)))?;
+            d.set_item("value", PyBytes::new(py, as_bytes(&value)))?;
+        }
         let game: Vec<u32> = done.iter().map(|d| d.game).collect();
         d.set_item("game", PyBytes::new(py, as_bytes(&game)))?;
         Ok(d)
@@ -1169,12 +1321,75 @@ impl Arena {
                 c.is_object().then(|| {
                     let (comp, u) = comp::Comp::from_json(c);
                     unknown.extend(u);
-                    comp
+                    Arc::new(comp)
                 })
             })
             .collect();
         self.finals.get_or_insert_with(Vec::new);
         Ok(unknown)
+    }
+
+    /// The network seats without a comp play as the overlay plays (session.Session._chosen): by the
+    /// guide that fits their cards at least ADOPT, kept until another fits SWITCH better, and by
+    /// `pace` (a comp, json) before one does. `book`: a JSON list of comps, each with its "tribes"
+    /// (all in the lobby, or the guide is not for it). Returns the ids the engine does not have.
+    fn set_book(&mut self, book: &str, pace: &str) -> PyResult<Vec<String>> {
+        let bad = |e: serde_json::Error| PyValueError::new_err(e.to_string());
+        let v: Vec<serde_json::Value> = serde_json::from_str(book).map_err(bad)?;
+        let mut unknown = vec![];
+        self.book = v
+            .iter()
+            .map(|c| {
+                let (comp, u) = comp::Comp::from_json(c);
+                unknown.extend(u);
+                let names = c["tribes"].as_array().into_iter().flatten().filter_map(|t| t.as_str());
+                (Arc::new(comp), names.fold(Races::NONE, |r, t| Races(r.0 | Races::from_name(t).0)))
+            })
+            .collect();
+        self.pace = Some(Arc::new(comp::Comp::from_json(&serde_json::from_str(pace).map_err(bad)?).0));
+        Ok(unknown)
+    }
+
+    /// Give this share of the network's seats, each game anew, 1 or 2 tavern tiers for free on a turn
+    /// from 3 to 10: a network that never levels never learns to play the higher tiers, so levelling
+    /// never pays for it. Starts the arena's games over.
+    fn set_gifts(&mut self, share: f32) {
+        self.gifts = share;
+        for i in 0..self.slots.len() {
+            self.slots[i] = self.fresh(i, 0);
+        }
+    }
+
+    /// To test comps (tcai.audit): on turn `turn` seat 0 is at tavern tier `tier` with a comp's core
+    /// cards in hand and nothing else, and plays by it from then on; the slots take `comps` (a JSON list) in turn.
+    /// Starts the arena's games over. Returns the ids the engine does not have.
+    fn set_deals(&mut self, comps: &str, turn: u32, tier: u8) -> PyResult<Vec<String>> {
+        let v: Vec<serde_json::Value> = serde_json::from_str(comps).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let mut unknown = vec![];
+        self.deals = v
+            .iter()
+            .map(|c| {
+                let (c, u) = comp::Comp::from_json(c);
+                unknown.extend(u);
+                Arc::new(c)
+            })
+            .collect();
+        self.deal_at = (turn, tier);
+        for i in 0..self.slots.len() {
+            self.slots[i] = self.fresh(i, 0);
+        }
+        Ok(unknown)
+    }
+
+    /// The deal of each game of `take_placements`, in its order; None for a game that was not its
+    /// slot's first (those that end early would count more).
+    fn take_dealt(&mut self) -> Vec<Option<usize>> {
+        std::mem::take(&mut self.dealt)
+    }
+
+    /// The guide (an index into the book) each seat of each running game has taken up.
+    fn guides(&self) -> Vec<Vec<Option<usize>>> {
+        self.slots.iter().map(|s| s.guide.to_vec()).collect()
     }
 
     /// The final boards (card ids, left to right) of every seat of each game finished since the
@@ -1223,8 +1438,10 @@ fn layout(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     use hsbg_engine::obs::{GLOBAL_F, ITEM_F, MINION_F, N_OPP, N_QUESTS, N_SECRETS, OPP_F, PENDING_KINDS, QUEST_F};
     let d = PyDict::new(py);
     for (k, v) in [
-        ("OBS_FLOATS", OBS_FLOATS),
-        ("OBS_CARDS", OBS_CARDS),
+        ("OBS_FLOATS", NET_FLOATS),
+        ("OBS_CARDS", NET_CARDS),
+        ("GOAL_G", comp::GOAL_G),
+        ("GOAL_C", comp::GOAL_C),
         ("N_ACTIONS", N_ACTIONS),
         ("GLOBAL_F", GLOBAL_F),
         ("N_QUESTS", N_QUESTS),

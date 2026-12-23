@@ -62,6 +62,14 @@ class Net(nn.Module):
         self.item = nn.Linear(L["ITEM_F"], d)
         self.opp = nn.Linear(L["OPP_F"], d)
         self.opp_board = nn.Sequential(nn.Linear(L["MINION_F"], d), nn.SiLU(), nn.Linear(d, d))
+        # What sim/src/comp.rs observe adds: numbers (of the comp it plays by, and what the tavern's
+        # rules make of the position: refresh odds, gold after levelling), the core cards still
+        # missing, each card's worth to the comp and the copies owned of it. Zero at first: a network
+        # trained without them plays as before.
+        self.goal, self.goal_card = nn.Linear(L["GOAL_G"], d), nn.Linear(d, d, bias=False)
+        self.worth, self.copies = nn.Parameter(torch.zeros(d)), nn.Parameter(torch.zeros(d))
+        for p in (self.goal.weight, self.goal.bias, self.goal_card.weight):
+            nn.init.zeros_(p)
         self.slot = nn.Parameter(torch.randn(N_TOKENS, d) * 0.02)
         self.blocks = nn.ModuleList(Block(d, heads) for _ in range(layers))
         self.norm = nn.RMSNorm(d)
@@ -79,13 +87,13 @@ class Net(nn.Module):
         self.fs = {}
         for name, n in (("glob", g_in), ("board", 7 * L["MINION_F"]), ("hand", 10 * L["ITEM_F"]),
                         ("shop", 8 * L["ITEM_F"]), ("choice", 16 * L["ITEM_F"]), ("opp", 7 * L["OPP_F"]),
-                        ("opp_board", 49 * L["MINION_F"])):
+                        ("opp_board", 49 * L["MINION_F"]), ("worth", 7 + 10 + 8 + 16), ("copies", 7 + 10 + 8 + 16), ("goal", L["GOAL_G"])):
             self.fs[name] = (f, f + n)
             f += n
         self.cs = {}
         for name, n in (("player", 1 + L["N_POWERS"] + 2), ("owned", 3 * L["N_QUESTS"] + L["N_SECRETS"]),
                         ("board", 7), ("hand", 10), ("shop", 8), ("choice", 16), ("trinkets", 8), ("opp", 7),
-                        ("opp_board", 49)):
+                        ("opp_board", 49), ("goal", L["GOAL_C"])):
             self.cs[name] = (c, c + n)
             c += n
 
@@ -98,6 +106,8 @@ class Net(nn.Module):
         cid = lambda n: cards[:, self.cs[n][0]:self.cs[n][1]]  # noqa: E731
         emb = lambda i: self.card(i) + self.text_proj(self.text[i])  # noqa: E731
         player = self.glob(seg("glob")) + emb(cid("player")).sum(1)
+        missing = (emb(cid("goal")) * (cid("goal") > 0).unsqueeze(-1)).sum(1)
+        player = player + self.goal(seg("goal")) + self.goal_card(missing)
         owned = emb(cid("owned")).sum(1) + emb(cid("trinkets")).sum(1)
         board = self.minion(seg("board").view(B, 7, -1)) + emb(cid("board"))
         hand = self.item(seg("hand").view(B, 10, -1)) + emb(cid("hand"))
@@ -106,7 +116,8 @@ class Net(nn.Module):
         ob = self.opp_board(seg("opp_board").view(B, 7, 7, -1)) + emb(cid("opp_board")).view(B, 7, 7, -1)
         ob_present = (cid("opp_board").view(B, 7, 7) > 0).unsqueeze(-1)
         opp = self.opp(seg("opp").view(B, 7, -1)) + emb(cid("opp")) + (ob * ob_present).sum(2) / 7
-        h = torch.cat([player[:, None], owned[:, None], board, hand, shop, choice, opp], 1) + self.slot
+        own = torch.cat([board, hand, shop, choice], 1) + seg("worth").unsqueeze(-1) * self.worth + seg("copies").unsqueeze(-1) * self.copies
+        h = torch.cat([player[:, None], owned[:, None], own, opp], 1) + self.slot
         keep = torch.cat([torch.ones(B, 2, dtype=torch.bool, device=cards.device),
                           cards[:, self.cs["board"][0]:self.cs["choice"][1]] > 0, cid("opp") > 0], 1)
         for blk in self.blocks:

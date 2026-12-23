@@ -82,6 +82,25 @@ ANSWER = {"best": {"kind": "buy", "i": 2, "card": "BG31_301"}, "order": []}
 
 
 class PanelTest(unittest.TestCase):
+    def test_a_chained_card_is_not_played(self):
+        """A card chained until next turn (LITERALLY_UNPLAYABLE) was advised (2026-12-23)."""
+        t = turn7()
+        ids = {}
+        t.recruit_snapshot(ids)
+        for i in ids["hand"]:
+            t.parser.game.entity(i).tags["LITERALLY_UNPLAYABLE"] = "1"
+        snap = t.recruit_snapshot()
+        self.assertTrue(snap["hand"] and all(c["locked"] == 1 for c in snap["hand"]))
+
+    def test_a_used_activate(self):
+        """An Activate used this turn was advised again (2026-12-23)."""
+        t = turn7()
+        ids = {}
+        t.recruit_snapshot(ids)
+        for i, v in zip(ids["board"], "01"):
+            t.parser.game.entity(i).tags["INTERACTABLE_OBJECT"] = v
+        self.assertEqual([m.get("used", 0) for m in t.recruit_snapshot()["me"]["minions"]][:2], [1, 0])
+
     def test_texts(self):
         n = cards.name_of("BG31_301")
         self.assertEqual(ingame.advice_text(ANSWER["best"]), f"买 {n}")
@@ -100,7 +119,7 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(ingame.advice_marks(g, (ANSWER, False)), [])
         play = {"kind": "play", "i": 0, "card": "BG32_330"}
         later = {"best": play, "cands": [play, {"kind": "buy", "i": 1, "card": "BG31_301"}, {"kind": "end"}]}
-        self.assertEqual(ingame.advice_marks(g, (later, True)), [(1, 4, "买")])  # the runner-up
+        self.assertEqual(ingame.advice_marks(g, (later, True)), [])  # only what to do next: no "buy" beside another advice
         ending = {"best": play, "cands": [play, {"kind": "end"}, {"kind": "buy", "i": 1, "card": "BG31_301"}]}
         self.assertEqual(ingame.advice_marks(g, (ending, True)), [])
         self.assertEqual(ingame.advice_rows((None, True)), [])  # the advisor failed

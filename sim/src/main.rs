@@ -158,7 +158,7 @@ fn answer(req: Request) -> Value {
 fn layout() -> Value {
     use hsbg_engine::actions::{N_ACTIONS, N_BOARD, N_CHOICE, N_HAND, N_POWERS, N_SHOP};
     use hsbg_engine::obs::*;
-    json!({"OBS_FLOATS": OBS_FLOATS, "OBS_CARDS": OBS_CARDS, "N_ACTIONS": N_ACTIONS, "GLOBAL_F": GLOBAL_F,
+    json!({"OBS_FLOATS": comp::NET_FLOATS, "OBS_CARDS": comp::NET_CARDS, "GOAL_G": comp::GOAL_G, "GOAL_C": comp::GOAL_C, "N_ACTIONS": N_ACTIONS, "GLOBAL_F": GLOBAL_F,
            "N_QUESTS": N_QUESTS, "QUEST_F": QUEST_F, "PENDING_KINDS": PENDING_KINDS, "MINION_F": MINION_F,
            "ITEM_F": ITEM_F, "OPP_F": OPP_F, "N_OPP": N_OPP, "N_BOARD": N_BOARD, "N_HAND": N_HAND, "N_SHOP": N_SHOP,
            "N_CHOICE": N_CHOICE, "N_POWERS": N_POWERS, "N_SECRETS": N_SECRETS,
@@ -184,7 +184,7 @@ fn infer(nets: &mut Nets, v: &Value) -> Result<Value, String> {
         .iter()
         .map(|o| (serde_json::from_value(o["floats"].clone()).unwrap_or_default(), serde_json::from_value(o["cards"].clone()).unwrap_or_default()))
         .collect();
-    let (nf, nc) = (hsbg_engine::obs::OBS_FLOATS, hsbg_engine::obs::OBS_CARDS);
+    let (nf, nc) = (comp::NET_FLOATS, comp::NET_CARDS);
     if obs.iter().any(|(f, c)| f.len() != nf || c.len() != nc) {
         return Err(format!("an observation is {nf} floats and {nc} cards"));
     }
@@ -228,10 +228,7 @@ fn dump(b: &recruit::Built) -> Value {
 /// The comp to follow, from `"comp": {"core": [card ids], ...}` (comp.rs `Comp::from_json`; none
 /// without the key), and the ids the engine does not have.
 fn comp_of(v: &Value) -> (Option<comp::Comp>, Vec<String>) {
-    comp_from(&v["comp"])
-}
-
-fn comp_from(c: &Value) -> (Option<comp::Comp>, Vec<String>) {
+    let c = &v["comp"];
     if !c.is_object() {
         return (None, vec![]);
     }
@@ -261,23 +258,13 @@ fn advise(nets: &mut Nets, v: &Value) -> Result<Value, String> {
 
 /// `{"plan": SNAPSHOT, "net": PATH, "ms": 15000, "rollouts": 16, "seed": 1, "comp": COMP}`: the
 /// network's rollouts from the snapshot to the end of the game (plan.rs), following the comp when
-/// there is one. With `"comps": [COMP or null, ...]` instead: `{"plans": [answer, ...]}`, one plan
-/// per comp (null: the network's own), each with `rollouts` rollouts on the same seeds (the comps
-/// meet the same draws) and its share of `ms`.
+/// there is one.
 fn plan(nets: &mut Nets, v: &Value) -> Result<Value, String> {
     let snap: recruit::Snapshot = serde_json::from_value(v["plan"].clone()).map_err(|e| format!("bad snapshot: {e}"))?;
     let seed = v["seed"].as_u64().unwrap_or(1);
     let built = recruit::build(&snap, seed)?;
     let net = nets.get(v["net"].as_str().ok_or("no net")?)?;
     let (ms, rollouts) = (v["ms"].as_u64().unwrap_or(15000), v["rollouts"].as_u64().unwrap_or(16) as usize);
-    if let Some(list) = v["comps"].as_array() {
-        let share = ms / list.len().max(1) as u64;
-        let plans: Vec<Value> = list
-            .iter()
-            .map(|c| plan::plan(net, &built, &plan::Budget { ms: share, rollouts, seed, comp: comp_from(c).0 }))
-            .collect();
-        return Ok(json!({"plans": plans}));
-    }
     let budget = plan::Budget { ms, rollouts, seed, comp: comp_of(v).0 };
     Ok(plan::plan(net, &built, &budget))
 }

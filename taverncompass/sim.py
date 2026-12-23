@@ -244,12 +244,17 @@ class LatestWorker:
                 self._running = False
 
 
-def comp_request(comp) -> dict | None:
-    """A guide's comp (guides.Comp) for bgsim to follow (sim/src/comp.rs): its core, support and
-    early cards and trinkets by id, and the tier and turn it is together by (0: not said); None
-    for no comp."""
+# A real player's levelling, for a comp that says nothing of it: the network's own cards are of low
+# tiers, and by them alone it would never level.
+PACE = {"tier": 6, "turn": 10}
+
+
+def comp_request(comp) -> dict:
+    """What bgsim plays toward (sim/src/comp.rs): a guide's comp (guides.Comp), its core, support
+    and early cards and trinkets by id, and the tier and turn it is together by when it says so; the
+    network's planned comp, or None (no comp yet), at a real player's levelling (PACE)."""
     if comp is None:
-        return None
+        return {"core": [], **PACE}
     ids = cards.ids_by_name()
     tier, turn = comp.shape
     out = {"core": [ids[n] for n in comp.core if n in ids],
@@ -259,6 +264,8 @@ def comp_request(comp) -> dict | None:
     if comp.trinkets:
         tr = cards.trinket_ids_by_name()
         out["trinkets"] = [cid for n in comp.trinkets for cid in tr.get(n, [])]
+    if not comp.file:
+        out.update(PACE)
     if tier:
         out["tier"] = tier
     if turn:
@@ -293,10 +300,7 @@ class PlanWorker(LatestWorker):
         super().__init__(sim)
 
     def request(self, payload) -> dict:
-        """payload: (snapshot, comp): comp as AdviceWorker's, or a list of them to compare (one
-        plan each, with rollouts // 2 rollouts on the same draws, answered as {"plans": [...]})."""
+        """payload: (snapshot, comp): as AdviceWorker's."""
         snap, comp = payload
-        req = {"plan": snap, "net": self.net, "rollouts": self.rollouts, "ms": self.ms, "seed": 1}
-        if isinstance(comp, list):
-            return {**req, "comps": comp, "rollouts": max(4, self.rollouts // 2), "ms": self.ms * 2}
-        return {**req, **({"comp": comp} if comp else {})}
+        return {"plan": snap, "net": self.net, "rollouts": self.rollouts, "ms": self.ms, "seed": 1,
+                **({"comp": comp} if comp else {})}

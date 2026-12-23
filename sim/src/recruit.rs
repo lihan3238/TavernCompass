@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use hsbg_engine::cards::{CardKind, db};
 use hsbg_engine::engine::{Phase, Place};
+use hsbg_engine::script::{flag, script};
 use hsbg_engine::state::{DeityState, HandCard, Item, Minion, Pending, Scouted, ShopSlot};
 use hsbg_engine::types::Races;
 use hsbg_engine::{Game, RulesConfig};
@@ -195,7 +196,11 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
                 }
                 Item::Spell { .. } => g.alloc_eid(),
             };
-            g.players[0].hand.push(hand_card(hid, item));
+            let mut h = hand_card(hid, item);
+            // Chained until next turn. Not a card that is never played (Locked Chest): the engine knows those.
+            let never = script(h.item.card()).is_some_and(|s| s.has_flag(flag::UNPLAYABLE));
+            h.locked = u8::from(!never && v["locked"].as_u64().unwrap_or(0) > 0);
+            g.players[0].hand.push(h);
         }
     }
     for (i, v) in s.shop.iter().enumerate().take(g.cfg.shop_max_cards) {

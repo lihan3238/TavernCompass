@@ -261,10 +261,44 @@ class Match:
     missing: list  # core cards not owned that this lobby can still offer
     gone: list = field(default_factory=list)  # core cards not owned whose tribes are not in this lobby
 
+    fit: float = 0.0  # how close the cards owned are to the comp (see `fit`)
+
     @property
     def core(self) -> int:
         """Core cards this game can have."""
         return len(self.have) + len(self.missing)
+
+
+def review(comp: Comp) -> tuple[list, list]:
+    """(mistakes, things to look at) of a guide, by its text alone. Lenient: a mistake is something no
+    comp can have, and such a guide is followed only when the player picks it; the rest are hints to
+    its author (the community site shows them). ai/tcai/audit.py adds how its core plays."""
+    bad, look = [], []
+    if len(comp.core) < 2:
+        bad.append("核心不到 2 张")
+    if comp.lost:
+        (bad if len(comp.lost) >= len(comp.core) else look).append("核心已退环境：" + "、".join(comp.lost))
+    far = outside(comp)
+    if len(far) * 2 > len(comp.core):
+        look.append("核心多半是没写的种族：" + "、".join(far))
+    return bad, look
+
+
+def outside(comp: Comp) -> list:
+    """Its core cards of tribes it does not name: a lobby may not have them."""
+    of = cards.races_by_name()
+    return [n for n in comp.core if (t := set(of.get(n, ()))) and "ALL" not in t and not t & set(comp.tribes)]
+
+
+def fit(comp: Comp, owned: set) -> float:
+    """How close the cards owned are to a comp: 1 a core card, 0.5 a support card, 0.1 a minion of
+    its tribes. On 49 real players' boards that ended with 3 core cards of one guide, the best by
+    this was that guide on turns 5-10 60% of the time and among the best three 84%; by core cards
+    alone 44% and 65% (2026-12-23)."""
+    core = set(comp.core)
+    tribes, of = set(comp.tribes), cards.races_by_name()
+    return (len(core & owned) + 0.5 * len((set(comp.extra) - core) & owned)
+            + 0.1 * sum(1 for n in owned if tribes & set(of.get(n, ()))))
 
 
 COMMUNITY_DIR = "社区"  # subfolder the community sync fills (taverncompass.share); the player's files stay apart
@@ -365,9 +399,10 @@ class GuideBook:
 
     def matches(self, lobby_races, owned_names, limit: int | None = 2, pinned: str | None = None,
                 absent=()) -> list[Match]:
-        """Comps whose tribes are all in the lobby, by core cards owned (the player's own retired
-        ones after the rest), then by the share of the core owned, then by the rating learned from
-        games (for those that have a tier), then in the files' order. Core cards of the tribes `absent` (ruled out of the lobby)
+        """Comps whose tribes are all in the lobby, by how close the cards owned are (`fit`; the
+        mistaken ones (`review`) and the player's own retired ones after the rest), then by the share of the core owned, then by the
+        rating learned from games (for those that have a tier), then by how many players the games saw
+        play it when nothing owned fits it, then in the files' order. Core cards of the tribes `absent` (ruled out of the lobby)
         cannot come unless owned already: a comp that lost more than half its core to them is left
         out. The comp the player picked (`pinned`, a Comp.key) comes first whatever the lobby."""
         lobby = set(lobby_races)
@@ -382,9 +417,10 @@ class GuideBook:
             gone = [n for n in lacking if not cards.can_appear(n, absent)]
             if not first and len(gone) * 2 > len(c.core):
                 continue
-            m = Match(c, have, [n for n in lacking if n not in gone], gone)
+            m = Match(c, have, [n for n in lacking if n not in gone], gone, fit(c, owned))
             rated = c.learned.get("delta", 0.0) if c.learned and c.learned.get("tier") else 0.0
+            seen = (c.learned or {}).get("games") or 0
             retired = bool(c.learned and c.learned.get("status") == "retired")  # the player's own, shown anyway
-            out.append((not first, -len(have), retired, -(len(have) / m.core) if m.core else 0, rated, i, m))
-        out.sort(key=lambda r: r[:6])
-        return [r[6] for r in out[:limit]]
+            out.append((not first, retired or bool(review(c)[0]), -m.fit, -(len(have) / m.core) if m.core else 0, rated, 0 if m.fit else -seen, i, m))
+        out.sort(key=lambda r: r[:-1])
+        return [r[-1] for r in out[:limit]]

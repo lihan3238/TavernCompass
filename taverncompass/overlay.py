@@ -253,6 +253,7 @@ class Overlay:
         if (x, y) != self.pos:
             self.pos = (x, y)
             self.root.geometry(f"+{x}+{y}")
+            self.root.update_idletasks()  # before a restack can lose the move (Marker.show)
 
     # --- window behaviour -------------------------------------------------------------
     def _bind(self, w, action: str = ""):
@@ -626,9 +627,12 @@ class Marker:
         self.root.update_idletasks()
         w, h = self.root.winfo_reqwidth(), self.root.winfo_reqheight()
         where = (int(cx - w / 2), int(y_bottom - h))
-        if where != self._where:
+        if where != self._where or (self.root.winfo_x(), self.root.winfo_y()) != where:
             self._where = where
             self.root.geometry(f"+{where[0]}+{where[1]}")
+            # Move it now: a restack before Tk is idle makes Tk take the old place as the one asked for
+            # (see Overlay.set_visible), and the mark of a card stayed a slot off (2026-12-23).
+            self.root.update_idletasks()
         return self.set_visible(True)
 
     def set_dim(self, dim: bool) -> bool:
@@ -855,5 +859,7 @@ def restack(windows) -> None:
     shown = [w.hwnd for w in windows if w.shown() and w.hwnd]  # before the platform check: tests run it too
     if not IS_WIN:
         return
+    for w in windows:
+        w.root.update_idletasks()  # a move not made yet would be lost (Marker.show)
     for hwnd in shown:
         user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)

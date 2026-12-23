@@ -40,5 +40,5 @@ def tier_table(game: BgGame, tier: int) -> Panel:
             rows.append([Cell(label.get(k, k) if i == 0 else "", "dim"), Cell(line, "dim" if k == "SPELL" else "")])
     tabs = [Cell(str(t), "gold" if t == tier else "" if t <= game.tier + 1 else "dim", action=f"tier:{t}") for t in TIERS]
     inferred = set(game.lobby_races) - game.confirmed_races - game.declared_races
-    footer = [Cell("种族未定，按推断", "dim")] if inferred else []
+    footer = [Cell("种族待定", "dim")] if inferred else []
     return Panel("tiers", f"{tier} 本随从", rows=rows, footer=footer, tabs=tabs, compact=True)

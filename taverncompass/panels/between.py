@@ -1,13 +1,13 @@
 """Between games: waiting, the end of a game, the turn-by-turn review."""
 from __future__ import annotations
 
-from .. import cards, ratings
+from .. import cards
 from ..events import BgGame, RACE_ZH
-from .base import SEP, Cell, Panel, fmt_delta, place_style, record_text, result_text, sparkline, watched
+from .base import Cell, Panel, fmt_delta, place_style, record_text, result_text, sparkline, watched
 
 
-def waiting(status: str, problem: str | None = None, rating: int | None = None, guides=None,
-            session=(), ratings=(), shown: str | None = None, notice=()) -> Panel:
+def waiting(problem: str | None = None, rating: int | None = None, session=(), ratings=(), shown: str | None = None,
+            notice=()) -> Panel:
     """Between games: the current session (store.Store.session), newest first; a click on a game
     spells out its final board (`shown`: that game's seed). `notice`: one-time hints."""
     rows = ([[Cell(problem, "bad")]] if problem else []) + [[Cell(n, "gold")] for n in notice]
@@ -15,8 +15,7 @@ def waiting(status: str, problem: str | None = None, rating: int | None = None, 
     rows.append([Cell("等待对局")] + ([Cell(f"分数 {rating}{trend}", "dim")] if rating else []))
     if session:
         rows += [[]] + session_rows(session, shown)
-    return Panel("waiting", "酒馆罗盘", rows=rows,
-                 footer=guide_status(guides) + ([Cell(status, "dim")] if status else []))
+    return Panel("waiting", "酒馆罗盘", rows=rows)
 
 
 SESSION_SHOWN = 8  # games of the session listed, newest first; the head line counts them all
@@ -42,7 +41,7 @@ def session_rows(games, shown: str | None) -> list:
         if g["seed"] == shown:
             rows += [[Cell(""), Cell(final_minion_text(m), "dim", act)] for m in g["board"]]
     if len(games) > SESSION_SHOWN:
-        rows.append([Cell(f"更早的 {len(games) - SESSION_SHOWN} 局没列出", "dim")])
+        rows.append([Cell(f"还有 {len(games) - SESSION_SHOWN} 局", "dim")])
     return rows
 
 
@@ -57,24 +56,6 @@ def interrupted(game: BgGame) -> Panel:
     return Panel("waiting", "对局中断", rows=[
         [Cell(f"{game.hero_name or '这局'}  第 {game.turn} 回合中断", "bad")],
         [Cell("重连后继续", "dim")]])
-
-
-def guide_status(book) -> list[Cell]:
-    """Between games: how many comps were imported, which of the player's own the ratings retired
-    (taverncompass.ratings: they still show, marked), and what in the files needs fixing."""
-    if book is None or (not book.comps and not book.errors):
-        return []
-    out = [Cell(f"攻略 {len(book.comps)} 个流派", "dim")] if book.comps else []
-    retired = [c for c in book.comps if c.learned and c.learned.get("status") == "retired"]
-    if retired:
-        shown = SEP.join(f"{c.name} {ratings.text(c.learned)}" for c in retired[:3]) + ("…" if len(retired) > 3 else "")
-        out.append(Cell(f"自己的淘汰 {len(retired)}{SEP}{shown}", "dim"))
-    out += [Cell(e, "bad") for e in book.errors[:3]]
-    unknown = [(c.name, n) for c in book.comps for n in c.unmatched()]
-    if unknown:
-        shown = "、".join(f"{n}（{c}）" for c, n in unknown[:4]) + ("…" if len(unknown) > 4 else "")
-        out.append(Cell(f"认不出 {len(unknown)} 个名字：{shown}", "bad"))
-    return out
 
 
 REVIEW_NAME = 4  # characters of a hero's name in the review: it sits in the strip left of the leaderboard

@@ -9,7 +9,7 @@ description = "Grows comps in simulated games and measures them against real boa
 
 [dependencies]
 # HSBRSIM's engine (MIT): the same revision as sim/ (our fork's tc-pin branch).
-hsbg-engine = { git = "https://github.com/lihan3238/HSBRSIM", rev = "ddab77eeacf3f638d964157035d7ff3226ff9975" }
+hsbg-engine = { git = "https://github.com/lihan3238/HSBRSIM", rev = "4375c639f766979b2c35589b5dd77e98bd0d78ee" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

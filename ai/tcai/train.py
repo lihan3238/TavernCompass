@@ -67,7 +67,7 @@ from .model import Net, expected_utility
 
 LIVE_RULES = json.dumps({"timewarp_enabled": True, "lesser_trinket_turn": 0, "greater_trinket_turn": 999,
                          "dark_gift_unlock_turn": 999})
-BUCKETS = (256, 1024, 4096)  # inference batch sizes (padded): few shapes, so CUDA graphs fit
+BUCKETS = (256, 1024, 2048, 4096)  # inference batch sizes (padded): few shapes, so CUDA graphs fit
 
 
 F16_MAX = 65504.0
@@ -79,16 +79,6 @@ EVAL_SEED = 10_000
 # turn 8; the bots 4.0). Its boards there were tier 1-3 cards no real late board held. The log
 # keeps every lobby kind's mean tier on this turn (tier8_self, tier8_anchor).
 TIER_TURN = 8
-# A player's levelling schedule as a comp with no cards (sim/src/comp.rs): 6 本 by turn 10. Among
-# l12 at 257000's own seats (policy only, 512 games a weight), four seats levelling on it placed
-# 4.41 against the free seats' 4.59 at weight 4 (se 0.07; tier 3.3 on turn 10), 4.43 against 4.57
-# at 8 (3.9), 4.46 against 4.54 at 12 (4.6, and 5.2 on turn 12): the drift is a blind spot of
-# self-play, not the engine's best play. --level-seats puts it on self-play seats, whose games then teach the value
-# what levelling is worth (the arena keeps no policy target of a seat following a comp). It did not
-# make the network level: l13 (2 such seats) after 9000 steps still stopped at tier 3 among networks
-# and beside four bots reached 4.3 on turn 12 (l11: 5.7), while it got stronger against l1, the bots
-# and real boards.
-LEVEL = {"core": [], "tier": 6, "turn": 10}
 # Real players with this many boards (combats seen) a seat can follow (--real-seats): the overlay's
 # own player in almost every game, an opponent seldom.
 REAL_MIN = 6
@@ -296,7 +286,9 @@ class Human:
 
 def to_dev(d, L, dev):
     n = d["n"]
-    f = torch.from_numpy(finite(np.frombuffer(d["floats"], np.float16).reshape(n, L["OBS_FLOATS"]))).to(dev).float()
+    # `finite` on the device: numpy's float16 took longer than the network (65 ms for 3000 rows).
+    f = torch.from_numpy(np.frombuffer(d["floats"], np.float16).reshape(n, L["OBS_FLOATS"])).to(dev).float()
+    f = torch.nan_to_num(f, nan=0.0, posinf=F16_MAX, neginf=-F16_MAX)
     c = torch.from_numpy(np.frombuffer(d["cards"], np.int16).reshape(n, L["OBS_CARDS"])).to(dev).long()
     return f, c
 
@@ -472,10 +464,6 @@ def main():
     ap.add_argument("--real-seats", type=int, default=0,
                     help="the anchor lobbies' last bot seats that follow real players (--human's boards.jsonl, lobbies "
                          "not held out; tcarena set_real_seats): late opponents as strong as a real lobby's")
-    ap.add_argument("--level-seats", type=int, default=0,
-                    help="self-play seats (the first ones) that level on a player's schedule (LEVEL): value samples only")
-    ap.add_argument("--level-weight", type=float, default=12.0,
-                    help="the schedule's bias on levelling (sim/src/comp.rs): 12 is about a player's pace, at no cost")
     ap.add_argument("--value-bot-games", type=int, default=64,
                     help="more such lobbies with the engine's bots in seats 4-7: the value meets weaker players too")
     ap.add_argument("--ref", help="a checkpoint to play head to head at each evaluation (vs_ref_place)")
@@ -546,8 +534,7 @@ def main():
         print(json.dumps({"real players": n}), flush=True)
     tiers = {k: [] for k in lobbies}
     for k, a in lobbies.items():  # the boards of TIER_TURN, for tier8_*
-        level = args.level_seats if k == "self" else 0
-        a.set_comps(json.dumps([dict(LEVEL, weight=args.level_weight)] * level + [None] * (8 - level)), [TIER_TURN])
+        a.set_comps(json.dumps([None] * 8), [TIER_TURN])
     league_games = int(args.games * args.league)
     buf = Buffer(L, args.buffer, args.value_per_seat)
     fresh = Fresh(per_seat=args.fresh_per_seat)

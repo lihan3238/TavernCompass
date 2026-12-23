@@ -18,14 +18,13 @@ use hsbg_engine::Game;
 use hsbg_engine::actions::{A_END, Action, N_ACTIONS};
 use hsbg_engine::bot;
 use hsbg_engine::cards::{CardId, CardKind, db};
-use hsbg_engine::obs::observe;
 use hsbg_engine::rng::Rng;
 use hsbg_engine::state::Item;
 use hsbg_engine::types::Races;
 use serde_json::{Value, json};
 
 use crate::advise::{legal, mix};
-use crate::comp::Comp;
+use crate::comp::{Comp, observe};
 use crate::net::{Input, Net};
 use crate::recruit::Built;
 
@@ -207,7 +206,7 @@ pub fn plan(net: &Net, b: &Built, budget: &Budget) -> Value {
         if live.is_empty() {
             break;
         }
-        let obs: Vec<_> = live.iter().map(|&i| observe(&rolls[i].g, 0)).collect();
+        let obs: Vec<_> = live.iter().map(|&i| observe(&rolls[i].g, 0, budget.comp.as_ref())).collect();
         let masks: Vec<Vec<bool>> = live
             .iter()
             .map(|&i| {

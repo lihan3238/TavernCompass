@@ -8,14 +8,20 @@
 //! turn the comp is together by, and selling them costs nothing; taking a trinket the guide names
 //! adds the full weight. A player following a guide also
 //! levels on its schedule and refreshes for the missing cards: levelling while below the tier for
-//! this turn adds half the weight (its tier by its turn, one tier less for every two turns before;
+//! this turn adds one and a half times the weight (its tier by its turn, one tier less for every two turns before;
 //! without a turn, the usual curve up to its highest core card's tier), refreshing while a missing
-//! core card is at or below the tavern's tier a quarter. Nothing else changes: the value still
+//! core card is at or below the tavern's tier half of it. Without them the network buys: where real
+//! players could level they did 37% of the time and the advice never, where they could refresh or buy
+//! they refreshed 23% and it 3% (270 decisions, 2026-12-23). It costs places, as the network does not
+//! know how to use the higher tiers: one seat among seven real players' boards with late stats
+//! doubled (384 games, se 0.07), none / level 4 refresh 2 / 6, 2 / 8, 2 placed 2.35 / 2.61 / 2.66 /
+//! 2.85 (net b1) and 2.21 / 2.24 / 2.36 / 2.59 (f1); refresh 4 cost 0.6. With 6, 2 the advice levels
+//! 12% of the times it can and refreshes 11-15%: more has to be learnt, not added. Nothing else changes: the value still
 //! judges the placement, so a search leaves the comp where following it costs more than the bias
 //! is worth.
 
 use hsbg_engine::Game;
-use hsbg_engine::actions::Action;
+use hsbg_engine::actions::{Action, N_BOARD, N_CHOICE, N_HAND, N_SHOP};
 use hsbg_engine::cards::{CardId, db};
 use hsbg_engine::state::Pending;
 use serde_json::Value;
@@ -36,10 +42,142 @@ pub struct Comp {
     pub early: Vec<CardId>,
     pub trinkets: Vec<CardId>,
     pub weight: f32,
+    /// Added to levelling while below the schedule, and to refreshing while a missing core card (any,
+    /// for a comp that names none) is at or below the tavern's tier.
+    pub level: f32,
+    pub refresh: f32,
     /// The tavern tier it is together at (the guide's, else its highest core card's).
     pub tier: u8,
     /// The turn it is together by (0: the guide does not say).
     pub turn: u32,
+}
+
+/// What the network sees after the engine's observation (`observe`): each card's worth to the comp
+/// it plays by (board, hand, shop, choice options), how many normal copies of each are owned (the
+/// same cards; a third makes a triple), then `GOAL_G` numbers, the comp's (6) and the tavern's
+/// (`tavern`); and the comp's core cards not owned yet.
+pub const GOAL_G: usize = 6 + TAVERN_G;
+const TAVERN_G: usize = 11;
+const N_OWN: usize = N_BOARD + N_HAND + N_SHOP + N_CHOICE;
+pub const GOAL_F: usize = 2 * N_OWN + GOAL_G;
+pub const GOAL_C: usize = 8;
+/// The network's observation: the engine's and the goal's.
+pub const NET_FLOATS: usize = hsbg_engine::obs::OBS_FLOATS + GOAL_F;
+pub const NET_CARDS: usize = hsbg_engine::obs::OBS_CARDS + GOAL_C;
+
+/// What the network sees when seat `p` plays by `comp` (none: no worth, no comp).
+pub fn observe(g: &Game, p: usize, comp: Option<&Comp>) -> hsbg_engine::obs::Observation {
+    let mut o = hsbg_engine::obs::observe(g, p);
+    let (nf, nc) = (o.floats.len(), o.cards.len());
+    o.floats.resize(nf + GOAL_F, 0.0);
+    o.cards.resize(nc + GOAL_C, 0);
+    let (pl, turn, f) = (&g.players[p], g.turn, &mut o.floats[nf..]);
+    let (worth, f) = f.split_at_mut(N_OWN);
+    let (copies, f) = f.split_at_mut(N_OWN);
+    let missing: Vec<CardId> = comp.map_or(vec![], |c| c.missing(g, p).collect());
+    each_card(g, p, |i, c| copies[i] = normal_copies(g, p, c) as f32);
+    tavern(g, p, &missing, &mut f[6..]);
+    let Some(c) = comp else { return o };
+    each_card(g, p, |i, x| worth[i] = c.worth(x, turn));
+    (0..N_CHOICE).for_each(|i| worth[N_OWN - N_CHOICE + i] = c.choice_worth(g, p, i).unwrap_or(0.0));
+    f[0] = if c.core.is_empty() { 0.0 } else { 1.0 };
+    f[1] = c.tier_for(turn) as f32 - pl.tier as f32;
+    f[2] = c.tier as f32 - pl.tier as f32;
+    f[3] = if c.turn > 0 { c.turn as f32 - turn as f32 } else { 0.0 };
+    f[4] = missing.len() as f32;
+    f[5] = if c.wants(g, p) { 1.0 } else { 0.0 };
+    // As the engine's observation names cards (obs.rs): 0 is no card.
+    missing.iter().take(GOAL_C).enumerate().for_each(|(i, x)| o.cards[nc + i] = x.idx() as i32 + 1);
+    o
+}
+
+/// Every card seat `p` can act on, by its place among the network's (board, hand, shop, choice).
+fn each_card(g: &Game, p: usize, mut f: impl FnMut(usize, CardId)) {
+    let pl = &g.players[p];
+    pl.board.iter().take(N_BOARD).enumerate().for_each(|(i, m)| f(i, m.card));
+    pl.hand.iter().take(N_HAND).enumerate().for_each(|(i, h)| f(N_BOARD + i, h.item.card()));
+    pl.shop.iter().take(N_SHOP).enumerate().for_each(|(i, s)| f(N_BOARD + N_HAND + i, s.item.card()));
+    let at = N_OWN - N_CHOICE;
+    match pl.pending.last() {
+        Some(Pending::Discover { options, .. }) => options.iter().take(N_CHOICE).enumerate().for_each(|(i, x)| f(at + i, x.card())),
+        Some(Pending::Timewarp { options, .. }) => options.iter().take(N_CHOICE).enumerate().for_each(|(i, x)| f(at + i, x.0.card())),
+        _ => {}
+    }
+}
+
+/// The copies of a card seat `p` has that are not golden yet.
+fn normal_copies(g: &Game, p: usize, c: CardId) -> usize {
+    let (pl, c) = (&g.players[p], normal(c));
+    pl.board.iter().filter(|m| m.card == c).count() + pl.hand.iter().filter(|h| h.item.card() == c).count()
+}
+
+/// What a player works out from the tavern's rules: a tavern offers cards up to its tier only, each
+/// as likely as it has copies left in the pool. Copies left as far as the seat can see (all but its
+/// own and the boards it last fought, as taverncompass/pool.py), so the odds are upper bounds.
+/// The chance that a refresh shows a missing core card, now and one tier up; missing core cards
+/// above this tier, and the tiers up to the nearest; the chance that it shows the third copy of a
+/// pair, now and one tier up; the chance of a card of the highest tier, now and one tier up;
+/// refreshes the gold pays for; gold left after levelling, and the cards it buys then.
+fn tavern(g: &Game, p: usize, missing: &[CardId], f: &mut [f32]) {
+    let pl = &g.players[p];
+    let mut out: Vec<(CardId, u16)> = vec![];
+    let mut take = |m: &hsbg_engine::state::Minion| out.push((normal(m.card), if m.golden { 3 } else { 1 }));
+    pl.board.iter().for_each(&mut take);
+    pl.hand.iter().filter_map(|h| h.item.as_minion()).for_each(&mut take);
+    for q in (0..g.players.len()).filter(|&q| q != p && g.players[q].alive) {
+        g.known_board(p, q).0.iter().for_each(&mut take);
+    }
+    let top = pl.tier;
+    // One tier up, or this one at the last.
+    let next = top.max((top + 1).min(g.cfg.max_regular_tier + u8::from(pl.tier7)));
+    // By tier (this one and the next): copies left in all, of the missing, of pairs, of the top tier.
+    let mut n = [[0u32; 4]; 2];
+    for &c in &g.universe {
+        let tier = db().get(c).tier;
+        if tier == 0 || tier > next {
+            continue;
+        }
+        let gone: u16 = out.iter().filter(|x| x.0 == c).map(|x| x.1).sum();
+        let left = (g.cfg.pool_copies_by_tier[(tier as usize - 1).min(6)] as u32).saturating_sub(gone as u32);
+        let pair = gone >= 2 && normal_copies(g, p, c) == 2;
+        for (up, n) in n.iter_mut().enumerate() {
+            let at = if up == 0 { top } else { next };
+            if tier <= at {
+                n[0] += left;
+                n[1] += if missing.contains(&c) { left } else { 0 };
+                n[2] += if pair { left } else { 0 };
+                n[3] += if tier == at { left } else { 0 };
+            }
+        }
+    }
+    let odds = |up: usize, k: usize| {
+        let at = if up == 0 { top } else { next };
+        let slots = g.cfg.shop_minion_slots[(at as usize - 1).min(6)] as u32;
+        let (all, want) = (n[up][0], n[up][k]);
+        1.0 - (0..slots.min(all)).map(|i| (all - want).saturating_sub(i) as f32 / (all - i) as f32).product::<f32>()
+    };
+    let above = missing.iter().map(|&c| db().get(c).tier).filter(|&t| t > top);
+    let after = pl.gold - g.upgrade_price(p);
+    f.copy_from_slice(&[
+        odds(0, 1),
+        odds(1, 1),
+        above.clone().count() as f32,
+        above.min().map_or(0, |t| t - top) as f32,
+        odds(0, 2),
+        odds(1, 2),
+        odds(0, 3),
+        odds(1, 3),
+        (pl.free_refreshes as i32 + pl.gold / g.refresh_price(p).max(1)) as f32,
+        after as f32,
+        (after.max(0) / g.minion_price(p).max(1)) as f32,
+    ]);
+}
+
+/// Whether seat `p` has the card (normal form), golden or not: on the board, in hand, or
+/// Magnetized onto a minion of the board (as BgGame.owned).
+fn owned(g: &Game, p: usize, c: CardId) -> bool {
+    let pl = &g.players[p];
+    pl.board.iter().any(|m| normal(m.card) == c || m.attached.iter().any(|&a| normal(a) == c)) || pl.hand.iter().any(|h| normal(h.item.card()) == c)
 }
 
 /// The tier a game usually reaches by each turn (turn 1 first).
@@ -50,6 +188,13 @@ fn normal(c: CardId) -> CardId {
 }
 
 impl Comp {
+    /// A real player's levelling with no cards named: what the overlay plays by before it has a comp
+    /// (taverncompass.sim.PACE).
+    #[allow(dead_code)] // the replay's
+    pub fn pace() -> Comp {
+        Comp { tier: 6, turn: 10, ..Comp::from_ids(&[], &[], WEIGHT).0 }
+    }
+
     /// From card ids (golden or not), and the ids the engine does not have.
     pub fn from_ids(core: &[String], support: &[String], weight: f32) -> (Comp, Vec<String>) {
         let mut unknown = vec![];
@@ -66,7 +211,7 @@ impl Comp {
         };
         let (core, support) = (ids(core), ids(support));
         let tier = core.iter().map(|&c| db().get(c).tier).max().unwrap_or(0);
-        (Comp { core, support, early: vec![], trinkets: vec![], weight, tier, turn: 0 }, unknown)
+        (Comp { core, support, early: vec![], trinkets: vec![], weight, level: weight * 1.5, refresh: weight * 0.5, tier, turn: 0 }, unknown)
     }
 
     /// From `{"core": [ids], "support": [ids], "early": [ids], "trinkets": [ids], "tier": 6,
@@ -87,8 +232,34 @@ impl Comp {
         if let Some(t) = v["tier"].as_u64().filter(|&t| (1..=7).contains(&t)) {
             c.tier = t as u8;
         }
+        for (k, x) in [("level", &mut c.level), ("refresh", &mut c.refresh)] {
+            if let Some(w) = v[k].as_f64() {
+                *x = w as f32;
+            }
+        }
         c.turn = v["turn"].as_u64().unwrap_or(0) as u32;
         (c, unknown)
+    }
+
+    /// How close seat `p`'s cards (board, hand and Magnetized, each once) are to the comp of the tribes
+    /// `tribes`, as the overlay picks a guide (taverncompass.guides.fit).
+    #[allow(dead_code)] // the arena's
+    pub fn fit(&self, g: &Game, p: usize, tribes: hsbg_engine::types::Races) -> f32 {
+        use hsbg_engine::state::Item;
+        let pl = &g.players[p];
+        let hand = pl.hand.iter().filter(|h| matches!(h.item, Item::Minion(_))).map(|h| h.item.card());
+        let merged = pl.board.iter().flat_map(|m| m.attached.iter().copied()).filter(|&c| db().get(c).kind == hsbg_engine::cards::CardKind::Minion);
+        let mut own: Vec<CardId> = pl.board.iter().map(|m| m.card).chain(merged).chain(hand).map(normal).collect();
+        own.sort();
+        own.dedup();
+        own.iter()
+            .map(|c| {
+                let r = db().get(*c).races;
+                let kin = r != hsbg_engine::types::Races::ALL && r.intersects(tribes);
+                let named = self.support.contains(c) || self.early.contains(c);
+                (if self.core.contains(c) { 1.0 } else if named { 0.5 } else { 0.0 }) + if kin { 0.1 } else { 0.0 }
+            })
+            .sum()
     }
 
     /// Whether the comp should be together by turn `turn`.
@@ -119,6 +290,34 @@ impl Comp {
         }
     }
 
+    /// Its core cards seat `p` has not got yet and can get: a card of a tribe that is not in this lobby
+    /// never comes, so there is nothing to refresh or level for.
+    fn missing<'a>(&'a self, g: &'a Game, p: usize) -> impl Iterator<Item = CardId> + 'a {
+        self.core.iter().copied().filter(move |&c| g.universe.contains(&c) && !owned(g, p, c))
+    }
+
+    /// Whether this lobby has half its core at least (else it cannot be played: guides.GuideBook.matches).
+    #[allow(dead_code)] // the arena's
+    pub fn possible(&self, g: &Game, p: usize) -> bool {
+        2 * self.core.iter().filter(|&&c| !g.universe.contains(&c) && !owned(g, p, c)).count() <= self.core.len()
+    }
+
+    /// Whether a Refresh can show something the comp wants: a missing core card at or below the
+    /// tavern's tier (any, for a comp that names none).
+    fn wants(&self, g: &Game, p: usize) -> bool {
+        self.core.is_empty() || self.missing(g, p).any(|c| db().get(c).tier <= g.players[p].tier)
+    }
+
+    /// The worth of option `i` of seat `p`'s open choice.
+    fn choice_worth(&self, g: &Game, p: usize, i: usize) -> Option<f32> {
+        match g.players[p].pending.last() {
+            Some(Pending::Discover { options, .. }) => options.get(i).map(|x| self.worth(x.card(), g.turn)),
+            Some(Pending::Timewarp { options, .. }) => options.get(i).map(|x| self.worth(x.0.card(), g.turn)),
+            Some(Pending::Trinket { options, .. }) => options.get(i).map(|t| if self.trinkets.contains(t) { 1.0 } else { 0.0 }),
+            _ => None,
+        }
+    }
+
     /// The bias of action `a` for seat `p` of `g`.
     pub fn bonus(&self, g: &Game, p: usize, a: usize) -> f32 {
         let (pl, turn) = (&g.players[p], g.turn);
@@ -126,19 +325,9 @@ impl Comp {
             Some(Action::Buy(i)) => pl.shop.get(i).map(|s| self.worth(s.item.card(), turn)),
             // Selling an early card is what it is for.
             Some(Action::Sell(i)) => pl.board.get(i).map(|m| if self.early.contains(&normal(m.card)) { 0.0 } else { -self.worth(m.card, turn) }),
-            Some(Action::Choose(i)) => match pl.pending.last() {
-                Some(Pending::Discover { options, .. }) => options.get(i).map(|x| self.worth(x.card(), turn)),
-                Some(Pending::Timewarp { options, .. }) => options.get(i).map(|x| self.worth(x.0.card(), turn)),
-                Some(Pending::Trinket { options, .. }) => options.get(i).map(|t| if self.trinkets.contains(t) { 1.0 } else { 0.0 }),
-                _ => None,
-            },
-            Some(Action::Upgrade) => (pl.tier < self.tier_for(turn)).then_some(0.5),
-            Some(Action::Refresh) => {
-                let owned = |c: CardId| {
-                    pl.board.iter().any(|m| normal(m.card) == c) || pl.hand.iter().any(|h| normal(h.item.card()) == c)
-                };
-                self.core.iter().any(|&c| db().get(c).tier <= pl.tier && !owned(c)).then_some(0.25)
-            }
+            Some(Action::Choose(i)) => self.choice_worth(g, p, i),
+            Some(Action::Upgrade) => return if pl.tier < self.tier_for(turn) { self.level } else { 0.0 },
+            Some(Action::Refresh) => return if self.wants(g, p) { self.refresh } else { 0.0 },
             _ => None,
         };
         self.weight * w.unwrap_or(0.0)
@@ -151,5 +340,58 @@ impl Comp {
                 *l += self.bonus(g, p, a);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The tavern's facts for seat 0 with these core cards missing.
+    fn facts(g: &Game, missing: &[CardId]) -> Vec<f32> {
+        let mut f = vec![0.0; TAVERN_G];
+        tavern(g, 0, missing, &mut f);
+        f
+    }
+
+    #[test]
+    fn a_card_above_the_tavern_cannot_show_and_can_one_tier_up() {
+        let mut g = Game::new(7, Default::default());
+        let of = |g: &Game, t: u8| *g.universe.iter().find(|&&c| db().get(c).tier == t).unwrap();
+        g.players[0].tier = 3;
+        let (own, next, far) = (of(&g, 3), of(&g, 4), of(&g, 6));
+        let f = facts(&g, &[own]);
+        assert!(f[0] > 0.0 && f[1] > 0.0 && f[2] == 0.0);
+        let f = facts(&g, &[next]);
+        assert!(f[0] == 0.0 && f[1] > 0.0 && f[2] == 1.0 && f[3] == 1.0);
+        let f = facts(&g, &[far]);
+        assert!(f[0] == 0.0 && f[1] == 0.0 && f[2] == 1.0 && f[3] == 3.0);
+        // Four draws without replacement from the copies at or below tier 3 (nobody holds any yet).
+        let copies = |t: u8| g.cfg.pool_copies_by_tier[t as usize - 1] as f32;
+        let all: f32 = g.universe.iter().map(|&c| db().get(c).tier).filter(|&t| (1..=3).contains(&t)).map(copies).sum();
+        let none: f32 = (0..4).map(|i| (all - copies(3) - i as f32) / (all - i as f32)).product();
+        assert!((facts(&g, &[own])[0] - (1.0 - none)).abs() < 1e-5);
+        // A core card of a tribe that is not in this lobby is not one to wait for.
+        let absent = (0..db().len()).map(|i| CardId(i as u32)).find(|&c| {
+            let d = db().get(c);
+            d.pools.minion && d.tier == 2 && !d.races.is_none() && !d.races.intersects(g.lobby_races) && !g.universe.contains(&c)
+        });
+        let c = Comp { core: vec![absent.unwrap()], ..Default::default() };
+        assert!(!c.wants(&g, 0) && !c.possible(&g, 0) && c.missing(&g, 0).next().is_none());
+        let c = Comp { core: vec![own], ..Default::default() };
+        assert!(c.wants(&g, 0) && c.possible(&g, 0));
+        // A core card Magnetized onto a minion is still owned.
+        let (magnet, host) = (db().find("BG32_172").unwrap(), db().find("BG26_146").unwrap());
+        let c = Comp { core: vec![magnet], ..Default::default() };
+        let mut h = g.clone();
+        assert!(!owned(&h, 0, magnet));
+        let mut m = hsbg_engine::state::Minion::new(h.alloc_eid(), host);
+        m.attached.push(magnet);
+        h.players[0].board.push(m);
+        assert!(owned(&h, 0, magnet) && c.missing(&h, 0).next().is_none());
+        // The last tier has no next one.
+        g.players[0].tier = g.cfg.max_regular_tier;
+        let f = facts(&g, &[far]);
+        assert_eq!(f[0], f[1]);
     }
 }

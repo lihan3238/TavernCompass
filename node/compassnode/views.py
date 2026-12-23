@@ -7,7 +7,7 @@ from __future__ import annotations
 from taverncompass import cards, ratings
 from taverncompass.commons import items as it
 from taverncompass.events import RACE_ZH
-from taverncompass.guides import parse
+from taverncompass.guides import parse, review
 from taverncompass.guides import split as split_guides
 
 from . import insight
@@ -136,7 +136,7 @@ def check(text: str, author: str, license: str) -> dict:
     return {"error": error, "name": c.name, "tribes": [RACE_ZH.get(t, t) for t in c.tribes],
             "core": [(n, tiers.get(n, 0)) for n in c.core], "extra": [(n, tiers.get(n, 0)) for n in c.extra],
             "heroes": [cards.name_of(h) for h in c.heroes], "unknown": c.unknown,
-            "completeness": sum(w for ok, w, _ in parts if ok), "hints": [h for ok, _, h in parts if not ok]}
+            "completeness": sum(w for ok, w, _ in parts if ok), "hints": review(c)[1] + [h for ok, _, h in parts if not ok]}
 
 
 def card_list(db: Db, tier: int = 0) -> dict:

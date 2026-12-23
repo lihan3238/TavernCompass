@@ -8,7 +8,6 @@ from types import SimpleNamespace
 
 from taverncompass import cards, ratings, share
 from taverncompass.guides import GuideBook, parse
-from taverncompass.panels import ingame
 
 POOL = [(cid, name) for cid, name, kind, *_ in cards.pool() if kind == "MINION"]
 A, B, FILL = POOL[:4], POOL[4:8], POOL[20:27]  # two comps' core cards, and cards the first two do not use
@@ -52,8 +51,8 @@ class RatingTest(unittest.TestCase):
         self.assertEqual([ratings.tier(d) for d in (-0.7, -0.5, -0.3, 0, 0.3, 0.5)], ["T0", "T0", "T1", "T2", "T3", "T4"])
         self.assertEqual(ratings.text(None, "T1"), "T1")  # no data: the author's
         self.assertEqual(ratings.text({"tier": None, "games": 4}, "T1"), "T1")
-        self.assertEqual(ratings.text({"tier": "T2", "firm": False, "games": 22}, "T1"), "T2? 22局")
-        self.assertEqual(ratings.text({"tier": "T0", "firm": True, "games": 64}, ""), "T0 64局")
+        self.assertEqual(ratings.text({"tier": "T2", "firm": False, "games": 22}, "T1"), "T1")  # tentative: the author's still
+        self.assertEqual(ratings.text({"tier": "T0", "firm": True, "games": 64}, ""), "T0")
 
     def test_survivors_are_not_a_good_comp(self):
         """A comp only the last three players reach (turn 12) has completed boards that place
@@ -208,6 +207,7 @@ class OverlayTest(unittest.TestCase):
         self.assertEqual(share.boards_of(combats), ({"6": ["a"], "8": ["c"]}, {3: {"6": ["b"]}}))
 
     def test_panel_shows_the_learned_tier(self):
+        from .test_guides import block
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "测试.txt").write_text(GUIDES, encoding="utf-8")
             path = Path(d) / "comp_ratings.json"
@@ -218,15 +218,20 @@ class OverlayTest(unittest.TestCase):
             from taverncompass import events as ev
             g = ev.BgGame()
             g.owned = [A[0][1]]
-            self.assertIn("晚成  1/4  T1", ingame.guide_block(g, book.matches([], g.owned)).text())  # the author's
+            self.assertIn("晚成  1/4  T1", block(g, book.matches([], g.owned)).text())  # the author's
             path.write_text(json.dumps({late.id: {"tier": "T3", "firm": False, "games": 21, "delta": 0.3}}),
                             encoding="utf-8")
             self.assertTrue(book.refresh())  # the ratings file changed
-            late = next(c for c in book.comps if c.name == "晚成")
-            self.assertIn("晚成  1/4  T3? 21局", ingame.guide_block(g, book.matches([], g.owned)).text())
+            # Tentative: still the author's.
+            self.assertIn("晚成  1/4  T1", block(g, book.matches([], g.owned)).text())
+            path.write_text(json.dumps({late.id: {"tier": "T3", "firm": True, "games": 121, "delta": 0.3}}),
+                            encoding="utf-8")
+            self.assertTrue(book.refresh())
+            self.assertIn("晚成  1/4  T3", block(g, book.matches([], g.owned)).text())
 
     def test_retired_guides(self):
         """A retired community guide is not offered; the player's own are, after the others, with why."""
+        from .test_guides import block
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "社区").mkdir()
             (Path(d) / "测试.txt").write_text(GUIDES, encoding="utf-8")
@@ -244,12 +249,10 @@ class OverlayTest(unittest.TestCase):
             book.refresh()
             self.assertEqual(sorted(c.name for c in book.comps), ["早成", "晚成", "社区早成"])
             from taverncompass import events as ev
-            from taverncompass.panels import between
             g = ev.BgGame()
             g.owned = [A[0][1], B[0][1]]
             self.assertEqual([m.comp.name for m in book.matches([], g.owned, limit=None)], ["早成", "社区早成", "晚成"])
-            self.assertIn("晚成  1/4  偏弱", ingame.guide_block(g, book.matches([], g.owned, limit=None), guide=(None, True)).text())
-            self.assertIn("自己的淘汰 1  晚成 偏弱", " ".join(c.text for c in between.guide_status(book)))
+            self.assertIn("晚成  1/4  偏弱", block(g, book.matches([], g.owned, limit=None), listing=True).text())
 
 
 if __name__ == "__main__":

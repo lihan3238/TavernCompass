@@ -93,8 +93,22 @@ def _side_input(game: Game, hero, minions, ctrl, tier, deity_ent=None, deity_dbf
     return out
 
 
+def _merged(e) -> str:
+    """The Magnetic minion merged into another that this enchantment is ("" for any other): the game
+    marks it MAGNETIC, with the minion's dbf id in tag 1489. Not every one is "<card>e", and "<card>e3"
+    can be what the minion itself does."""
+    return cards.name_of_dbf(_dbf(e, "1489")) if e.tag("MAGNETIC") == "1" else ""
+
+
+def _own_effect(e) -> bool:
+    """An enchantment a Magnetic minion's own effect made, which the simulator would take for a copy merged in."""
+    base = e.card_id.rstrip("0123456789")
+    return base.endswith("e") and cards.is_magnetic(base[:-1]) and e.tag("MAGNETIC") != "1"
+
+
 def _minion_input(e, ench=()) -> dict:
     """A minion as the simulator takes it; `ench`: its enchantment entities."""
+    ench = [x for x in ench if not _own_effect(x)]
     m = {"card": e.card_id, "atk": _num(e, "ATK"), "hp": _num(e, "HEALTH") - _num(e, "DAMAGE"),
          "max_hp": _num(e, "HEALTH"), "golden": _golden(e), "tier": _num(e, "TECH_LEVEL"),
          "kw": {k: int(v) for k in COMBAT_KEYWORDS if (v := e.tag(k, "0")).isdigit() and v != "0"}}
@@ -419,6 +433,7 @@ class Tracker:
             self._counters_changed = True
         self._track_minion(e)
         self._track_deity(e)
+        self._ours_changed(game, e)
         ho = bg.hero_offer
         if ho is not None and not ho.picked and e.id in ho.entity_ids:
             # a reroll replaces the card of an offered hero entity in place
@@ -482,6 +497,7 @@ class Tracker:
                 self._out[-1].at_start = copy.deepcopy(bg)
                 self._load_into = [bg.combats[bg.turn], self._out[-1].at_start.combats[bg.turn]] if fresh else []
             return
+        self._ours_changed(game, e)
         if tag in ("ZONE", "CONTROLLER", "CARDTYPE"):
             self._track_minion(e)
             self._track_deity(e)
@@ -630,6 +646,9 @@ class Tracker:
         me = self._my_side(game)
         me.pop("hand", None)
         me["hero"] = ev.base_hero_id(me["hero"])  # skins are their hero
+        for m, e in zip(me["minions"], (e for e in _play_minions(game) if e.tag("CONTROLLER") == pid)):
+            if e.tag("INTERACTABLE_OBJECT") == "0":  # its Activate is used up until next turn
+                m["used"] = 1
         enchants: dict = {}
         for e in game.in_play.values():
             if e.tag("CARDTYPE") == "ENCHANTMENT":
@@ -662,7 +681,7 @@ class Tracker:
         last = bg.turns.get(bg.turn - 1)
         n = lambda tag: _num(pe, tag)  # noqa: E731
         snap = {"turn": bg.turn, "tribes": bg.lobby_races, "me": me,
-                "hand": [card(e) for e in hand],
+                "hand": [dict(card(e), **({"locked": 1} if e.tag("LITERALLY_UNPLAYABLE") == "1" else {})) for e in hand],  # chained until next turn
                 "shop": [dict(card(e), frozen=e.tag("FROZEN") == "1", **({"cost": price[str(e.id)]} if str(e.id) in price else {}))
                          for e in shop],
                 "gold": max(0, n("RESOURCES") + n("TEMP_RESOURCES") - n("RESOURCES_USED")),
@@ -705,7 +724,10 @@ class Tracker:
     def _damage_cap(self, ge):
         cap = ge.tag("BACON_COMBAT_DAMAGE_CAP", "")
         on = ge.tag("BACON_COMBAT_DAMAGE_CAP_ENABLED", "1") != "0"
-        self.game.damage_cap = int(cap) if on and cap.isdigit() and int(cap) > 0 else None
+        cap = int(cap) if on and cap.isdigit() and int(cap) > 0 else None
+        if cap != self.game.damage_cap:
+            self.game.damage_cap = cap
+            self._emit(ev.BoardChanged)
 
     def _combat_hero(self, game: Game, e):
         """The opponent's hero copy put in play for a combat (Kel'Thuzad for a dead seat's board)
@@ -773,6 +795,12 @@ class Tracker:
         and handed over before the boards are placed, so the newest one it controls now."""
         return max((e for e in self._deities.values() if e.tag("CONTROLLER") == ctrl), key=lambda e: e.id, default=None)
 
+    def _ours_changed(self, game, e):
+        """Anything of ours can change what is shown or simulated: stats, keywords, a card turned
+        golden, health, an enchantment that comes in a later batch than the Magnetic minion it was."""
+        if e.tag("CONTROLLER") == str(game.local_player_id):
+            self._board_changed = True
+
     def _track_minion(self, e):
         """Minions in play or hand, the Tavern spells in the shop (they take a shop slot too) and
         the spells in hand."""
@@ -811,18 +839,17 @@ class Tracker:
             elif shop_phase and e.tag("ZONE") == "PLAY":
                 shop.append(name)
                 slots.append(name)
-        for e in game.in_play.values():  # a Magnetic minion merged into ours: its enchantment "<card>e"
-            if e.tag("ATTACHED") in ours and e.card_id.endswith("e") and cards.is_magnetic(e.card_id[:-1]):
-                owned.append(cards.name_of(e.card_id[:-1]))
+        merged = [n for e in game.in_play.values() if e.tag("ATTACHED") in ours and (n := _merged(e))]
+        owned += merged
         hero = self._local_hero(game)
         health, armor = self._hp(hero), (_num(hero, "ARMOR") if hero is not None else 0)
         # slots: the shop row left to right, spells included (where a card is marked). It changes alone
         # when a Tavern spell comes after the minions: the marks must follow, or they slide off.
-        now = (owned, golden, shop, slots, board, health, armor)
-        if now != (bg.owned, bg.golden, bg.shop, bg.shop_slots, bg.my_board, bg.health, bg.armor):
-            bg.owned, bg.golden, bg.shop, bg.shop_slots, bg.my_board, bg.health, bg.armor = now
-            if shop_phase:
-                bg.my_side = self._my_side(game)  # what a combat simulator takes, see sim.py
+        now = (owned, golden, merged, shop, slots, board, health, armor)
+        side = self._my_side(game) if shop_phase else bg.my_side  # what a combat simulator takes, see sim.py
+        if side != bg.my_side or now != (bg.owned, bg.golden, bg.merged, bg.shop, bg.shop_slots, bg.my_board, bg.health, bg.armor):
+            bg.owned, bg.golden, bg.merged, bg.shop, bg.shop_slots, bg.my_board, bg.health, bg.armor = now
+            bg.my_side = side
             self._emit(ev.BoardChanged)
 
     @staticmethod

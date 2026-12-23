@@ -13,12 +13,12 @@
 use hsbg_engine::Game;
 use hsbg_engine::actions::{A_CANCEL, A_END, A_FREEZE, A_MOVE, A_REFRESH, A_UPGRADE, Action, N_ACTIONS};
 use hsbg_engine::cards::{CardId, db};
-use hsbg_engine::obs::observe;
 use hsbg_engine::rng::Rng;
 use hsbg_engine::state::{Item, Pending};
 use hsbg_engine::types::Kw;
 use serde_json::{Value, json};
 
+use crate::comp::{Comp, observe};
 use crate::recruit::{Built, Snapshot, build};
 
 /// What the network may choose (ai/arena `net_mask`): no moves, no backing out of a target.
@@ -147,7 +147,7 @@ fn finish(b: &Built, a: &Value, first: usize, seed: u64) -> Result<Done, &'stati
         if !mask[x] {
             return Err("illegal in the engine");
         }
-        steps.push((observe(&g, 0), mask, x));
+        steps.push((observe(&g, 0, Some(&Comp::pace())), mask, x));
         if g.apply_index(0, x).is_err() {
             return Err("refused by the engine");
         }

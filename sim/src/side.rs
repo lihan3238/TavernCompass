@@ -7,7 +7,7 @@ use hsbg_engine::actions::Action;
 use hsbg_engine::cards::{CardId, CardKind, db};
 use hsbg_engine::engine::{Place, apply_bonuses_at};
 use hsbg_engine::script::{Shown, script};
-use hsbg_engine::state::{DeityState, HandCard, HeroPowerState, Item, Minion};
+use hsbg_engine::state::{DeityState, HandCard, HeroPowerState, Item, Minion, SummonDr};
 use hsbg_engine::types::Kw;
 use hsbg_engine::{Game, RulesConfig};
 use serde::Deserialize;
@@ -38,6 +38,9 @@ pub struct MinionIn {
     /// engine's card data follows); it counts in the damage a winner deals. 0: the engine's.
     #[serde(default)]
     pub tier: u8,
+    /// 1: its Activate was used this turn.
+    #[serde(default)]
+    pub used: u8,
 }
 
 #[derive(Deserialize)]
@@ -238,10 +241,29 @@ fn counter_for(g: &mut Game, p: usize, x: &Minion, data: &[i32], set: fn(&mut Mi
     })
 }
 
+/// Set the counter of player `p`'s power `card` so that it shows the logged numbers (`data`), each in
+/// its slot: Ozumat's Tentacle is 2/2 and grows with each minion sold (2026-12-23: every power but
+/// Broodmother's fought as if new). As it was when no counter shows them.
+fn power_counter(g: &mut Game, p: usize, card: CardId, data: &[i32]) {
+    let Some(f) = script(card).and_then(|s| s.shown) else { return };
+    let was = g.players[p].power_of_mut(card).map_or(0, |h| h.counter);
+    let fits = |k: i32, g: &mut Game| {
+        if let Some(h) = g.players[p].power_of_mut(card) {
+            h.counter = k;
+        }
+        let v = g.with_recruit(p, |c| f(c, &Shown { side: 0, card, golden: false, minion: None, data: 0 }));
+        data.iter().enumerate().all(|(i, d)| *d == 0 || v.get(i) == Some(d))
+    };
+    if !std::iter::once(was).chain(0..=2000).any(|k| fits(k, g)) {
+        fits(was, g);
+    }
+}
+
 /// The minion `m` describes, for player `p`'s `place` (Board also for one summoned in combat).
 pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, place: Place, unknown: &mut Vec<String>, unmatched: &mut Vec<String>) -> Option<Minion> {
     let card = find(&m.card, unknown)?;
     let mut x = g.with_recruit(p, |c| c.new_minion(0, card));
+    x.activations = m.used;
     for (i, e) in m.ench.iter().enumerate() {
         if let Some(a) = attachment(e) {
             let n = (m.ench_data.get(i).copied().unwrap_or(0), m.ench_data2.get(i).copied().unwrap_or(0));
@@ -251,6 +273,13 @@ pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, place: Place, unknown:
         }
         for a in upgrades(e, m.ench_data.get(i).copied().unwrap_or(0)) {
             x.attach(a, 0);
+        }
+        // "Deathrattle: Summon a (Golden) Timewarped Nightmare", given by one: the game marks it with the
+        // enchantment of Recurring Nightmare, which is not in the pool now.
+        if let Some(golden) = ["BG26_055e", "BG26_055_Ge"].iter().position(|k| *k == e.as_str()) {
+            if let Some(card) = db().find(["BG37_Giant_822", "BG37_Giant_822_G"][golden]) {
+                x.summon_dr.push(SummonDr { card, n: 1, ..Default::default() });
+            }
         }
     }
     if !m.data.is_empty() {
@@ -309,6 +338,8 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
             let set = POWER_DATA.iter().find(|(k, _)| *k == id).map(|(_, f)| f);
             if let (Some(f), Some(d), Some(h)) = (set, s.power_data.get(hp), g.players[p].power_of_mut(c)) {
                 f(h, d);
+            } else if let Some(d) = s.power_data.get(hp).filter(|_| choice == 0 && AIMED.iter().all(|(k, _)| *k != id)) {
+                power_counter(g, p, c, d);
             }
         }
     }

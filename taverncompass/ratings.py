@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import gc
 import math
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from itertools import combinations
@@ -133,13 +134,14 @@ class Rating:
 
 
 def text(rating: dict | None, author: str = "") -> str:
-    """What a panel shows: why a guide was retired ("偏弱"), else the learned tier with its games
-    ("T1 37局", "T1? 22局" while tentative), else the author's own rating."""
+    """What a panel shows: why a guide was retired ("偏弱"), else the learned tier once it is firm,
+    else the author's own when it is a tier too ("待验证" and the like say nothing to a player).
+    The games behind a tier are in --stats."""
     if rating and rating.get("status") == "retired":
         return SHORT.get(rating.get("reason"), "淘汰")
-    if rating and rating.get("tier"):
-        return f"{rating['tier']}{'' if rating.get('firm') else '?'} {rating['games']}局"
-    return author
+    if rating and rating.get("tier") and rating.get("firm"):
+        return rating["tier"]
+    return author if re.fullmatch(r"[Tt]\d", author or "") else ""
 
 
 # --- seats -----------------------------------------------------------------------------------------

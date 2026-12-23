@@ -11,7 +11,6 @@ from .session import Session
 
 # The windows' keys in config.json (position: key + "x", "y", "bottom"); "" is the main window.
 WINDOW_KEYS = ("", "lobby_", "tiers_", "banner_", "guide_", "hover_")
-LAYOUT = 2  # windows placed by layout.spot; positions saved before it belong to another design
 
 
 def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, leave=None):
@@ -29,10 +28,6 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
             for k in ("x", "y", "bottom"):
                 cfg.pop(key + k, None)
 
-    if cfg.get("layout") != LAYOUT:  # a new layout: windows go to their new places
-        forget_positions()
-        cfg["layout"] = LAYOUT
-        save_config(cfg)
     root = tk.Tk()
     # Windows is shutting down (Tk turns WM_QUERYENDSESSION into this): end as the menu's 退出 does, so
     # a version on trial is not taken for one that crashed and never fetched again.
@@ -114,10 +109,10 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
         if session.advisor is not None:
             rows.append(("出牌建议", cfg.get("advise", True), toggle_advice))
         if session.planner is not None:
-            rows.append(("本局推演", cfg.get("plan", True), toggle_plan))
+            rows.append(("推荐阵容", cfg.get("plan", True), toggle_plan))
         rows += [("指头像看阵容", cfg.get("hover_boards", True), toggle_hover),
                  ("指卡名看卡图", cfg.get("card_art", True), toggle_art),
-                 ("读内存取种族和分数", cfg.get("read_memory", True), toggle_memory)]
+                 ("自动识别种族和分数", cfg.get("read_memory", True), toggle_memory)]
         if leave is not None:
             rows.append(("随炉石自动开关", cfg.get(follow.FOLLOW, True), toggle_follow))
         rows = [(label, on, switch(toggle)) for label, on, toggle in rows]

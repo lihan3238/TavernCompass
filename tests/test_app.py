@@ -38,7 +38,6 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(heroes["厨师曲奇"][1:], (1.0, 1.0))
 
     def test_rating_survives_a_reread(self):
-        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 1)
         self.store.record(self.g1)
         self.store.set_rating("1474019145", 4569, 4500)
         self.store.record(self.g1)  # the log read again: the rating HDT wrote stays
@@ -65,7 +64,7 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(self.store.session(now + 3 * 3600), [])  # a break of more than 2 hours: a new session
         self.store.set_rating("1474019145", 4569, 4500)
         self.store.set_rating("1503672337", 4500, 4601)
-        text = between.waiting("s", session=self.store.session(now)).text()
+        text = between.waiting(session=self.store.session(now)).text()
         self.assertIn("本次 2 局  均 4.5 名  4569→4601  +32", text)
         self.assertIn("厨师曲奇 第 1 名 +101 机械", text)
         self.assertNotIn("金", text)
@@ -73,15 +72,15 @@ class StoreTest(unittest.TestCase):
         rows = between.session_rows(many, None)
         self.assertTrue(rows[0][0].text.startswith("本次 10 局"))  # the totals count every game
         self.assertEqual([r[0].action for r in rows[1:9]], [f"game:{i}" for i in range(8)])  # the newest 8
-        self.assertEqual(rows[-1][0].text, "更早的 2 局没列出")
-        opened = between.waiting("s", session=self.store.session(now), shown="1503672337").text()
+        self.assertEqual(rows[-1][0].text, "还有 2 局")
+        opened = between.waiting(session=self.store.session(now), shown="1503672337").text()
         self.assertGreater(opened.count("|"), text.count("|") + 5)  # the final board, a minion a line
         picks = {r[1]: r for r in self.store.per_pick()}
         self.assertEqual(len(picks), 5)
         self.assertEqual(picks["BG34_Giant_041"][:4], ("timewarp", "BG34_Giant_041", 1, 8.0))
         self.assertEqual(self.store.ratings(), [4500, 4601])
         self.assertEqual(base.sparkline([4500, 4601, 4550]), "▁█▄")
-        self.assertIn("分数 4601 ▁█", between.waiting("s", rating=4601, ratings=self.store.ratings()).text())
+        self.assertIn("分数 4601 ▁█", between.waiting(rating=4601, ratings=self.store.ratings()).text())
 
     def test_tribe_records(self):
         self.store.record(self.g1)
@@ -160,13 +159,13 @@ class ViewTest(unittest.TestCase):
         from taverncompass.stats import HeroStat
         offer = ev.Offer("hero", 1, [("A", "甲"), ("B", "乙"), ("C", "丙"), ("D", "丁")], locked={"A"})
         ext = {"A": HeroStat(3.0), "B": HeroStat(4.6), "C": HeroStat(3.8)}
-        p = hero.hero_offer(offer, ext, "src")
+        p = hero.hero_offer(offer, ext)
         self.assertEqual([r[0].text for r in p.rows], ["丙", "乙", "丁", "甲 锁"])
         self.assertEqual(p.header, ["英雄", "均名", "前四", "选取"])  # no record of your own: that is history
         self.assertEqual(p.rows[0][1].style, "good")
         self.assertEqual(p.rows[1][1].style, "bad")
         self.assertEqual(p.rows[3][0].style, "dim")
-        self.assertEqual(hero.hero_offer(offer, {}, "src").rows, [])  # no numbers: the game shows the names
+        self.assertEqual(hero.hero_offer(offer, {}).rows, [])  # no numbers: the game shows the names
 
     def test_in_game_tribe_tabs_only_to_complete_them(self):
         g = ev.BgGame(hero_name="玛维", turn=1, tier=1, placement=5)
@@ -299,7 +298,7 @@ class ViewTest(unittest.TestCase):
         g.confirmed_races = {"BEAST", "DRAGON", "MECHANICAL", "PIRATE", "QUILBOAR"}
         self.assertEqual(tiers.tier_table(g, 6).text().count("空军上将罗杰斯"), 1)
         self.assertIn("空军上将罗杰斯", both)
-        self.assertIn("种族未定", tiers.tier_table(ev.BgGame(hero_card="H", races=Counter(BEAST=3)), 1).footer[-1].text)
+        self.assertIn("种族待定", tiers.tier_table(ev.BgGame(hero_card="H", races=Counter(BEAST=3)), 1).footer[-1].text)
 
 
 class SessionTest(unittest.TestCase):

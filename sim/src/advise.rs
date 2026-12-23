@@ -17,13 +17,12 @@
 use std::time::Instant;
 
 use hsbg_engine::actions::{A_CANCEL, A_END, A_MOVE, Action, N_BOARD};
-use hsbg_engine::obs::observe;
 use hsbg_engine::Game;
 use hsbg_engine::rng::Rng;
 use hsbg_engine::state::{Item, Pending};
 use serde_json::{Value, json};
 
-use crate::comp::Comp;
+use crate::comp::{Comp, observe};
 use crate::net::{Input, Net};
 use crate::recruit::Built;
 
@@ -101,7 +100,7 @@ fn run(net: &Net, jobs: &mut [Job], comp: Option<&Comp>) -> usize {
             return evals;
         }
         if !end.is_empty() {
-            let obs: Vec<_> = end.iter().map(|&i| observe(&jobs[i].g, 0)).collect();
+            let obs: Vec<_> = end.iter().map(|&i| observe(&jobs[i].g, 0, comp)).collect();
             let xs: Vec<Input> = obs.iter().map(|o| Input { floats: &o.floats, cards: &o.cards, legal: None }).collect();
             for (k, out) in net.forward(&xs, false).into_iter().enumerate() {
                 jobs[end[k]].value = Some(out.value);
@@ -109,7 +108,7 @@ fn run(net: &Net, jobs: &mut [Job], comp: Option<&Comp>) -> usize {
             evals += end.len();
         }
         if !step.is_empty() {
-            let obs: Vec<_> = step.iter().map(|&i| observe(&jobs[i].g, 0)).collect();
+            let obs: Vec<_> = step.iter().map(|&i| observe(&jobs[i].g, 0, comp)).collect();
             let masks: Vec<_> = step.iter().map(|&i| legal(&jobs[i].g)).collect();
             let xs: Vec<Input> =
                 obs.iter().zip(&masks).map(|(o, m)| Input { floats: &o.floats, cards: &o.cards, legal: Some(m) }).collect();
@@ -222,7 +221,7 @@ pub fn advise(net: &Net, b: &Built, budget: &Budget) -> Value {
     let t0 = Instant::now();
     let g = &b.game;
     let mask = legal(g);
-    let o = observe(g, 0);
+    let o = observe(g, 0, budget.comp.as_ref());
     let mut root = net.forward(&[Input { floats: &o.floats, cards: &o.cards, legal: Some(&mask) }], true).remove(0);
     if let Some(c) = &budget.comp {
         c.bias(g, 0, &mut root.logits, &mask);

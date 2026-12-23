@@ -22,7 +22,7 @@ from .gamelog import Keeper
 from .guides import GuideBook
 from .hdt import HdtResults
 from .logwatch import Tail, find_hs_dir, fix_log_config, log_config_problem
-from .report import print_stats
+from .report import print_guides, print_stats
 from .session import Session
 from .stats import ChainStats, JsonFileStats
 from .store import Store
@@ -81,8 +81,12 @@ def main(argv=None):
         fix_log_config(find_hs_dir(args.hs_dir or cfg.get("hs_dir")))
         return 0
     store = Store(APP_DIR / "games.sqlite")
+    guide_dir = Path(cfg.get("guides_dir", APP_DIR / "guides"))
+    builtin = Path(__file__).resolve().parent.parent / "guides"  # beside the package
     if args.stats:
-        return print_stats(store)
+        code = print_stats(store)
+        print_guides(GuideBook(guide_dir, builtin=builtin, ratings_path=APP_DIR / COMP_RATINGS))
+        return code
     if args.share_preview:
         from .share import SETTLE, game_record
         for stream in (sys.stdout, sys.stderr):  # a redirected Windows stream would escape the Chinese
@@ -109,8 +113,6 @@ def main(argv=None):
         return 0
     stats = ChainStats([JsonFileStats(Path(cfg.get("stats_file", APP_DIR / "hero_stats.json"))),
                         JsonFileStats(APP_DIR / COMMUNITY_STATS)])
-    guide_dir = Path(cfg.get("guides_dir", APP_DIR / "guides"))
-    builtin = Path(__file__).resolve().parent.parent / "guides"  # beside the package
     guides = GuideBook(guide_dir, builtin=builtin, ratings_path=APP_DIR / COMP_RATINGS)
     guides.write_howto()
 
@@ -161,8 +163,8 @@ def main(argv=None):
             notice.append("以后随炉石自动开关  右键可关")
             cfg[follow.FOLLOW] = True
             save_config(cfg)
-        if cfg.get(follow.FOLLOW, True) and not follow.waiter_running():  # started otherwise (by an older
-            follow.start_waiter()  # launcher's update restart, say): from now on there is one
+        if cfg.get(follow.FOLLOW, True) and not follow.waiter_running():  # started by hand
+            follow.start_waiter()
     watcher = memory.Watcher().start() if memory.IS_WIN and cfg.get("read_memory", True) else None
     session = Session(store, stats, trace_path=args.trace, problem=problem, hdt=HdtResults(cfg.get("hdt_results")),
                       guides=guides, odds=odds, memory=watcher, advisor=advisor, planner=planner,

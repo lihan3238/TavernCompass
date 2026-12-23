@@ -164,10 +164,6 @@ class ItemStore:
         self.fresh_for = 0.0  # seconds a cached result stands even if the data has changed since
         self.db.execute("PRAGMA journal_mode = WAL")
         self.db.executescript(SCHEMA)
-        have = {r[1] for r in self.db.execute("PRAGMA table_info(peers)")}
-        for col, decl in (("ok", "TEXT"), ("auto", "INTEGER NOT NULL DEFAULT 0")):
-            if col not in have:  # a store made before the column
-                self.db.execute(f"ALTER TABLE peers ADD COLUMN {col} {decl}")
         self.db.commit()
         # Changes by any connection (another thread, another process) show in this one's data_version
         self._watch = sqlite3.connect(self.path, timeout=30, check_same_thread=False)

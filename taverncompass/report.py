@@ -1,10 +1,28 @@
 """python -m taverncompass --stats: your recorded results, printed as tables."""
 from __future__ import annotations
 
-from . import cards
+from . import cards, ratings
 from . import events as ev
 from .panels import ingame
 from .store import Store
+
+
+def print_guides(book) -> None:
+    """The imported guides: how many, what the ratings say of them, and what in the files needs fixing
+    (for who writes them: the overlay says nothing of this)."""
+    if not book.comps and not book.errors:
+        return
+    print(f"\n攻略 {len(book.comps)} 篇")
+    for c in book.comps:
+        r = c.learned or {}
+        if r.get("status") == "retired":
+            print(f"  {c.name}：已淘汰（{ratings.text(r)}）")
+        elif r.get("tier"):
+            print(f"  {c.name}：{r['tier']}，{r['games']} 局{'' if r.get('firm') else '，初步'}")
+        if c.unmatched():
+            print(f"  {c.name}：认不出 {'、'.join(c.unmatched())}")
+    for e in book.errors:
+        print(f"  {e}")
 
 
 def print_stats(store: Store) -> int:

@@ -10,7 +10,9 @@
 use std::path::Path;
 
 use hsbg_engine::actions::{A_BUY, A_CHOOSE, A_MAGNETIZE, A_PLAY, A_SELL, N_ACTIONS, N_BOARD, N_CHOICE, N_HAND, N_POWERS, N_SHOP};
-use hsbg_engine::obs::{GLOBAL_F, ITEM_F, MINION_F, N_OPP, N_QUESTS, N_SECRETS, OBS_CARDS, OBS_FLOATS, OPP_F, PENDING_KINDS, QUEST_F};
+use hsbg_engine::obs::{GLOBAL_F, ITEM_F, MINION_F, N_OPP, N_QUESTS, N_SECRETS, OPP_F, PENDING_KINDS, QUEST_F};
+
+use crate::comp::{GOAL_C, GOAL_G, NET_CARDS, NET_FLOATS};
 
 /// Token order: player, owned, board, hand, shop, choice options, opponents.
 pub const N_TOKENS: usize = 2 + N_BOARD + N_HAND + N_SHOP + N_CHOICE + N_OPP;
@@ -28,6 +30,11 @@ const F_SHOP: usize = F_HAND + N_HAND * ITEM_F;
 const F_CHOICE: usize = F_SHOP + N_SHOP * ITEM_F;
 const F_OPP: usize = F_CHOICE + N_CHOICE * ITEM_F;
 const F_OPP_BOARD: usize = F_OPP + N_OPP * OPP_F;
+// What comp.rs observe adds: each card's worth, copies owned of it, numbers, the missing core cards.
+const F_WORTH: usize = hsbg_engine::obs::OBS_FLOATS;
+const F_COPIES: usize = F_WORTH + T_OPP - T_BOARD;
+const F_GOAL: usize = F_COPIES + T_OPP - T_BOARD;
+const C_GOAL: usize = hsbg_engine::obs::OBS_CARDS;
 const C_PLAYER: usize = 1 + N_POWERS + 2;
 const C_OWNED: usize = C_PLAYER;
 const C_BOARD: usize = C_OWNED + 3 * N_QUESTS + N_SECRETS;
@@ -160,6 +167,12 @@ pub struct Net {
     minion: Lin,
     item: Lin,
     opp: Lin,
+    goal: Lin,
+    goal_card: Lin,
+    /// Added to a card's token for each unit of its worth to the comp played by.
+    worth: Vec<f32>,
+    /// The same for each normal copy owned of it.
+    copies: Vec<f32>,
     ob1: Lin,
     ob2: Lin,
     slot: Vec<f32>,
@@ -277,6 +290,10 @@ impl Net {
             minion: t.lin("minion", d, MINION_F, true)?,
             item: t.lin("item", d, ITEM_F, true)?,
             opp: t.lin("opp", d, OPP_F, true)?,
+            goal: t.lin("goal", d, GOAL_G, true)?,
+            goal_card: t.lin("goal_card", d, d, false)?,
+            worth: t.get("worth", &[d])?,
+            copies: t.get("copies", &[d])?,
             ob1: t.lin("opp_board.0", d, MINION_F, true)?,
             ob2: t.lin("opp_board.2", d, d, true)?,
             slot: t.get("slot", &[N_TOKENS, d])?,
@@ -356,6 +373,7 @@ impl Net {
                 self.rows.push(r);
             }
         }
+        let (mut goal, mut goal_cards) = (Group::default(), vec![]);
         let (mut glob, mut minion, mut item, mut opp, mut ob) = <(Group, Group, Group, Group, Group)>::default();
         let mut ob_cards = vec![];
         for (s, x) in xs.iter().enumerate() {
@@ -364,9 +382,21 @@ impl Net {
                 let r = start[s] + i;
                 let row = &mut h[r * d..(r + 1) * d];
                 row.copy_from_slice(&self.slot[t * d..(t + 1) * d]);
+                if (T_BOARD..T_OPP).contains(&t) {
+                    for (at, add) in [(F_WORTH, &self.worth), (F_COPIES, &self.copies)] {
+                        let w = symlog(f[at + t - T_BOARD]);
+                        if w != 0.0 {
+                            row.iter_mut().zip(add).for_each(|(a, b)| *a += w * b);
+                        }
+                    }
+                }
                 match t {
                     0 => {
                         glob.add(&f[..G_IN], r);
+                        goal.add(&f[F_GOAL..F_GOAL + GOAL_G], r);
+                        let mut sum = vec![0.0; d];
+                        c[C_GOAL..C_GOAL + GOAL_C].iter().filter(|&&k| k > 0).for_each(|&k| self.emb(k, &mut sum));
+                        goal_cards.extend(sum);
                         c[..C_PLAYER].iter().for_each(|&k| self.emb(k, row));
                     }
                     1 => c[C_OWNED..C_BOARD].iter().chain(&c[C_TRINKETS..C_OPP]).for_each(|&k| self.emb(k, row)),
@@ -400,7 +430,11 @@ impl Net {
                 }
             }
         }
-        for (g, lin) in [(&glob, &self.glob), (&minion, &self.minion), (&item, &self.item), (&opp, &self.opp)] {
+        let y = self.goal_card.rows(&goal_cards, goal.rows.len());
+        for (k, &r) in goal.rows.iter().enumerate() {
+            h[r * d..(r + 1) * d].iter_mut().zip(&y[k * d..(k + 1) * d]).for_each(|(a, b)| *a += b);
+        }
+        for (g, lin) in [(&goal, &self.goal), (&glob, &self.glob), (&minion, &self.minion), (&item, &self.item), (&opp, &self.opp)] {
             let y = lin.rows(&g.x, g.rows.len());
             for (k, &r) in g.rows.iter().enumerate() {
                 h[r * d..(r + 1) * d].iter_mut().zip(&y[k * d..(k + 1) * d]).for_each(|(a, b)| *a += b);
@@ -425,7 +459,7 @@ impl Net {
         let mut keeps = vec![];
         let mut start = vec![0usize];
         for x in xs {
-            debug_assert!(x.floats.len() == OBS_FLOATS && x.cards.len() == OBS_CARDS);
+            debug_assert!(x.floats.len() == NET_FLOATS && x.cards.len() == NET_CARDS);
             let (t, k) = Net::tokens(x, policy);
             start.push(start.last().unwrap() + t.len());
             toks.push(t);

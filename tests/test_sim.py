@@ -418,6 +418,39 @@ class BgsimTest(unittest.TestCase):
         self.assertEqual([d for d, k in enumerate(ans["dmg_win"]) if k], [3])  # tier 2 + a tier-1 minion
         self.assertEqual([d for d, k in enumerate(ans["dmg_loss"]) if k], [2])  # tier 1 + a tier-1 minion
 
+    def test_a_hero_powers_logged_number(self):
+        """Ozumat's Tentacle has the size the power shows, not the 2/2 it starts at (2026-12-23: a fight
+        that cost 4 health was shown to cost 5: the real 3/3 kills the 2/3 that hits it)."""
+        m = lambda card, atk, hp, tier, **kw: {"card": card, "atk": atk, "hp": hp, "max_hp": hp, "golden": False, "tier": tier, "kw": kw}  # noqa: E731
+        us = {"hero": "BG23_HERO_201", "tier": 3, "health": 30, "armor": 15, "powers": ["BG23_HERO_201p"], "extras": [],
+              "power_data": {"BG23_HERO_201p": [3, 0, 0, 0]}, "minions": [m("BG37_314", 1, 7, 2), m("BG37_400", 2, 3, 1)]}
+        them = {"hero": "BG20_HERO_301", "tier": 3, "health": 30, "armor": 20, "powers": [], "extras": [],
+                "minions": [m("BG37_400", 2, 3, 1), m("BG20_100", 8, 9, 1, TAUNT=1)]}
+        from taverncompass.sim import Simulator
+        sim = Simulator(BGSIM)
+        try:
+            self.assertEqual(sim.run(us, them, 200)["dmg_loss"], [0, 0, 0, 0, 200])
+        finally:
+            sim.close()
+
+    def test_a_given_nightmare(self):
+        """"Deathrattle: Summon a Timewarped Nightmare", given by one, is an enchantment on the minion
+        (2026-12-23: left out, a fight that cost 37 health was shown to cost 18 at most). A 1/1 with it
+        leaves an 8/5 that beats the 5/5 which killed it."""
+        from taverncompass.sim import Simulator
+
+        def us(ench):
+            return {"hero": "TB_BaconShop_HERO_17", "tier": 4, "health": 30, "minions": [
+                {"card": "BG25_001", "atk": 1, "hp": 1, "max_hp": 1, "tier": 1, "kw": {}, "ench": ench}]}
+        them = {"hero": "TB_BaconShop_HERO_02", "tier": 4, "health": 30,
+                "minions": [{"card": "BGS_004", "atk": 5, "hp": 5, "max_hp": 5, "tier": 1}]}
+        sim = Simulator(BGSIM)
+        try:
+            self.assertEqual(sim.run(us([]), them, 200, 1, False, 7)["loss"], 200)
+            self.assertEqual(sim.run(us(["BG26_055e"]), them, 200, 1, False, 7)["loss"], 0)
+        finally:
+            sim.close()
+
     def test_stacked_magnets(self):
         """A second Auto Assembler magnetized onto the same minion merges into the first's
         enchantment, +2/+2 becoming +4/+4: its Deathrattle then summons two Ancestral Automatons.

@@ -37,6 +37,10 @@ def taken(game: BgGame) -> dict[str, int]:
     out: dict[str, int] = {}
     for name in game.owned:
         out[name] = out.get(name, 0) + 1
+    for name in game.golden:
+        out[name] = out.get(name, 0) + 2
+    for name in game.merged:  # a Magnetic minion goes back as it is Magnetized (patch 27.0)
+        out[name] -= 1
     for o in game.opponents.values():
         if o.dead_turn is not None:  # a dead player's minions went back
             continue
