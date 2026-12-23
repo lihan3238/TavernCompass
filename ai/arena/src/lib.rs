@@ -162,6 +162,34 @@ struct Slot {
     gift: [Option<(u32, u8)>; SEATS],
     /// The deal seat 0 is given in this game (`set_deals`).
     deal: Option<usize>,
+    /// Per seat: the turn it takes over a real player's game, and the draw of which (`set_starts`).
+    start: [Option<(u32, u64)>; SEATS],
+}
+
+/// The seats whose turn for it this is go on from a real player's side of the turn before (board, tier,
+/// health): one whose minions' types are in this lobby, all but one at most. Returns the seats changed.
+fn take_over(g: &mut Game, start: &[Option<(u32, u64)>; SEATS], sides: &BTreeMap<u32, Vec<side::SideIn>>) -> Vec<usize> {
+    let mut changed = vec![];
+    for (p, x) in start.iter().enumerate() {
+        let Some((turn, draw)) = *x else { continue };
+        let Some(from) = sides.get(&(turn - 1)).filter(|x| !x.is_empty() && turn == g.turn && g.players[p].alive) else { continue };
+        let fits = |s: &side::SideIn| {
+            let out = |m: &side::MinionIn| {
+                db().find(&m.card).is_some_and(|c| {
+                    let races = db().get(c).races;
+                    races != Races::NONE && !races.intersects(g.lobby_races)
+                })
+            };
+            s.minions.iter().filter(|m| out(m)).count() <= 1
+        };
+        let Some(s) = (0..24).map(|k| &from[(mix(draw, k) % from.len() as u64) as usize]).find(|s| fits(s)) else { continue };
+        put_real(g, p, s, true);
+        let (t, top) = (g.players[p].tier, g.cfg.max_regular_tier);
+        g.players[p].upgrade_cost = if t < top { g.cfg.upgrade_costs[t as usize - 1] - (draw >> 32) as i32 % 3 } else { 0 };
+        g.with_recruit(p, |c| c.refresh_shop(0));
+        changed.push(p);
+    }
+    changed
 }
 
 /// Raise the tavern tier of the seats whose turn for it this is (up to the top tier), as if they had levelled.
@@ -338,6 +366,9 @@ struct Arena {
     real_seats: [bool; SEATS],
     /// The share of the other seats given tavern tiers for free (`set_gifts`).
     gifts: f32,
+    /// Real players' sides by turn, and the share of the other seats that take one over (`set_starts`).
+    starts: BTreeMap<u32, Vec<side::SideIn>>,
+    start_share: f32,
     /// The comps seat 0 is dealt the core cards of (`set_deals`), and the turn and tavern tier.
     deals: Vec<Arc<comp::Comp>>,
     deal_at: (u32, u8),
@@ -495,7 +526,17 @@ impl Arena {
             guide: [None; SEATS],
             gift: self.pick_gifts(s),
             deal: (!self.deals.is_empty()).then(|| i % self.deals.len()),
+            start: self.pick_starts(s),
         }
+    }
+
+    /// The seats that take over a real player's game in the game of seed `s`, on turn 6 to 11.
+    fn pick_starts(&self, s: u64) -> [Option<(u32, u64)>; SEATS] {
+        std::array::from_fn(|p| {
+            let r = mix(s, 0x57A7 + p as u64);
+            let given = (r % 10_000) as f32 / 10_000.0 < self.start_share && !self.real_seats[p];
+            given.then(|| (6 + (r >> 20) as u32 % 6, mix(r, 1)))
+        })
     }
 
     /// The free tiers of the game of seed `s`: 1 or 2, on turn 3 to 10.
@@ -870,6 +911,8 @@ impl Arena {
             real_score: [0; 3],
             real_seats: [false; SEATS],
             gifts: 0.0,
+            starts: BTreeMap::new(),
+            start_share: 0.0,
             deals: vec![],
             deal_at: (0, 0),
             dealt: vec![],
@@ -1048,7 +1091,7 @@ impl Arena {
         let (c_q, record, order_fights, seed, lam, value_only, on_policy) =
             (self.c_q, self.record, self.order_fights, self.seed, self.lam, self.value_only, self.on_policy);
         let (real, real_fights, marks) = (&self.real, self.real_fights, &self.marks);
-        let (deals, deal_at) = (&self.deals, self.deal_at);
+        let (deals, deal_at, starts) = (&self.deals, self.deal_at, &self.starts);
         let finished: Vec<(Vec<Done>, Option<[u8; SEATS]>, bool, [u64; 3])> = py.detach(|| {
             self.pool.install(|| {
                 self.slots
@@ -1125,6 +1168,10 @@ impl Arena {
                         let mut stuck = false;
                         if s.hp.last().is_none_or(|x| x.0 != s.game.turn) {
                             give(&mut s.game, &s.gift);
+                            for p in take_over(&mut s.game, &s.start, starts) {
+                                // What the seat did before has nothing to do with how this game ends.
+                                s.recs.retain(|r| r.seat as usize != p);
+                            }
                             if s.game.turn == deal_at.0 && let Some(i) = s.deal {
                                 deal(&mut s.game, &deals[i], deal_at.1);
                             }
@@ -1348,6 +1395,24 @@ impl Arena {
             .collect();
         self.pace = Some(Arc::new(comp::Comp::from_json(&serde_json::from_str(pace).map_err(bad)?).0));
         Ok(unknown)
+    }
+
+    /// Let this share of the network's seats, each game anew, go on from a real player's side (`lines`:
+    /// boards.jsonl) on a turn from 6 to 11: at tier 3-4 with the larger boards up to turn 12, the
+    /// network never saw the tier 6 boards that outgrow it after. Starts the arena's games over.
+    fn set_starts(&mut self, lines: &str, share: f32) -> PyResult<usize> {
+        self.starts.clear();
+        for l in lines.lines().filter(|l| !l.trim().is_empty()) {
+            let v: serde_json::Value = serde_json::from_str(l).map_err(|e| PyValueError::new_err(e.to_string()))?;
+            let Some(turn) = v["turn"].as_u64() else { return Err(PyValueError::new_err("a board without its turn")) };
+            let side = serde_json::from_value(v["side"].clone()).map_err(|e| PyValueError::new_err(e.to_string()))?;
+            self.starts.entry(turn as u32).or_default().push(side);
+        }
+        self.start_share = share;
+        for i in 0..self.slots.len() {
+            self.slots[i] = self.fresh(i, 0);
+        }
+        Ok(self.starts.values().map(Vec::len).sum())
     }
 
     /// Give this share of the network's seats, each game anew, 1 or 2 tavern tiers for free on a turn

@@ -109,12 +109,15 @@ def book_of(folder):
     return json.dumps([dict(comp_request(c), tribes=c.tribes) for c in b.comps]), json.dumps(comp_request(None))
 
 
-def exam(net, L, dev, games, seed, held, name="exam", book=None):
+def exam(net, L, dev, games, seed, held, name="exam", book=None, starts=""):
     """The network on seat 0 among seven held-out real players: mean placement and top-4 share;
-    with a book (book_of) playing by its guides, and its tavern tier on turns 8, 10 and 12."""
+    with a book (book_of) playing by its guides, and its tavern tier on turns 8, 10 and 12; with `starts`
+    (boards) going on from a real player's side of the middle game."""
     a = tcarena.Arena(games, seed, LIVE_RULES, phases=[], explore=False, record=0.0)
     a.set_real_seats(held, list(range(1, 8)), REAL_MIN)
     places, marks = [], []
+    if starts:
+        a.set_starts(starts, 1.0)
     if book:
         a.set_comps(json.dumps([None] * 8), [8, 10, 12])
         a.set_book(*book)
@@ -161,6 +164,8 @@ def main():
                                                  "that fits and at a player's pace (set_book); empty: the network alone")
     ap.add_argument("--gifts", type=float, default=0.0, help="share of the network's seats given 1 or 2 tavern tiers for free "
                                                              "on a turn from 3 to 10, to learn the higher tiers (Arena.set_gifts)")
+    ap.add_argument("--starts", type=float, default=0.0, help="share of the network's seats that go on from a real player's side of a "
+                                                              "turn from 5 to 10, to learn to play the boards of tiers 5 and 6 (Arena.set_starts)")
     ap.add_argument("--added-lr", type=float, default=10.0, help="the learning rate of the inputs comp.rs observe adds, times --lr: "
                                                                  "they start from zero, and at --lr stayed near it (arm H)")
     ap.add_argument("--place-smoothing", type=float, default=0.1,
@@ -246,6 +251,8 @@ def main():
                 a.set_book(*book)
             if args.gifts:
                 a.set_gifts(args.gifts)
+            if args.starts:
+                a.set_starts(train_lines, args.starts)
             arenas[name] = (a, int(games * args.league) if name == "self" else 0)
     log = open(run / "log.jsonl", "a")
 
@@ -261,7 +268,8 @@ def main():
         r, se = evaluate_ref(ema_fn, ref_fn, L, dev, n, EVAL_SEED, (), 0.0)
         out = {"raw_ref_place": round(r, 3), "raw_ref_se": round(se, 3), **exam(ema_fn, L, dev, n * 2, EVAL_SEED, held_lines),
                **exam(ema_fn, L, dev, n * 2, EVAL_SEED, harder(held_lines, [2]), "hard"),
-               **exam(ema_fn, L, dev, n * 2, EVAL_SEED, grown, "grown")}
+               **exam(ema_fn, L, dev, n * 2, EVAL_SEED, grown, "grown"),
+               **exam(ema_fn, L, dev, n * 2, EVAL_SEED, carried_on(held_lines, all_lines), "start", starts=held_lines)}
         if book:  # as the overlay plays it
             out.update(exam(ema_fn, L, dev, n * 2, EVAL_SEED, harder(held_lines, [2]), "guided", book))
         for name, rows in (("vs_real", all_lines), ("vs_real_late", late_lines)):
