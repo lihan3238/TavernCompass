@@ -1,5 +1,6 @@
-bgsim.exe contains the HSBRSIM combat engine (https://github.com/Gallo13th/HSBRSIM, rust/ directory),
-a fork of TavernGym / AutoTavern (https://github.com/MCG-NJU/AutoTavern).
+bgsim.exe contains the combat engine in engine/ of https://github.com/lihan3238/TavernCompass, which
+comes from HSBRSIM (https://github.com/Gallo13th/HSBRSIM, rust/ directory), a fork of TavernGym /
+AutoTavern (https://github.com/MCG-NJU/AutoTavern).
 
 MIT License
 
@@ -24,4 +25,4 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 Card names, texts and statistics in the engine's card table are the property of Blizzard Entertainment
-(see the NOTICE file in the HSBRSIM repository).
+(see engine/NOTICE).

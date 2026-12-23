@@ -69,6 +69,7 @@ class Session:
         self._held_since = 0.0
         self._fight_key = None  # odds request for the combat being animated
         self._fight_odds = None  # sim.Odds for it, once known
+        self._fight_waits = False  # no answer to it yet
         self._guide_pin: str | None = None  # Comp.key of the comp the player picked this game
         self._guide_list = False  # listing the comps that fit, to pick one (True: the closest, "all")
         self._adopted: tuple | None = None  # (game seed, Comp.key) of the guide chosen for the player
@@ -139,15 +140,17 @@ class Session:
             self._release("ScreenTimeout")  # the animation clock stopped (no PowerTaskList lines?)
         if self.odds is not None:
             done = self.odds.result()
-            if done is not None and done[0] == self._odds_key and done[1] is not None \
-                    and (self._odds_shown is None or self._odds_shown[0] != done[1]):
-                self._odds_shown = (done[1], self._odds_seen)
+            shown = done and done[1] and (done[1], self._odds_seen)  # None too: a card came that the engine cannot play
+            if done is not None and done[0] == self._odds_key and shown != self._odds_shown:
+                self._odds_shown = shown
                 self.refresh()
-            if done is not None and done[0] == self._fight_key and done[1] is not None and self._fight_odds != done[1]:
-                self._fight_odds = o = done[1]
+            done = self.odds.result("fight")
+            if done is not None and done[0] == self._fight_key and self._fight_waits:
+                o, self._fight_waits = done[1], False  # None: it cannot be simulated
+                self._fight_odds = o
                 g = self.tracker.game
                 c = g.combats.get(self._held.turn) if g is not None and self._held is not None else None
-                if c is not None:  # kept with the combat: the review shows it, the database keeps it
+                if c is not None and o is not None:  # kept with the combat: the review shows it, the database keeps it
                     c["odds"] = {"win": round(o.win, 3), "tie": round(o.tie, 3), "loss": round(o.loss, 3)}
                 self.refresh()
         if self.advisor is not None:
@@ -396,9 +399,8 @@ class Session:
     def _fight_panel(self):
         """A combat being animated: the game as it began, its odds in the banner."""
         g = self._held
-        pending = self._fight_key is not None and self._fight_odds is None
         self._set_side(self._guide(g),
-                       ingame.banner(g, in_fight=True, fight_odds=self._fight_odds, fight_pending=pending,
+                       ingame.banner(g, in_fight=True, fight_odds=self._fight_odds, fight_pending=self._fight_waits,
                                      strip=self.odds_strip and self.odds is not None))
         self._set_marks([])  # no shop in a combat
         return ingame.left_block(g, in_fight=True)
@@ -406,11 +408,12 @@ class Session:
     def _hold(self, g):
         """A combat starts (g: the game at that moment): show it so until the client has animated it."""
         self._held, self._held_tag, self._held_since = g, 2 * g.turn, time.monotonic()  # combat TURN tag
-        self._fight_odds = self._fight_key = None
+        self._fight_odds, self._fight_key, self._fight_waits = None, None, False
         c = g.combats.get(g.turn)
         if self.odds is not None and c is not None and not g.won_already and not g.duos:
             self._fight_key = json.dumps(["fight", g.game_seed, g.turn])
-            self.odds.want(self._fight_key, c["sides"][0], c["sides"][1], c["cap"], c["ghost"], c["turn"])
+            self._fight_waits = True
+            self.odds.want(self._fight_key, c["sides"][0], c["sides"][1], c["cap"], c["ghost"], c["turn"], slot="fight")
         self._show(self._fight_panel(), lobby.lobby(self._held, None), "CombatStarted")
 
     def _release(self, name: str = "ScreenCaughtUp"):

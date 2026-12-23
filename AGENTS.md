@@ -23,7 +23,7 @@
   - Firestone（Zero-to-Heroes/firestone）无许可证，只读思路；它的日志转事件层 hs-game-converter-csharp-port 是 MIT；模拟器 `@firestone-hs/simulate-bgs-battle` 保留所有权利。
   - HDT 和 HSTracker 官方仓库已改为保留所有权利；参考 MIT 时期的分支：HDT 用 jbzdarkid/Hearthstone-Deck-Tracker（v1.60.7），HSTracker 用 Archer222arc/HSTracker（v3.7.1）和 BubbleCal/HSTracker。
   - 读内存：Zero-to-Heroes/unity-spy-.net4.5（MIT，UnitySpy 的炉石分支，Firestone 用它）。`memory.OFF` 是它 `MonoLibraryOffsets.cs` 里 Unity 6000.3 x64 那一组；炉石升级 Unity 后读不到时（`error.log` 里有 `reading game memory`），对照它更新。字段名和路径看它的 `UnitySpy.HearthstoneLib`。
-  - MIT：AutoTavern（MCG-NJU）、Gallo13th/HSBRSIM 的 `rust/`、kumatch/hsbg-kifu（日志字段 `docs/log-schema.md`）、python-hearthstone、hslog。
+  - MIT：AutoTavern（MCG-NJU）、kumatch/hsbg-kifu（日志字段 `docs/log-schema.md`）、python-hearthstone、hslog。
   - GPL/AGPL：cinder-hs、bg-sim、tavern-ledger，只借鉴思路（本项目是 AGPL-3.0，但仍不照抄）。
   - 卡牌数据来自 HearthstoneJSON，版权归暴雪。
 - **隐私**：
@@ -39,7 +39,7 @@
   - `python3 -m unittest discover -s tests -t .`
   - `python3 -m pyflakes taverncompass tests node/compassnode node/nodetests tools/*.py tools/remote/*.py ai/tcai/*.py`
   - 改了 `node/` 或 `share.py`：`PYTHONPATH=. node/.venv/bin/python -m unittest discover -s node/nodetests -t node`（虚拟环境按 `node/requirements-dev.txt` 用 uv 建）
-  - 改了 `sim/`：先 `cd sim && cargo build --release`，没有它时用到 bgsim 的测试会跳过
+  - 改了 `sim/` 或 `engine/`：先 `cd sim && cargo build --release`，没有它时用到 bgsim 的测试会跳过；改了 `engine/` 还要 `cd sim && cargo test --release`、`cd engine && cargo test --release --no-fail-fast` 和 `python3 tools/enginecheck.py`（拿真实对局核对胜负、战斗后的永久成长和买牌阶段每个动作，5 秒；要先编好 `sim/` 和 `tools/complab`）
   - 改了 `node/web`（SvelteKit）：在那里过 `pnpm check` 和 `pnpm lint`，再 `pnpm build`，把生成的 `node/compassnode/static` 和源码一起提交：不跑 Docker 的站长只用提交的这份
 - 动了解析或状态：用改前改后的代码跑同一批日志，比对输出（战斗输入、回合记录、名次、对手）。
 - 新情形（Duos、投降、英雄重随、观战等）先用 `make_fixture.py` 把那局做成匿名夹具，再加测试。
@@ -70,15 +70,18 @@
 - 全浮窗只有一个目标（`Session._target`），右边竖条、商店标记、时空扭曲和出牌建议都用它：玩家固定的攻略；否则自动跟的攻略（`Session._chosen`：`guides.fit` 到 `ADOPT` 就跟，别的高出 `SWITCH` 才换）；还没有攻略对得上时，用网络推演出的阵容。分值和门槛在真实阵容上量过（数字在 `session.py`），改之前重新量，并带上玩家自己文件夹里的攻略。**训练的竞技场照同一套规则打**（`ai/arena` 的 `take_up`、`Comp::fit`）：改一处就改两处。
 - 目标给买卖、选择、升本和刷新加减 logit（`sim/src/comp.rs`，量法和结果在文件开头和 `WEIGHT`）；价值不变，所以代价太大时搜索会离开它。升本和刷新的加分是补网络几乎不升本、不刷新的缺陷，会亏一点名次，网络学会以后要减掉。
 - 攻略按内容寻址（`guides.comp_id`）：同一文本处处同号，`GuideBook` 按编号去重（玩家的、社区的、程序附带的 `guides/` 依次优先），还没有评级时，被别的攻略 `基于` 的让位。改 `comp_id` 的归一化会改掉所有编号，等于让全网攻略换名：不要改。
-- 仓库的 `guides/` 是种子攻略（CC0）：`匿名.txt` 是一位玩家自拟的 19 个流派，`Claude.txt` 是 2 个按卡牌文本、对照实战前三名阵容写的，`推演.txt` 是用 `tools/complab.py` 推演的 12 篇：11 篇改自 `基于` 的原篇，“剧烈生长亡灵”是玩家给的思路、卡单由推演补齐；评级都是“待验证”。
+- 仓库的 `guides/` 是种子攻略（CC0）：`匿名.txt` 是一位玩家自拟的 19 个流派，`Claude.txt` 是 2 个按卡牌文本、对照实战前三名阵容写的，`推演.txt` 是用 `tools/complab.py` 推演的 16 篇：15 篇改自 `基于` 的原篇，“剧烈生长亡灵”是玩家给的思路、卡单由推演补齐；评级都是“待验证”。被新版取代的旧版留在文件里：`基于` 要一环接一环，原篇才会让位。
 
 ## 战斗模拟和出牌 AI
 
-- **引擎**是 HSBRSIM 的 `rust/`（AutoTavern 引擎的 MIT 分支），用我们的 fork（lihan3238/HSBRSIM）的 `tc-pin` 分支（卡牌数据换成了正式服现行平衡，HearthstoneJSON 260263），按 Cargo git 依赖固定在提交 `4375c63`，不拷进仓库。`sim/`、`tools/complab`、`ai/arena` 固定同一个提交，三处一起改；网络读的卡牌编号和观测由它定，改了要重新训练。引擎的错误改在 fork 上，每个修复一个分支并向上游提 PR（Gallo13th/HSBRSIM#2–#11），`tc-pin` 合并全部修复。发布的 exe 旁边放 `NOTICE.txt`（MIT 要求）。
-- `sim/` 是薄壳 `bgsim`（协议和输入映射写在 `sim/src/main.rs` 开头）；伤害上限、致命和伤害区间在 Python 端（`sim.odds`）。Windows 版 `cargo build --release --target x86_64-pc-windows-gnu`；拉依赖慢就设 `CARGO_NET_GIT_FETCH_WITH_CLI=true`。
+- **引擎**在 `engine/`（MIT，来自 HSBRSIM 对 AutoTavern 的分支，2026-12-23 搬入后由我们维护，来源和规则依据的写法见 `engine/README.md`）。`sim/`、`tools/complab`、`ai/arena` 都按路径用它，改了三处都要重编；网络读的卡牌编号和观测由它定，那两样改了要重新训练。卡牌数据是正式服现行平衡（HearthstoneJSON 260263）。发布的 exe 旁边放 `NOTICE.txt`（MIT 要求）。
+- `sim/` 是薄壳 `bgsim`（协议和输入映射写在 `sim/src/main.rs` 开头）；伤害上限、致命和伤害区间在 Python 端（`sim.odds`）。Windows 版 `cargo build --release --target x86_64-pc-windows-gnu`。
 - **胜率**（`sim.OddsWorker`，后台线程，只算最新一次）：战斗动画中用当场真实阵容；买牌阶段用你现在的阵容对下个对手上次交手时的阵容，只在那阵容不超过 2 回合时（`SIM_MAX_AGE`：更旧的阵容 11 场里 5 场说必胜实际输了）。准确率看 `tools/simeval.py`：最可能的结果约九成猜对，没猜对的多是按印刷数值跑的卡（末尾列出）。
+- **新版本的牌**：两边有引擎缺的或没写效果的牌（bgsim 答复里的 `unknown`）时不显示胜率；自己场上或手里有时不给建议，只在酒馆里有就当它不存在。
 - **刷新概率**（`pool.py`）：卡池份数按 hearthstone.wiki.gg（设计师 2024 年的推文：随从 1–7 级每种 15/15/13/11/9/7/5 份，金色占 3 份；商店 1 级 3 个随从，2、4、6 级各加 1），减去看得到的（自己的场面和手牌、对手上次的阵容），按不放回抽样算。看不到的被拿走的份数会让真实概率更低：算出的是上限。
-- **出牌建议**（`sim/src/recruit.rs`、`advise.rs`、`sim.AdviceWorker`，搜索 400 ms 单核）：网络在 `ai/` 训练，`ai/tcai/export.py` 导出，`--check` 核对 bgsim 和 PyTorch 的输出。发布用的放在 `ai/advisor.safetensors`（不进 git；没有它浮窗就不给建议），试用的不放那里。网络的输入（引擎的观测加目标，`comp.rs` 的 `observe`）由 bgsim 和竞技场共用，所以网络文件和 bgsim 要一起换。引擎还原不了的：异常规则、酒馆随从的全局加成（只还原了元素的）、饰品和任务的进度、对手的神明大小。
+- **出牌建议**（`sim/src/recruit.rs`、`advise.rs`、`sim.AdviceWorker`，搜索 400 ms 单核）：网络在 `ai/` 训练，`ai/tcai/export.py` 导出，`--check` 核对 bgsim 和 PyTorch 的输出。发布用的放在 `ai/advisor.safetensors`（不进 git；没有它浮窗就不给建议），试用的不放那里。网络的输入（引擎的观测加目标，`comp.rs` 的 `observe`）由 bgsim 和竞技场共用，所以网络文件和 bgsim 要一起换。引擎还原不了的：异常规则、按种族的酒馆随从加成（`BG_ShopBuff_MultiRace`，日志没写种族）、饰品和任务的进度、对手的神明大小。
+- **策略不写死**（用户 2026-12-23 要求）：游戏规则和读数放在代码里，买卖、给谁、升本这类取舍由网络决定。网络看不到的事实（净赚几枚铸币、加成给谁更强）在 `sim/src/tactics.rs` 算成加分，网络可以不听；bgsim 和竞技场共用。加一条先在真实局面和竞技场里量，没用的不留。
+- **建议里不出现的**：结束回合、离开时空扭曲（玩家做不了）、解冻、冻完马上又要刷新的冻结。随从放第几位只在影响相邻随从时说：训练里开战前统一调位，网络给的位置没有意义。开战前的站位只在不知道真对手时量过（85 场胜负未定的真实战斗）：各种自动摆法都不比玩家自己摆的好，知道真对手才多 3.8 个点，所以不加站位规则。
 - **推演**（`sim/src/plan.rs`、`sim.PlanWorker`）：没跟攻略时，网络从当前招募阶段自己打 16 局到终局，一次单核 2–11 秒。所以每回合只问一次，在日志进入买牌阶段时（画面还在演战斗），用单独的 bgsim 进程，不让出牌建议等。对手先按机器人的打法补上没交过手的回合（`catch_up`），不补时推演太乐观。名次分布只进 trace（评估用），不上界面：那是预测，前期不准。
 - Windows 版的前向比 WSL 里慢约 1.5 倍；mingw 的 `expf` 比 glibc 的慢 15 倍，所以 `net.rs` 用自己的 `exp`。
 

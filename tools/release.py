@@ -100,7 +100,7 @@ def main() -> int:
     ap.add_argument("--no-build", action="store_true", help="use the simulator already built")
     args = ap.parse_args()
 
-    if git("status", "--porcelain", "--", *FILES, "sim", "tools/boot.py", "tools/runtime.py"):
+    if git("status", "--porcelain", "--", *FILES, "engine", "sim", "tools/boot.py", "tools/runtime.py"):
         print("uncommitted changes in the program files: commit them first", file=sys.stderr)
         return 1
     if args.publish and git("rev-parse", "public^{tree}") != git("rev-parse", "HEAD^{tree}"):

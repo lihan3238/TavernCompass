@@ -193,9 +193,10 @@ class ItemStore:
     def _cached(self, name: str, make, slow: bool = False):
         """A result that holds until the database changes (other threads and processes write
         too). With fresh_for set, it stands that long (SLOW times that when `slow`) even if the data
-        has changed, and is then made again in another thread while this one is still returned."""
+        has changed, and is then made again in another thread while this one is still returned. What
+        another result is made from is never such an old one: that would be kept as up to date."""
         version, now = self._version(), time.monotonic()
-        fresh = self.fresh_for * (SLOW if slow else 1)
+        fresh = 0 if getattr(self._local, "making", False) else self.fresh_for * (SLOW if slow else 1)
         hit = self._cache.get(name)
         if hit is not None and (hit[0] == version or now - hit[1] < fresh):
             return hit[2]
@@ -211,8 +212,12 @@ class ItemStore:
             return self._keep(name, version, make)
 
     def _keep(self, name: str, version: int, make):
-        generation = self._generation
-        value = make()
+        generation, outer = self._generation, getattr(self._local, "making", False)
+        self._local.making = True
+        try:
+            value = make()
+        finally:
+            self._local.making = outer
         if generation == self._generation:
             self._cache[name] = (version, time.monotonic(), value)
         return value

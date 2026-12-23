@@ -239,6 +239,25 @@ fn show(v: &View) -> Value {
            "hand": v.1.iter().map(|h| format!("{} {}/{}", id(h.0), h.1, h.2)).collect::<Vec<_>>(), "gold": v.2, "tier": v.3})
 }
 
+/// {"was": total stats on the board before the action, "got": after it, the mean over seeds; null
+/// when the engine cannot take it; "life": the hero's Health and Armor then, over the same}: what tools/enginecheck.py compares with the log. Of two readings
+/// (a Magnetic minion played or attached), the one that leaves the item's `size` minions.
+fn audit(item: &Value, seed: u64) -> Value {
+    let stats = |g: &Game| g.players[0].board.iter().map(|m| i64::from(m.atk) + i64::from(m.hp)).sum::<i64>();
+    let Some(b) = serde_json::from_value::<Snapshot>(item["state"].clone()).ok().and_then(|s| build(&s, seed).ok()) else {
+        return json!({"was": null, "got": null});
+    };
+    let ends = candidates(&b, &item["action"]).unwrap_or_default().into_iter().map(|x| {
+        let done = (0..8u64).filter_map(|k| finish(&b, &item["action"], x, seed ^ (k * 7919 + 1)).ok());
+        let life = |g: &Game| f64::from(g.players[0].health + g.players[0].armor);
+        done.map(|d| (d.game.players[0].board.len() as u64, stats(&d.game) as f64, life(&d.game))).collect::<Vec<_>>()
+    });
+    let ends: Vec<_> = ends.filter(|v| !v.is_empty()).collect();
+    let read = ends.iter().find(|v| item["size"].as_u64() == Some(v[0].0)).or(ends.first());
+    let mean = |f: fn(&(u64, f64, f64)) -> f64| read.map(|v| v.iter().map(f).sum::<f64>() / v.len() as f64);
+    json!({"was": stats(&b.game), "got": mean(|x| x.1), "life": mean(|x| x.2)})
+}
+
 /// `{"replay": [{"state": SNAPSHOT, "action": ACTION, "after": SNAPSHOT|null}, ...], "seed": 1}`:
 /// per decision {"steps": [{"a": index, "f": f16 floats as hex, "c": cards, "m": mask as 0/1}],
 /// "checked": bool} or {"drop": reason}.
@@ -246,5 +265,8 @@ pub fn replay(v: &Value) -> Value {
     let seed = v["seed"].as_u64().unwrap_or(1);
     let items = v["replay"].as_array().map(|a| a.as_slice()).unwrap_or(&[]);
     debug_assert_eq!(N_ACTIONS, 245);
+    if v["audit"].as_bool().unwrap_or(false) {
+        return json!(items.iter().map(|x| audit(x, seed)).collect::<Vec<_>>());
+    }
     json!(items.iter().map(|x| one(x, seed)).collect::<Vec<_>>())
 }

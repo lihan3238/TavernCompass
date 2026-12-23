@@ -8,8 +8,7 @@ publish = false
 description = "Grows comps in simulated games and measures them against real boards (dev tool, not shipped)"
 
 [dependencies]
-# HSBRSIM's engine (MIT): the same revision as sim/ (our fork's tc-pin branch).
-hsbg-engine = { git = "https://github.com/lihan3238/HSBRSIM", rev = "4375c639f766979b2c35589b5dd77e98bd0d78ee" }
+hsbg-engine = { path = "../../engine" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

@@ -56,10 +56,10 @@ class FakeWorker:
         self.asked = []
         self.done = None
 
-    def want(self, key, us, them, cap, ghost, turn=0):
+    def want(self, key, us, them, cap, ghost, turn=0, slot="next"):
         self.asked.append((key, us, them, cap, ghost))
 
-    def result(self):
+    def result(self, slot="next"):
         return self.done
 
 
@@ -100,6 +100,35 @@ class SessionOddsTest(unittest.TestCase):
             w.done = (w.asked[-1][0], Odds(1000, .7, .1, .2, 0, 0, []))
             s.tick()  # the simulation finds no kill: the bound stays
             self.assertIn("赢了可能斩杀 你满伤 10  它 9 血", s.banner_panel.text())
+            store.close()
+
+
+class FightStripTest(unittest.TestCase):
+    def test_a_fight_that_cannot_be_simulated(self):
+        """A board with a card the engine lacks has no odds: the strip says so. It said "模拟中…"
+        until the game was over (2026-12-23)."""
+        from taverncompass.session import Session
+        from taverncompass.stats import JsonFileStats
+        with tempfile.TemporaryDirectory() as d:
+            store = Store(Path(d) / "g.sqlite")
+            w = FakeWorker()
+            s = Session(store, JsonFileStats(Path(d) / "none.json"), odds=w)
+            s.live = True
+            g = ev.BgGame(hero_card="H", turn=6, next_opponent=3, my_side=US)
+            g.opponents = {3: ev.Opponent(3, "A", "阿", tier=6, health=9)}
+            g.combats = {6: {"seat": 3, "sides": [US, THEM], "cap": None, "ghost": False, "turn": 6}}
+            s.tracker.game = g
+            s._hold(g)
+            self.assertIn("模拟中…", s.banner_panel.text())
+            w.done = (w.asked[-1][0], None)
+            s.tick()
+            self.assertIn("算不出", s.banner_panel.text())
+            self.assertNotIn("odds", g.combats[6])
+            s._hold(g)
+            w.done = (w.asked[-1][0], Odds(1000, .7, .1, .2, 0, 0, []))
+            s.tick()
+            self.assertIn("胜 70%", s.banner_panel.text())
+            self.assertEqual(g.combats[6]["odds"]["win"], .7)
             store.close()
 
 
@@ -235,6 +264,33 @@ class WorkerTest(unittest.TestCase):
             time.sleep(0.01)
         self.assertEqual((w.result()[1], w.error), (None, "bgsim died"))
 
+    def test_the_next_fight_never_takes_this_ones_place(self):
+        """The log goes from a combat to the shop phase after it within a second: the combat's
+        request and its answer both stay."""
+        import threading
+        import time
+        from taverncompass.sim import OddsWorker
+        gate, seen = threading.Event(), []
+
+        class Sim:
+            def run(self, us, them, n, seed=1, ghost=False, turn=0):
+                seen.append(us["tier"])
+                gate.wait(5)
+                return {"n": 10, "win": us["tier"], "tie": 0, "loss": 0, "dmg_win": [], "dmg_loss": []}
+
+        w = OddsWorker(Sim(), n=10)
+        w.want("a", dict(US, tier=1), THEM, None, False)
+        deadline = time.monotonic() + 5
+        while not seen and time.monotonic() < deadline:
+            time.sleep(0.01)
+        w.want("fight", dict(US, tier=2), THEM, None, False, slot="fight")
+        w.want("b", dict(US, tier=3), THEM, None, False)
+        gate.set()
+        while (w.result() or ("",))[0] != "b" and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(seen, [1, 2, 3])
+        self.assertEqual((w.result("fight")[0], w.result("fight")[1].win), ("fight", 0.2))
+
 
 class PoolTest(unittest.TestCase):
     def test_refresh_chance(self):
@@ -264,6 +320,20 @@ BGSIM = Path(__file__).resolve().parent.parent / "sim" / "target" / "release" / 
 
 @unittest.skipUnless(BGSIM.exists(), "bgsim not built (cd sim && cargo build --release)")
 class BgsimTest(unittest.TestCase):
+    def test_resilient_by_the_logs_name(self):
+        """Attacked, a Resilient minion takes half: 5/10 against 10/5 lives when the other strikes first."""
+        from taverncompass.sim import Simulator
+        side = lambda atk, hp, kw: {"hero": "TB_BaconShop_HERO_56", "tier": 1, "health": 30, "armor": 0,  # noqa: E731
+                                    "minions": [{"card": "BGS_004", "atk": atk, "hp": hp, "max_hp": hp, "kw": kw}]}
+        sim = Simulator(BGSIM)
+        try:
+            plain, tough = (sim.run(side(5, 10, kw), side(10, 5, {}), 200, 1, False, 3) for kw in ({}, {"KEYWORD_RESILIENT": 1}))
+        finally:
+            sim.close()
+        self.assertEqual((plain["win"], plain["tie"]), (0, 200))
+        self.assertGreater(tough["win"], 60)
+        self.assertEqual(tough["win"] + tough["tie"], 200)
+
     def test_turn_and_deity_reach_the_engine(self):
         """A turn-7 fight simulated as a sure win and lost: Vanndar's power copies a minion from
         turn 7 on, and the opponent's N'Zoth (13/10, grown by its Aberrations) wakes up."""
@@ -450,6 +520,113 @@ class BgsimTest(unittest.TestCase):
             self.assertEqual(sim.run(us(["BG26_055e"]), them, 200, 1, False, 7)["loss"], 0)
         finally:
             sim.close()
+
+    def replayed(self, minions, action, after, hand=(), spent=0):
+        """What bgsim makes of a recorded action, held against the state after it."""
+        from taverncompass.sim import Simulator
+
+        def state(ms, hand, gold):
+            return {"turn": 10, "gold": gold, "tribes": ["DRAGON", "ABERRATION", "UNDEAD", "NAGA", "MECH"], "shop": [], "opponents": [],
+                    "me": {"hero": "TB_BaconShop_HERO_17", "tier": 6, "health": 30, "minions": ms}, "hand": list(hand)}
+        sim = Simulator(BGSIM)
+        try:
+            return sim.ask({"replay": [{"state": state(minions, hand, 5), "action": action, "after": state(after, hand[1:], 5 - spent)}], "seed": 1})[0]
+        finally:
+            sim.close()
+
+    def test_end_of_turn_gains(self):
+        """Dragonstorm and Echoing Roar are one enchantment each with the sum of what they give every end
+        of turn (2026-12-23: left out, and these Dragons were 5000 of stats short by turn 12)."""
+        m = {"card": "BG37_521", "atk": 65, "hp": 53, "tier": 6, "kw": {},
+             "ench": ["BG37_311e", "BG28_814e"], "ench_data": [24, 12], "ench_data2": [21, 6]}
+        for gain, ok in (((36, 27), True), ((0, 0), False), ((4, 4), False)):
+            r = self.replayed([m], {"k": "end"}, [dict(m, atk=65 + gain[0], hp=53 + gain[1])])
+            self.assertEqual("drop" not in r and r["checked"], ok, (gain, r.get("drop"), r.get("detail")))
+
+    def test_a_full_countdown(self):
+        """"After you spend 5 Gold (5 left!)" is logged [5, 0, 5]: read as 0 left, the next Gold set it off
+        (2026-12-23), here giving a Bonus Keyword and so +6/+6 to everyone."""
+        a = {"card": "BG37_038", "atk": 5, "hp": 5, "tier": 5, "kw": {}, "data": [5, 0, 5, 0]}
+        b = {"card": "BG37_888", "atk": 6, "hp": 6, "tier": 5, "kw": {}, "data": [6, 6, 0, 0]}
+        r = self.replayed([a, b], {"k": "refresh"}, [a, b], spent=1)
+        self.assertTrue("drop" not in r and r["checked"], r)
+
+    def test_growing_ooze(self):
+        """What a Growing Ooze gives when discarded grows with each one discarded before; the card shows it."""
+        necro = {"card": "BG37_512", "atk": 7, "hp": 3, "tier": 3, "kw": {"REBORN": 1}}
+        ooze = {"card": "BG36_305", "atk": 2, "hp": 1, "tier": 1, "data": [10, 5, 0, 0]}
+        for gain, ok in (((10, 5), True), ((2, 1), False)):
+            r = self.replayed([necro], {"k": "activate", "i": 0, "target": {"z": "hand", "i": 0}},
+                              [dict(necro, atk=7 + gain[0], hp=3 + gain[1])], [ooze])
+            self.assertEqual("drop" not in r and r["checked"], ok, (gain, r.get("drop"), r.get("detail")))
+
+    def test_what_the_player_has_for_the_game(self):
+        """Goldrinn's Blessing reaches a Beast summoned in a fight, and the Tavern's bonus what a Demon
+        eats there (2026-12-23: neither was read; a Fodder of 28/28 was eaten as 2/2)."""
+        from taverncompass.sim import Simulator
+
+        def side(minions, **player):
+            return {"hero": "TB_BaconShop_HERO_17", "tier": 4, "health": 30, "minions": minions, "player": player}
+        # Manasaber (Deathrattle: two Beasts of 0/1) against a 5/20
+        cat = {"card": "BG26_800", "atk": 4, "hp": 1, "tier": 1}
+        them = side([{"card": "BGS_004", "atk": 5, "hp": 20, "max_hp": 20, "tier": 1}])
+        demon = {"card": "TB_BaconUps_309", "atk": 5, "hp": 5, "tier": 4}
+        state = {"turn": 10, "gold": 5, "tribes": ["DEMON", "BEAST"], "shop": [], "opponents": [], "hand": [], "fodder": 1}
+        sim = Simulator(BGSIM)
+        try:
+            self.assertEqual(sim.run(side([cat]), them, 200, 1, False, 7)["win"], 0)
+            self.assertEqual(sim.run(side([cat], BEAST_ATK=20, BEAST_HP=20), them, 200, 1, False, 7)["win"], 200)
+            for bonus in (0, 26):
+                me = side([demon], TAVERN_ATK=bonus, TAVERN_HP=bonus)
+                r = sim.ask({"replay": [{"state": dict(state, me=me), "action": {"k": "refresh"}}], "seed": 1, "audit": True})[0]
+                self.assertEqual(r["got"] - r["was"], 2 * (2 + bonus))
+        finally:
+            sim.close()
+
+    def test_what_a_card_shows(self):
+        """A Lovesick Balladist gives the Health it shows (2 and 2 more for each Gold spent this turn), a
+        Magicfin Apprentice casts the spell it names by number, here Defender's Rites (2026-12-23)."""
+        pirate = {"card": "BG26_814", "atk": 3, "hp": 5, "tier": 3, "data": [0, 2, 0, 0]}
+        shown = dict(pirate, data=[0, 44, 0, 0])
+        r = self.replayed([pirate], {"k": "play", "i": 0, "pos": 1, "target": {"z": "board", "i": 0}},
+                          [dict(pirate, hp=5 + 44), shown], [shown])
+        self.assertTrue("drop" not in r and r["checked"], r)
+        fin = {"card": "BG33_890t", "atk": 1, "hp": 1, "tier": 1, "data": [104445, 0, 0, 0]}
+        host = {"card": "BGS_004", "atk": 5, "hp": 5, "tier": 1, "data": [2, 2, 0, 0]}
+        r = self.replayed([host], {"k": "play", "i": 0, "pos": 1, "target": {"z": "board", "i": 0}},
+                          [dict(host, atk=5 + 7, hp=5 + 7, kw={"TAUNT": 1}), fin], [fin])
+        self.assertTrue("drop" not in r and r["checked"], r)
+
+    def test_cards_without_an_effect_yet(self):
+        """A new patch's card plays as a plain body until the engine has its effect: no odds of a fight
+        with it, no advice with it on our board or in hand; one in the Tavern is left out of the advice."""
+        from taverncompass.sim import Simulator
+        new = {"card": "BG21_030", "atk": 3, "hp": 3, "tier": 2}  # out of the pool, without a script
+        old = {"card": "BGS_004", "atk": 3, "hp": 4, "tier": 2}
+
+        def side(*ms):
+            return {"hero": "TB_BaconShop_HERO_17", "tier": 4, "health": 30, "minions": list(ms), "player": {}}
+
+        def answer(**zones):
+            state = {"turn": 6, "gold": 5, "tribes": ["DEMON"], "shop": [], "opponents": [], "hand": [], "me": side(old), **zones}
+            return sim.ask({"advise": state, "dump": True})["unknown"]
+        sim = Simulator(BGSIM)
+        try:
+            self.assertEqual(sim.run(side(old), side(old), 10)["unknown"], [])
+            self.assertEqual(sim.run(side(old), side(new), 10)["unknown"], ["BG21_030"])
+            self.assertEqual(answer(hand=[new]), ["BG21_030"])
+            self.assertEqual(answer(shop=[new]), [])
+        finally:
+            sim.close()
+
+    def test_a_locked_card(self):
+        """A card locked in hand (Seek Time's) takes no part in a triple: playing the third Conjurer beside
+        it combines nothing (2026-12-23: older traces only have the lock's enchantment)."""
+        m = {"card": "BG32_821", "atk": 8, "hp": 7, "tier": 6, "data": [1, 1, 0, 0]}
+        locked = dict(m, ench=["TB_BaconShop_HP_068e3"], ench_data=[1])
+        for other, ok in ((locked, True), (m, False)):
+            r = self.replayed([m], {"k": "play", "i": 0, "pos": 1}, [m, m], [m, other])
+            self.assertEqual("drop" not in r and r["checked"], ok, (r.get("drop"), r.get("detail")))
 
     def test_stacked_magnets(self):
         """A second Auto Assembler magnetized onto the same minion merges into the first's

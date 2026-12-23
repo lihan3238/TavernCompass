@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.98"
 license = "MIT"
 publish = false
-description = "Self-play arena for training a Battlegrounds recruit policy on HSBRSIM's engine (dev tool, not shipped)"
+description = "Self-play arena for training a Battlegrounds recruit policy on engine/ (dev tool, not shipped)"
 
 [lib]
 name = "tcarena"
@@ -13,7 +13,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 # The same engine revision as tools/complab (our fork with the fixes offered upstream).
-hsbg-engine = { git = "https://github.com/lihan3238/HSBRSIM", rev = "4375c639f766979b2c35589b5dd77e98bd0d78ee" }
+hsbg-engine = { path = "../../engine" }
 pyo3 = { version = "0.29.2", features = ["extension-module", "abi3-py312"] }
 rayon = "1.11"
 half = "2"

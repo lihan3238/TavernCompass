@@ -330,25 +330,37 @@ def timewarp_rows(game: BgGame, comp=None) -> list:
     return rows
 
 
-ADVICE = {"end": "结束回合", "refresh": "刷新", "upgrade": "升本", "power": "英雄技能", "leave": "离开",
-          "cancel": "取消", "gift": "黑暗赠礼"}
+# Not in it: ending the turn, which the player cannot do (the clock does).
+ADVICE = {"refresh": "刷新", "upgrade": "升本", "freeze": "冻结", "power": "英雄技能", "gift": "黑暗赠礼"}
+
+
+def which(twin) -> str:
+    """Which of the minions of one name, `twin` as bgsim counts them: [2, 3] is the second of three."""
+    if not twin:
+        return ""
+    k, n = twin
+    return " " + (("左边的", "右边的")[k - 1] if n == 2 else f"左数第 {k} 个")
 
 
 def advice_text(a: dict) -> str:
-    """One action of the advisor (sim/src/advise.rs `describe`) in a few words."""
+    """One action of the advisor (sim/src/advise.rs `describe`, `aim`) in a few words; "" for one
+    that says nothing to do."""
     kind = a.get("kind", "")
     name = cards.name_of(a["card"]) if a.get("card") else ""
-    if kind == "freeze":
-        return "解冻" if a.get("frozen") else "冻结"
+    aim = f"{SEP}{('左', '右')[a['mode']]}边" if a.get("mode") in (0, 1) else ""
+    if a.get("on"):  # what it is used on
+        on = a["on"]
+        aim += f"{SEP}给 {cards.name_of(on['card'])}{which(on.get('twin'))}"
     if kind == "play":
-        where = f"  第 {a['pos'] + 1} 位" if a.get("pos") is not None and a.get("board") else ""
-        return f"打出 {name}{where}"
+        where = f"{SEP}第 {a['pos'] + 1} 位" if a.get("pos") is not None else ""
+        return f"打出 {name}{where}{aim}"
     if kind == "magnetize":
-        return f"{name}{SEP}吸附到 {cards.name_of(a['target'])}" if a.get("target") else f"打出 {name}"
+        return f"{name}{SEP}吸附到 {cards.name_of(a['target'])}{which(a.get('twin'))}" if a.get("target") else f"打出 {name}"
     if kind == "move":
         return f"{name} 移到第 {a['to'] + 1} 位"
     verb = {"buy": "买", "sell": "卖", "choose": "选", "activate": "使用"}.get(kind)
-    return f"{verb} {name}" if verb else ADVICE.get(kind, "")
+    text = f"{verb} {name}{which(a.get('twin'))}" if verb else f"技能 {name}" if kind == "power" and name else ADVICE.get(kind, "")
+    return text + aim if text else ""
 
 
 def advice_rows(advice) -> list:

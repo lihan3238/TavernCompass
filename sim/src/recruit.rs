@@ -20,7 +20,7 @@ use hsbg_engine::{Game, RulesConfig};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::side::{MinionIn, SideIn, build_minion, find, set_side};
+use crate::side::{MinionIn, SideIn, build_minion, find_whole, set_side};
 
 /// The rules of the live game (37.2: the Timewarped Tavern on, no trinkets, no Dark Gifts), as the
 /// network is trained under them (ai/tcai/train.py LIVE_RULES).
@@ -136,11 +136,14 @@ pub struct Built {
     pub board_len: usize,
 }
 
+/// The enchantment of a card locked in hand; its data is the turns left.
+const LOCK: &str = "TB_BaconShop_HP_068e3";
+
 /// A hand or Tavern card. None: the engine does not have it.
 fn item_of(g: &mut Game, p: usize, v: &Value, place: Place, unknown: &mut Vec<String>, unmatched: &mut Vec<String>) -> Option<Item> {
     let card = v["card"].as_str().unwrap_or("");
     if v["spell"].as_bool().unwrap_or(false) {
-        let c = find(card, unknown)?;
+        let c = find_whole(card, unknown)?;
         return matches!(db().get(c).kind, CardKind::Spell | CardKind::TavernSpell)
             .then(|| Item::Spell { card: c, data: v["data"].as_i64().unwrap_or(0) as i32 });
     }
@@ -197,14 +200,20 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
                 Item::Spell { .. } => g.alloc_eid(),
             };
             let mut h = hand_card(hid, item);
-            // Chained until next turn. Not a card that is never played (Locked Chest): the engine knows those.
+            // Chained: for the turns its lock says (Seek Time, Imprison), else until next turn. Not a
+            // card that is never played (Locked Chest): the engine knows those.
             let never = script(h.item.card()).is_some_and(|s| s.has_flag(flag::UNPLAYABLE));
-            h.locked = u8::from(!never && v["locked"].as_u64().unwrap_or(0) > 0);
+            let lock = v["ench"].as_array().and_then(|e| e.iter().position(|x| x == LOCK)).map(|i| v["ench_data"][i].as_u64().unwrap_or(1).clamp(1, 9) as u8);
+            h.locked = lock.unwrap_or(u8::from(!never && v["locked"].as_u64().unwrap_or(0) > 0));
             g.players[0].hand.push(h);
         }
     }
+    // What only others hold hides no advice; a Tavern card without its effect is left out of it.
+    let mut others = vec![];
     for (i, v) in s.shop.iter().enumerate().take(g.cfg.shop_max_cards) {
-        if let Some(mut item) = item_of(&mut g, 0, v, Place::Tavern, &mut unknown, &mut unmatched) {
+        let mut lacks = vec![];
+        let item = item_of(&mut g, 0, v, Place::Tavern, &mut lacks, &mut unmatched);
+        if let Some(mut item) = item.filter(|_| lacks.is_empty()) {
             shop_ix.push(i);
             let sid = match &mut item {
                 Item::Minion(m) => {
@@ -269,10 +278,10 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
         let k = i + 1;
         seats.push(o.seat);
         let mut board: Vec<Minion> =
-            o.board.iter().take(7).filter_map(|m| build_minion(&mut g, k, m, Place::Board, &mut unknown, &mut unmatched)).collect();
+            o.board.iter().take(7).filter_map(|m| build_minion(&mut g, k, m, Place::Board, &mut others, &mut unmatched)).collect();
         take_copies(&mut g, &mut board);
         let pl = &mut g.players[k];
-        pl.hero = (!o.hero.is_empty()).then(|| find(&o.hero, &mut unknown)).flatten();
+        pl.hero = db().find(&o.hero);
         if let Some(h) = o.health {
             pl.health = h;
         }

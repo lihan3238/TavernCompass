@@ -5,7 +5,8 @@ __pycache__/
 .venv-*/
 node/.venv/
 
-# Rust build output (the simulator)
+# Rust build output (the engine, the simulator)
+engine/target/
 sim/target/
 tools/complab/target/
 

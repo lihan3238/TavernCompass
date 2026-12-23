@@ -92,6 +92,33 @@ class PanelTest(unittest.TestCase):
         snap = t.recruit_snapshot()
         self.assertTrue(snap["hand"] and all(c["locked"] == 1 for c in snap["hand"]))
 
+    def test_our_counters_are_the_players_own(self):
+        """The counters attached for a combat stay from it: ours go on in the player's own tags."""
+        t = turn7()
+        g = t.parser.game
+        pe = g.player_entity(g.local_player_id)
+        old = next(e for e in g.in_play.values() if e.card_id == "Bacon_TagTransferPlayerE" and e.tag("ATTACHED") == str(pe.id))
+        old.tags["TAVERN_SPELL_ATTACK_INCREASE"], pe.tags["TAVERN_SPELL_ATTACK_INCREASE"] = "16", "20"
+        self.assertEqual(t.recruit_snapshot()["me"]["player"]["TAVERN_SPELL_ATTACK_INCREASE"], 20)
+
+    def test_free_refreshes_kept_for_the_next_turn(self):
+        """In the Timewarped Tavern the Refresh button has no count yet: the enchantment says it."""
+        t = turn7()
+        g = t.parser.game
+        self.assertEqual(t.recruit_snapshot()["free_refreshes"], 0)
+        kept = next(e for e in g.in_play.values() if e.card_id == "Bacon_TagTransferPlayerE"
+                    and e.tag("CONTROLLER") == str(g.local_player_id))
+        kept.card_id, kept.tags["BACON_FREE_REFRESH_COUNT"] = "Bacon_Free_Refresh_Player_Ench", "2"
+        self.assertEqual(t.recruit_snapshot()["free_refreshes"], 2)
+
+    def test_resilient(self):
+        """The log's name for it is KEYWORD_RESILIENT: read as RESILIENT, no fight ever had it."""
+        t = turn7()
+        ids = {}
+        t.recruit_snapshot(ids)
+        t.parser.game.entity(ids["board"][0]).tags["KEYWORD_RESILIENT"] = "1"
+        self.assertEqual([m["kw"].get("KEYWORD_RESILIENT") for m in t.recruit_snapshot()["me"]["minions"]][:2], [1, None])
+
     def test_a_used_activate(self):
         """An Activate used this turn was advised again (2026-12-23)."""
         t = turn7()
@@ -104,12 +131,32 @@ class PanelTest(unittest.TestCase):
     def test_texts(self):
         n = cards.name_of("BG31_301")
         self.assertEqual(ingame.advice_text(ANSWER["best"]), f"买 {n}")
-        self.assertEqual(ingame.advice_text({"kind": "play", "card": "BG31_301", "pos": 2, "board": 4}), f"打出 {n}  第 3 位")
-        self.assertEqual(ingame.advice_text({"kind": "play", "card": "BG31_301", "pos": 0, "board": 0}), f"打出 {n}")
-        self.assertEqual(ingame.advice_text({"kind": "freeze", "frozen": True}), "解冻")
+        self.assertEqual(ingame.advice_text({"kind": "play", "card": "BG31_301", "pos": 2}), f"打出 {n}  第 3 位")
+        self.assertEqual(ingame.advice_text({"kind": "play", "card": "BG31_301", "pos": None}), f"打出 {n}")
+        self.assertEqual(ingame.advice_text({"kind": "freeze"}), "冻结")
         self.assertEqual(ingame.advice_text({"kind": "upgrade"}), "升本")
         moved = {"best": {"kind": "end"}, "order": [{"kind": "move", "card": "BG31_301", "i": 0, "to": 3}]}
         self.assertEqual([c.text for c in ingame.advice_rows((moved, True))[0]], ["建议", f"{n} 移到第 4 位"])
+
+    def test_what_it_is_used_on(self):
+        n, m = cards.name_of("BG31_301"), cards.name_of("BG28_300")
+        on = {"zone": "board", "i": 2, "card": "BG31_301", "twin": None}
+        self.assertEqual(ingame.advice_text({"kind": "power", "card": "X", "on": on}), f"英雄技能  给 {n}")
+        power = "TB_BaconShop_HP_068"  # said by name: a hero can have two
+        self.assertEqual(ingame.advice_text({"kind": "power", "card": power}), f"技能 {cards.name_of(power)}")
+        self.assertEqual(ingame.advice_text({"kind": "play", "card": "BG28_300", "pos": None, "on": dict(on, twin=[2, 3])}),
+                         f"打出 {m}  给 {n} 左数第 2 个")
+        for kind, verb in (("sell", "卖"), ("activate", "使用")):  # two of one name on the board
+            self.assertEqual(ingame.advice_text({"kind": kind, "card": "BG28_300", "twin": [2, 2]}), f"{verb} {m} 右边的")
+        self.assertEqual(ingame.advice_text({"kind": "magnetize", "card": "BG28_300", "target": "BG31_301", "twin": [1, 2]}),
+                         f"{m}  吸附到 {n} 左边的")
+        self.assertEqual(ingame.advice_text({"kind": "play", "card": "BG28_300", "pos": 0, "mode": 1}),
+                         f"打出 {m}  第 1 位  右边")
+
+    def test_nothing_left_to_do(self):
+        """The player cannot end the turn, nor leave the Timewarped Tavern: neither is advised."""
+        for kind in ("end", "leave"):
+            self.assertEqual(ingame.advice_rows(({"best": {"kind": kind}, "order": []}, True)), [])
 
     def test_stale_and_marks(self):
         g = ev.BgGame(hero_card="H", shop_slots=["a", "b", "c", "d"])

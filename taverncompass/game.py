@@ -37,10 +37,11 @@ def _num(entity, tag) -> int:
 
 
 COMBAT_KEYWORDS = ("DIVINE_SHIELD", "TAUNT", "REBORN", "POISONOUS", "VENOMOUS", "WINDFURY", "MEGA_WINDFURY",
-                   "STEALTH", "CLEAVE", "DEATHRATTLE", "AVENGE", "BACON_RALLY", "RESILIENT")
+                   "STEALTH", "CLEAVE", "DEATHRATTLE", "AVENGE", "BACON_RALLY", "KEYWORD_RESILIENT")
 # (CANT_ATTACK is left out: the client sets it on all our minions while combat is set up)
 EXTRA_TYPES = ("BATTLEGROUND_TRINKET", "BATTLEGROUND_QUEST_REWARD", "BATTLEGROUND_SPELL", "SPELL")  # held by a side
 SPELL_TYPES = ("BATTLEGROUND_SPELL", "SPELL")
+FREE_REFRESH = "Bacon_Free_Refresh_Player_Ench"  # holds the free refreshes left, also between turns
 TECH_UP = "TB_BaconShopTechUp0"  # the upgrade button, N the tier it goes to; its COST is the price now
 DRAG_BUY = "TB_BaconShop_DragBuy"  # one per Tavern card (_Spell for spells): tag 2442 is the card, COST its price
 
@@ -64,7 +65,7 @@ def _side_input(game: Game, hero, minions, ctrl, tier, deity_ent=None, deity_dbf
         return _minion_input(e, enchants.get(str(e.id), ()))
 
     pe = game.player_entity(int(ctrl)) if ctrl and ctrl.isdigit() else None
-    player = _player_counters(game, pe) if pe is not None else {}
+    player = _player_counters(game, pe, ctrl == str(game.local_player_id)) if pe is not None else {}
     held = [e for e in game.in_play.values() if ctrl is not None and e.tag("CONTROLLER") == ctrl]
     # A minion loaded into a hero power, summoned at the start of combat (Tavish's Lock and Load:
     # the power's TAG_SCRIPT_DATA_ENT_1 is the minion, set aside; 0 once it has been fired). An
@@ -158,7 +159,10 @@ COUNTER_TAGS = ("NUM_SPELLS_PLAYED_THIS_GAME", "3088", "3873", "4639", "2878", "
                 "TAVERN_SPELL_ATTACK_INCREASE", "TAVERN_SPELL_HEALTH_INCREASE",
                 "BACON_BLOODGEMBUFFATKVALUE", "BACON_BLOODGEMBUFFHEALTHVALUE")
 # Player enchantments whose script data is a counter: card -> names for data 1 and 2.
-PLAYER_ENCHANTS = {"BG_TTN_401pe": ("AUTOMATONS", None), "BG25_011pe": ("UNDEAD_ATK", "UNDEAD_HP")}
+PLAYER_ENCHANTS = {"BG_TTN_401pe": ("AUTOMATONS", None), "BG25_011pe": ("UNDEAD_ATK", "UNDEAD_HP"),
+                   "BG34_Giant_362pe": ("BEAST_ATK", "BEAST_HP"),  # Goldrinn's Blessing, whatever cast it
+                   "BG_ShopBuff": ("TAVERN_ATK", "TAVERN_HP"),  # minions in the Tavern, this game
+                   "BG35_152pe": ("TAVERN3_ATK", "TAVERN3_HP")}  # those of Tier 3 or lower
 COUNTER_ENCHANTS = ("BG25_011pe",)  # read by Tracker._counters
 DEITY = "BG_OldGod"  # each player's hidden Deity: BACON_EVOLUTION_CARD_ID names it
 # Powers aimed at a minion on the board: TAG_SCRIPT_DATA_ENT_1 is a set-aside copy of it (Teron
@@ -168,14 +172,16 @@ LEFT = "3479"  # 1 on a player who left (for us: conceded from the menu; the cli
 TAG_TRANSFER = "Bacon_TagTransferPlayerE"  # the opponent's counters, attached to its player entity each combat
 
 
-def _player_counters(game: Game, pe) -> dict:
+def _player_counters(game: Game, pe, ours: bool) -> dict:
     """A player's counters for the simulator. The opponent's player entity stands for every
     combat opponent in turn: its own tags can be the last opponent's, so the counters the game
-    attaches for this combat (Bacon_TagTransferPlayerE, HDT and Firestone read it too) win."""
+    attaches for this combat (Bacon_TagTransferPlayerE, HDT and Firestone read it too) win. Ours
+    stay from the last combat while the player's own tags go on: there these win (16 of a spell
+    bonus of 20 was read, 2026-12-23)."""
     attached = sorted((e for e in game.in_play.values() if e.tag("ATTACHED") == str(pe.id)), key=lambda e: e.id)
     sources = [pe] + [e for e in attached if e.card_id == TAG_TRANSFER][-1:]
     out = {}
-    for src in sources:
+    for src in reversed(sources) if ours else sources:
         for k in COUNTER_TAGS:
             v = src.tag(k)
             if v is not None and v.lstrip("-").isdigit():
@@ -423,6 +429,8 @@ class Tracker:
         for o in bg.offers:
             if o.choice_id == c.id:
                 o.picked = picked
+                if o.category == "timewarp":  # its COST now: later the card may be merged or repriced
+                    o.spent = sum(_num(game.entity(e), "COST") for e in c.chosen_ids)
                 self._emit(ev.ChoicePicked, o)
 
     def on_entity(self, game: Game, e):
@@ -686,8 +694,9 @@ class Tracker:
                          for e in shop],
                 "gold": max(0, n("RESOURCES") + n("TEMP_RESOURCES") - n("RESOURCES_USED")),
                 "upgrade": _num(up, "COST") if up is not None else None,
-                # some free refreshes (Quick Look's) are counted on the Refresh button, not on us
-                "free_refreshes": max(n("BACON_FREE_REFRESH_COUNT"), _num(reroll, "BACON_FREE_REFRESH_COUNT") if reroll else 0),
+                # counted on us, on the Refresh button or on an enchantment (the only one of them that
+                # still says it in the Timewarped Tavern, before the turn's button has its count)
+                "free_refreshes": max(_num(e, "BACON_FREE_REFRESH_COUNT") for e in [pe, *(e for e in held if e is reroll or e.card_id == FREE_REFRESH)]),
                 # Fodders the next Refresh brings (Timewarped Terrorguard), shown on the button
                 "fodder": _num(reroll, "BACON_FODDER_TOOLTIP") if reroll else 0,
                 "gold_next": n("BACON_PLAYER_EXTRA_GOLD_NEXT_TURN"),
@@ -710,10 +719,8 @@ class Tracker:
             if o.category != "timewarp":
                 snap["choice"] = {"kind": "discover", "source": o.source_card, "options": [card(e) for e in opts]}
             elif timewarp:
-                # The coins are given as the visit starts; what was bought since is spent.
-                spent = sum(_num(game.entity(i), "COST") for x in bg.offers if x.turn == bg.turn
-                            and x.category == "timewarp" and x is not o for i in x.entity_ids
-                            if (game.entity(i).card_id, game.entity(i).name) in x.picked)
+                # The tag counts the coins of all visits so far, spent or not.
+                spent = sum(x.spent for x in bg.offers)
                 snap["choice"] = {"kind": "timewarp", "options": [card(e) for e in opts],
                                   "costs": [_num(e, "COST") for e in opts]}
                 snap["chronum"] = max(0, n("BACON_ALT_TAVERN_COIN") - spent)
@@ -859,7 +866,10 @@ class Tracker:
         if option_ids and all(game.entity(i).tag("CARDTYPE") == "BATTLEGROUND_TRINKET" for i in option_ids):
             return "trinket"
         if src is not None and src.tag("CARDTYPE") == "HERO_POWER":
-            return "hero_power"
+            # Hero Powers do nothing during a visit: one that asks then has opened it (a visit of its
+            # own, before the lobby's two).
+            ge = game.entities.get(game.game_entity_id)
+            return "timewarp" if ge is not None and ge.tag("BACON_ALT_TAVERN_IN_PROGRESS") == "1" else "hero_power"
         return "discover"
 
     @staticmethod

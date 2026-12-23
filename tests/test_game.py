@@ -281,7 +281,8 @@ class LastOpponentLeavesTest(unittest.TestCase):
         self.assertEqual({k: us["player"][k] for k in ("NUM_SPELLS_PLAYED_THIS_GAME", "3088", "4639")},
                          {"NUM_SPELLS_PLAYED_THIS_GAME": 26, "3088": 22, "4639": 17})
         # the opponent's: from this combat's Bacon_TagTransferPlayerE and its player enchantments
-        self.assertEqual(them["player"], {"3088": 11, "3873": 2, "4639": 5, "2878": 1, "AUTOMATONS": 1})
+        self.assertEqual(them["player"], {"3088": 11, "3873": 2, "4639": 5, "2878": 1, "AUTOMATONS": 1,
+                                          "TAVERN_ATK": 2, "TAVERN_HP": 2})
 
     def test_hero_power_numbers_for_the_simulator(self):
         """The opponent's Broodmother: its first number is the size of the next Whelp (9/9)."""

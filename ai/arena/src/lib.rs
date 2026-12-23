@@ -1,4 +1,4 @@
-//! Self-play arena for training a Battlegrounds recruit policy on HSBRSIM's engine.
+//! Self-play arena for training a Battlegrounds recruit policy on engine/.
 //!
 //! Many eight-player games run at once. Every seat not given to the engine's bot is played by
 //! the network, and each of its decisions is improved by a one-step Gumbel search (Gumbel
@@ -60,6 +60,9 @@ mod side;
 #[path = "../../../sim/src/comp.rs"]
 mod comp;
 
+#[path = "../../../sim/src/tactics.rs"]
+mod tactics;
+
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
@@ -67,7 +70,7 @@ use std::sync::Arc;
 use half::f16;
 use hsbg_engine::actions::{A_CANCEL, A_END, A_MOVE, N_ACTIONS, N_BOARD};
 use hsbg_engine::cards::db;
-use comp::{NET_CARDS, NET_FLOATS, observe};
+use comp::{NET_CARDS, NET_FLOATS, choices, observe};
 use hsbg_engine::debug::{DebugCmd, run_debug};
 use hsbg_engine::rng::Rng;
 use hsbg_engine::engine::Phase;
@@ -249,8 +252,9 @@ fn boards(g: &Game) -> Vec<(u8, Vec<String>)> {
 }
 
 /// Actions a seat may take in one turn. Some pairs undo each other for free (freeze twice),
-/// and a search that cannot tell them from waiting would loop on them.
-const MAX_ACTS: u16 = 40;
+/// and a search that cannot tell them from waiting would loop on them. Real players take more than 40
+/// on half of their turns from turn 9 on; one turn in ten of turn 12 has 98 or more.
+const MAX_ACTS: u16 = 100;
 
 fn health(g: &Game) -> [i32; SEATS] {
     let mut h = [0; SEATS];
@@ -375,6 +379,8 @@ struct Arena {
     /// The deal of each finished game, in the order of `placements` (None: not a slot's first).
     dealt: Vec<Option<usize>>,
     tracks: Vec<Track>,
+    /// What sim/src/tactics.rs adds to the network seats' logits (`set_tactics`).
+    tactics: tactics::Tactics,
 }
 
 impl Arena {
@@ -595,6 +601,18 @@ fn real_turn(g: &mut Game, p: usize, track: &Track) -> bool {
     true
 }
 
+/// Seat `p`'s minions come out of the shared pool, a golden one's three copies too: what a real
+/// player holds is not there for the others to find.
+fn hold(g: &mut Game, p: usize) {
+    let mut board = std::mem::take(&mut g.players[p].board);
+    for m in &mut board {
+        let n = hsbg_engine::cards::db().normal_of(m.card);
+        m.pool_parts.clear();
+        m.pool_copies = (0..if m.golden { 3 } else { 1 }).filter(|_| g.pool.take(n)).count() as _;
+    }
+    g.players[p].board = board;
+}
+
 /// `health`: keep the real player's health and armor, else the arena's.
 fn put_real(g: &mut Game, p: usize, s: &side::SideIn, health: bool) {
     let pl = &mut g.players[p];
@@ -624,6 +642,7 @@ fn put_real(g: &mut Game, p: usize, s: &side::SideIn, health: bool) {
     }
     let (mut unknown, mut unmatched) = (vec![], vec![]);
     side::set_side(g, p, s, &mut unknown, &mut unmatched);
+    hold(g, p);
     let pl = &mut g.players[p];
     if !health || s.health.is_none() {
         pl.health = hp;
@@ -721,19 +740,6 @@ fn fight_real(g: &Game, p: usize, panel: &[side::SideIn], fights: u32, seed: u64
     out
 }
 
-/// What the network may choose for `p`: no moves (the board is ordered before the turn ends) and
-/// no backing out of targeting (a hero power then Cancel is a free way to wait); everything legal
-/// if that leaves nothing.
-fn net_mask(g: &Game, p: usize) -> Vec<bool> {
-    let full = g.legal_mask(p);
-    let mut mask = full.clone();
-    for m in &mut mask[A_MOVE..A_MOVE + 49] {
-        *m = false;
-    }
-    mask[A_CANCEL] = false;
-    if mask.iter().any(|&x| x) { mask } else { full }
-}
-
 /// Where a teaching arena keeps the bots' decisions.
 struct Teach<'a> {
     recs: &'a mut Vec<Rec>,
@@ -779,7 +785,7 @@ fn bot_turn(g: &mut Game, p: usize, t: &mut Teach) -> bool {
             t.hp.push((g.turn, health(g)));
         }
         let keep = ((t.rng.next_u64() >> 40) as f32 / (1u64 << 24) as f32) < t.record;
-        let seen = keep.then(|| (observe(g, p, None), net_mask(g, p)));
+        let seen = keep.then(|| (observe(g, p, None), choices(g, p)));
         let a = bot::choose_action(g, p);
         if let Some((o, mask)) = seen {
             let i = a.encode();
@@ -917,6 +923,7 @@ impl Arena {
             deal_at: (0, 0),
             dealt: vec![],
             tracks: vec![],
+            tactics: Default::default(),
         };
         a.slots = (0..n_games).map(|i| a.fresh(i, 0)).collect();
         Ok(a)
@@ -927,7 +934,7 @@ impl Arena {
     fn roots<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let (bots, teach, record, tracks, comps) = (self.bots, self.teach, self.record, &self.tracks, &self.comps);
         let (book, pace) = (&self.book, &self.pace);
-        let (deals, deal_at) = (&self.deals, self.deal_at);
+        let (deals, deal_at, tac, seed) = (&self.deals, self.deal_at, self.tactics, self.seed);
         let per_game: Vec<Vec<Root>> = py.detach(|| {
             self.pool.install(|| {
                 self.slots
@@ -944,7 +951,7 @@ impl Arena {
                         (0..g.players.len())
                             .filter(|&p| !bots[p] && g.needs_action(p))
                             .map(|p| {
-                                let mut mask = net_mask(g, p);
+                                let mut mask = choices(g, p);
                                 let (t, k) = s.acts[p];
                                 if t == g.turn as u32 && k >= MAX_ACTS && mask[A_END] {
                                     mask = vec![false; N_ACTIONS];
@@ -955,7 +962,9 @@ impl Arena {
                                     take_up(g, p, book, &mut s.guide[p]).map(|i| book[i].0.clone()).or_else(|| pace.clone())
                                 });
                                 let o = observe(g, p, comp.as_deref());
-                                Root { game: gi, seat: p, floats: o.floats, cards: o.cards, mask, logits: vec![], cands: vec![], value: 0.0, learn: true, searched: false, comp, bias: vec![] }
+                                let mut bias = vec![0.0; N_ACTIONS];
+                                tactics::lean(&tac, g, p, comp.as_deref(), mix(seed ^ 0x7AC, (gi as u64) << 32 ^ (g.turn as u64) << 8 ^ p as u64), &mut bias, &mask);
+                                Root { game: gi, seat: p, floats: o.floats, cards: o.cards, mask, logits: vec![], cands: vec![], value: 0.0, learn: true, searched: false, comp, bias }
                             })
                             .collect()
                     })
@@ -998,10 +1007,9 @@ impl Arena {
             r.logits = lg[ri * N_ACTIONS..(ri + 1) * N_ACTIONS].to_vec();
             r.value = rv[ri];
             if let Some(c) = &r.comp {
-                r.bias = vec![0.0; N_ACTIONS];
                 c.bias(&self.slots[r.game].game, r.seat, &mut r.bias, &r.mask);
-                r.logits.iter_mut().zip(&r.bias).for_each(|(l, b)| *l += b);
             }
+            r.logits.iter_mut().zip(&r.bias).for_each(|(l, b)| *l += b);
             let slot = &mut self.slots[r.game];
             let mut scored: Vec<(usize, f32)> = (0..N_ACTIONS)
                 .filter(|&a| r.mask[a])
@@ -1042,7 +1050,7 @@ impl Arena {
                             if p.steps >= depth[seat] || over(&p.game) || !p.game.needs_action(seat) {
                                 return false;
                             }
-                            let mask = net_mask(&p.game, seat);
+                            let mask = choices(&p.game, seat);
                             let mut l = lg[i * N_ACTIONS..(i + 1) * N_ACTIONS].to_vec();
                             if let Some(c) = &roots[p.root as usize].comp {
                                 c.bias(&p.game, seat, &mut l, &mask);
@@ -1117,7 +1125,7 @@ impl Arena {
                                 // not the network's to learn, but its game is the value's.
                                 let policy: Vec<f16> = if sampled {
                                     // The bias is part of the policy that acted: the learner adds it too.
-                                    if r.bias.is_empty() { vec![f16::ZERO; N_ACTIONS] } else { r.bias.iter().map(|&x| f16::from_f32(x)).collect() }
+                                    r.bias.iter().map(|&x| f16::from_f32(x)).collect()
                                 } else if r.searched && r.comp.is_none() {
                                     let mut z: Vec<f32> = vec![f32::NEG_INFINITY; N_ACTIONS];
                                     for a in (0..N_ACTIONS).filter(|&a| r.mask[a]) {
@@ -1374,6 +1382,12 @@ impl Arena {
             .collect();
         self.finals.get_or_insert_with(Vec::new);
         Ok(unknown)
+    }
+
+    /// The weights of sim/src/tactics.rs on the network seats' logits (all 0 at first).
+    #[pyo3(signature = (gold=0.0, hand=0.0, target=0.0, save=0.0))]
+    fn set_tactics(&mut self, gold: f32, hand: f32, target: f32, save: f32) {
+        self.tactics = tactics::Tactics { gold, hand, target, save };
     }
 
     /// The network seats without a comp play as the overlay plays (session.Session._chosen): by the

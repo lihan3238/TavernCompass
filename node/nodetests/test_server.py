@@ -233,6 +233,24 @@ class NodeTest(LowWork):
         self.assertEqual(guide(self.client, gid)["id"], gid)
         self.assertEqual(self.client.get("/api/v2/node").json()["games"], 2)
 
+    def test_a_guide_from_the_shell_shows(self):
+        """`python -m compassnode import` writes from another process: the list is made again from the guides
+        as they are then, not from the parsed ones of before (a list called up to date without the guide)."""
+        db = self.app.db
+        db.fresh_for = self.app.FRESH
+        self.assertEqual(db.guides(), [])
+        shell = type(db)(Path(self.tmp.name) / "s.sqlite")
+        shell.import_guides("测试", "许可：CC0 1.0\n" + GUIDE)
+        shell.close()
+        for name, (version, at, value) in list(db._cache.items()):
+            db._cache[name] = (version, at - 3600, value)  # an hour later
+        db.guides()  # this visitor still sees the old list; it is made again meanwhile
+        for _ in range(100):
+            if db.guides():
+                break
+            time.sleep(0.02)
+        self.assertEqual([g["name"] for g in db.guides()], ["机械圣盾"])
+
     def test_trace_policy(self):
         """keep: traces like games; relay: RELAY_DAYS of them; drop: none. The node says which."""
         from datetime import date, timedelta

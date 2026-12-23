@@ -28,6 +28,7 @@ class Offer:
     locked: set = field(default_factory=set)  # hero cards shown but not pickable (no season pass)
     source_card: str = ""
     category: str = ""  # hero | timewarp | triple | trinket | quest | hero_power | discover
+    spent: int = 0  # coins the timewarp pick cost
     turn: int = 0
     logged_at: str = ""  # HH:MM:SS of the log line
 

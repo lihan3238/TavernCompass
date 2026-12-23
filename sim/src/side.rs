@@ -5,10 +5,11 @@ use std::collections::BTreeMap;
 
 use hsbg_engine::actions::Action;
 use hsbg_engine::cards::{CardId, CardKind, db};
+use hsbg_engine::content::gain_data;
 use hsbg_engine::engine::{Place, apply_bonuses_at};
-use hsbg_engine::script::{Shown, script};
+use hsbg_engine::script::{Shown, implemented, script};
 use hsbg_engine::state::{DeityState, HandCard, HeroPowerState, Item, Minion, SummonDr};
-use hsbg_engine::types::Kw;
+use hsbg_engine::types::{Kw, Races};
 use hsbg_engine::{Game, RulesConfig};
 use serde::Deserialize;
 
@@ -95,7 +96,7 @@ const LOGGED: [(&str, Kw); 9] = [
     ("VENOMOUS", Kw::VENOMOUS),
     ("POISONOUS", Kw::POISONOUS),
     ("STEALTH", Kw::STEALTH),
-    ("RESILIENT", Kw::RESILIENT),
+    ("KEYWORD_RESILIENT", Kw::RESILIENT),
 ];
 
 /// A game past hero selection whose seats 0 and 1 are blank (no hero effects, no board).
@@ -123,10 +124,26 @@ pub fn blank_game(seed: u64) -> Game {
 
 pub fn find(id: &str, unknown: &mut Vec<String>) -> Option<CardId> {
     let c = db().find(id);
-    if c.is_none() && !unknown.iter().any(|u| u == id) {
-        unknown.push(id.to_string());
+    if c.is_none() {
+        note(id, unknown);
     }
     c
+}
+
+/// `find`, and a card without its effect in the engine yet (a new patch's) is noted too: it plays as
+/// a plain body, so nothing that involves it is worth showing.
+pub fn find_whole(id: &str, unknown: &mut Vec<String>) -> Option<CardId> {
+    let c = find(id, unknown)?;
+    if !implemented(c) {
+        note(id, unknown);
+    }
+    Some(c)
+}
+
+fn note(id: &str, unknown: &mut Vec<String>) {
+    if !unknown.iter().any(|u| u == id) {
+        unknown.push(id.to_string());
+    }
 }
 
 /// The card an enchantment comes from, if its effect should come along: "BG32_172e" is the
@@ -214,8 +231,10 @@ const HATS: (&str, &str) = ("TB_BaconShop_HP_042", "TB_BaconShop_HP_042e");
 
 /// Search the counter that makes the card show the logged numbers (`data`). The engine's `shown`
 /// follows the card text, the log the card's own slots, which can differ (Sky Admiral Rogers logs
-/// only the Gold left, Colossus the bonus and then the damage): in order first, then a counter
-/// whose numbers are all logged, then one that shows every nonzero logged number. `set` puts the
+/// only the Gold left, Colossus the bonus and then the damage): first a counter that shows every
+/// nonzero logged number and no other, in order or not (5 left of 5 is logged [5, 0, 5]: in order alone,
+/// that was the counter showing 0 left); then in order; then one whose numbers are all logged; then one
+/// that shows every nonzero logged number. `set` puts the
 /// value tried where the card keeps it (its counter, or a Mission's progress). None: no value
 /// does, or the card shows nothing that changes.
 fn counter_for(g: &mut Game, p: usize, x: &Minion, data: &[i32], set: fn(&mut Minion, i32)) -> Option<i32> {
@@ -235,7 +254,10 @@ fn counter_for(g: &mut Game, p: usize, x: &Minion, data: &[i32], set: fn(&mut Mi
                 !v.is_empty() && ok(&v)
             })
         };
-        find(&|v| v.iter().zip(data).all(|(a, b)| a == b) && v.len().min(data.len()) > 0)
+        let in_order = |v: &[i32]| v.iter().zip(data).all(|(a, b)| a == b) && v.len().min(data.len()) > 0;
+        find(&|v| in_order(v) && within(&logged, v))
+            .or_else(|| find(&|v| within(v, data) && within(&logged, v)))
+            .or_else(|| find(&|v| in_order(v)))
             .or_else(|| find(&|v| within(v, data)))
             .or_else(|| find(&|v| within(&logged, v)))
     })
@@ -259,9 +281,13 @@ fn power_counter(g: &mut Game, p: usize, card: CardId, data: &[i32]) {
     }
 }
 
+/// Enchantments that are "At the end of your turn, gain +a/+h" with their sum so far as numbers, and
+/// the spell that gives them (2026-12-23: left out, Dragons lost all their end of turn growth).
+const GAINS: [(&str, &str); 2] = [("BG37_311e", "BG37_311"), ("BG28_814e", "BG28_814")];
+
 /// The minion `m` describes, for player `p`'s `place` (Board also for one summoned in combat).
 pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, place: Place, unknown: &mut Vec<String>, unmatched: &mut Vec<String>) -> Option<Minion> {
-    let card = find(&m.card, unknown)?;
+    let card = find_whole(&m.card, unknown)?;
     let mut x = g.with_recruit(p, |c| c.new_minion(0, card));
     x.activations = m.used;
     for (i, e) in m.ench.iter().enumerate() {
@@ -274,6 +300,10 @@ pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, place: Place, unknown:
         for a in upgrades(e, m.ench_data.get(i).copied().unwrap_or(0)) {
             x.attach(a, 0);
         }
+        if let Some(a) = GAINS.iter().find(|(k, _)| *k == e.as_str()).and_then(|(_, c)| db().find(c)) {
+            let n = |v: &[i32]| v.get(i).copied().unwrap_or(0);
+            x.attach(a, gain_data(n(&m.ench_data), n(&m.ench_data2)));
+        }
         // "Deathrattle: Summon a (Golden) Timewarped Nightmare", given by one: the game marks it with the
         // enchantment of Recurring Nightmare, which is not in the pool now.
         if let Some(golden) = ["BG26_055e", "BG26_055_Ge"].iter().position(|k| *k == e.as_str()) {
@@ -282,7 +312,20 @@ pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, place: Place, unknown:
             }
         }
     }
-    if !m.data.is_empty() {
+    // A Growing Ooze shows what discarding it gives now; the player counts the ones discarded before it.
+    if m.card == "BG36_305" && let Some(&a) = m.data.first() {
+        let st = &mut g.players[p].stats;
+        st.growing_ooze_bonus = st.growing_ooze_bonus.max(a / 2 - 1);
+    }
+    // A Lovesick Balladist shows what it gives now: +2 Health and as much for each Gold spent this turn.
+    if m.card.starts_with("BG26_814") && let Some(&h) = m.data.get(1) {
+        g.players[p].stats.gold_spent_turn = (h / 2 - 1).max(0);
+    }
+    if m.card == "BG33_890t" {
+        // Magicfin Apprentice: its first number is the spell it was taught, by the client's card number.
+        let taught = m.data.first().and_then(|&n| db().iter().find(|d| d.dbf as i32 == n));
+        x.counter = taught.map_or(0, |d| db().id(&d.id).0 as i32 + 1);
+    } else if !m.data.is_empty() {
         let progress = |g: &mut Game, x: &mut Minion| {
             let k = counter_for(g, p, x, &m.data, |m, k| m.mission_progress = k)?;
             x.mission_progress = k;
@@ -324,7 +367,8 @@ pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, place: Place, unknown:
 
 pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, unmatched: &mut Vec<String>) {
     if !s.hero.is_empty() {
-        if let Some(h) = find(&s.hero, unknown) {
+        // One the engine lacks (a skin's odd id) changes nothing: the powers come with the side.
+        if let Some(h) = db().find(&s.hero) {
             g.players[p].hero = Some(h);
         }
     }
@@ -345,7 +389,7 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
     }
     g.players[p].tier = s.tier.clamp(1, 7);
     for x in &s.extras {
-        if let Some(c) = db().find(x) {
+        if let Some(c) = find(x, unknown) {
             match db().get(c).kind {
                 CardKind::TrinketLesser | CardKind::TrinketGreater => g.players[p].trinkets.push(c),
                 CardKind::QuestReward => g.players[p].rewards.push(c),
@@ -388,6 +432,12 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
     st.automatons_summoned = tag("AUTOMATONS");
     st.undead_atk = tag("UNDEAD_ATK");
     st.undead_hp = tag("UNDEAD_HP");
+    let beasts = (tag("BEAST_ATK"), tag("BEAST_HP"));
+    if beasts != (0, 0) {
+        st.race_bonus.push((Races::BEAST.0, beasts.0, beasts.1));
+    }
+    (st.tavern_atk, st.tavern_hp) = (tag("TAVERN_ATK"), tag("TAVERN_HP"));
+    (st.tavern_tier_max, st.tavern_tier_atk, st.tavern_tier_hp) = (3, tag("TAVERN3_ATK"), tag("TAVERN3_HP"));
     // "Improve your future Ballers" is the player's: each Baller shows what it gives now.
     let baller = |m: &&MinionIn| ["BG31_816", "BG31_818"].contains(&m.card.trim_end_matches("_G"));
     if let Some(m) = s.minions.iter().chain(&s.hand).find(baller) {

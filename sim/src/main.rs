@@ -19,7 +19,7 @@
 //! Stats are not derived from either: `atk`/`hp` already contain everything. `power_data` is a
 //! hero power's TAG_SCRIPT_DATA_NUM_1..4, read where the engine keeps that state (`POWER_DATA`).
 //! Answer: {"n", "win", "tie", "loss", "dmg_win": [count per damage], "dmg_loss": [...],
-//!          "truncated", "unknown": [card ids the engine does not have],
+//!          "truncated", "unknown": [card ids the engine lacks or has no effect for],
 //!          "unmatched": [cards whose shown numbers no counter reproduces]}. Damage is uncapped
 //! (tier + surviving minion tiers); the caller applies the early-game cap.
 //! Side a is "us": win means a won.
@@ -41,6 +41,7 @@ mod plan;
 mod recruit;
 mod replay;
 mod side;
+mod tactics;
 use net::Net;
 use side::{SideIn, blank_game, set_side};
 
@@ -237,7 +238,8 @@ fn comp_of(v: &Value) -> (Option<comp::Comp>, Vec<String>) {
 }
 
 /// `{"advise": SNAPSHOT, "net": PATH, "ms": 150, "seed": 1, "comp": COMP}`: the advisor's answer
-/// (advise.rs), following the comp when there is one; with `"dump": true` instead the engine state
+/// (advise.rs), following the comp when there is one (`"tactics": {"gold": 0, ...}` to measure with
+/// other weights than tactics.rs LIVE); with `"dump": true` instead the engine state
 /// the snapshot became.
 fn advise(nets: &mut Nets, v: &Value) -> Result<Value, String> {
     let snap: recruit::Snapshot = serde_json::from_value(v["advise"].clone()).map_err(|e| format!("bad snapshot: {e}"))?;
@@ -248,7 +250,8 @@ fn advise(nets: &mut Nets, v: &Value) -> Result<Value, String> {
     }
     let net = nets.get(v["net"].as_str().ok_or("no net")?)?;
     let (comp, comp_unknown) = comp_of(v);
-    let budget = advise::Budget { ms: v["ms"].as_u64().unwrap_or(150), seed, c_q: net.c_q, width: 16, fights: 16, comp };
+    let tactics = tactics::Tactics::from_json(&v["tactics"]);
+    let budget = advise::Budget { ms: v["ms"].as_u64().unwrap_or(150), seed, tactics, c_q: net.c_q, width: 16, fights: 16, comp };
     let mut out = advise::advise(net, &built, &budget);
     if !comp_unknown.is_empty() {
         out["comp_unknown"] = json!(comp_unknown);

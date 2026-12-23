@@ -14,6 +14,10 @@
 //!               "curve": [1, 2, 2, 3, 3, 4, 4, 5, 5, 6], "start": {"turn": 9, "tier": 5}}],
 //!    "panel": {"12": [SIDE, ...]}}         (or "panel_file": a path to that map, read on the turns in `snap`)
 //! `threads` defaults to 4: the game this is meant to help may be running on the same machine.
+//! A job with an "expert" object is played by a look-ahead pilot instead (expert.rs).
+//! A job {"meet": [{"turn": 13, "side": SIDE, "opps": [SIDE, ...]}, ...], "fights": 4, "threads": 8} plays
+//! no games: each side fights its opponents as they stand, one line each, in order:
+//!   {"share": win share, a tie half, "gains": [[atk, hp] a minion keeps after the fight, the median]}
 //! `cards` are Chinese card names (the engine's name_zh) or card ids. `curve[t - 1]` is the
 //! tier to reach on turn t (the last entry holds after). Writes one JSON line per game:
 //!   {"plan": 0, "game": 3, "seed": 4, "lobby": [...], "hero": "...", "taken": [damage per turn],
@@ -23,6 +27,8 @@
 #[path = "../../../sim/src/side.rs"]
 #[allow(dead_code)]
 mod side;
+mod expert;
+mod meet;
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -43,6 +49,9 @@ struct PlanIn {
     #[serde(default)]
     tribes: Vec<String>,
     cards: Vec<String>,
+    /// Tavern spells of the plan of which one copy stays in hand (cards that cast copies of it).
+    #[serde(default)]
+    hold: Vec<String>,
     #[serde(default)]
     curve: Vec<u8>,
     #[serde(default)]
@@ -50,7 +59,8 @@ struct PlanIn {
 }
 
 /// Start from a finished comp: as turn `turn` begins, the board is cleared, the tier set and
-/// `cards` (the first 7 minions of the plan when empty) put in hand, for the plan to play.
+/// `cards` (the first 7 minions of the plan when empty) and one copy of each spell to `hold` put in
+/// hand, for the plan to play.
 #[derive(Deserialize, Clone)]
 struct StartIn {
     turn: u32,
@@ -77,7 +87,7 @@ struct Job {
     cfg: Value,
     plans: Vec<PlanIn>,
     #[serde(default)]
-    panel: BTreeMap<String, Vec<side::SideIn>>,
+    panel: Panel,
     /// A file holding `panel`, for a job sent to another machine many times with the same panel.
     #[serde(default)]
     panel_file: Option<String>,
@@ -100,6 +110,7 @@ const CURVE: [u8; 10] = [1, 2, 2, 3, 3, 4, 4, 5, 5, 6];
 
 struct Plan {
     cards: Vec<CardId>, // normal (non-golden) ids, best first
+    hold: Vec<CardId>,
     curve: Vec<u8>,
     start: Option<(u32, u8, Vec<CardId>)>,
 }
@@ -123,6 +134,11 @@ impl Plan {
     fn rank(&self, c: CardId) -> Option<usize> {
         let b = base(c);
         self.cards.iter().position(|x| *x == b)
+    }
+
+    /// The hand slot of the spell to keep: the first copy of one the plan holds.
+    fn held(&self, pl: &hsbg_engine::state::Player) -> Option<usize> {
+        pl.hand.iter().position(|h| matches!(&h.item, Item::Spell { card, .. } if self.hold.contains(&base(*card))))
     }
 
     fn target_tier(&self, turn: u32) -> u8 {
@@ -268,7 +284,7 @@ fn act(g: &mut Game, p: usize, plan: &Plan, refreshes: &mut u32) -> Action {
                 }
             }
             Item::Spell { .. } => {
-                if legal(Action::Play { hand: h, pos: 0 }) {
+                if legal(Action::Play { hand: h, pos: 0 }) && plan.held(pl) != Some(h) {
                     return Action::Play { hand: h, pos: 0 };
                 }
             }
@@ -348,11 +364,14 @@ fn act(g: &mut Game, p: usize, plan: &Plan, refreshes: &mut u32) -> Action {
     Action::EndTurn
 }
 
-fn assemble(g: &mut Game, p: usize, tier: u8, cards: &[CardId]) {
+fn assemble(g: &mut Game, p: usize, tier: u8, cards: &[CardId], hold: &[CardId]) {
     use hsbg_engine::debug::{DebugCmd, run_debug};
     let _ = run_debug(g, DebugCmd::ClearZone { p, zone: "board".into() });
     let _ = run_debug(g, DebugCmd::ClearZone { p, zone: "hand".into() });
     g.players[p].tier = tier;
+    for c in hold {
+        let _ = run_debug(g, DebugCmd::AddSpell { p, zone: "hand".into(), card: db().get(*c).id.clone(), data: 0 });
+    }
     for c in cards.iter().take(7) {
         let id = db().get(*c).id.clone();
         let _ = run_debug(g, DebugCmd::AddMinion { p, zone: "hand".into(), card: id, pos: None, golden: false, atk: None, hp: None });
@@ -478,7 +497,7 @@ fn finish(job: &Job, plan: &Plan, mut g: Game, seed: u64, mut tr: Track) -> Valu
                 && let Some((t, tier, cards)) = &plan.start
                 && *t == g.turn
             {
-                assemble(&mut g, me, *tier, cards);
+                assemble(&mut g, me, *tier, cards, &plan.hold);
             }
             new_turn(&mut g, me, &mut tr);
             if tr.turn > last {
@@ -532,11 +551,13 @@ fn finish(job: &Job, plan: &Plan, mut g: Game, seed: u64, mut tr: Track) -> Valu
            "stopped": g.stopped_reason.map(|r| format!("{r:?}"))})
 }
 
-/// `complab catalog`: the shop pool's and the Timewarped Tavern's minions, one JSON line each.
+/// `complab catalog`: the shop pool's minions and spells and the Timewarped Tavern's minions, one
+/// JSON line each.
 fn catalog() {
     let mut o = std::io::stdout().lock();
     for d in db().iter() {
-        if d.kind != CardKind::Minion || d.normal.is_some() || !(d.pools.minion || d.pools.timewarp) {
+        let minion = d.kind == CardKind::Minion && (d.pools.minion || d.pools.timewarp);
+        if d.normal.is_some() || !(minion || d.pools.spell) {
             continue;
         }
         let races: Vec<&str> = hsbg_engine::types::Races::NAMES
@@ -545,9 +566,8 @@ fn catalog() {
             .filter(|(i, _)| d.races.intersects(hsbg_engine::types::Races(1 << i)))
             .map(|(_, n)| *n)
             .collect();
-        let pool = if d.pools.timewarp { "timewarp" } else { "shop" };
-        let _ = writeln!(o, "{}", json!({"id": d.id, "name": d.name_zh, "tier": d.tier, "races": races, "pool": pool,
-                                        "magnetic": d.kw.0 & Kw::MAGNETIC.0 != 0}));
+        let pool = if d.pools.timewarp { "timewarp" } else if minion { "shop" } else { "spell" };
+        let _ = writeln!(o, "{}", json!({"id": d.id, "name": d.name_zh, "tier": d.tier, "races": races, "pool": pool}));
     }
 }
 
@@ -562,58 +582,80 @@ fn main() {
                 if line.trim().is_empty() {
                     continue;
                 }
-                run_job(serde_json::from_str(&line).expect("bad job"));
+                run(&line);
                 println!("{}", json!({"done": true}));
             }
         }
         _ => {
             let mut input = String::new();
             std::io::stdin().read_to_string(&mut input).expect("stdin");
-            run_job(serde_json::from_str(&input).expect("bad job"));
+            run(&input);
         }
     }
 }
 
-fn run_job(mut job: Job) {
-    if let Some(f) = &job.panel_file {
-        let all: BTreeMap<String, Vec<side::SideIn>> =
-            serde_json::from_str(&std::fs::read_to_string(f).expect("panel file")).expect("bad panel file");
-        job.panel = all.into_iter().filter(|(t, _)| job.snap.iter().any(|s| s.to_string() == *t)).collect();
+fn run(job: &str) {
+    let v: Value = serde_json::from_str(job).expect("bad job");
+    if v["meet"].is_array() {
+        meet::run_job(serde_json::from_value(v).expect("bad meet job"));
+    } else if v["expert"].is_object() {
+        expert::run_job(serde_json::from_value(v).expect("bad expert job"));
+    } else {
+        run_job(serde_json::from_value(v).expect("bad job"));
     }
-    let mut cfg_v = serde_json::to_value(RulesConfig::default()).expect("config");
-    if let (Value::Object(base), Value::Object(over)) = (&mut cfg_v, &job.cfg) {
+}
+
+type Panel = BTreeMap<String, Vec<side::SideIn>>;
+
+fn read_panel(file: &str) -> Panel {
+    serde_json::from_str(&std::fs::read_to_string(file).expect("panel file")).expect("bad panel file")
+}
+
+/// The engine's default rules with the job's changes.
+fn rules(over: &Value) -> RulesConfig {
+    let mut cfg = serde_json::to_value(RulesConfig::default()).expect("config");
+    if let (Value::Object(base), Value::Object(over)) = (&mut cfg, over) {
         for (k, v) in over {
             base.insert(k.clone(), v.clone());
         }
     }
-    let cfg: RulesConfig = serde_json::from_value(cfg_v).expect("bad cfg");
+    serde_json::from_value(cfg).expect("bad cfg")
+}
+
+/// The plans with their cards looked up, and the names nothing was found for.
+fn read_plans(plans: &[PlanIn]) -> (Vec<Plan>, Vec<String>) {
     let mut unknown = vec![];
-    let plans: Vec<Plan> = job
-        .plans
+    let out = plans
         .iter()
-        .map(|p| Plan {
-            cards: p
-                .cards
-                .iter()
-                .filter_map(|n| {
+        .map(|p| {
+            let mut ids = |names: &[String]| -> Vec<CardId> {
+                let found = names.iter().filter_map(|n| {
                     let c = lookup(n);
                     if c.is_none() {
                         unknown.push(n.clone());
                     }
                     c
-                })
-                .collect(),
-            curve: p.curve.clone(),
-            start: p.start.as_ref().map(|st| {
-                let named: Vec<CardId> = if st.cards.is_empty() {
-                    p.cards.iter().filter_map(|n| lookup(n)).filter(|c| db().get(*c).kind == CardKind::Minion).collect()
-                } else {
-                    st.cards.iter().filter_map(|n| lookup(n)).collect()
-                };
+                });
+                found.collect()
+            };
+            let (cards, hold) = (ids(&p.cards), ids(&p.hold));
+            let start = p.start.as_ref().map(|st| {
+                let minion = |c: &CardId| db().get(*c).kind == CardKind::Minion;
+                let named = if st.cards.is_empty() { cards.iter().copied().filter(minion).collect() } else { ids(&st.cards) };
                 (st.turn, st.tier, named)
-            }),
+            });
+            Plan { cards, hold, curve: p.curve.clone(), start }
         })
         .collect();
+    (out, unknown)
+}
+
+fn run_job(mut job: Job) {
+    if let Some(f) = &job.panel_file {
+        job.panel = read_panel(f).into_iter().filter(|(t, _)| job.snap.iter().any(|s| s.to_string() == *t)).collect();
+    }
+    let cfg = rules(&job.cfg);
+    let (plans, unknown) = read_plans(&job.plans);
     // Plans that start from a finished comp on the same turn, in the same kind of lobby, share
     // the game before it: played once per seed, then copied for each plan (the same lobby and
     // random numbers for all of them, so they are compared on equal terms).
@@ -622,7 +664,9 @@ fn run_job(mut job: Job) {
         let from = p.start.as_ref().map_or(0, |s| s.0);
         groups.entry((job.plans[i].tribes.clone(), from)).or_default().push(i);
     }
-    let groups: Vec<((Vec<String>, u32), Vec<usize>)> = groups.into_iter().collect();
+    // In parts, so a job of many plans and few games still keeps every thread busy.
+    let groups: Vec<((Vec<String>, u32), Vec<usize>)> =
+        groups.into_iter().flat_map(|(k, v)| v.chunks(64).map(|c| (k.clone(), c.to_vec())).collect::<Vec<_>>()).collect();
     let tasks: Vec<(usize, u64)> = (0..groups.len()).flat_map(|gi| (0..job.games).map(move |k| (gi, k))).collect();
     let threads = if job.threads > 0 { job.threads } else { 4 }.min(tasks.len().max(1));
     let next = std::sync::atomic::AtomicUsize::new(0);

@@ -5,13 +5,12 @@ edition = "2024"
 rust-version = "1.98"
 license = "MIT"
 publish = false
-description = "Combat odds for the overlay: a JSON-lines front end to the HSBRSIM engine (MIT)"
+description = "Combat odds for the overlay: a JSON-lines front end to engine/"
 
 [dependencies]
-# HSBRSIM's engine (MIT), our fork's tc-pin branch: card data of the live servers (HearthstoneJSON
-# 260263) and the fixes offered upstream (Gallo13th/HSBRSIM#2-#9). The revision ai/ trains the
-# advisor's network on, whose card table and observation the network reads, so the two move together.
-hsbg-engine = { git = "https://github.com/lihan3238/HSBRSIM", rev = "4375c639f766979b2c35589b5dd77e98bd0d78ee" }
+# The network reads the engine's card table and observation: a change to those needs a network
+# trained on the new ones.
+hsbg-engine = { path = "../engine" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The advisor's network on the CPU: one sgemm kernel (runtime AVX2/FMA dispatch), f16 weights.

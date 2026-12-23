@@ -109,6 +109,35 @@ def book_of(folder):
     return json.dumps([dict(comp_request(c), tribes=c.tribes) for c in b.comps]), json.dumps(comp_request(None))
 
 
+def assembling(lines, book, copies=2, seed=1):
+    """Real boards of turns 5 to 10 with a guide's core cards in place of their weakest minions, some of the
+    core still missing: where a comp is worth finishing. A network that never levels never holds one, so it
+    never learns what the last cards bring (Arena.set_starts takes these; the lobby must have the types)."""
+    from taverncompass.cards import pool
+    tier = {i: t for i, _, kind, t, *_ in pool() if kind == "MINION"}
+    guides, rng, out = [[i for i in g["core"] if i in tier] for g in book], random.Random(seed), []
+    guides = [g for g in guides if len(g) >= 3]
+    for r in map(json.loads, lines.splitlines()):
+        ms = r["side"].get("minions", [])
+        if not 5 <= r["turn"] <= 10 or len(ms) < 3:
+            continue
+        for _ in range(copies):
+            core = rng.choice(guides)
+            top = min(6, r["side"].get("tier", 1) + 1)
+            core = [c for c in core if tier[c] <= top]
+            n = min(len(core), len(ms), max(1, (r["turn"] - 2) // 2 + rng.randint(-1, 1)))
+            if not n:
+                continue
+            x = copy.deepcopy(r)
+            board = x["side"]["minions"]
+            weak = sorted(range(len(board)), key=lambda i: board[i]["atk"] + board[i]["hp"])[:n]
+            for i, c in zip(weak, rng.sample(core, n)):  # as large as the minion it replaces, or about as printed
+                board[i] = {"card": c, "tier": tier[c], "atk": max(tier[c] + 1, board[i]["atk"]), "hp": max(tier[c] + 2, board[i]["hp"])}
+            x["side"]["tier"] = max([x["side"].get("tier", 1)] + [m.get("tier") or 1 for m in board])
+            out.append(json.dumps(x))
+    return "\n".join(out)
+
+
 def exam(net, L, dev, games, seed, held, name="exam", book=None, starts=""):
     """The network on seat 0 among seven held-out real players: mean placement and top-4 share;
     with a book (book_of) playing by its guides, and its tavern tier on turns 8, 10 and 12; with `starts`
@@ -166,6 +195,7 @@ def main():
                                                              "on a turn from 3 to 10, to learn the higher tiers (Arena.set_gifts)")
     ap.add_argument("--starts", type=float, default=0.0, help="share of the network's seats that go on from a real player's side of a "
                                                               "turn from 5 to 10, to learn to play the boards of tiers 5 and 6 (Arena.set_starts)")
+    ap.add_argument("--assemble", action="store_true", help="half of --starts are real boards with part of a guide's core on them (assembling)")
     ap.add_argument("--added-lr", type=float, default=10.0, help="the learning rate of the inputs comp.rs observe adds, times --lr: "
                                                                  "they start from zero, and at --lr stayed near it (arm H)")
     ap.add_argument("--place-smoothing", type=float, default=0.1,
@@ -239,6 +269,7 @@ def main():
     scales = [float(x) for x in args.scales.split(",")]
     ladder = harder(carried_on(train_lines, train_lines) if args.carry_on else train_lines, scales)
     grown = harder(carried_on(held_lines, all_lines), [2])
+    halves = assembling(train_lines, json.loads(book[0])) if args.assemble else ""
     for k, (name, games) in enumerate((("self", args.games), ("real", args.real_games))):
         if games:
             bots = [] if name == "self" else real_seats
@@ -252,7 +283,7 @@ def main():
             if args.gifts:
                 a.set_gifts(args.gifts)
             if args.starts:
-                a.set_starts(train_lines, args.starts)
+                a.set_starts(train_lines + ("\n" + halves if halves else ""), args.starts)
             arenas[name] = (a, int(games * args.league) if name == "self" else 0)
     log = open(run / "log.jsonl", "a")
 
@@ -272,6 +303,8 @@ def main():
                **exam(ema_fn, L, dev, n * 2, EVAL_SEED, carried_on(held_lines, all_lines), "start", starts=held_lines)}
         if book:  # as the overlay plays it
             out.update(exam(ema_fn, L, dev, n * 2, EVAL_SEED, harder(held_lines, [2]), "guided", book))
+            out.update(exam(ema_fn, L, dev, n * 2, EVAL_SEED, carried_on(held_lines, all_lines), "comp", book,
+                            assembling(held_lines, json.loads(book[0]), 4)))
         for name, rows in (("vs_real", all_lines), ("vs_real_late", late_lines)):
             place, _, real = evaluate(ema_fn, L, dev, n, EVAL_SEED, rows)
             out.update({name: real.get("vs_real"), name + "_n": real.get("vs_real_n")})

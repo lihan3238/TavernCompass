@@ -1,4 +1,4 @@
-"""Combat odds from the bgsim helper (sim/: the HSBRSIM engine behind a JSON-lines pipe).
+"""Combat odds from the bgsim helper (sim/: engine/ behind a JSON-lines pipe).
 
 A request is two sides as Tracker._snapshot_combat records them; the answer counts wins, ties
 and losses over n simulated fights and the damage of each. `Odds` turns that into what the
@@ -31,7 +31,7 @@ class Odds:
     loss: float
     lethal_us: float  # we die in this fight
     lethal_them: float  # they die
-    unknown: list  # card ids the engine lacks (their minions were left out)
+    unknown: list  # card ids the engine lacks (left out) or has no effect for (plain bodies): not to be shown
     unmatched: list = field(default_factory=list)  # cards whose grown numbers bgsim could not map (ran as printed)
     dealt: tuple | None = None  # damage we deal when we win: 10th to 90th percentile (HDT's "AVG" range)
     taken: tuple | None = None  # damage we take when we lose, the same way
@@ -148,48 +148,52 @@ class Simulator:
 
 
 class OddsWorker:
-    """Runs simulations off the UI thread. Only the latest request matters: a board that changes
-    while a simulation runs replaces the waiting request."""
+    """Runs simulations off the UI thread, of two kinds (`slot`): the combat being fought, asked once
+    and first in line, and the next one, where only the latest request matters: a board that changes
+    while a simulation runs replaces the waiting request. The shop phase that follows a combat in the
+    log within a second never takes the combat's place."""
+
+    SLOTS = ("fight", "next")
 
     def __init__(self, sim: Simulator, n: int = 10000):
         self.sim, self.n = sim, n
-        self._want = None  # (key, us, them, cap, ghost, turn)
-        self._done: tuple | None = None  # (key, Odds or None)
+        self._want: dict = {}  # slot -> (key, us, them, cap, ghost, turn)
+        self._done: dict = {}  # slot -> (key, Odds or None: it cannot be simulated)
         self._running = False
         self._cv = threading.Condition()
         self.error = ""
         threading.Thread(target=self._loop, daemon=True, name="bgsim").start()
 
-    def want(self, key, us: dict, them: dict, cap, ghost: bool, turn: int = 0):
+    def want(self, key, us: dict, them: dict, cap, ghost: bool, turn: int = 0, slot: str = "next"):
         with self._cv:
-            self._want = (key, us, them, cap, ghost, turn)
+            self._want[slot] = (key, us, them, cap, ghost, turn)
             self._cv.notify()
 
-    def result(self):
+    def result(self, slot: str = "next"):
         with self._cv:
-            return self._done
+            return self._done.get(slot)
 
     def pending(self) -> bool:
         """A request is waiting or being simulated (the window then looks for the answer sooner)."""
         with self._cv:
-            return self._want is not None or self._running
+            return bool(self._want) or self._running
 
     def _loop(self):
         while True:
             with self._cv:
-                while self._want is None:
+                while not self._want:
                     self._cv.wait()
-                key, us, them, cap, ghost, turn = self._want
-                self._want = None
+                slot = next(s for s in self.SLOTS if s in self._want)
+                key, us, them, cap, ghost, turn = self._want.pop(slot)
                 self._running = True
             try:
                 ans = self.sim.run(us, them, self.n, seed=1, ghost=ghost, turn=turn)
-                o = odds(ans, us, them, cap, ghost) if "error" not in ans else None
+                o = odds(ans, us, them, cap, ghost) if "error" not in ans and not ans.get("unknown") else None
                 self.error = ans.get("error", "")
             except (RuntimeError, OSError) as e:
                 o, self.error = None, str(e)
             with self._cv:
-                self._done = (key, o)
+                self._done[slot] = (key, o)
                 self._running = False
 
 
@@ -236,7 +240,7 @@ class LatestWorker:
             try:
                 ans = self.sim.ask(self.request(payload))
                 self.error = ans.get("error", "")
-                ans = None if self.error else ans
+                ans = None if self.error or ans.get("unknown") else ans  # a card of ours it cannot play
             except (RuntimeError, OSError) as e:
                 ans, self.error = None, str(e)
             with self._cv:
