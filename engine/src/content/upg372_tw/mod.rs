@@ -464,8 +464,9 @@ fn reflector(c: &mut Ctx, me: Me, e: &Event) {
         return;
     }
     let left = c.boards[s][i - 1].eid;
+    // "This casts it": not your cast (`Ctx::cast_spell`), so neither Balinda nor another Reflector adds to it.
     for _ in 0..me.g() {
-        c.you_cast(me.side, *card, *data, left, *opt);
+        c.cast_spell(me.side, *card, *data, left, *opt);
     }
 }
 

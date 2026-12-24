@@ -1,12 +1,13 @@
 """Combat odds: the bgsim answer -> rates, the panel rows, the session's request flow."""
 import copy
+import os
 import tempfile
 import unittest
 from pathlib import Path
 
 from taverncompass import events as ev
 from taverncompass.panels import ingame
-from taverncompass.sim import Odds, odds, side_input
+from taverncompass.sim import Odds, Simulator, odds, side_input
 from taverncompass.store import Store
 
 from .helpers import BATTLECRUISER, BATTLECRUISER_FOLDER, HAND_SCOUT, HAND_SCOUT_FOLDER, TAVISH, TAVISH_FOLDER, replay
@@ -263,6 +264,22 @@ class WorkerTest(unittest.TestCase):
         while (w.result() or ("",))[0] != "d" and time.monotonic() < deadline:
             time.sleep(0.01)
         self.assertEqual((w.result()[1], w.error), (None, "bgsim died"))
+
+    @unittest.skipIf(os.name == "nt", "the helper is a shell script")
+    def test_an_answer_that_never_comes_is_given_up(self):
+        with tempfile.TemporaryDirectory() as d:
+            exe, asked = Path(d) / "bgsim", Path(d) / "asked"
+            exe.write_text(f'#!/bin/sh\nwhile read -r q; do echo >> {asked}; case "$q" in *stuck*) exec sleep 60;; esac; echo "{{}}"; done\n')
+            exe.chmod(0o755)
+            sim = Simulator(exe)
+            self.addCleanup(sim.close)
+            self.assertEqual(sim.ask({"q": "fine"}), {})
+            sim.WAIT = 0.3
+            with self.assertRaisesRegex(RuntimeError, "took over"):
+                sim.ask({"q": "stuck"})
+            self.assertEqual(asked.read_text().count("\n"), 2)  # not asked again
+            sim.WAIT = 60
+            self.assertEqual(sim.ask({"q": "fine"}), {})  # the next one has a bgsim of its own
 
     def test_the_next_fight_never_takes_this_ones_place(self):
         """The log goes from a combat to the shop phase after it within a second: the combat's

@@ -92,6 +92,8 @@ def odds(answer: dict, us: dict, them: dict, cap: int | None, ghost: bool = Fals
 class Simulator:
     """One bgsim process, started on first use; requests are serialised."""
 
+    WAIT = 60  # seconds for an answer: the longest, a plan, takes 11 on a slow machine
+
     def __init__(self, exe: Path):
         self.exe = Path(exe)
         self.proc: subprocess.Popen | None = None
@@ -108,12 +110,17 @@ class Simulator:
         return self.ask({"n": n, "seed": seed, "a": side_input(us), "b": side_input(them), "ghost": ghost, "turn": turn})
 
     def ask(self, req: dict) -> dict:
-        """One request, one answer (sim/src/main.rs)."""
+        """One request, one answer (sim/src/main.rs). One that takes too long is given up: a chain of effects
+        without end would hold every later request for the rest of the game."""
         line = json.dumps(req)
         with self.lock:
             for attempt in (0, 1):  # a crashed helper is restarted once
                 if self.proc is None or self.proc.poll() is not None:
                     self._start()
+                late = threading.Event()
+                timer = threading.Timer(self.WAIT, lambda p=self.proc: (late.set(), p.kill()))
+                timer.daemon = True
+                timer.start()
                 try:
                     self.proc.stdin.write(line + "\n")
                     self.proc.stdin.flush()
@@ -122,7 +129,11 @@ class Simulator:
                         return json.loads(out)
                 except (OSError, ValueError):
                     pass
+                finally:
+                    timer.cancel()
                 self.close()
+                if late.is_set():  # the same question would take as long again
+                    raise RuntimeError(f"bgsim took over {self.WAIT} s: {line[:60]}")
         raise RuntimeError("bgsim did not answer")
 
     def combat(self, record: dict, n: int = 1000, seed: int = 1) -> Odds:

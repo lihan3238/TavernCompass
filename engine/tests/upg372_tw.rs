@@ -1083,6 +1083,25 @@ fn reflector_recasts_the_spell_on_the_left_neighbour() {
 }
 
 #[test]
+fn reflectors_do_not_answer_each_other() {
+    // Cast from hand on the right-most of a full board: Balinda doubles that cast, and each of the five
+    // Reflectors answers each of the two once, on the neighbour. Were theirs "your" casts, every one would
+    // set off all five again, down the whole board (a training game hung on it).
+    let mut g = game(284);
+    g.cfg.triple_copies = 99;
+    let r = "BG37_Giant_896";
+    set_board(&mut g, 0, &["BG35_883", r, r, r, r, r, "BG20_100"]);
+    let before = stats(&g, 0);
+    let cast = g.players[0].stats.spells_cast;
+    give(&mut g, 0, "BG28_897");
+    cast_on(&mut g, 0, 6);
+    let after = stats(&g, 0);
+    let gained: Vec<i32> = after.iter().zip(&before).map(|(a, b)| a.0 - b.0).collect();
+    assert_eq!(gained, [0, 0, 0, 0, 0, 2 * 5 * 2, 2 * 2]);
+    assert_eq!(g.players[0].stats.spells_cast, cast + 2);
+}
+
+#[test]
 fn sr_scout_discovers_from_tier_two_and_two_higher_each_turn_kept() {
     let mut g = game(283);
     g.turn = 12;
