@@ -9,7 +9,7 @@
 //! SYS-EXCESS（SummonExcess）、SYS-HANDSPELL（boost_hand_spell）均已落地并有用例；
 //! BG37_862 的目标筛选暂用 `TargetSpec::Hand` + 处理器校验（等引擎加手牌「给属性法术」spec）。
 //!
-//! 运行：cargo test --release -p hsbg-engine --test upg372_new_b
+//! 运行：cargo test --release --test upg372_new_b
 
 mod common;
 
@@ -306,7 +306,7 @@ fn ambitious_cannoneer_mission_raises_max_gold() {
 fn bot_launcher_mission_gives_magnetic_mechs() {
     let mut g = game(3601);
     set_board(&mut g, 0, &["BG37_180", "BG20_100"]);
-    g.universe = vec![cid("BG26_146")]; // Lullabot：1 星磁力机械
+    g.universe = vec![cid("BG26_146")].into(); // Lullabot：1 星磁力机械
     let dummy = eid_at(&g, 0, 1);
     for _ in 0..5 {
         g.with_recruit(0, |c| {
@@ -327,7 +327,7 @@ fn bot_launcher_mission_gives_magnetic_mechs() {
     // 金色：4 张。
     let mut g = game(3602);
     set_board(&mut g, 0, &["BG37_180_G", "BG20_100"]);
-    g.universe = vec![cid("BG26_146")];
+    g.universe = vec![cid("BG26_146")].into();
     let dummy = eid_at(&g, 0, 1);
     for _ in 0..5 {
         g.with_recruit(0, |c| {
@@ -665,7 +665,7 @@ fn bloodfin_scholar_casts_leftmost_hand_spell_copy() {
 fn gorloc_gardener_gives_tier3_spell_after_three_minions() {
     let mut g = game(4501);
     set_board(&mut g, 0, &["BG37_022"]);
-    g.spell_universe = vec![cid("BG37_900")]; // Unholy Ritual：Tier 3 酒馆法术
+    g.spell_universe = vec![cid("BG37_900")].into(); // Unholy Ritual：Tier 3 酒馆法术
     for _ in 0..2 {
         give(&mut g, 0, "BG20_100");
         play_last(&mut g, 0);
@@ -678,7 +678,7 @@ fn gorloc_gardener_gives_tier3_spell_after_three_minions() {
     // 金色：两张。
     let mut g = game(4502);
     set_board(&mut g, 0, &["BG37_022_G"]);
-    g.spell_universe = vec![cid("BG37_900")];
+    g.spell_universe = vec![cid("BG37_900")].into();
     for _ in 0..3 {
         give(&mut g, 0, "BG20_100");
         play_last(&mut g, 0);

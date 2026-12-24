@@ -26,10 +26,9 @@ KIND = {"MINION": "minion", "SPELL": "spell", "BATTLEGROUND_SPELL": "tavern_spel
         "HERO_POWER": "hero_power", "BATTLEGROUND_QUEST_REWARD": "quest_reward"}
 RACES = {"BEAST", "DEMON", "DRAGON", "ELEMENTAL", "MECHANICAL", "MURLOC", "PIRATE", "QUILBOAR", "UNDEAD",
          "ABERRATION", "NAGA", "ALL"}
-# In the client's pool lists but not offered in solo games: seen in no log, off in the live rules.
-NOT_OFFERED = {"BG35_881", "BG35_911", "BG36_181"}
-# Offered, and not in those lists: the forms of the Paradox, one per type of the lobby.
-PARADOX = re.compile(r"BG36_360t\d+$")
+# In the client's pool lists but never offered (76 games of 258741, 2026-12-25: 0 seen where even odds
+# give 37). Dark Paradox is in no list and was seen in none of them either. Look again after a patch.
+NOT_OFFERED = {"BG37_321"}
 COMPARED = ("name", "name_zh", "tier", "atk", "hp", "armor", "cost", "races", "text", "text_zh", "pools", "golden", "normal")
 
 
@@ -49,7 +48,7 @@ def kind_of(c: dict) -> str | None:
 
 def pools_of(c: dict, kind: str, was: list) -> list:
     offered = c["id"] not in NOT_OFFERED and not c.get("isBattlegroundsDuosExclusive")
-    say = {"minion": offered and (c.get("isBattlegroundsPoolMinion") or (PARADOX.match(c["id"]) and "minion" in was)),
+    say = {"minion": offered and c.get("isBattlegroundsPoolMinion"),
            "spell": offered and c.get("isBattlegroundsPoolSpell"),
            "timewarp": c.get("battlegroundsTimewarpCard"),
            "hero": offered and kind == "hero" and c.get("battlegroundsHero")}

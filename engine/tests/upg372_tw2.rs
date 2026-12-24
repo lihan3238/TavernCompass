@@ -625,8 +625,6 @@ fn deathrattle_gives_gems_to_two_quilboar() {
 fn gem_played_casts_barrage() {
     let mut g = game(38127);
     let e = board(&mut g, &["BG34_Giant_105"])[0];
-    let s = script(cid("BG34_Giant_105")).unwrap();
-    let me = me("BG34_Giant_105", e, false);
     run_event(
         &mut g,
         "BG34_Giant_105",
@@ -673,8 +671,6 @@ fn refresh_doubles_rightmost_tavern_health() {
     m.set_stats(1, 5);
     let sid = m.eid;
     g.players[0].shop.push(ShopSlot::new(sid, Item::Minion(m)));
-    let s = script(cid("BG34_Giant_361")).unwrap();
-    let me = me("BG34_Giant_361", e, false);
     run_event(
         &mut g,
         "BG34_Giant_361",

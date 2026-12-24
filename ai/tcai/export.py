@@ -1,13 +1,13 @@
 """Export a trained network for the overlay's advisor (bgsim.exe evaluates it on the CPU, sim/src/net.rs).
 
-  python -m tcai.export CHECKPOINT OUT.safetensors [--f32]      a checkpoint train.py wrote (net.pt or pool/*.pt)
+  python -m tcai.export CHECKPOINT OUT.safetensors [--f32]      a checkpoint ppo.py wrote (net.pt or pool/*.pt)
   python -m tcai.export --init OUT.safetensors --bgsim BGSIM    an untrained network (for testing the pipeline)
   python -m tcai.export --check OUT.safetensors --bgsim BGSIM [CHECKPOINT]
 
 The file is safetensors: the state dict's tensors under their names, f16 unless --f32 (the network
 trains under bf16 autocast; f16 keeps more of each weight than that), with the card text prior
 folded into the card table (card.weight + text_proj(text), what `emb` adds up) and without the
-damage head (training only). Metadata: d, layers, heads, step, c_q. --check runs bgsim on random
+damage head (training only). Metadata: d, layers, heads, iteration. --check runs bgsim on random
 observations and compares its outputs with PyTorch's on the same weights (and, given the
 checkpoint, how far the exported weights are from it). `--bgsim` is the built helper
 (sim/target/release/bgsim); its --layout gives the observation sizes. Exported to
@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from .model import Net, expected_utility
+from .model import Net, expected_utility, net_of
 
 DTYPES = {torch.float16: "F16", torch.float32: "F32"}
 
@@ -35,10 +35,10 @@ def layout(bgsim: str) -> dict:
 
 
 def load_checkpoint(path: str) -> tuple[dict, dict]:
-    """(state dict, train.py's args or {})."""
+    """(state dict, ppo.py's args or {})."""
     state = torch.load(path, map_location="cpu", weights_only=False)
     if "net" in state:
-        return state["net"], {**state["args"], "step": state["step"]}
+        return state["net"], {**state["args"], "iteration": state["iteration"]}
     return state, {}
 
 
@@ -85,10 +85,9 @@ def read(path: Path) -> tuple[dict, dict]:
 def export(sd: dict, args: dict, out: Path, f32: bool = False):
     d = sd["card.weight"].shape[1]
     layers = 1 + max(int(k.split(".")[1]) for k in sd if k.startswith("blocks."))
-    meta = {"format": "tcnet-1", "d": d, "layers": layers, "heads": args.get("heads", 8), "step": args.get("step", 0),
-            "c_q": args.get("c_q", 8.0)}  # the search weighs Q as the training target did
+    meta = {"format": "tcnet-1", "d": d, "layers": layers, "heads": args.get("heads", 8), "iteration": args.get("iteration", 0)}
     write(out, fold(sd), meta, torch.float32 if f32 else torch.float16)
-    print(f"{out}: {out.stat().st_size / 1e6:.1f} MB, d={d}, {layers} layers, step {meta['step']}")
+    print(f"{out}: {out.stat().st_size / 1e6:.1f} MB, d={d}, {layers} layers, iteration {meta['iteration']}")
 
 
 def reference(path: Path, L: dict) -> Net:
@@ -137,10 +136,8 @@ def check(path: Path, bgsim: str, checkpoint: str | None = None, n: int = 64):
     print(f"bgsim vs PyTorch, same weights, {n} observations: logits max |diff| {dl:.2e}"
           f" (logits up to {logits.abs().max().item():.1f}), value max |diff| {dv:.2e}, argmax agrees {same:.0%}")
     if checkpoint:
-        sd, args = load_checkpoint(checkpoint)
-        orig = Net(L, d=int(args.get("d", 256)), layers=int(args.get("layers", 6)),
-                   text=sd["text"].numpy() if sd["text"].shape[1] > 1 else None)
-        orig.load_state_dict(sd)
+        sd, _ = load_checkpoint(checkpoint)
+        orig = net_of(sd, L, sd["text"].numpy() if sd["text"].shape[1] > 1 else None)
         ol, ov, _ = orig.eval()(f, c)
         print(f"exported vs checkpoint (f16 rounding, folded card prior): logits max |diff|"
               f" {(ol - logits).abs().max().item():.2e}, value max |diff| {(expected_utility(ov) - pv).abs().max().item():.2e}")

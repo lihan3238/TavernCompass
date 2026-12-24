@@ -1,6 +1,6 @@
 //! 37.2.0 Timewarped 池脚本（`upg372_tw3`）：`upg372_pool_guard` 的剩余缺口。
 //!
-//! 名单来源：`cargo test --release -p hsbg-engine --test upg372_pool_guard -- --ignored` 的
+//! 名单来源：`cargo test --release --test upg372_pool_guard -- --ignored` 的
 //! `missing timewarp:` 段，去掉 `upg372_tw`（81 张新 Timewarped，env-372）与 `upg372_tw2`
 //! （旧池缺口，data-372）已在做的卡后剩下的 23 张。本文件实现其中行为可独立实现的 8 张；
 //! 其余在文件末尾逐条列 BLOCKED 原因（不写空脚本，避免把未实现伪装成已实现）。

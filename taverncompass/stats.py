@@ -18,6 +18,9 @@ class HeroStat:
     source: str = ""
 
 
+ENOUGH = 20  # games behind an average place, offers behind a pick rate: from fewer it is noise
+
+
 class ChainStats:
     """Several stats files, first one wins per hero (the player's own file before the community's)."""
 
@@ -77,10 +80,11 @@ class JsonFileStats:
         self._load()
         out = {}
         for c in card_ids:
-            d = self._data.get(c) or self._data.get(base_hero_id(c))
-            if d:
-                out[c] = HeroStat(d.get("avg_place"), d.get("pick_rate"), d.get("top4"), d.get("games"),
-                                  self._meta.get("source", self.path.name))
+            d = self._data.get(c) or self._data.get(base_hero_id(c)) or {}
+            place, top4 = (d.get("avg_place"), d.get("top4")) if d.get("games", ENOUGH) >= ENOUGH else (None, None)
+            picked = d.get("pick_rate") if d.get("offered", ENOUGH) >= ENOUGH else None
+            if (place, top4, picked) != (None, None, None):
+                out[c] = HeroStat(place, picked, top4, d.get("games"), self._meta.get("source", self.path.name))
         return out
 
     def status(self):

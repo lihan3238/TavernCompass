@@ -54,7 +54,6 @@ pub struct Minion {
     pub max_hp: i32,
     pub kw: Kw,
     /// Permanently granted keywords, including grants matching the printed keyword.
-    #[serde(default)]
     pub bonus_kw: Kw,
     /// Remaining hits the Divine Shield absorbs (meaningful while `kw` has DIVINE_SHIELD).
     pub shield_hits: u8,
@@ -66,7 +65,6 @@ pub struct Minion {
     /// Scripts attached to this minion: magnetized cards, Dark Gifts, granted effects.
     pub attached: Vec<CardId>,
     /// Per-attachment effect state, aligned with `attached`.
-    #[serde(default)]
     pub attachment_data: Vec<i32>,
     /// Number of shared-pool copies this instance represents (returned on sell/elimination).
     pub pool_copies: u8,
@@ -79,16 +77,12 @@ pub struct Minion {
     /// Generic per-instance script counter ("improve this", countdowns).
     pub counter: i32,
     /// Mission progress (37.2): qualifying events seen so far.
-    #[serde(default)]
     pub mission_progress: i32,
     /// Mission completed once; a triple resets it (`Minion::reset_mission` / `merge_golden`).
-    #[serde(default)]
     pub mission_done: bool,
-    /// State of this minion's Dark Gift (Steady Growth stage, Affinity / Replication turns).
-    #[serde(default)]
+    /// The mark a Timewarped Ship puts on its Discover options (`tw_beasts::crew_mark`).
     pub gift_data: i32,
     /// A minion's lifetime "first played or Magnetized" reward has been claimed.
-    #[serde(default)]
     pub first_play_reward_used: bool,
     /// Accumulated player-level "this game, wherever they are" bonuses already baked in.
     pub pbonus_atk: i32,
@@ -98,14 +92,10 @@ pub struct Minion {
     pub temp_hp: i32,
     /// Portion granted while in the Tavern. Acquisition fixes these stats; temporary
     /// enchantments brought into the Tavern keep their original expiry.
-    #[serde(default)]
     pub tavern_temp_atk: i32,
-    #[serde(default)]
     pub tavern_temp_hp: i32,
     /// Actual held-trinket aura baked into this Tavern entity, after saturation.
-    #[serde(default)]
     pub tavern_held_atk: i32,
-    #[serde(default)]
     pub tavern_held_hp: i32,
     pub temp_kw: Kw,
     /// Activate uses this turn.
@@ -119,33 +109,25 @@ pub struct Minion {
     /// Summoned "for this combat only" from the hand (keeps the hand card).
     pub combat_only: bool,
     /// Blood Gems played on this minion and the stats they gave (for steal/transfer effects).
-    #[serde(default)]
     pub gems: u16,
-    #[serde(default)]
     pub gem_atk: i32,
-    #[serde(default)]
     pub gem_hp: i32,
     /// Avenge progress (friendly deaths seen this combat).
     pub avenge: u16,
     /// Attacks made during the current attack turn (Windfury).
     pub attacks: u8,
     /// Dies if played on this turn number (Tomb Turning); 0 = no.
-    #[serde(default)]
     pub doomed_turn: u32,
     /// "Every N turns" effects of this minion: the turns counted so far and the last turn
     /// counted (`Ctx::minion_turn_cycle`).
-    #[serde(default)]
     pub cycle: u32,
-    #[serde(default)]
     pub cycle_turn: u32,
     /// Deathrattles gained from other cards (Fish of N'Zoth); only their Deathrattle runs.
-    #[serde(default)]
     pub gained_dr: Vec<CardId>,
     /// Temporary Deathrattles ("copy its Deathrattle until next turn"), combined with
     /// `temp_dr_until` (the owner's turn at whose start they end; 0 = none).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub temp_dr: Vec<CardId>,
-    #[serde(default)]
     pub temp_dr_until: u32,
     /// Custom "Deathrattle: summon N copies of card" attached without an enchantment id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -229,15 +211,12 @@ impl Minion {
     }
 
     pub fn attachment_data_at(&self, index: usize) -> i32 {
-        self.attachment_data
-            .get(index)
-            .copied()
-            .unwrap_or(self.gift_data)
+        self.attachment_data.get(index).copied().unwrap_or(0)
     }
 
     pub fn attach(&mut self, card: CardId, data: i32) {
         while self.attachment_data.len() < self.attached.len() {
-            self.attachment_data.push(self.gift_data);
+            self.attachment_data.push(0);
         }
         self.attached.push(card);
         self.attachment_data.push(data);
@@ -466,29 +445,22 @@ pub struct HandCard {
     pub link: EntityId,
     /// Linked group (golden Wandering Willbreaker / Faceless Operative: 4 cards, play 2, the rest
     /// are discarded): group id (0 = none) and plays left.
-    #[serde(default)]
     pub group: EntityId,
-    #[serde(default)]
     pub group_left: u8,
     /// Removed from hand at the end of the turn (Spellcraft spells).
-    #[serde(default)]
     pub temporary: bool,
     /// Spellcraft spell: the minion that gave it (0 = none).
-    #[serde(default)]
     pub src: EntityId,
     /// Choose One card with both effects combined (Fandral's Fortune).
-    #[serde(default)]
     pub combined: bool,
     /// Locked until the effect that gave it lets go, not for a number of turns: Thorim's Tier 7
     /// minion (60 Gold spent), Faelin's three (their Tavern Tier reached). The card is in the hand
     /// from the start like any locked card; `locked` stays 1 while it is held.
-    #[serde(default)]
     pub held: bool,
     /// What lets a held card go belongs to the card, not to the Hero Power that gave it, so it also
     /// unlocks after that power is replaced: the Gold the player still has to spend before it
     /// unlocks (Thorim: 60 at the pick), or 0 for a card that unlocks when the Tavern reaches its
     /// Tier (Faelin).
-    #[serde(default)]
     pub held_gold: i32,
 }
 
@@ -501,20 +473,15 @@ pub const MAX_SECRETS: usize = 5;
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct QueueMark {
     /// The hand id reserved for the card (a linked partner names it).
-    #[serde(default)]
     pub hid: EntityId,
     /// Its linked partner (`HandCard::link`).
-    #[serde(default)]
     pub link: EntityId,
     /// Dark Gifts picked with it whose "when attached" effect is still to run.
-    #[serde(default)]
     pub gifts: Vec<CardId>,
     /// A temporary card (a trinket's Spellcraft spell, `Ctx::give_temp_spell`): it leaves at
     /// the end of the turn while it waits, and is temporary in the hand (`HandCard::temporary`,
     /// with `src`).
-    #[serde(default)]
     pub temporary: bool,
-    #[serde(default)]
     pub src: EntityId,
 }
 
@@ -524,19 +491,15 @@ pub struct ShopSlot {
     pub item: Item,
     /// Frozen: kept at the next turn start (the Freeze button freezes the Tavern's current
     /// contents only; later additions are not frozen).
-    #[serde(default)]
     pub frozen: bool,
     /// Buy price override for this card (Chillmere Mosaic: "They cost (1)").
-    #[serde(default)]
     pub price: Option<i32>,
     /// Kept from last turn by a Freeze: not a new card of the turn-start refill (effects
     /// that act on the cards a Refresh brought in skip it).
-    #[serde(default)]
     pub kept: bool,
     /// Put there by the default Refresh fill. These have the lowest priority for the Tavern's 7
     /// slots: a card an effect adds (an extra offer, Fodder...) takes the place of one of them when
     /// the Tavern is full.
-    #[serde(default)]
     pub filled: bool,
 }
 
@@ -557,10 +520,8 @@ impl ShopSlot {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct PlayerStats {
     /// You buffed a Tavern minion this game (trinket offer conditions).
-    #[serde(default)]
     pub tavern_buffed: bool,
     /// Ballers sold this game (Baller Portrait offer condition).
-    #[serde(default)]
     pub ballers_sold: i32,
     pub spells_cast: i32,
     pub tavern_spells_cast: i32,
@@ -580,87 +541,64 @@ pub struct PlayerStats {
     pub undead_atk: i32,
     /// Health your Undead have this game: only Butchering cast with a Tavern-spell bonus gives any
     /// (the bonus's Health part).
-    #[serde(default)]
     pub undead_hp: i32,
     pub beetle_atk: i32,
     pub beetle_hp: i32,
     pub eternal_knight_deaths: i32,
     /// Eternal Portrait (greater): +4/+2 for Eternal Knights per friendly Undead death.
-    #[serde(default)]
     pub knight_bonus: i32,
     /// Extra stats Blood Gems give on top of the base +1/+1.
     pub gem_atk: i32,
     pub gem_hp: i32,
-    #[serde(default)]
     pub elementals_played_turn: i32,
-    #[serde(default)]
     pub battlecries_turn: i32,
     /// Spellcraft spells cast this turn / this game.
-    #[serde(default)]
     pub spellcraft_cast_turn: i32,
-    #[serde(default)]
     pub spellcraft_cast: i32,
     /// "Your Volumizers have +X this game (wherever they are)", incl. magnetized ones.
-    #[serde(default)]
     pub volumizer_atk: i32,
-    #[serde(default)]
     pub volumizer_hp: i32,
     /// Magnetizations this game, from hand or by effects (Dr. Boom's Monster).
-    #[serde(default)]
     pub magnetized: i32,
     /// "Your Elementals give an extra +N/+N this game" (Timewarped Swirler).
-    #[serde(default)]
     pub elem_give_atk: i32,
-    #[serde(default)]
     pub elem_give_hp: i32,
     /// Extra stats Tavern spells give.
     pub spell_atk: i32,
     pub spell_hp: i32,
     /// Damage your hero has taken this game (armor included, rewound damage too).
-    #[serde(default)]
     pub damage_taken_total: i32,
     /// "Your <type> have +a/+h this game (wherever they are)": (Races.0, atk, hp); stacks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub race_bonus: Vec<(u16, i32, i32)>,
     /// Minions bought this turn (BG37_HERO_300p Strategic Edge).
-    #[serde(default)]
     pub minions_bought_turn: i32,
     /// Ancestral Automatons summoned this game (BG_TTN_401 "each other ... you've summoned").
-    #[serde(default)]
     pub automatons_summoned: i32,
     /// Growing Ooze improvement steps (each discarded Ooze makes future ones +2/+1 bigger).
-    #[serde(default)]
     pub growing_ooze_bonus: i32,
     /// "The next N Tavern spells cost (amount) less this turn" (BG34_Giant_008 Seer).
-    #[serde(default)]
     pub spell_discount_uses: i32,
-    #[serde(default)]
     pub spell_discount_amount: i32,
     /// "Minions in the Tavern from Tier N and below have +a/+h this game" (BG35_152):
     /// (max tier, +atk, +hp); applies only to Tavern instances.
-    #[serde(default)]
     pub tavern_tier_max: u8,
-    #[serde(default)]
     pub tavern_tier_atk: i32,
-    #[serde(default)]
     pub tavern_tier_hp: i32,
     /// Stats for minions in the Tavern (all / Elementals).
     pub tavern_atk: i32,
     /// Current held Trinket aura, separate from permanent Tavern growth.
-    #[serde(default)]
     pub tavern_trinket_bonus: i32,
     pub tavern_hp: i32,
     pub tavern_elemental_atk: i32,
     pub tavern_elemental_hp: i32,
     /// "Minions of <type> in the Tavern have +a/+h this game": (types mask, a, h).
-    #[serde(default)]
     pub tavern_race: Vec<(u16, i32, i32)>,
     /// "Improve your future X" counters.
     pub baller_bonus: i32,
     pub lobster_bonus: i32,
     pub last_spell_cast: Option<CardId>,
     /// Instance parameter of the last Tavern spell (e.g. Bloodbinder's Blood Gem).
-    #[serde(default)]
     pub last_spell_cast_data: i32,
     pub combats_won: i32,
     pub combats_lost: i32,
@@ -669,23 +607,18 @@ pub struct PlayerStats {
     pub tied_last: bool,
     /// The last combat: damage dealt to the opponent's hero (> 0: won) or taken (< 0: lost),
     /// after the cap; 0 for a tie. The leaderboard shows everybody's recent results.
-    #[serde(default)]
     pub last_damage: i32,
     /// Combats won in a row (> 0) or lost in a row (< 0); a tie starts over at 0.
-    #[serde(default)]
     pub streak: i32,
     /// The last combat (diagnostics): the Deity awakened; the largest minion Y'Shaarj
     /// summoned back (Attack + Health, 0 = none).
-    #[serde(default)]
     pub last_deity: bool,
-    #[serde(default)]
     pub last_returned_max: i32,
     pub damage_taken_outside_combat: i32,
     pub spell_discount_next: i32,
     /// Spells cast this turn (reset at turn start).
     pub spells_cast_turn: i32,
     /// Tavern spells you cast this turn (Inductive Gyroblade).
-    #[serde(default)]
     pub tavern_spells_cast_turn: i32,
     /// Cards played this turn (reset at turn start).
     pub cards_played_turn: i32,
@@ -746,16 +679,13 @@ pub enum Pending {
     /// a new Hero Power).
     HeroPowerChoice {
         options: Vec<CardId>,
-        #[serde(default)]
         slot: u8,
     },
     /// Trinket offer: must pick one and pay its cost before anything else. `free`: no cost;
     /// `replace`: the pick replaces that trinket (such offers can't be declined either).
     Trinket {
         options: Vec<CardId>,
-        #[serde(default)]
         free: bool,
-        #[serde(default)]
         replace: Option<CardId>,
     },
     /// Choose a Quest (with its paired Reward). `types` holds, per option, the minion types
@@ -763,7 +693,6 @@ pub enum Pending {
     /// the Reward, 0 = none.
     Quest {
         options: Vec<(CardId, CardId)>,
-        #[serde(default)]
         types: Vec<(u16, u16)>,
     },
     /// The Timewarped Tavern: `options` are (card, Chronum cost); choosing one buys it and
@@ -820,7 +749,6 @@ pub enum Continuation {
     Battlecry {
         eid: EntityId,
         opt: u8,
-        #[serde(default)]
         played: Option<crate::event::PlayInfo>,
     },
     /// One Battlecry source of a played composite minion. Targets are chosen one source
@@ -830,9 +758,7 @@ pub enum Continuation {
         card: CardId,
         remaining: Vec<CardId>,
         mult: u32,
-        #[serde(default)]
         opt: u8,
-        #[serde(default)]
         played: Option<crate::event::PlayInfo>,
     },
     /// Cast a spell that is no longer in hand (already paid).
@@ -844,7 +770,6 @@ pub enum Continuation {
     /// until then).
     HeroPower {
         opt: u8,
-        #[serde(default)]
         slot: u8,
     },
     /// Activate a minion: pays and counts the use when executed (cancellable until then).
@@ -878,11 +803,9 @@ pub struct QuestState {
     pub progress: i32,
     pub goal: i32,
     /// Quest parameter (Unlikely Duo: the two minion types).
-    #[serde(default)]
     pub data: i32,
     /// The minion type shown on the Reward when the pair was offered (Scepter of Guidance,
     /// The Friends Along the Way); 0 = none.
-    #[serde(default)]
     pub reward_data: i32,
 }
 
@@ -890,27 +813,19 @@ pub struct QuestState {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct HeroPowerState {
     pub card: CardId,
-    #[serde(default)]
     pub uses_turn: u32,
-    #[serde(default)]
     pub uses_game: u32,
     /// Script progress counter ("(3 left!)", improvements...).
-    #[serde(default)]
     pub counter: i32,
     /// Cost adjustment (discounts, "costs (1) more after each use").
-    #[serde(default)]
     pub cost_mod: i32,
     /// Turns before it can be used again (Snake Eyes).
-    #[serde(default)]
     pub cooldown: u8,
     /// Cards remembered by the power (Kurtrus: minions bought).
-    #[serde(default)]
     pub memory: Vec<CardId>,
     /// Numbers remembered by the power (Tavish: Attack of loaded minions).
-    #[serde(default)]
     pub values: Vec<i32>,
     /// Improvement level ("Improve this").
-    #[serde(default)]
     pub level: i32,
 }
 
@@ -961,7 +876,6 @@ pub struct Player {
     pub id: PlayerId,
     pub hero: Option<CardId>,
     /// Hero Powers: the hero's own first, then any extra ones (Genn, Reinvigorating Light...).
-    #[serde(default)]
     pub powers: Vec<HeroPowerState>,
     pub health: i32,
     pub armor: i32,
@@ -985,154 +899,112 @@ pub struct Player {
     pub pending: Vec<Pending>,
     pub scheduled: Vec<Scheduled>,
     /// Persistent "this game" effects (see `PlayerEffect`).
-    #[serde(default)]
     pub effects: Vec<PlayerEffect>,
     /// Fodders to add to the next Refreshes: `fodder_queue[i]` for the i-th next one.
-    #[serde(default)]
     pub fodder_queue: Vec<u8>,
     /// "Golden until next turn" minions to revert at the next turn start: (eid, card, atk,
     /// hp) = the original card and the stats the golden form added.
-    #[serde(default)]
     pub revert_golden: Vec<(EntityId, CardId, i32, i32)>,
     /// Minions owed to a combat "when you have space" until actually summoned (Tavish's Lock
     /// and Load): (source card, minion, attacks a random enemy when summoned).
-    #[serde(default)]
     pub owed: Vec<(CardId, Minion, bool)>,
     /// Cards from protected sources (Trinkets, Quest Rewards) waiting for hand space (official
     /// trinket rules 2026-04-06).
-    #[serde(default)]
     pub hand_queue: Vec<Item>,
     /// Per-hand-spell extra stats (Squirky): (hand id, +atk, +hp) consumed by the cast.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hand_spell_bonus: Vec<(EntityId, i32, i32)>,
     /// "The next Battlecry minion you buy costs (1) less" stacks (Future Fighter).
-    #[serde(default)]
     pub next_battlecry_discount: i32,
     /// Dawn of the Infinite: bought cards stay locked until this much Gold has been spent
     /// (0 = no lock).
-    #[serde(default)]
     pub buy_lock_until_gold: i32,
     /// What each waiting card keeps for when it reaches the hand, in step with
     /// `hand_queue` (a list of another length is stale and ignored).
-    #[serde(default)]
     pub hand_queue_marks: Vec<QueueMark>,
     /// Extra Chronum for the next Timewarp visit (Timewarped Investment).
-    #[serde(default)]
     pub chronum_saved: i32,
     /// Spendable until this recruit turn ends, including after leaving Timewarp.
-    #[serde(default)]
     pub chronum_balance: i32,
-    #[serde(default)]
     pub chronum_granted_turn: u32,
-    #[serde(default)]
     pub buddy_button: Option<crate::experimental::BuddyButton>,
     /// Only direct Timewarp purchases may extend the hand.
-    #[serde(default)]
     pub timewarp_hand_limit: usize,
     /// Improvement levels of non-minion cards ("improve this" on Rewards...).
-    #[serde(default)]
     pub levels: Vec<(CardId, i32)>,
     /// Secrets in play (Akazamzarak): one-shot combat triggers, removed when they fire.
-    #[serde(default)]
     pub secrets: Vec<CardId>,
     /// Tier 7 is unlocked for this player (Norgannon's Reward).
-    #[serde(default)]
     pub tier7: bool,
     /// Active Quests; completed ones become `rewards`.
-    #[serde(default)]
     pub quests: Vec<QuestState>,
     /// Quest Rewards owned (passive effects, dispatched like trinkets).
-    #[serde(default)]
     pub rewards: Vec<CardId>,
     /// Progress counters of cards that are not minions (trinkets, hero powers...).
-    #[serde(default)]
     pub counters: Vec<(CardId, i32)>,
     /// Active provenance of Cube-generated lesser trinkets.
-    #[serde(default)]
     pub cube_sources: Vec<CardId>,
     /// Targets of unresolved transforming Discovers, in pending-menu stack order.
-    #[serde(default)]
     pub discover_targets: Vec<(CardId, EntityId)>,
     /// The minions wearing hats of Asher the Haberdasher, one entry per +1/+1 hat: a hat
     /// passes to a friendly minion when its wearer is sold (`Ctx::pass_hats`).
-    #[serde(default)]
     pub hats: Vec<EntityId>,
     /// A triple check was held back by an open target / Choose One menu
     /// (`Ctx::check_triples`): it runs when the menu is answered or cancelled.
-    #[serde(default)]
     pub triples_held: bool,
     pub ended_turn: bool,
     pub last_opponent: Option<PlayerId>,
     /// Opponents of the most recent combats, newest last (None = the ghost); matchmaking avoids
     /// them.
-    #[serde(default)]
     pub recent_opponents: Vec<Option<PlayerId>>,
     /// Opponent for this turn's combat, known during recruit (None with `next_is_ghost`).
-    #[serde(default)]
     pub next_opponent: Option<PlayerId>,
-    #[serde(default)]
     pub next_is_ghost: bool,
     /// 上一局对战结束时的战队快照（跨局状态，由环境按座位注入；默认空）。
-    #[serde(default)]
     pub last_warband: Vec<LastWarbandEntry>,
     /// Board at the end of the last recruit phase (ghost snapshot / scouting).
     pub last_board: Vec<Minion>,
     /// The warband this player took into the most recent *completed* combat round.
     /// `last_board` already holds this turn's finished board during the recruit phase. Only
     /// the player it fought has seen it: observations go through `Game::known_board`.
-    #[serde(default)]
     pub seen_board: Vec<Minion>,
     /// What this player has seen of the others, by player id (`Game::known_board`).
-    #[serde(default)]
     pub scouted: Vec<Scouted>,
     /// Diagnostics only: this seat is shown every warband of the last completed round (more than
     /// the game shows).
-    #[serde(default)]
     pub sees_all_boards: bool,
     pub actions_this_turn: u32,
     /// Presses of the Freeze button this turn (`RulesConfig::freeze_presses_per_turn`).
-    #[serde(default)]
     pub freezes_this_turn: u32,
     /// This seat is exempt from `RulesConfig::turn_action_caps` (e.g. a person's seat in a
     /// game whose other seats are capped). Set by the host (`DebugCmd::ActionCap`); without
     /// a cap table nobody is capped anyway.
-    #[serde(default)]
     pub uncapped: bool,
     /// This turn is skipped (Faelin / A. F. Kay): no Gold, only Freeze and End Turn.
-    #[serde(default)]
     pub skipping: bool,
     /// Per-turn progress of non-minion cards ("the first Pirate you buy each turn..."),
     /// cleared at the start of each turn.
-    #[serde(default)]
     pub turn_data: Vec<(CardId, i32)>,
     /// Health half of the current-turn Tavern bonus; attack is turn_data[BG32_873].
-    #[serde(default)]
     pub tavern_turn_health: i32,
     /// Turn of the Greater Trinket offer when moved (Ornate Clock; 0 = rules default), and
     /// whether it happened.
-    #[serde(default)]
     pub greater_turn: u32,
-    #[serde(default)]
     pub greater_offered: bool,
     /// The next trinket offer is Lesser (Mysterious Orb).
-    #[serde(default)]
     pub next_trinket_lesser: bool,
     /// The discounted "pivot" options of the current regular trinket offer: of the top-most paid
     /// offer when two are open at once.
-    #[serde(default)]
     pub trinket_pivots: Vec<CardId>,
     /// The discounts of the paid trinket offers that wait under the top-most one (a Reward's offer
     /// opened on a trinket turn): each offer keeps its own and gets them back when the offer above
     /// it is settled.
-    #[serde(default)]
     pub trinket_pivot_stack: Vec<Vec<CardId>>,
     /// Mishmash bookkeeping in the Tavern (`Ctx::mishmash_sync`): the Attack and maximum
     /// Health each Amalgam on the board had when a Mishmash last looked. `None` while no
     /// Mishmash is watching.
-    #[serde(default)]
     pub mishmash_seen: Option<SeenStats>,
     /// Log lines of this player's start-of-turn effects (only when logging; for the UI).
-    #[serde(default)]
     pub turn_events: Vec<String>,
 }
 

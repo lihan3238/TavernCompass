@@ -12,6 +12,7 @@ seat takes in this turn's combat (a dense signal next to the one placement at th
 """
 from __future__ import annotations
 
+import numpy as np
 import torch
 from torch import nn
 import torch.nn.functional as F
@@ -64,11 +65,12 @@ class Net(nn.Module):
         self.opp_board = nn.Sequential(nn.Linear(L["MINION_F"], d), nn.SiLU(), nn.Linear(d, d))
         # What sim/src/comp.rs observe adds: numbers (of the comp it plays by, and what the tavern's
         # rules make of the position: refresh odds, gold after levelling), the core cards still
-        # missing, each card's worth to the comp and the copies owned of it. Zero at first: a network
-        # trained without them plays as before.
+        # missing, each card's worth to the comp and the copies owned of it, what is attached to it
+        # (Dark Gifts). Zero at first: a network trained without them plays as before.
         self.goal, self.goal_card = nn.Linear(L["GOAL_G"], d), nn.Linear(d, d, bias=False)
+        self.gift = nn.Linear(d, d, bias=False)
         self.worth, self.copies = nn.Parameter(torch.zeros(d)), nn.Parameter(torch.zeros(d))
-        for p in (self.goal.weight, self.goal.bias, self.goal_card.weight):
+        for p in (self.goal.weight, self.goal.bias, self.goal_card.weight, self.gift.weight):
             nn.init.zeros_(p)
         self.slot = nn.Parameter(torch.randn(N_TOKENS, d) * 0.02)
         self.blocks = nn.ModuleList(Block(d, heads) for _ in range(layers))
@@ -93,18 +95,26 @@ class Net(nn.Module):
         self.cs = {}
         for name, n in (("player", 1 + L["N_POWERS"] + 2), ("owned", 3 * L["N_QUESTS"] + L["N_SECRETS"]),
                         ("board", 7), ("hand", 10), ("shop", 8), ("choice", 16), ("trinkets", 8), ("opp", 7),
-                        ("opp_board", 49), ("goal", L["GOAL_C"])):
+                        ("opp_board", 49), ("goal", L["GOAL_C"]), ("gift", (7 + 10 + 8 + 16) * L["N_GIFT"])):
             self.cs[name] = (c, c + n)
             c += n
 
-    def forward(self, floats, cards):
+    def present(self, cards):
+        """[B, N_TOKENS]: the tokens that stand for something (torch or numpy). Nobody attends to the
+        others, and no legal action points at them."""
+        cat, ones = (torch.cat, torch.ones(len(cards), 2, dtype=torch.bool, device=cards.device)) if torch.is_tensor(cards) else (np.concatenate, np.ones((len(cards), 2), bool))
+        return cat([ones, cards[:, self.cs["board"][0]:self.cs["choice"][1]] > 0, cards[:, self.cs["opp"][0]:self.cs["opp"][1]] > 0], 1)
+
+    def forward(self, floats, cards, tokens=N_TOKENS):
         """floats [B, OBS_FLOATS], cards [B, OBS_CARDS] (long) -> policy logits [B, 245],
-        value logits [B, 8], damage logits [B, DAMAGE_BINS]."""
+        value logits [B, 8], damage logits [B, DAMAGE_BINS]. `tokens`: no row has more of them
+        present; the blocks work on that many (22 of the 50 are, on average)."""
         B = floats.shape[0]
         x = symlog(floats)
         seg = lambda n: x[:, self.fs[n][0]:self.fs[n][1]]  # noqa: E731
         cid = lambda n: cards[:, self.cs[n][0]:self.cs[n][1]]  # noqa: E731
-        emb = lambda i: self.card(i) + self.text_proj(self.text[i])  # noqa: E731
+        table = self.card.weight + self.text_proj(self.text)  # once a call: a row looks up over 200 cards
+        emb = lambda i: F.embedding(i, table, padding_idx=0)  # noqa: E731
         player = self.glob(seg("glob")) + emb(cid("player")).sum(1)
         missing = (emb(cid("goal")) * (cid("goal") > 0).unsqueeze(-1)).sum(1)
         player = player + self.goal(seg("goal")) + self.goal_card(missing)
@@ -117,12 +127,19 @@ class Net(nn.Module):
         ob_present = (cid("opp_board").view(B, 7, 7) > 0).unsqueeze(-1)
         opp = self.opp(seg("opp").view(B, 7, -1)) + emb(cid("opp")) + (ob * ob_present).sum(2) / 7
         own = torch.cat([board, hand, shop, choice], 1) + seg("worth").unsqueeze(-1) * self.worth + seg("copies").unsqueeze(-1) * self.copies
+        on = cid("gift").view(B, own.shape[1], -1)
+        own = own + self.gift((emb(on) * (on > 0).unsqueeze(-1)).sum(2))
         h = torch.cat([player[:, None], owned[:, None], own, opp], 1) + self.slot
-        keep = torch.cat([torch.ones(B, 2, dtype=torch.bool, device=cards.device),
-                          cards[:, self.cs["board"][0]:self.cs["choice"][1]] > 0, cid("opp") > 0], 1)
+        keep = self.present(cards)
+        if tokens < N_TOKENS:
+            keep, at = keep.to(torch.uint8).topk(tokens, 1)
+            keep, at = keep.bool(), at.unsqueeze(-1).expand(-1, -1, h.shape[-1])
+            h = h.gather(1, at)
         for blk in self.blocks:
             h = blk(h, keep)
         h = self.norm(h)
+        if tokens < N_TOKENS:
+            h = h.new_zeros(B, N_TOKENS, h.shape[-1]).scatter(1, at, h)
         g, bd, hd, sh, ch = h[:, 0], h[:, 2:9], h[:, 9:19], h[:, 19:27], h[:, 27:43]
         ba = self.board_act(bd)
         logits = torch.cat([
@@ -135,6 +152,13 @@ class Net(nn.Module):
             torch.zeros(B, 49, device=h.device, dtype=h.dtype),  # moves: never chosen
         ], 1)
         return logits, self.value(g), self.damage(g)
+
+
+def net_of(sd, L, text):
+    """The network of a checkpoint's weights, of whatever size."""
+    net = Net(L, d=sd["card.weight"].shape[1], layers=1 + max(int(k.split(".")[1]) for k in sd if k.startswith("blocks.")), text=text)
+    net.load_state_dict(sd)
+    return net
 
 
 def expected_utility(value_logits):

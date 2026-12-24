@@ -23,12 +23,12 @@
 use hsbg_engine::Game;
 use hsbg_engine::actions::{A_CANCEL, A_FREEZE, A_MOVE, Action, N_BOARD, N_CHOICE, N_HAND, N_SHOP};
 use hsbg_engine::cards::{CardId, db};
-use hsbg_engine::state::Pending;
+use hsbg_engine::state::{Item, Minion, Pending};
 use serde_json::Value;
 
 /// The bias of a core card, in logits (the policy's two best actions lie about 5 apart). Played by
-/// the policy in lobbies with the comp's tribes, four seats following against four free (tcai.comps,
-/// 64 games a point, l11 at 253000), three players' comps and one of the network's favourite cards:
+/// the policy in lobbies with the comp's tribes, four seats following against four free (64
+/// games a point, l11 at 253000), three players' comps and one of the network's favourite cards:
 /// at 4 the followers placed as the free seats (4.51 on average, se 0.1) with 1.4-3 times as much
 /// of the core on their final boards as unbiased; at 8 one comp cost 0.3 places, at 16 all of them
 /// 0.6-1.2. The players' comps came together rarely even at 16 (half their core on 1-8% of the
@@ -55,22 +55,29 @@ pub struct Comp {
 /// What the network sees after the engine's observation (`observe`): each card's worth to the comp
 /// it plays by (board, hand, shop, choice options), how many normal copies of each are owned (the
 /// same cards; a third makes a triple), then `GOAL_G` numbers, the comp's (6) and the tavern's
-/// (`tavern`); and the comp's core cards not owned yet.
+/// (`tavern`); and the comp's core cards not owned yet, then what is attached to each of the same
+/// cards (its Dark Gifts, magnetized cards; the engine's observation only counts them).
 pub const GOAL_G: usize = 6 + TAVERN_G;
 const TAVERN_G: usize = 11;
 const N_OWN: usize = N_BOARD + N_HAND + N_SHOP + N_CHOICE;
 pub const GOAL_F: usize = 2 * N_OWN + GOAL_G;
 pub const GOAL_C: usize = 8;
+/// Attachments seen of each card.
+pub const N_GIFT: usize = 2;
 /// The network's observation: the engine's and the goal's.
 pub const NET_FLOATS: usize = hsbg_engine::obs::OBS_FLOATS + GOAL_F;
-pub const NET_CARDS: usize = hsbg_engine::obs::OBS_CARDS + GOAL_C;
+pub const NET_CARDS: usize = hsbg_engine::obs::OBS_CARDS + GOAL_C + N_OWN * N_GIFT;
 
 /// What the network sees when seat `p` plays by `comp` (none: no worth, no comp).
 pub fn observe(g: &Game, p: usize, comp: Option<&Comp>) -> hsbg_engine::obs::Observation {
     let mut o = hsbg_engine::obs::observe(g, p);
     let (nf, nc) = (o.floats.len(), o.cards.len());
     o.floats.resize(nf + GOAL_F, 0.0);
-    o.cards.resize(nc + GOAL_C, 0);
+    o.cards.resize(nc + GOAL_C + N_OWN * N_GIFT, 0);
+    // As the engine's observation names cards (obs.rs): 0 is no card.
+    each_minion(g, p, |i, m| {
+        m.attached.iter().take(N_GIFT).enumerate().for_each(|(k, x)| o.cards[nc + GOAL_C + i * N_GIFT + k] = x.idx() as i32 + 1);
+    });
     let (pl, turn, f) = (&g.players[p], g.turn, &mut o.floats[nf..]);
     let (worth, f) = f.split_at_mut(N_OWN);
     let (copies, f) = f.split_at_mut(N_OWN);
@@ -86,7 +93,6 @@ pub fn observe(g: &Game, p: usize, comp: Option<&Comp>) -> hsbg_engine::obs::Obs
     f[3] = if c.turn > 0 { c.turn as f32 - turn as f32 } else { 0.0 };
     f[4] = missing.len() as f32;
     f[5] = if c.wants(g, p) { 1.0 } else { 0.0 };
-    // As the engine's observation names cards (obs.rs): 0 is no card.
     missing.iter().take(GOAL_C).enumerate().for_each(|(i, x)| o.cards[nc + i] = x.idx() as i32 + 1);
     o
 }
@@ -103,6 +109,25 @@ fn each_card(g: &Game, p: usize, mut f: impl FnMut(usize, CardId)) {
         Some(Pending::Timewarp { options, .. }) => options.iter().take(N_CHOICE).enumerate().for_each(|(i, x)| f(at + i, x.0.card())),
         _ => {}
     }
+}
+
+/// Every minion seat `p` can act on, by the same places.
+fn each_minion(g: &Game, p: usize, mut f: impl FnMut(usize, &Minion)) {
+    let pl = &g.players[p];
+    let mut item = |i: usize, x: &Item| {
+        if let Some(m) = x.as_minion() {
+            f(i, m);
+        }
+    };
+    pl.hand.iter().take(N_HAND).enumerate().for_each(|(i, h)| item(N_BOARD + i, &h.item));
+    pl.shop.iter().take(N_SHOP).enumerate().for_each(|(i, s)| item(N_BOARD + N_HAND + i, &s.item));
+    let at = N_OWN - N_CHOICE;
+    match pl.pending.last() {
+        Some(Pending::Discover { options, .. }) => options.iter().take(N_CHOICE).enumerate().for_each(|(i, x)| item(at + i, x)),
+        Some(Pending::Timewarp { options, .. }) => options.iter().take(N_CHOICE).enumerate().for_each(|(i, x)| item(at + i, &x.0)),
+        _ => {}
+    }
+    pl.board.iter().take(N_BOARD).enumerate().for_each(|(i, m)| f(i, m));
 }
 
 /// The copies of a card seat `p` has that are not golden yet.

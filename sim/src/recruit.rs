@@ -11,8 +11,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use hsbg_engine::cards::{CardKind, db};
+use hsbg_engine::cards::{CardId, CardKind, db};
 use hsbg_engine::engine::{Phase, Place};
+use hsbg_engine::rng::Rng;
 use hsbg_engine::script::{flag, script};
 use hsbg_engine::state::{DeityState, HandCard, Item, Minion, Pending, Scouted, ShopSlot};
 use hsbg_engine::types::Races;
@@ -20,10 +21,10 @@ use hsbg_engine::{Game, RulesConfig};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::side::{MinionIn, SideIn, build_minion, find_whole, set_side};
+use crate::side::{MinionIn, SideIn, build_minion, find_whole, recheck, set_side};
 
 /// The rules of the live game (37.2: the Timewarped Tavern on, no trinkets, no Dark Gifts), as the
-/// network is trained under them (ai/tcai/train.py LIVE_RULES).
+/// network is trained under them (ai/tcai/lobbies.py LIVE_RULES).
 pub const LIVE_RULES: &str =
     r#"{"timewarp_enabled": true, "lesser_trinket_turn": 0, "greater_trinket_turn": 999, "dark_gift_unlock_turn": 999}"#;
 
@@ -160,6 +161,33 @@ fn take_copies(g: &mut Game, ms: &mut [Minion]) {
     g.with_recruit(0, |ctx| ms.iter_mut().filter(|m| !m.golden).for_each(|m| ctx.take_pool_copy(m)));
 }
 
+/// Powers that work on what the log does not tell: the next opponent's warband when we have not met it
+/// (I Spy, Detective for Hire), who else fights whom (Friendly Wager), what died in our last combat
+/// (Reclaimed Souls). Without it the engine takes the power for unusable and no advice names it (33 uses
+/// in 76 real games): give it a likely one. What it then offers is read from the game.
+fn stand_ins(g: &mut Game, seed: u64) {
+    let has = |g: &Game, id: &str| g.players[0].powers.iter().any(|h| db().get(h.card).id == id);
+    let mut rng = Rng::new(seed);
+    if g.turn > 1 && (has(g, "BG21_HERO_010p") || has(g, "BG23_HERO_303p2")) {
+        if let Some(k) = g.players[0].next_opponent.filter(|&k| g.players[k].seen_board.is_empty()) {
+            let (tier, n) = (g.players[k].tier, g.turn.min(7));
+            let board: Vec<Minion> = g.with_recruit(0, |c| {
+                (0..n).filter_map(|_| c.random_minion(|d| d.tier <= tier)).collect::<Vec<_>>().into_iter().map(|x| c.new_minion(0, x)).collect()
+            });
+            g.players[k].seen_board = board;
+        }
+    }
+    if has(g, "TB_BaconShop_HP_081") {
+        crate::plan::pair_now(g, &mut rng);
+    }
+    if let Some(i) = g.players[0].powers.iter().position(|h| db().get(h.card).id == "BG23_HERO_306p") {
+        let mut fought: Vec<CardId> = g.players[0].board.iter().map(|m| db().normal_of(m.card)).collect();
+        fought.sort_unstable_by_key(|c| c.0);
+        fought.dedup();
+        g.players[0].powers[i].memory = fought;
+    }
+}
+
 pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
     let (mut unknown, mut unmatched) = (vec![], vec![]);
     let mut cfg = RulesConfig::from_json(LIVE_RULES)?;
@@ -249,9 +277,6 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
         pl.fodder_queue = if s.fodder > 0 { vec![s.fodder] } else { Vec::new() };
         pl.gold_next_turn = s.gold_next.max(0);
         pl.max_gold_bonus = (s.max_gold - refill_cap).max(0);
-        let tag = |k: &str| s.me.player.get(k).copied().unwrap_or(0).max(0);
-        pl.stats.tavern_elemental_atk = tag("BACON_ELEMENTAL_BUFFATKVALUE");
-        pl.stats.tavern_elemental_hp = tag("BACON_ELEMENTAL_BUFFHEALTHVALUE");
         (pl.stats.won_last, pl.stats.lost_last, pl.stats.tied_last) = (s.result == "W", s.result == "L", s.result == "T");
     }
     // The Tavern Elementals' bonus is in their logged stats too.
@@ -296,6 +321,7 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
         pl.seen_board = board.clone();
         pl.last_board = board.clone();
         pl.board = board.clone();
+        recheck(&mut g, k, &o.board, &mut unmatched);
         if o.board_turn > 0 {
             g.players[0].scouted[k] = Scouted { board: Arc::new(board), turn: o.board_turn };
         }
@@ -317,6 +343,8 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
             }
         }
     }
+
+    stand_ins(&mut g, seed);
 
     if let Some(c) = &s.choice {
         let mut items = vec![];

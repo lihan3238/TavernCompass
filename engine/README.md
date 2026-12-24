@@ -7,4 +7,5 @@
 - **数据**：`data/cards.json` 是卡牌表，现在是正式服 37.2 现行平衡（HearthstoneJSON，2026-12-23 核对）。出新补丁时用 `tools/engine_cards.py` 更新：旧牌留在原位、新牌接在表尾（网络认的是位置，不能挪），并列出要改脚本的牌。
 - **规则以实战日志为准**：卡面有歧义时，先在日志里找这张卡怎么结算，把依据写在脚本旁边；找不到就写明是按哪张同类牌推断的。
 - **新补丁**：更新卡牌表后，`cargo run --release --example content_report` 列出还没写效果的牌（`script::implemented`）；写好之前浮窗不显示涉及它们的胜率和建议。
-- **测试**：`cd engine && cargo test --release --no-fail-fast`。改了结算还要跑 `python3 tools/enginecheck.py`：单张卡的测试看不出跨回合的错（2026-12-23 查出 7 张牌在战斗里给的“永久”属性打完就丢，单测全过）。脚本里“永久获得”的一律用 `buff_perm`、`counter_perm`、`give_kw_perm`。
+- **永久获得**：脚本里“永久获得”的一律用 `buff_perm`、`counter_perm`、`give_kw_perm`，否则在战斗里给的打完就丢，而单张卡的测试照样过。
+- **检查**：见仓库 `AGENTS.md` 的“检查”。

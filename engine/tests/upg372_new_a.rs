@@ -5,7 +5,7 @@
 //! 依赖新系统（Mission/TempDR/Beast 全局加成/英雄累计受伤/购买折扣）的 7 张卡暂不注册，
 //! 见 `src/content/upg372_new_a/mod.rs` 头部 BLOCKED 清单。
 //!
-//! 运行：cargo test --release -p hsbg-engine --test upg372_new_a
+//! 运行：cargo test --release --test upg372_new_a
 
 mod common;
 
@@ -495,7 +495,7 @@ fn hardy_felhound_has_resilient_and_takes_half_attack_damage() {
 fn nonchalant_napper_gets_a_random_tavern_spell_when_attacked() {
     let mut g = game(303);
     set_board(&mut g, 0, &["BG37_006"]);
-    g.spell_universe = vec![cid("BG28_897")];
+    g.spell_universe = vec![cid("BG28_897")].into();
     let e = g.players[0].board[0].eid;
     g.with_recruit(0, |c| {
         c.emit(Event::Attacks {
@@ -508,7 +508,7 @@ fn nonchalant_napper_gets_a_random_tavern_spell_when_attacked() {
 
     let mut g = game(304);
     set_board(&mut g, 0, &["BG37_006_G"]);
-    g.spell_universe = vec![cid("BG28_897")];
+    g.spell_universe = vec![cid("BG28_897")].into();
     let e = g.players[0].board[0].eid;
     g.with_recruit(0, |c| {
         c.emit(Event::Attacks {
@@ -627,7 +627,7 @@ fn tsunami_surfer_and_effusive_dancer_get_elemental_invocations() {
     let mut g = game(503);
     set_board(&mut g, 0, &["BG37_015"]);
     g.players[0].tier = 6; // 4 张 Invocation 覆盖 Tier 2/3/4/5
-    g.spell_universe = vec![cid("BG37_892")];
+    g.spell_universe = vec![cid("BG37_892")].into();
     g.with_recruit(0, |c| {
         c.run_board_hook(0, |s| s.end_of_turn, 1, "test EOT")
     });
@@ -636,7 +636,7 @@ fn tsunami_surfer_and_effusive_dancer_get_elemental_invocations() {
     let mut g = game(504);
     set_board(&mut g, 0, &["BG37_015_G"]);
     g.players[0].tier = 6;
-    g.spell_universe = vec![cid("BG37_892")];
+    g.spell_universe = vec![cid("BG37_892")].into();
     g.with_recruit(0, |c| {
         c.run_board_hook(0, |s| s.end_of_turn, 1, "test EOT")
     });
@@ -646,7 +646,7 @@ fn tsunami_surfer_and_effusive_dancer_get_elemental_invocations() {
     let mut g = game(505);
     set_board(&mut g, 0, &["BG37_016"]);
     g.players[0].tier = 6;
-    g.spell_universe = vec![cid("BG37_892")];
+    g.spell_universe = vec![cid("BG37_892")].into();
     let e = g.players[0].board[0].eid;
     g.with_recruit(0, |c| c.trigger_battlecry_ext(0, e));
     assert_eq!(count_hand(&g, 0, "BG37_892"), 1);
@@ -656,7 +656,7 @@ fn tsunami_surfer_and_effusive_dancer_get_elemental_invocations() {
     let mut g = game(506);
     set_board(&mut g, 0, &["BG37_016_G"]);
     g.players[0].tier = 6;
-    g.spell_universe = vec![cid("BG37_892")];
+    g.spell_universe = vec![cid("BG37_892")].into();
     let e = g.players[0].board[0].eid;
     g.with_recruit(0, |c| c.trigger_battlecry_ext(0, e));
     g.with_recruit(0, |c| c.trigger_deathrattles(0, e));
@@ -786,7 +786,7 @@ fn pain_promoter_scales_with_damage_taken_this_game() {
 fn imperial_mission_after_five_attacks_gives_a_golden_demon() {
     let mut g = game(603);
     set_board(&mut g, 0, &["BG37_008"]);
-    g.universe = vec![cid("BG21_029")]; // 1-Tier Demon with a Golden form
+    g.universe = vec![cid("BG21_029")].into(); // 1-Tier Demon with a Golden form
     let e = g.players[0].board[0].eid;
     for _ in 0..4 {
         g.with_recruit(0, |c| {
@@ -822,7 +822,7 @@ fn imperial_mission_after_five_attacks_gives_a_golden_demon() {
     // 金色 Mission：完成时 2 只 Golden Demon。
     let mut g = game(604);
     set_board(&mut g, 0, &["BG37_008_G"]);
-    g.universe = vec![cid("BG21_029")];
+    g.universe = vec![cid("BG21_029")].into();
     let e = g.players[0].board[0].eid;
     for _ in 0..5 {
         g.with_recruit(0, |c| {
@@ -886,7 +886,7 @@ fn loti_mission_after_40_damage_gives_a_tier_7_minion() {
     set_board(&mut g, 0, &["BG37_324"]);
     set_board(&mut g, 1, &["BG20_100"]);
     g.players[1].board[0].set_stats(1, 100);
-    g.universe = vec![cid("BG34_950")]; // Stone Age Slab, Tier 7 Elemental
+    g.universe = vec![cid("BG34_950")].into(); // Stone Age Slab, Tier 7 Elemental
     assert_eq!(shown_numbers(&mut g, 0, "BG37_324"), vec![40, 7, 40]);
     {
         let mut c = combat_ctx(&mut g);
@@ -915,7 +915,7 @@ fn loti_mission_after_40_damage_gives_a_tier_7_minion() {
     set_board(&mut g, 0, &["BG37_324_G"]);
     set_board(&mut g, 1, &["BG20_100"]);
     g.players[1].board[0].set_stats(1, 200);
-    g.universe = vec![cid("BG34_950")];
+    g.universe = vec![cid("BG34_950")].into();
     assert_eq!(shown_numbers(&mut g, 0, "BG37_324_G"), vec![40, 7, 40]);
     {
         let mut c = combat_ctx(&mut g);
@@ -931,7 +931,7 @@ fn cunning_chameleon_discovers_and_copies_the_deathrattle_until_next_turn() {
     let mut g = game(609);
     set_board(&mut g, 0, &["BG37_321"]);
     g.players[0].gold = 5;
-    g.universe = vec![cid("BG37_326")]; // Flying Monkey: Deathrattle
+    g.universe = vec![cid("BG37_326")].into(); // Flying Monkey: Deathrattle
     g.pool.put(cid("BG37_326"), 9); // Discover 从池里取复制
     g.apply(0, Action::Activate(0)).unwrap();
     assert!(
@@ -956,7 +956,7 @@ fn cunning_chameleon_discovers_and_copies_the_deathrattle_until_next_turn() {
     let mut g = game(610);
     set_board(&mut g, 0, &["BG37_321_G"]);
     g.players[0].gold = 5;
-    g.universe = vec![cid("BG37_326")];
+    g.universe = vec![cid("BG37_326")].into();
     g.pool.put(cid("BG37_326"), 9);
     g.apply(0, Action::Activate(0)).unwrap();
     g.apply(0, Action::Choose(0)).unwrap();

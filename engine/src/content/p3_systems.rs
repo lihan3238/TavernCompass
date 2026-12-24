@@ -12,9 +12,7 @@
 //!    占位壳，不在池）+ 5 个 36.6.3 形态 token（tier/属性/效果各不同）；`flow.rs` 每局随机
 //!    抽出 1 个形态放进本局池。**评估结论：保持 5 形态机制**（37 卡面声明的“每局不同的
 //!    Dark Gift/属性/Tier”在可观察玩法上已被该机制覆盖；单卡 id 动态化的收益仅是表征，
-//!    成本要改 pool/shop/triple/obs/state_json 的 CardId 语义，属高风险）——证据、差异与
-//!    P3 后续项见 `rust/FORK.md` §7 与 `docs/RUST_ENGINE.md` §8，决策测试在
-//!    `tests/p3_systems.rs`。
+//!    成本要改 pool/shop/triple/obs/state_json 的 CardId 语义，属高风险），测试在 `tests/p3_systems.rs`。
 //! 3) 本文件只提供脚本注册；需要的系统原语（`Ctx::set_hero_power` / `discover_minion` /
 //!    `power_cards` 事件分发）复用现有引擎能力，未改引擎默认行为。
 

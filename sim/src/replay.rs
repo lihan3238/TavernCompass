@@ -258,6 +258,45 @@ fn audit(item: &Value, seed: u64) -> Value {
     json!({"was": stats(&b.game), "got": mean(|x| x.1), "life": mean(|x| x.2)})
 }
 
+/// What the action leaves the player with, once per seed: Gold, prices, hand, Tavern (card, price, stats) and
+/// the choice then open; before it, `was`. What tools/offercheck.py compares with the log: the numbers
+/// one by one, the cards drawn as distributions.
+fn offers(item: &Value, seed: u64, seeds: u64) -> Value {
+    let id = |c: CardId| db().get(db().normal_of(c)).id.as_str();
+    let see = |g: &Game| {
+        let pl = &g.players[0];
+        let ids = |v: &[Item]| v.iter().map(|x| id(x.card())).collect::<Vec<_>>();
+        let choice = match pl.pending.last() {
+            None => Value::Null,
+            Some(Pending::Discover { options, .. }) => json!(["discover", ids(options)]),
+            Some(Pending::Timewarp { options, .. }) => json!(["timewarp", options.iter().map(|x| id(x.0.card())).collect::<Vec<_>>()]),
+            Some(p) => json!([format!("{p:?}").split([' ', '{']).next().unwrap_or(""), []]),
+        };
+        json!({"gold": pl.gold, "tier": pl.tier, "upgrade": g.upgrade_price(0), "refresh": g.refresh_price(0), "free": pl.free_refreshes,
+               "hand": pl.hand.iter().map(|h| id(h.item.card())).collect::<Vec<_>>(), "board": pl.board.iter().map(|m| id(m.card)).collect::<Vec<_>>(),
+               "shop": (0..pl.shop.len()).map(|i| json!([id(pl.shop[i].item.card()), g.slot_price(0, i).map(|x| x.0), pl.shop[i].item.as_minion().map(|m| (m.atk, m.hp))])).collect::<Vec<_>>(), "choice": choice})
+    };
+    let Some(b) = serde_json::from_value::<Snapshot>(item["state"].clone()).ok().and_then(|s| build(&s, seed).ok()) else {
+        return json!({"drop": "state not buildable"});
+    };
+    let firsts = match candidates(&b, &item["action"]) {
+        Ok(c) => c,
+        Err(r) => return json!({"drop": r}),
+    };
+    let mut why = "no way to do it";
+    let mut read: Vec<Vec<Game>> = vec![];
+    for x in firsts {
+        let done: Vec<_> = (0..seeds).map(|k| finish(&b, &item["action"], x, seed ^ (k * 7919 + 1))).collect();
+        why = done.iter().find_map(|d| d.as_ref().err().copied()).unwrap_or(why);
+        read.push(done.into_iter().filter_map(|d| d.ok().map(|d| d.game)).collect());
+    }
+    read.retain(|v| !v.is_empty());
+    let Some(v) = read.iter().find(|v| item["size"].as_u64() == Some(v[0].players[0].board.len() as u64)).or(read.first()) else {
+        return json!({"drop": why});
+    };
+    json!({"was": see(&b.game), "unknown": b.unknown, "after": v.iter().map(see).collect::<Vec<_>>()})
+}
+
 /// `{"replay": [{"state": SNAPSHOT, "action": ACTION, "after": SNAPSHOT|null}, ...], "seed": 1}`:
 /// per decision {"steps": [{"a": index, "f": f16 floats as hex, "c": cards, "m": mask as 0/1}],
 /// "checked": bool} or {"drop": reason}.
@@ -267,6 +306,9 @@ pub fn replay(v: &Value) -> Value {
     debug_assert_eq!(N_ACTIONS, 245);
     if v["audit"].as_bool().unwrap_or(false) {
         return json!(items.iter().map(|x| audit(x, seed)).collect::<Vec<_>>());
+    }
+    if let Some(n) = v["offers"].as_u64() {
+        return json!(items.iter().map(|x| offers(x, seed, n)).collect::<Vec<_>>());
     }
     json!(items.iter().map(|x| one(x, seed)).collect::<Vec<_>>())
 }

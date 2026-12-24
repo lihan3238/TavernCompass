@@ -4,7 +4,7 @@
 //! 覆盖普通与金色行为差异；随机效果通过收窄 `Game::spell_universe`（引擎真实随机入口）
 //! 变成确定性断言，不 mock 随机。
 //!
-//! 运行：cargo test --release -p hsbg-engine --test p3_cards_b
+//! 运行：cargo test --release --test p3_cards_b
 
 mod common;
 
@@ -60,13 +60,13 @@ fn rimescale_priestess_gives_its_spellcraft_spell() {
 fn rime_or_reason_gets_a_stat_giving_tavern_spell() {
     // 收窄法术池到一张“给属性”酒馆法术：普通令牌得 1 张，金色令牌得 2 张。
     let mut g = game(1103);
-    g.spell_universe = vec![cid("BG28_897")];
+    g.spell_universe = vec![cid("BG28_897")].into();
     give(&mut g, 0, "BG33_319t");
     play_last(&mut g, 0);
     assert_eq!(hand_cards(&g, 0), vec![cid("BG28_897")]);
 
     let mut g = game(1104);
-    g.spell_universe = vec![cid("BG28_897")];
+    g.spell_universe = vec![cid("BG28_897")].into();
     give(&mut g, 0, "BG33_319_Gt");
     play_last(&mut g, 0);
     assert_eq!(hand_cards(&g, 0), vec![cid("BG28_897"), cid("BG28_897")]);
@@ -118,7 +118,7 @@ fn queens_command_gives_nagas_an_extra_buff() {
 
 #[test]
 fn seafloor_recruiter_casts_chefs_choice_on_the_right_neighbor() {
-    let mut g = game(1401);
+    let mut g = game(2); // a lobby with Quilboar
     g.players[0].tier = 4;
     // [招募者, 野猪人]：Rally 对右侧野猪人施放 Chef's Choice -> 手牌得到同种族随从。
     set_board(&mut g, 0, &["BG34_925", "BG20_100"]);
@@ -275,7 +275,7 @@ fn fleeing_fugitive_gains_health_only_when_aimed_at() {
 fn cagey_conjurer_activate_casts_two_tavern_spells_at_itself() {
     // 收窄法术池到一张定向统计法术：两次施放必须都落在本随从。
     let mut g = game(1801);
-    g.spell_universe = vec![cid("BG28_897")];
+    g.spell_universe = vec![cid("BG28_897")].into();
     set_board(&mut g, 0, &["BG36_508"]);
     let gold = g.players[0].gold;
     g.apply(0, Action::Activate(0)).expect("activate");
@@ -288,7 +288,7 @@ fn cagey_conjurer_activate_casts_two_tavern_spells_at_itself() {
 #[test]
 fn golden_cagey_conjurer_casts_four_tavern_spells() {
     let mut g = game(1802);
-    g.spell_universe = vec![cid("BG28_897")];
+    g.spell_universe = vec![cid("BG28_897")].into();
     set_board(&mut g, 0, &["BG36_508_G"]);
     g.apply(0, Action::Activate(0)).expect("activate");
     assert_eq!(g.players[0].stats.tavern_spells_cast, 4);

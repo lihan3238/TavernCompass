@@ -4,7 +4,6 @@
 //! `runs/upgrade_372/engine/card_map.json::timewarped.cards`（另一 agent 的 81 张）
 //! 后剩余的 49 个普通 id。金色由脚本表自动解析普通 id。
 //!
-//! 写范围仅本目录；不修改其它 content/src/data。
 
 #![allow(unused_imports)]
 

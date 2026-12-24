@@ -1,7 +1,7 @@
 //! Card content: scripts for minions, spells, hero powers, trinkets and Dark Gifts, plus
 //! system hooks (deity awakening, discard triggers, scheduled effects).
 //!
-//! Content is intentionally a subset (see docs/CONTENT.md); the engine treats unscripted
+//! The `content_report` example lists what is left to write; the engine treats unscripted
 //! cards as vanilla bodies and `ContentMode::Implemented` keeps them out of pools.
 
 use crate::cards::{CardId, cid, db};
@@ -1268,7 +1268,7 @@ pub fn storm_replaced(c: &mut Ctx, side: Side, slot: usize) {
 }
 
 /// The Hero Power named `name` (case-insensitive), e.g. for "Power of X" spells.
-pub fn hero_power_named(name: &str) -> Option<CardId> {
+fn hero_power_named(name: &str) -> Option<CardId> {
     // Several powers can share a name ("Reclaimed Souls", "Tavern Lighting"): prefer one that
     // is implemented, so a Power of X spell never hands out a dead button.
     let mut named = db().iter().filter(|c| {
@@ -1280,6 +1280,16 @@ pub fn hero_power_named(name: &str) -> Option<CardId> {
         .find(|c| script(c.cid).is_some())
         .map(|c| c.cid)
         .or(Some(first.cid))
+}
+
+/// The Hero Power a "Power of X" card's text names ("Make 'X' your second Hero Power").
+pub fn named_power(card: CardId) -> Option<CardId> {
+    static OF: std::sync::OnceLock<std::collections::HashMap<CardId, CardId>> = std::sync::OnceLock::new();
+    let of = OF.get_or_init(|| {
+        let named = db().iter().filter(|d| d.kind != crate::cards::CardKind::HeroPower);
+        named.filter_map(|d| Some((d.cid, hero_power_named(d.text.split('\'').nth(1)?)?))).collect()
+    });
+    of.get(&card).copied()
 }
 
 // ---------------------------------------------------------------------------- persistent

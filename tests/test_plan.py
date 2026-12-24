@@ -37,7 +37,7 @@ def tiny_net(path: Path, d: int = 16, heads: int = 2, seed: int = 1):
             shapes[f"{name}.bias"] = [out]
     for name, n in (("n1", d), ("n2", d), ("qn", d // heads), ("kn", d // heads)):
         shapes[f"blocks.0.{name}.weight"] = [n]
-    shapes.update({"goal.weight": [d, L["GOAL_G"]], "goal.bias": [d], "goal_card.weight": [d, d], "worth": [d], "copies": [d]})
+    shapes.update({"goal.weight": [d, L["GOAL_G"]], "goal.bias": [d], "goal_card.weight": [d, d], "gift.weight": [d, d], "worth": [d], "copies": [d]})
     rng = random.Random(seed)
     header, blobs, off = {"__metadata__": {"d": str(d), "layers": "1", "heads": str(heads)}}, [], 0
     for name, shape in shapes.items():

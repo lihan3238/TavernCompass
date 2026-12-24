@@ -26,15 +26,16 @@ use serde_json::{Value, json};
 use crate::comp::{Comp, choices, observe};
 use crate::net::{Input, Net};
 use crate::recruit::Built;
-use crate::tactics::{Tactics, lean};
+use crate::tactics::{OneByOne, Tactics, lean};
+
+/// Weight of Q against the logits: 32 and 100 placed worse (the value head cannot tell close actions apart).
+const C_Q: f32 = 8.0;
 
 pub struct Budget {
     pub ms: u64,
     pub seed: u64,
     /// What tactics.rs adds to the logits.
     pub tactics: Tactics,
-    /// Weight of Q against the logits (ai/arena's c_q).
-    pub c_q: f32,
     /// Candidates of the first round.
     pub width: usize,
     /// Simulated fights per board order tried before the turn ends.
@@ -355,7 +356,7 @@ fn search(net: &Net, g: &Game, budget: &Budget, ms: u64) -> Option<Found> {
     if let Some(c) = &budget.comp {
         c.bias(g, 0, &mut root.logits, &mask);
     }
-    lean(&budget.tactics, g, 0, budget.comp.as_ref(), budget.seed, &mut root.logits, &mask);
+    lean(&budget.tactics, g, 0, budget.comp.as_ref(), budget.seed, &mut root.logits, &mask, OneByOne);
     let mut evals = 1;
     let mut order: Vec<usize> = (0..mask.len()).filter(|&a| mask[a]).collect();
     if mask[A_FREEZE] && order.len() > 1 {
@@ -375,7 +376,7 @@ fn search(net: &Net, g: &Game, budget: &Budget, ms: u64) -> Option<Found> {
         .take(budget.width)
         .map(|&a| Cand { action: a, logit: root.logits[a], q: root.value, n: 0, depth: 0 })
         .collect();
-    let score = |c: &Cand| c.logit + budget.c_q * c.q;
+    let score = |c: &Cand| c.logit + C_Q * c.q;
     let mut alive: Vec<usize> = (0..cands.len()).collect();
     let mut rounds = 0;
     let mut per_eval = 0.0f64; // seconds per evaluation, measured
@@ -444,7 +445,7 @@ pub fn advise(net: &Net, b: &Built, budget: &Budget) -> Value {
         return json!({"error": "nothing to do"});
     };
     let prior = |a: usize| (root.logits[a] - z).exp();
-    let score = |c: &Cand| c.logit + budget.c_q * c.q;
+    let score = |c: &Cand| c.logit + C_Q * c.q;
     let ba = cands[best].action;
     // Before ending the turn: the board order (its own time, outside the budget).
     let moves = if ba == A_END { order_board(g, budget.fights, budget.seed) } else { vec![] };
@@ -489,7 +490,8 @@ mod tests {
     /// and on the board.
     fn state(gold: i32, result: &str, shop: &[&str], hand: &[&str], board: &[&str]) -> Game {
         let cards = |ids: &[&str]| -> Vec<Value> {
-            ids.iter().map(|c| json!({"card": c, "atk": 3, "hp": 3, "tier": 1, "cost": 3})).collect()
+            let spell = |c: &str| db().find(c).is_some_and(|c| db().get(c).kind == hsbg_engine::cards::CardKind::TavernSpell);
+            ids.iter().map(|c| json!({"card": c, "atk": 3, "hp": 3, "tier": 1, "cost": 3, "spell": spell(c)})).collect()
         };
         let s = json!({"turn": 6, "gold": gold, "tribes": ["DEMON", "MECHANICAL"], "result": result, "upgrade": 8, "refresh": 1,
                        "shop": cards(shop), "hand": cards(hand), "opponents": [],
@@ -500,7 +502,7 @@ mod tests {
     /// What tactics.rs adds to the action, with these weights.
     fn added(g: &Game, t: Tactics, a: usize) -> f32 {
         let mut l = vec![0.0; hsbg_engine::actions::N_ACTIONS];
-        lean(&t, g, 0, Some(&Comp::pace()), 1, &mut l, &choices(g, 0));
+        lean(&t, g, 0, Some(&Comp::pace()), 1, &mut l, &choices(g, 0), OneByOne);
         l[a]
     }
 

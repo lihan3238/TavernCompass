@@ -31,7 +31,7 @@ def main():
             odds_in += not got
             got = True
         elif open_at is not None and ev in ("ScreenCaughtUp", "ScreenTimeout", "GameEnded"):
-            holds.append(secs(r["t"]) - open_at)
+            holds.append((secs(r["t"]) - open_at) % 86400)  # past midnight
             timeouts += ev == "ScreenTimeout"
             open_at = None
     if holds:

@@ -33,7 +33,7 @@ pub struct RulesConfig {
     pub upgrade_costs: [i32; 6],
     pub upgrade_discount_per_turn: i32,
     /// A/B 用：所有升本费用再减这个固定值（默认 0 = 逐位不变）。只影响 `upgrade_price`，
-    /// 不改收入/其他规则；用于 docs/ECONOMY_CEILING.md 的「降升级费」对照实验。
+    /// 不改收入/其他规则。
     #[serde(default)]
     pub tier_upgrade_discount: i32,
     /// 禁用的饰品（按 card id 字符串，例如 `["BG36_MagicItem_414"]`）：生成饰品报价时
@@ -70,6 +70,10 @@ pub struct RulesConfig {
     /// in any Tavern or hand (`Game::spell_copies_left`).
     #[serde(default = "spell_copies")]
     pub spell_copies_by_tier: [u32; 6],
+    /// Copies of each of the five Bounties: 39 were seen in 1937 real Refreshes where a Tier 3
+    /// spell's 9 copies give 111 (2026-12-25; the other 66 spells come as their tier's copies say).
+    #[serde(default = "bounty_copies")]
+    pub bounty_copies: u32,
     /// Exclude candidates whose client tag IS_BACON_POOL_MINION has a non-standard value (>= 2;
     /// absent = 0 and 1 are normal). Only Rot Hide Gnoll (BG25_013) has value 2 (meaning
     /// unpublished) and it was reported absent from 36.6 by manual testing.
@@ -282,6 +286,7 @@ impl Default for RulesConfig {
             hand_size: 10,
             pool_copies_by_tier: [15, 15, 13, 11, 9, 7, 5],
             spell_copies_by_tier: spell_copies(),
+            bounty_copies: bounty_copies(),
             strict_pool_tag: true,
             excluded_cards: vec![],
             hero_power_discover_excluded: hero_power_discover_excluded(),
@@ -437,7 +442,8 @@ impl RulesConfig {
         let copies = self
             .pool_copies_by_tier
             .iter()
-            .chain(&self.spell_copies_by_tier);
+            .chain(&self.spell_copies_by_tier)
+            .chain(std::iter::once(&self.bounty_copies));
         if let Some(n) = copies.into_iter().find(|n| **n > u16::MAX as u32) {
             return Err(format!("{n} copies of a card exceed {}", u16::MAX));
         }
@@ -633,6 +639,24 @@ fn fifty() -> u64 {
 
 fn spell_copies() -> [u32; 6] {
     [5, 7, 9, 11, 9, 7]
+}
+
+fn bounty_copies() -> u32 {
+    3
+}
+
+impl RulesConfig {
+    /// How many copies the pool has of a Tavern spell. Tier 7 spells (Tier 7 Taverns only) have as
+    /// many as Tier 6 ones (no count is published).
+    pub fn spell_copies(&self, spell: &crate::cards::CardDef) -> u64 {
+        if crate::content::is_bounty(spell.cid) {
+            return self.bounty_copies.into();
+        }
+        match spell.tier {
+            t @ 1..=7 => self.spell_copies_by_tier[usize::from(t.min(6)) - 1].into(),
+            _ => 0,
+        }
+    }
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-"""Real games as training samples: the recruit decisions players made (tcai.train --human).
+"""Real games for the training: the recruit decisions players made, and the boards of every combat.
 
   PYTHONPATH=.:ai python3 -m tcai.human [--logs DIR] [--traces DIR] [--out DIR] [--bgsim PATH]
 
@@ -15,8 +15,8 @@ their placement says when the player left, not how the game went.
 Each source becomes one .npz in OUT, rebuilt when the source, bgsim or the trace format changes:
 floats f16, cards i16, masks, action, place (1-8), turn, damage (the bin of the damage taken in
 that turn's combat, as the arena's samples), game (index into lobby, hero, v, held). One lobby in
-every ten is held out (`held`): tcai.train does not train on it and reports how often the network
-picks the player's action there. boards.jsonl gets both boards of every combat (not ghosts),
+every ten is held out (`held`): no training lobby follows its players, and tcai.exam reports how often
+the network picks the player's action there. boards.jsonl gets both boards of every combat (not ghosts),
 {"turn", "place", "side": sim.side_input, "who": the player (a hash of lobby and hero), "held":
 its lobby held out}: the arena's evaluation against real boards, and its seats that follow real
 players.

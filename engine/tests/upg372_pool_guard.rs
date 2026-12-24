@@ -3,7 +3,7 @@
 //! 全部实现后去掉 ignore，作为交付门禁。
 //!
 //! 运行：
-//! `cargo test --release -p hsbg-engine --test upg372_pool_guard -- --ignored --nocapture`
+//! `cargo test --release --test upg372_pool_guard -- --ignored --nocapture`
 
 use hsbg_engine::cards::{CardKind, db};
 use hsbg_engine::script;

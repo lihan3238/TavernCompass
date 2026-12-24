@@ -1,13 +1,11 @@
 //! P3 系统类内容回归：Queen Azshara 主技能（`BG22_HERO_007p/+p2`）+ Dark Paradox 37 决策
-//! （**保持 AT 5 形态机制**，证据见 `rust/FORK.md` §7 与 `docs/RUST_ENGINE.md` §8）。
+//! （**保持 5 形态机制**）。
 //!
-//! 运行：`cargo test --release -p hsbg-engine --test p3_systems`
+//! 运行：`cargo test --release --test p3_systems`
 
-use std::collections::HashSet;
 
 use hsbg_engine::actions::Action;
 use hsbg_engine::cards::{CardId, cid, db};
-use hsbg_engine::flow::PARADOX_VARIANTS;
 use hsbg_engine::script::{flag, script};
 use hsbg_engine::state::{Minion, Pending};
 use hsbg_engine::types::{PlayerId, Races};
@@ -215,88 +213,6 @@ fn naga_conquest_requires_gold() {
     assert!(g.apply(0, Action::HeroPower(0)).is_err(), "0 金不可用");
     g.players[0].gold = 1;
     assert!(g.apply(0, Action::HeroPower(0)).is_ok());
-}
-
-// ══════════════════════════════════════════════════════════════════════
-// 3. Dark Paradox 37 决策：保持 AT 5 形态机制（单卡动态 id 不做）
-// ══════════════════════════════════════════════════════════════════════
-
-/// 37 数据里 Dark Paradox 的 base 卡是**占位壳**（tier 1/1/1、不在池、无脚本），
-/// 真正可玩的是 5 个 AT 36.6.3 形态 token；`flow.rs` 每局随机抽 1 个形态放进本局池。
-/// 本测试把“保持 5 形态机制”的决策固化为数据/行为不变式（证据与后续项见 FORK §7）。
-#[test]
-fn dark_paradox_37_data_and_mapping_invariants() {
-    let d = db();
-
-    // (a) base 卡：37 官方单卡，但 AT schema 只有占位字段，不可直接入池。
-    let base = d.get(cid("BG36_360"));
-    assert_eq!((base.tier, base.atk, base.hp), (1, 1, 1), "占位壳");
-    assert!(!base.pools.minion && !base.pools.tier7, "base 不在池");
-    assert!(
-        script(cid("BG36_360")).is_none(),
-        "base 无脚本（非本次实现）"
-    );
-    assert_eq!(
-        d.get(cid("BG36_360_G")).normal,
-        Some(cid("BG36_360")),
-        "base 的 golden 链接"
-    );
-    assert!(
-        base.text
-            .contains("different Dark Gift, stats, and Tier each game")
-    );
-
-    // (b) 5 个形态 token：每局随机 1 个；tier/属性/效果各不同，均有脚本与 golden。
-    let expect: [&str; 5] = [
-        "BG36_360t3",
-        "BG36_360t4",
-        "BG36_360t5",
-        "BG36_360t6",
-        "BG36_360t9",
-    ];
-    assert_eq!(PARADOX_VARIANTS, expect, "形态集合随上游/数据固定");
-    let mut tiers = Vec::new();
-    for id in PARADOX_VARIANTS {
-        let def = d.get(cid(id));
-        assert!(def.pools.minion, "{id} 应在单人池");
-        assert!(script(cid(id)).is_some(), "{id} 需要脚本（形态效果）");
-        assert_ne!(d.golden_of(cid(id)), cid(id), "{id} 需要 golden 形态");
-        assert!((1..=6).contains(&def.tier), "{id} Tier {}", def.tier);
-        tiers.push(def.tier);
-    }
-    tiers.sort_unstable();
-    assert_eq!(tiers, vec![2, 3, 4, 5, 6], "5 形态覆盖 Tier 2..6");
-
-    // (c) 行为不变式：每局恰好 1 个形态入池、base 永不入池、形态由 seed 决定且跨局不同。
-    let mut seen: HashSet<CardId> = HashSet::new();
-    for seed in 0..200 {
-        let g = Game::new(seed, RulesConfig::default());
-        let forms: Vec<CardId> = g
-            .universe
-            .iter()
-            .copied()
-            .filter(|c| d.get(*c).id.starts_with("BG36_360"))
-            .collect();
-        assert_eq!(forms.len(), 1, "seed {seed}: 每局恰好 1 个黑悖形态");
-        assert!(
-            !forms.contains(&cid("BG36_360")),
-            "seed {seed}: base 不入池"
-        );
-        assert_eq!(g.paradox, Some(forms[0]), "seed {seed}: 抽取的形态");
-        seen.insert(forms[0]);
-    }
-    assert_eq!(seen.len(), 5, "5 个形态都能作为某局的本局形态出现");
-
-    // (d) 存档/回放：本局形态随 Game 精确序列化。
-    let g = Game::new(11, RulesConfig::default());
-    let form = g.paradox.expect("每局都有形态");
-    let mut restored: Game = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
-    assert_eq!(restored.paradox, Some(form));
-    // 该形态的随从可以正常购买/入板/三连（golden 链接来自 token 自己的数据）。
-    restored.players[0].board = vec![minion(&mut restored, 0, d.get(form).id.as_str())];
-    let golden = d.golden_of(form);
-    assert_ne!(golden, form);
-    assert_eq!(d.get(golden).normal, Some(form));
 }
 
 // ══════════════════════════════════════════════════════════════════════

@@ -621,7 +621,7 @@ class BgsimTest(unittest.TestCase):
 
     def test_a_locked_card(self):
         """A card locked in hand (Seek Time's) takes no part in a triple: playing the third Conjurer beside
-        it combines nothing (2026-12-23: older traces only have the lock's enchantment)."""
+        it combines nothing. The lock is an enchantment whose data is the turns left."""
         m = {"card": "BG32_821", "atk": 8, "hp": 7, "tier": 6, "data": [1, 1, 0, 0]}
         locked = dict(m, ench=["TB_BaconShop_HP_068e3"], ench_data=[1])
         for other, ok in ((locked, True), (m, False)):

@@ -3,7 +3,7 @@
 //! 5 张已实现（BG37_Giant_880/882/885/886/889）；BG37_Giant_887 Timewarped Wisdomball
 //! 依赖 helpful 系统的“本回合刷新”来源，暂 blocked（见实现文件头）。
 //!
-//! 运行：cargo test --release -p hsbg-engine --test upg372_tw4
+//! 运行：cargo test --release --test upg372_tw4
 
 mod common;
 
@@ -66,7 +66,7 @@ fn telescope_discovers_a_dark_gift_minion_of_the_most_common_type() {
     let mut g = game(1821);
     g.turn = 5; // Dark Gift 窗口从第 3 回合起才有
     set_board(&mut g, 0, &["BGS_126"]); // Wildfire Elemental
-    g.universe = vec![cid("BGS_126"), cid("BG31_812")];
+    g.universe = vec![cid("BGS_126"), cid("BG31_812")].into();
     g.pool.put(cid("BGS_126"), 6);
     g.pool.put(cid("BG31_812"), 6);
     give(&mut g, 0, "BG37_Giant_882");
@@ -100,7 +100,7 @@ fn telescope_discovers_a_dark_gift_minion_of_the_most_common_type() {
 fn fuel_discovers_two_tier_6_minions_with_dark_gifts() {
     let mut g = game(1831);
     g.turn = 5;
-    g.universe = vec![cid("BG37_888")]; // Tier 6 Desert Duelist
+    g.universe = vec![cid("BG37_888")].into(); // Tier 6 Desert Duelist
     g.pool.put(cid("BG37_888"), 9);
     give(&mut g, 0, "BG37_Giant_885");
     play_last(&mut g, 0);

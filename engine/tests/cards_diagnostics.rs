@@ -1,10 +1,8 @@
 //! Driver stops and effect cutoffs must remain observable without inventing a result.
 use hsbg_engine::RulesConfig;
-use hsbg_engine::actions::A_END;
 use hsbg_engine::bot;
 use hsbg_engine::cards::{CardKind, db};
 use hsbg_engine::engine::{Ctx, Game, Phase, StoppedReason};
-use hsbg_engine::env::SoloEnv;
 use hsbg_engine::event::Event;
 
 // A supported counterfactual config whose lobby has no eligible heroes. This exercises
@@ -38,43 +36,6 @@ fn bot_stall_is_persistent_and_does_not_assign_final_placements() {
     let restored: Game = serde_json::from_value(json).unwrap();
     assert_eq!(restored.stopped_reason, g.stopped_reason);
     assert!(!restored.is_over());
-}
-
-#[test]
-fn no_action_step_and_environment_done_agree_without_terminal_reward() {
-    let cfg = empty_hero_lobby();
-    // Construct immediately before the driver's advance, to reach the agent's own
-    // all-false mask branch independently of the bot-seat stall branch below.
-    let mut e = SoloEnv {
-        game: Game::new(4601, cfg.clone()),
-        agent: 0,
-        cfg,
-        illegal_penalty: -0.01,
-    };
-    assert!(!e.done());
-    assert!(!e.legal_mask().iter().any(|v| *v));
-    let result = e.step(A_END);
-    assert!(result.done && e.done());
-    assert_eq!(result.reward, 0.0);
-    assert_eq!(e.game.stopped_reason, Some(StoppedReason::NoProgress));
-    assert!(!e.game.is_over());
-    assert_eq!(e.placement(), 0);
-    let again = e.step(A_END);
-    assert!(again.done && e.done());
-    assert_eq!(again.reward, 0.0);
-    assert!(again.illegal.is_some());
-}
-
-#[test]
-fn solo_constructor_records_a_bot_seat_stall_and_reset_recomputes_it() {
-    let mut e = SoloEnv::new(4602, empty_hero_lobby(), 0);
-    assert!(e.done());
-    assert_eq!(e.game.stopped_reason, Some(StoppedReason::NoProgress));
-    assert!(!e.game.is_over());
-    e.reset(4603);
-    assert_eq!(e.game.seed, 4603);
-    assert!(e.done());
-    assert_eq!(e.game.stopped_reason, Some(StoppedReason::NoProgress));
 }
 
 #[test]
@@ -119,21 +80,4 @@ fn combat_cutoff_is_not_counted_as_a_recruit_context() {
     c.emit(Event::CardAdded { side: 0, hid: 0 });
     assert!(c.truncated);
     assert_eq!(c.g.truncated_recruit_contexts, 0);
-}
-
-#[test]
-fn normal_state_omits_diagnostics_and_old_snapshots_default_them() {
-    let g = Game::new(
-        4606,
-        RulesConfig {
-            num_players: 2,
-            ..RulesConfig::default()
-        },
-    );
-    let json = serde_json::to_value(&g).unwrap();
-    assert!(json.get("stopped_reason").is_none());
-    assert!(json.get("truncated_recruit_contexts").is_none());
-    let restored: Game = serde_json::from_value(json).unwrap();
-    assert_eq!(restored.stopped_reason, None);
-    assert_eq!(restored.truncated_recruit_contexts, 0);
 }

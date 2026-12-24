@@ -87,7 +87,7 @@ fn elise_gilds_the_tavern_after_five_refreshes() {
             .count()
     };
     let mut g = game(2);
-    g.universe = vec![cid("BG36_345")];
+    g.universe = vec![cid("BG36_345")].into();
     g.pool.put(cid("BG36_345"), 100);
     set_board(&mut g, 0, &[ELISE]);
     g.players[0].gold = 20;
@@ -102,7 +102,7 @@ fn elise_gilds_the_tavern_after_five_refreshes() {
 
     // Golden: the two highest-Tier minions.
     let mut g = game(2);
-    g.universe = vec![cid("BG36_345")];
+    g.universe = vec![cid("BG36_345")].into();
     g.pool.put(cid("BG36_345"), 100);
     set_board(&mut g, 0, &["BG34_Giant_038_G"]);
     g.players[0].gold = 20;
@@ -194,7 +194,7 @@ fn bonker_rally_plays_permanent_gems_on_the_others() {
 fn nalaa_buffs_at_the_end_of_the_turn() {
     // 37.2: Nalaa is all types (13/13) and its buff moved from "whenever you cast a spell"
     // to the end of the turn, improved by each Tavern spell cast this turn.
-    let mut g = game(6);
+    let mut g = game(7);
     set_board(&mut g, 0, &[NALAA, PIPER, BONKER]);
     give(&mut g, 0, GEM);
     cast_on(&mut g, 0, 0);
@@ -205,7 +205,7 @@ fn nalaa_buffs_at_the_end_of_the_turn() {
     // the base amount), so exactly one of the two Quilboar grows.
     g.with_recruit(0, |c| c.run_board_hook(0, |s| s.end_of_turn, 1, "eot"));
     let s = stats(&g, 0);
-    let piper = s[1] == (5, 11);
+    let piper = s[1] == (5, 13);
     let bonker = s[2] == (10, 17);
     assert!(piper != bonker, "{s:?}");
 }

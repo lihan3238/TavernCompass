@@ -68,7 +68,6 @@ type Bench = BTreeMap<u32, Vec<Player>>;
 const FINALISTS: usize = 4;
 const ORDERS: usize = 14; // board orders tried at the end of a turn
 const FACED: usize = 12; // boards a value is measured against
-const STACK: usize = 64 << 20; // deep Deathrattle chains
 
 /// A seat moved to seat 1, its minions' ids out of the way of seat 0's.
 fn across(mut p: Player) -> Player {
@@ -89,7 +88,7 @@ fn bench(blank: &Game, panel: &Panel) -> Bench {
         let mut g = blank.clone();
         wipe(&mut g, 1);
         side::set_side(&mut g, 1, s, &mut vec![], &mut vec![]);
-        across(g.players[1].clone())
+        across((*g.players[1]).clone())
     };
     panel.iter().map(|(t, v)| (t.parse().expect("panel turn"), v.iter().map(seat).collect())).collect()
 }
@@ -110,7 +109,7 @@ fn versus(g: &Game, opps: &[Player], each: usize, seed: u64, cap: usize) -> f64 
     for k in 0..n {
         for i in 0..each {
             let mut c = g.clone();
-            c.players[1] = opps[(from + k * opps.len() / n) % opps.len()].clone();
+            c.players[1] = opps[(from + k * opps.len() / n) % opps.len()].clone().into();
             c.rng = Rng::new((seed ^ (k as u64 * 7919 + i as u64 + 1)).wrapping_mul(0x9E37_79B9_7F4A_7C15));
             won += match c.simulate_combat(0, Some(1), None).winner {
                 0 => 1.0,
@@ -335,7 +334,6 @@ pub fn spread(threads: usize, n: usize, f: impl Fn(usize) + Sync) {
     std::thread::scope(|sc| {
         for _ in 0..if threads > 0 { threads } else { 4 }.min(n.max(1)) {
             let work = || {
-                hsbg_engine::guard::thread_started(STACK);
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     if i >= n {
@@ -346,7 +344,7 @@ pub fn spread(threads: usize, n: usize, f: impl Fn(usize) + Sync) {
                     }
                 }
             };
-            std::thread::Builder::new().stack_size(STACK).spawn_scoped(sc, work).expect("thread");
+            hsbg_engine::guard::spawn(sc, work);
         }
     });
 }
@@ -390,7 +388,7 @@ pub fn run_job(mut job: Job) {
         let mut vs = serde_json::Map::new();
         for q in (0..job.refs.min(plans.len())).filter(|q| *q != pi) {
             if let Some(theirs) = snaps.get(&(q, t)) {
-                let opps: Vec<Player> = theirs.values().map(|s| across(s.game.players[0].clone())).collect();
+                let opps: Vec<Player> = theirs.values().map(|s| across((*s.game.players[0]).clone())).collect();
                 vs.insert(q.to_string(), json!(share(&opps, FACED, 97 * q as u64)));
             }
         }

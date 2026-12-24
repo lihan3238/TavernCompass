@@ -1,4 +1,4 @@
-//! Timewarp cards (spells): the Timewarped Tavern's own pool (docs/TIMEWARP.md).
+//! Timewarp cards (spells): the Timewarped Tavern's own pool.
 
 use super::*;
 

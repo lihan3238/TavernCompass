@@ -1,4 +1,4 @@
-//! Timewarp cards (murlocs / mechs): the Timewarped Tavern's own pool (docs/TIMEWARP.md).
+//! Timewarp cards (murlocs / mechs): the Timewarped Tavern's own pool.
 
 use super::*;
 

@@ -100,7 +100,7 @@ fn truncated_trials_never_apply_invented_hero_damage() {
 }
 
 #[test]
-fn legacy_preview_keeps_replay_frames_and_its_uncapped_damage_semantics() {
+fn a_plain_preview_keeps_replay_frames_and_uncapped_damage() {
     let mut game = prepared();
     let cmd: DebugCmd = serde_json::from_value(json!({
         "cmd": "combat_preview", "a": 0, "b": 1, "n": 2,

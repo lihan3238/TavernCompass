@@ -1,4 +1,4 @@
-//! Timewarp cards (demons): the Timewarped Tavern's own pool (docs/TIMEWARP.md).
+//! Timewarp cards (demons): the Timewarped Tavern's own pool.
 
 use super::*;
 

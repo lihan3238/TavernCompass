@@ -6,15 +6,19 @@
 //! Battlecries, casts, cards added to the hand, Discovers, attacks) call [`Ctx::guard`]: it notes
 //! the entry point in the context's trail and checks the stack against a floor. Below the floor it
 //! panics with the trail - in a runaway recursion, the cycle - and writes the game to a JSON file
-//! (directory `HSBG_ENGINE_GUARD_DIR`, else the current one).
+//! (directory `HSBG_ENGINE_GUARD_DIR`, else the current one). Combats and effect chains on huge late
+//! warbands go deeper than a thread's default 2 MiB stack: start threads that play games with `spawn`, or
+//! give them `STACK` and call `thread_started(STACK)` first.
 
 use crate::cards::{CardId, db};
 use crate::engine::Ctx;
 use std::cell::Cell;
 
+/// Stack of a thread that plays games: only the pages it touches are committed.
+pub const STACK: usize = 64 << 20;
 /// Entry points a context remembers (the last ones entered).
 pub const TRAIL: usize = 64;
-/// Stack kept free under the floor on a thread of known size (`workers::spawn`).
+/// Stack kept free under the floor on a thread of known size (`thread_started`).
 const MARGIN: usize = 8 << 20;
 /// Budget of a thread of unknown size, from its shallowest engine context (the main and
 /// Python threads have 8 MiB on Linux).
@@ -22,7 +26,7 @@ const UNKNOWN: usize = 6 << 20;
 
 thread_local! {
     /// (top of this thread's stack as far as known, budget below it); top 0 = not known.
-    static STACK: Cell<(usize, usize)> = const { Cell::new((0, UNKNOWN)) };
+    static LIMITS: Cell<(usize, usize)> = const { Cell::new((0, UNKNOWN)) };
 }
 
 /// The current stack address (the stack grows down on every target we build for).
@@ -32,14 +36,23 @@ fn here() -> usize {
     std::hint::black_box(&marker) as *const u8 as usize
 }
 
+/// `s.spawn(f)` with the stack of a thread that plays games.
+pub fn spawn<'scope, T: Send + 'scope>(s: &'scope std::thread::Scope<'scope, '_>, f: impl FnOnce() -> T + Send + 'scope) -> std::thread::ScopedJoinHandle<'scope, T> {
+    let run = move || {
+        thread_started(STACK);
+        f()
+    };
+    std::thread::Builder::new().stack_size(STACK).spawn_scoped(s, run).expect("a thread")
+}
+
 /// Call first thing on a thread spawned with a stack of `size` bytes.
 pub fn thread_started(size: usize) {
-    STACK.with(|s| s.set((here(), size.saturating_sub(MARGIN))));
+    LIMITS.with(|s| s.set((here(), size.saturating_sub(MARGIN))));
 }
 
 /// The lowest stack address engine calls on this thread may reach (read by `Ctx::new`).
 pub fn floor() -> usize {
-    STACK.with(|s| {
+    LIMITS.with(|s| {
         let (mut top, budget) = s.get();
         let now = here();
         if top < now {
@@ -156,7 +169,7 @@ impl Ctx<'_> {
     #[cold]
     #[inline(never)]
     fn guard_tripped(&self) -> ! {
-        let (top, budget) = STACK.with(Cell::get);
+        let (top, budget) = LIMITS.with(Cell::get);
         let used = top.saturating_sub(here()) as f64 / (1 << 20) as f64;
         let n = self.trail_n as usize;
         let steps: Vec<String> = (n.saturating_sub(TRAIL)..n)

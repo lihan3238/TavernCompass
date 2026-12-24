@@ -1,7 +1,5 @@
 //! HSBRSIM P3（P1-B/P1-D 批次 B）：37.0.0 池内缺失随从 + 池内酒馆法术的 Rust content 移植。
 //!
-//! 负责人：content-delta-analyst（写范围：本文件 + `tests/p3_cards_b.rs`）。
-//! 卡表/取值/参考：`docs/PORTING_37_PLAN.md` §4.1/§4.3/§5.2。
 //! 数值/文本以 37 数据为准（data/cards.json meta 37.0.0.255790）；本批 8 张均无
 //! `script_data_num` 导出（AT schema 无该字段），故数值按卡面文本字面量，金色行为用
 //! `me.g()` 表达（金色独立 CardDef 的文本差异：twice / 4 次 / +4/+6 等）。
@@ -32,7 +30,7 @@
 //! - “Whenever you cast a spell on …” 用 `ev::SPELL_CAST` + `aimed_at_me`/`cast_from_hand`
 //!   （AT `content/mod.rs::aimed_at_me` 的“从手牌瞄准”口径；效果施法不算，hsrl2 同裁定）；
 //! - `BG35_921` 的“本局每施放酒馆法术 +2/+1”是自光环：引擎 `bonus_of` 只硬编码了部分
-//!   卡 id（改动属引擎核心，不在本任务写范围），故按 AT Script 原语实现为
+//!   卡 id，故按 AT Script 原语实现为
 //!   `ev::SPELL_CAST` 递增 + `ev::SUMMONED` 入场回溯补算；数值与 “Has +X/+Y” 等效
 //!   （不使用 `flag::IMPROVES`——那是显示计数器语义）。
 

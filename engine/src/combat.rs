@@ -44,6 +44,8 @@ pub struct CombatStats {
     pub deity_wakes: u16,
     /// Y'Shaarj's Deathrattle: the largest minion it summoned back (Attack + Health).
     pub returned_max: u32,
+    /// Attack + Health still on the board at the end.
+    pub left: i64,
 }
 
 fn prepare(mut board: Vec<Minion>) -> Vec<Minion> {
@@ -119,16 +121,16 @@ impl Game {
         }
         let out = run(&mut ctx, observed_first.is_none());
         let frames = std::mem::take(&mut ctx.frames);
-        let log = format!(
-            "combat p{a} vs {:?}: winner {} dmg {}{}",
-            b,
-            out.winner,
-            out.damage,
-            if out.truncated { " (truncated)" } else { "" }
-        );
         drop(ctx);
         self.last_frames = frames;
-        self.log(|| log);
+        self.log(|| {
+            format!(
+                "combat p{a} vs {b:?}: winner {} dmg {}{}",
+                out.winner,
+                out.damage,
+                if out.truncated { " (truncated)" } else { "" }
+            )
+        });
         out
     }
 
@@ -282,11 +284,15 @@ fn run(ctx: &mut Ctx, initialize: bool) -> CombatOutcome {
         let dmg = ctx.tier(w) as i32 + ctx.boards[w].iter().map(|m| m.tier as i32).sum::<i32>();
         (w as u8, dmg)
     };
+    let mut stats = ctx.cstats;
+    for (s, board) in stats.iter_mut().zip(&ctx.boards) {
+        s.left = board.iter().map(|m| i64::from(m.atk) + i64::from(m.hp.max(0))).sum();
+    }
     CombatOutcome {
         winner,
         damage,
         truncated,
-        stats: ctx.cstats,
+        stats,
     }
 }
 
@@ -315,7 +321,7 @@ fn restore_visible_combat_memory(ctx: &mut Ctx) {
 
 /// More minions attacks first; on a tie, random (hearthstone.wiki.gg, Battlegrounds, Combat Phase).
 /// The Tavern Tier does not break the tie: 37.2.0.258741 game logs show the lower tier attacking
-/// first (FORK.md, 2026-12-16).
+/// first (2026-12-16).
 fn first_attacker(ctx: &mut Ctx) -> Side {
     let (a, b) = (ctx.boards[0].len(), ctx.boards[1].len());
     if a != b {
@@ -330,6 +336,7 @@ fn first_attacker(ctx: &mut Ctx) -> Side {
 fn start_of_combat(ctx: &mut Ctx) {
     let first = ctx.first;
     let order = [first, 1 - first];
+    let starts = |c| script(c).is_some_and(|sc| sc.start_of_combat.is_some());
     // Order (official 30.6 notes): Trinkets, Quest Rewards and Quests first, then Hero Powers,
     // Tavern-spell effects, minions in hand, minions on the board. Within each group the first
     // attacker's side goes first.
@@ -342,6 +349,7 @@ fn start_of_combat(ctx: &mut Ctx) {
                     .chain(&p.rewards)
                     .copied()
                     .chain(p.quests.iter().map(|q| q.card))
+                    .filter(|&c| starts(c))
                     .collect()
             })
             .unwrap_or_default();
@@ -360,7 +368,7 @@ fn start_of_combat(ctx: &mut Ctx) {
     for s in order {
         let powers: Vec<_> = ctx
             .player_ref(s)
-            .map(|p| p.power_cards().collect())
+            .map(|p| p.power_cards().filter(|&c| starts(c)).collect())
             .unwrap_or_default();
         for hp in powers {
             let Some(fx) = script(hp).and_then(|sc| sc.start_of_combat) else {
@@ -382,6 +390,7 @@ fn start_of_combat(ctx: &mut Ctx) {
         let effects: Vec<(crate::cards::CardId, i32)> = ctx.g.players[p]
             .effects
             .iter()
+            .filter(|x| starts(x.card))
             .map(|x| (x.card, x.stacks))
             .collect();
         for (card, stacks) in effects {
@@ -450,7 +459,7 @@ fn start_of_combat(ctx: &mut Ctx) {
     // Both sides' minions are taken before either side's stage runs: a minion that comes
     // onto the second side's board during the first side's stage (a Reborn after Start of
     // Combat damage) is "summoned during the minions' stage" too, whichever side it is on.
-    let stage = order.map(|s| ctx.board_hook_snapshot(s));
+    let stage = order.map(|s| ctx.board_hook_snapshot(s, |sc| sc.start_of_combat));
     for (s, minions) in order.into_iter().zip(stage) {
         ctx.run_board_hook_on(s, minions, |sc| sc.start_of_combat, 1, "Start of Combat");
         ctx.resolve_deaths();
@@ -706,6 +715,7 @@ pub fn run_rally(ctx: &mut Ctx, side: Side, attacker: EntityId, defender: Entity
     let cards: Vec<_> = std::iter::once(m.card)
         .chain(m.attached.iter().copied())
         .chain(m.gained_rally.iter().copied())
+        .filter(|&c| script(c).is_some_and(|s| s.rally.is_some()))
         .collect();
     for c in cards {
         let Some(fx) = script(c).and_then(|s| s.rally) else {

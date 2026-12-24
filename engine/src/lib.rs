@@ -1,12 +1,7 @@
 #![recursion_limit = "256"]
-//! HSbg Engine: a Hearthstone Battlegrounds solo-mode simulator engine with a
-//! reinforcement-learning interface. This is the vendored fork of the TavernGym engine
-//! (AutoTavern 1.1.0, BG 37.0.2, MIT; see `FORK.md`). Public API and behaviour are otherwise
-//! identical to upstream; only crate/package names and the extra HSBRSIM modules differ.
-//! The reported game-data version is read from `data/cards.json`'s `meta` (so replacing the
-//! data file updates it).
+//! The rules engine of Hearthstone Battlegrounds (solo): tavern, combat, card pool, eight-player lobbies and what
+//! a network sees of them. Where it came from and how it is maintained: README.md.
 //!
-//! Module map:
 //! - `cards`   static card database (`data/cards.json`)
 //! - `config`  rules configuration and simulator options
 //! - `state`   minions, hand/shop items, players, pool, pending choices
@@ -14,13 +9,12 @@
 //! - `recruit` tavern and player actions; `combat` automatic combat; `flow` turn lifecycle
 //! - `script`  card behaviour hooks; `content` the implemented cards
 //! - `actions` flat action space and legality masks; `obs` observation encoding
-//! - `env`     single-agent environment (one seat against scripted bots, `bot`)
-//! - `batch`   batched environment: many games, any set of controlled seats
+//! - `bot`     a scripted player
 //! - `debug`   JSON views of a game, the card catalog and debug commands
 //! - `invariants` state checks for fuzzing (`examples/fuzz.rs`)
+//! - `guard`   notes entry points and stops a runaway recursion before the stack does
 
 pub mod actions;
-pub mod batch;
 pub mod bot;
 pub mod cards;
 pub mod combat;
@@ -28,7 +22,6 @@ pub mod config;
 pub mod content;
 pub mod debug;
 pub mod engine;
-pub mod env;
 pub mod event;
 pub mod experimental;
 pub mod flow;
@@ -38,23 +31,13 @@ pub mod obs;
 pub mod recruit;
 pub mod rng;
 pub mod script;
-// P4-M1：逐步 MCTS 搜索核（新增能力，不改变默认行为；设计与用法见
-// docs/AZ_MCTS_SELFPLAY_DESIGN.md §7 与 hsbg/az/search.py）。
-pub mod search;
-pub mod turn_search;
+pub mod shared;
 pub mod state;
-// 回合末场面快照镜像注入（docs/MIRROR_SNAPSHOT_DESIGN.md）；
-// 默认关闭，只有显式调用 `Game::apply_turn_snapshots` 才生效。
-pub mod snapshot;
 pub mod types;
-pub mod workers;
 
 pub use actions::{Action, N_ACTIONS};
-pub use batch::{BatchEnv, SlotResult};
 pub use config::RulesConfig;
 pub use engine::Game;
-pub use env::SoloEnv;
-pub use snapshot::{BoardInjectReport, SNAPSHOT_SCHEMA_VERSION, SnapshotReport};
 
 /// Simulator library version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -94,7 +77,7 @@ mod tests {
 
     #[test]
     fn versions() {
-        // 版本由数据 meta 驱动，常量只是数据缺 meta 时的 fallback（见 rust/FORK.md）。
+        // 版本由数据 meta 驱动，常量只是数据缺 meta 时的 fallback。
         let d = crate::cards::db();
         assert_eq!(game_version(), d.client_version.as_str());
         assert_eq!(server_rules_version(), d.server_patch.as_str());

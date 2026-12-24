@@ -1,4 +1,4 @@
-//! Timewarp cards (quilboar / neutral): the Timewarped Tavern's own pool (docs/TIMEWARP.md).
+//! Timewarp cards (quilboar / neutral): the Timewarped Tavern's own pool.
 //!
 //! Not scripted here: Timewarped Whelp Smuggler (BG34_Giant_064) -- "whenever a friendly
 //! minion gains Attack" needs a stat-gain hook for other minions, which only the engine has

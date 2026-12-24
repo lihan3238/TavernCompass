@@ -75,7 +75,7 @@ fn is_pool_minion(c: CardId) -> bool {
 
 /// This turn's pairs with the opponent the snapshot names (the built game has none yet, and the
 /// engine would draw them): us against the next opponent (or the ghost), the rest at random.
-fn pair_now(g: &mut Game, rng: &mut Rng) {
+pub fn pair_now(g: &mut Game, rng: &mut Rng) {
     let me = &g.players[0];
     let first = match (me.next_opponent, me.next_is_ghost) {
         (Some(k), _) if g.players[k].alive => (0, Some(k)),

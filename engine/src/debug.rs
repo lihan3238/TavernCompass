@@ -767,7 +767,6 @@ fn view_for(g: &Game, p: PlayerId, public: bool, combats: bool) -> Value {
         "lobby_races": race_names(g.lobby_races),
         "has_aberrations": g.lobby_races.intersects(crate::types::Races::ABERRATION),
         "deity": g.deity.map(card_json),
-        "paradox": g.paradox.map(card_json),
         "alive": g.alive_count(),
         "me": {
             "hero": pl.hero.map(card_json),

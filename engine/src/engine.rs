@@ -12,6 +12,7 @@ use crate::config::RulesConfig;
 use crate::event::Event;
 use crate::rng::Rng;
 use crate::script::{Me, Script, TargetSpec, flag, script};
+use crate::shared::{Few, Shared};
 use crate::state::{HandCard, Item, Minion, Pending, Player, Pool};
 use crate::types::{EntityId, Kw, PlayerId, Races, Side};
 
@@ -56,7 +57,6 @@ pub struct CombatRecord {
     pub damage: i32,
     pub truncated: bool,
     /// Replay frames (only recorded when `cfg.record_log`).
-    #[serde(default)]
     pub frames: Vec<CombatFrame>,
 }
 
@@ -66,49 +66,43 @@ pub struct CombatFrame {
     pub log: Vec<String>,
     pub boards: [Vec<Minion>; 2],
     /// Attacks made since the previous frame: (attacker, defender), for the replay.
-    #[serde(default)]
     pub attacks: Vec<(EntityId, EntityId)>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Game {
-    pub cfg: RulesConfig,
+    pub cfg: Shared<RulesConfig>,
     pub seed: u64,
     pub rng: Rng,
     pub turn: u32,
     pub phase: Phase,
-    pub players: Vec<Player>,
-    pub pool: Pool,
+    pub players: Vec<Shared<Player>>,
+    pub pool: Shared<Pool>,
     pub next_eid: EntityId,
     /// Minion types in this lobby.
     pub lobby_races: Races,
     /// Lobby deity (Aberration system).
     pub deity: Option<CardId>,
-    /// The Dark Paradox variant enabled in this lobby.
-    pub paradox: Option<CardId>,
     /// Normal-form minions that can be offered/generated in this lobby.
-    pub universe: Vec<CardId>,
+    pub universe: Shared<Vec<CardId>>,
     /// Compact index over `universe` for pool draws; rebuilt on demand (`universe_index`),
     /// never serialized.
     #[serde(skip)]
-    pub uidx: UniverseIndex,
+    pub uidx: Shared<UniverseIndex>,
     /// Tavern spells that can be offered in this lobby.
-    pub spell_universe: Vec<CardId>,
-    pub trinket_universe: Vec<CardId>,
-    pub gift_universe: Vec<CardId>,
+    pub spell_universe: Shared<Vec<CardId>>,
+    pub trinket_universe: Shared<Vec<CardId>>,
+    pub gift_universe: Shared<Vec<CardId>>,
     /// Player ids in elimination order.
     pub eliminated: Vec<PlayerId>,
     /// Set by the round for its next ghost combat: whose warband the ghost is.
-    #[serde(default)]
     pub ghost_player: Option<PlayerId>,
     /// A player's end of turn is resolving: no triples until the next turn start.
-    #[serde(default)]
     pub ending_turn: bool,
     pub last_combats: Vec<CombatRecord>,
     /// Combats of this game that a simulator guard cut short (attack, effect-depth or
     /// death-loop limit): they end as ties, which is not a game rule. Counted so that
     /// callers can report how often it happens.
-    #[serde(default)]
     pub truncated_combats: u32,
     /// Non-combat effect contexts cut short by a safety guard. At most one count per
     /// context, regardless of how many effects subsequently hit that same guard.
@@ -119,18 +113,11 @@ pub struct Game {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped_reason: Option<StoppedReason>,
     /// The game was ended by `max_turns` (survivors ranked by Health), not by the rules.
-    #[serde(default)]
     pub turn_limit_end: bool,
-    /// `CardDb::fingerprint` of the card table this game was created with (0 = a state
-    /// saved before the field existed). Card ids are positions in that table.
-    #[serde(default)]
-    pub card_table: u64,
     /// This turn's pairings, decided at turn start (None = ghost opponent).
-    #[serde(default)]
     pub pairs: Vec<(PlayerId, Option<PlayerId>)>,
     /// Players alive at the start of this turn's recruit phase: the damage cap is lifted from that
-    /// point, not mid-round. 0 = unknown (old snapshots).
-    #[serde(default)]
+    /// point, not mid-round.
     pub turn_alive: usize,
     pub log: Vec<String>,
     /// Frames of the most recent simulated combat (moved into its `CombatRecord`).
@@ -139,26 +126,71 @@ pub struct Game {
 }
 
 impl Game {
-    /// Whether this build can play a game that was just read from a saved state: its
-    /// configuration is valid and it was written with this card table. A state from another
-    /// table would be read as other cards, or panic at the first pool access.
-    pub fn check_loaded(&self) -> Result<(), String> {
-        self.cfg.validate()?;
-        let d = db();
-        if self.card_table != 0 && self.card_table != d.fingerprint {
-            return Err(format!(
-                "the state was saved with another card table ({:016x}; this build has {:016x})",
-                self.card_table, d.fingerprint
-            ));
+    /// Makes this copy of `from`, changed by playing on, a copy of it again: cheaper than another copy, and
+    /// much cheaper when other threads do the same with theirs (`Shared::back_to`).
+    pub fn back_to(&mut self, from: &Game) {
+        let Game {
+            cfg,
+            seed,
+            rng,
+            turn,
+            phase,
+            players,
+            pool,
+            next_eid,
+            lobby_races,
+            deity,
+            universe,
+            uidx,
+            spell_universe,
+            trinket_universe,
+            gift_universe,
+            eliminated,
+            ghost_player,
+            ending_turn,
+            last_combats,
+            truncated_combats,
+            truncated_recruit_contexts,
+            stopped_reason,
+            turn_limit_end,
+            pairs,
+            turn_alive,
+            log,
+            last_frames,
+        } = from;
+        self.cfg.back_to(cfg);
+        self.seed.clone_from(seed);
+        self.rng.clone_from(rng);
+        self.turn.clone_from(turn);
+        self.phase.clone_from(phase);
+        self.players.truncate(players.len());
+        for (own, p) in self.players.iter_mut().zip(players) {
+            own.back_to(p);
         }
-        if self.pool.counts.len() != d.len() {
-            return Err(format!(
-                "the state's pool table has {} entries, the card table {}",
-                self.pool.counts.len(),
-                d.len()
-            ));
+        for p in &players[self.players.len()..] {
+            self.players.push(p.clone());
         }
-        Ok(())
+        self.pool.back_to(pool);
+        self.next_eid.clone_from(next_eid);
+        self.lobby_races.clone_from(lobby_races);
+        self.deity.clone_from(deity);
+        self.universe.back_to(universe);
+        self.uidx.back_to(uidx);
+        self.spell_universe.back_to(spell_universe);
+        self.trinket_universe.back_to(trinket_universe);
+        self.gift_universe.back_to(gift_universe);
+        self.eliminated.clone_from(eliminated);
+        self.ghost_player.clone_from(ghost_player);
+        self.ending_turn.clone_from(ending_turn);
+        self.last_combats.clone_from(last_combats);
+        self.truncated_combats.clone_from(truncated_combats);
+        self.truncated_recruit_contexts.clone_from(truncated_recruit_contexts);
+        self.stopped_reason.clone_from(stopped_reason);
+        self.turn_limit_end.clone_from(turn_limit_end);
+        self.pairs.clone_from(pairs);
+        self.turn_alive.clone_from(turn_alive);
+        self.log.clone_from(log);
+        self.last_frames.clone_from(last_frames);
     }
 
     pub fn alloc_eid(&mut self) -> EntityId {
@@ -169,7 +201,7 @@ impl Game {
     /// The universe index (built lazily; a snapshot loses it).
     pub fn universe_index(&mut self) -> &UniverseIndex {
         if self.uidx.meta.len() != self.universe.len() {
-            self.uidx = UniverseIndex::build(&self.universe);
+            self.uidx = UniverseIndex::build(&self.universe).into();
         }
         &self.uidx
     }
@@ -216,11 +248,7 @@ impl Game {
     /// Cast, discarded or refreshed-away spells return by themselves; extra copies made with none
     /// left keep the count at 0 until enough are gone.
     pub fn spell_copies_left(&self, card: CardId) -> u64 {
-        let t = db().get(card).tier as usize;
-        if t == 0 || t > 7 {
-            return 0;
-        }
-        let total = self.cfg.spell_copies_by_tier[t.min(6) - 1] as usize;
+        let total = self.cfg.spell_copies(db().get(card)) as usize;
         let used: usize = self
             .players
             .iter()
@@ -291,9 +319,7 @@ impl Game {
 pub struct UniverseIndex {
     /// (tier, races) of each `universe` entry.
     pub meta: Vec<(u8, u16)>,
-    /// `universe` index range `[start, end)` of tier `t` (index 1..=7) when the universe is
-    /// sorted by tier (as `Game::new` builds it); an unsorted universe (an old snapshot)
-    /// makes every range the whole universe.
+    /// `universe` index range `[start, end)` of tier `t` (index 1..=7); `Game::new` sorts it by tier.
     pub tier_range: [(usize, usize); 8],
 }
 
@@ -495,10 +521,6 @@ impl Listeners {
             self.spill.push(l);
         }
     }
-    fn clear(&mut self) {
-        self.len = 0;
-        self.spill.clear();
-    }
     fn iter(&self) -> impl Iterator<Item = &Listener> {
         self.inline[..self.len].iter().chain(self.spill.iter())
     }
@@ -569,6 +591,8 @@ pub struct Ctx<'g> {
     /// theirs.
     pub defer_hits: bool,
     deferred: Vec<Event>,
+    /// Room for the minions that die together, used again.
+    dead_buffer: Vec<(Side, usize, Minion)>,
     /// Cleave hits keep the attacker's Venomous for every target.
     pub keep_venom: bool,
     /// Triples wait during a summon effect batch, or until next turn after turn end.
@@ -686,6 +710,7 @@ impl<'g> Ctx<'g> {
             first: 0,
             defer_hits: false,
             deferred: Vec::new(),
+            dead_buffer: Vec::new(),
             keep_venom: false,
             truncated: false,
             cstats: Default::default(),
@@ -708,7 +733,10 @@ impl<'g> Ctx<'g> {
             // Tavern stops here and looks afresh next turn: permanent changes made during
             // the combat reach the warband copies directly, with no Mishmash to see them.
             for p in owner.into_iter().flatten() {
-                ctx.g.players[p].mishmash_seen = None;
+                // (Asked first: writing copies a player whose game shares it.)
+                if ctx.g.players[p].mishmash_seen.is_some() {
+                    ctx.g.players[p].mishmash_seen = None;
+                }
             }
             ctx.mishmash_sync(0);
             ctx.mishmash_sync(1);
@@ -741,10 +769,10 @@ impl<'g> Ctx<'g> {
         &self.g.cfg
     }
     pub fn player(&mut self, side: Side) -> Option<&mut Player> {
-        self.owner[side].map(|p| &mut self.g.players[p])
+        self.owner[side].map(|p| &mut *self.g.players[p])
     }
     pub fn player_ref(&self, side: Side) -> Option<&Player> {
-        self.owner[side].map(|p| &self.g.players[p])
+        self.owner[side].map(|p| &*self.g.players[p])
     }
     /// Log label of a side's owner ("p3", or "ghost"); formats lazily.
     #[inline]
@@ -1820,7 +1848,7 @@ impl<'g> Ctx<'g> {
             shop,
             health,
             ..
-        } = &mut self.g.players[p];
+        } = &mut *self.g.players[p];
         f(stats);
         for m in self.boards[side].iter_mut() {
             apply_bonuses_to(grow, stats, trinkets, powers, *health, Place::Board, m);
@@ -2118,13 +2146,15 @@ impl<'g> Ctx<'g> {
         let mut settled = false;
         self.death_depth += 1;
         for _ in 0..64 {
-            let mut dead: Vec<(Side, usize, Minion)> = vec![];
+            if self.boards.iter().flatten().all(|m| m.alive()) {
+                settled = true;
+                break;
+            }
+            let mut dead = std::mem::take(&mut self.dead_buffer);
             let radio = crate::cardid!("BG34_Giant_330");
+            let is_radio = |card: CardId| db().normal_of(card) == radio;
             let needs_dead_copy = self.boards.iter().flatten().any(|m| {
-                std::iter::once(m.card)
-                    .chain(m.attached.iter().copied())
-                    .chain(m.gained_dr.iter().copied())
-                    .any(|card| db().normal_of(card) == radio)
+                is_radio(m.card) || m.attached.iter().chain(&m.gained_dr).any(|&card| is_radio(card))
             });
             // The first attacker's side resolves first.
             for s in [self.first, 1 - self.first] {
@@ -2137,10 +2167,6 @@ impl<'g> Ctx<'g> {
                         i += 1;
                     }
                 }
-            }
-            if dead.is_empty() {
-                settled = true;
-                break;
             }
             if needs_dead_copy {
                 for (side, _, m) in &dead {
@@ -2249,7 +2275,7 @@ impl<'g> Ctx<'g> {
             // minion died: `pos` counts the survivors left of it, shifted by what earlier (lefter)
             // deaths already summoned.
             let mut off = [0usize; 2];
-            let mut made = Vec::with_capacity(dead.len());
+            let mut made: Few<usize, 8> = Few::default();
             for (s, pos, m) in &dead {
                 let p = pos + off[*s];
                 let before = self.boards[*s].len();
@@ -2263,12 +2289,12 @@ impl<'g> Ctx<'g> {
             // Reborn goes right of the Deathrattle summons at its place: its own and those of the
             // minions that died beside it with no survivor between them (Handless Forsaken's
             // Helping Hand stood left of the Reborn Mummifier that had died left of it).
-            let at: Vec<usize> = dead
+            let at: Few<usize, 8> = dead
                 .iter()
                 .map(|(s, pos, _)| {
                     let summoned: usize = dead
                         .iter()
-                        .zip(&made)
+                        .zip(made.iter())
                         .filter(|((t, q, _), _)| t == s && q <= pos)
                         .map(|(_, n)| n)
                         .sum();
@@ -2276,7 +2302,7 @@ impl<'g> Ctx<'g> {
                 })
                 .collect();
             let mut back = [0usize; 2];
-            for ((s, _, m), p) in dead.iter().zip(at) {
+            for ((s, _, m), &p) in dead.iter().zip(at.iter()) {
                 if m.has(Kw::REBORN) {
                     let before = self.boards[*s].len();
                     self.reborn(*s, p + back[*s], m);
@@ -2293,6 +2319,8 @@ impl<'g> Ctx<'g> {
                     self.check_deity(s);
                 }
             }
+            dead.clear();
+            self.dead_buffer = dead;
         }
         if !settled {
             self.mark_truncated();
@@ -4571,15 +4599,7 @@ impl<'g> Ctx<'g> {
             .copied()
             .filter(|c| f(d.get(*c)))
             .map(|c| {
-                let t = d.get(c).tier as usize;
-                // Tier 7 spells (Tier 7 Taverns only) have as many copies as Tier 6 ones (no count
-                // is published).
-                let n = if (1..=7).contains(&t) {
-                    self.g.cfg.spell_copies_by_tier[t.min(6) - 1] as u64
-                } else {
-                    0
-                };
-                (c, n)
+                (c, self.g.cfg.spell_copies(d.get(c)))
             })
             .collect();
         // One pass over Taverns and hands (as `Game::spell_copies_left`).
@@ -5070,9 +5090,11 @@ impl<'g> Ctx<'g> {
         let outer_seq = self.emit_seq;
         let bit = e.kind();
         let first = e.side();
-        let mut listeners = Listeners::new();
         for s in [first, 1 - first] {
-            listeners.clear();
+            if !self.anyone_listens(reg, s, bit) {
+                continue;
+            }
+            let mut listeners = Listeners::new();
             self.collect_listeners(reg, s, bit, &mut listeners);
             for &(eid, card, golden, where_) in listeners.iter() {
                 if self.timewarp_suspended(s)
@@ -5128,6 +5150,34 @@ impl<'g> Ctx<'g> {
         }
         self.emit_seq = outer_seq;
         self.depth -= 1;
+    }
+
+    /// Whether `collect_listeners` can find anybody: no, for most events, and asking is cheaper
+    /// than collecting.
+    #[inline]
+    fn anyone_listens(&self, reg: &'static crate::script::Registry, side: Side, bit: u32) -> bool {
+        let on_board = |m: &Minion| {
+            reg.listens(m.card) & bit != 0 || m.attached.iter().any(|&a| reg.listens(a) & bit != 0)
+        };
+        if self.boards[side].iter().any(on_board) {
+            return true;
+        }
+        if (reg.any_persistent_listens | reg.any_player_listens | reg.any_hand_listens) & bit == 0 {
+            return false;
+        }
+        let Some(p) = self.player_ref(side) else { return false };
+        reg.any_persistent_listens & bit != 0
+            && p.effects.iter().any(|x| reg.persistent_listens(x.card) & bit != 0)
+            || reg.any_player_listens & bit != 0
+                && (p.powers.iter().any(|h| reg.listens(h.card) & bit != 0)
+                    || p.quests.iter().any(|q| reg.listens(q.card) & bit != 0)
+                    || [&p.trinkets, &p.rewards, &p.secrets]
+                        .iter()
+                        .any(|v| v.iter().any(|&c| reg.listens(c) & bit != 0)))
+            || reg.any_hand_listens & bit != 0
+                && p.hand.iter().any(|h| {
+                    h.item.as_minion().is_some_and(|m| reg.hand_listens(m.card) & bit != 0)
+                })
     }
 
     /// Append the listeners of `side` for event kind `bit` to `out` (see `Listener`). This
@@ -5255,13 +5305,17 @@ impl<'g> Ctx<'g> {
         times: u32,
         label: &str,
     ) {
-        let snapshot = self.board_hook_snapshot(side);
+        let snapshot = self.board_hook_snapshot(side, pick);
         self.run_board_hook_on(side, snapshot, pick, times, label);
     }
 
-    /// The cards a board hook of `side` would run for now: each minion and its attachments,
-    /// left to right.
-    pub fn board_hook_snapshot(&self, side: Side) -> Vec<(EntityId, CardId, bool, i32)> {
+    /// The cards the board hook `pick` of `side` would run for now: each minion and its
+    /// attachments, left to right.
+    pub fn board_hook_snapshot(
+        &self,
+        side: Side,
+        pick: fn(&Script) -> Option<crate::script::Fx>,
+    ) -> Vec<(EntityId, CardId, bool, i32)> {
         self.boards[side]
             .iter()
             .flat_map(|m| {
@@ -5271,6 +5325,7 @@ impl<'g> Ctx<'g> {
                     }),
                 )
             })
+            .filter(|x| script(x.1).and_then(pick).is_some())
             .collect()
     }
 
@@ -5664,7 +5719,7 @@ impl Game {
             shop,
             health,
             ..
-        } = &mut self.players[p];
+        } = &mut *self.players[p];
         let minions = board
             .iter_mut()
             .map(|m| (m, Place::Board))

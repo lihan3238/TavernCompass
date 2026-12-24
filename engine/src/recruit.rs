@@ -576,9 +576,10 @@ impl Ctx<'_> {
             })
             .sum::<i32>();
         for _ in 0..n {
-            // Fodder has priority over the default fill; with no such card left to
-            // replace, the Tavern is full of kept and added cards and the Fodder is lost.
-            if !self.shop_make_room(side) {
+            // A Fodder takes the place of a card of the default fill, whatever the Tavern's size (5
+            // minions and a spell at Tier 5 with two Fodders eaten, not 7 cards). With no such card
+            // left it needs room: a Tavern full of kept and added cards loses it.
+            if self.g.drop_filled_card(p).is_none() && !self.shop_make_room(side) {
                 break;
             }
             let mut m = self.new_minion(side, cid(FODDER));
@@ -1553,11 +1554,10 @@ impl Game {
                 {
                     price = 2;
                 }
-                // Future Fighter: each stack is "the next Battlecry minion you buy costs (1)
-                // less" -- one purchase consumes one stack, so one purchase is (1) cheaper
-                // even when a golden Future Fighter put two stacks in place.
-                if db().get(card).mech.has(Mech::BATTLECRY) && pl.next_battlecry_discount > 0 {
-                    price = (price - 1).max(0);
+                // Future Fighter: the stacks add up on the next Battlecry minion you buy, which takes
+                // them all (2 held: it cost 1; 4 held: 0, and none was left).
+                if db().get(card).mech.has(Mech::BATTLECRY) {
+                    price = (price - pl.next_battlecry_discount).max(0);
                 }
                 // Timewarped Future Fighter (BG37_Giant_402): Battlecry minions in the Tavern
                 // cost (1) less (golden 2).
@@ -1858,8 +1858,8 @@ impl Game {
                 if is_minion {
                     pl.stats.minions_bought += 1;
                     pl.stats.minions_bought_turn += 1;
-                    if db().get(card).mech.has(Mech::BATTLECRY) && pl.next_battlecry_discount > 0 {
-                        pl.next_battlecry_discount -= 1;
+                    if db().get(card).mech.has(Mech::BATTLECRY) {
+                        pl.next_battlecry_discount = 0;
                     }
                 } else if crate::content::is_tavern_spell(card) {
                     pl.stats.spell_discount_next = 0;

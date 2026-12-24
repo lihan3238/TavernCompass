@@ -1,4 +1,4 @@
-//! Timewarp cards (dragons / pirates): the Timewarped Tavern's own pool (docs/TIMEWARP.md).
+//! Timewarp cards (dragons / pirates): the Timewarped Tavern's own pool.
 
 use super::*;
 use crate::script::{Hook, minion_has};

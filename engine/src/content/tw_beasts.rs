@@ -1,4 +1,4 @@
-//! Timewarp cards (beasts): the Timewarped Tavern's own pool (docs/TIMEWARP.md).
+//! Timewarp cards (beasts): the Timewarped Tavern's own pool.
 
 use super::*;
 use crate::cards::CardKind;

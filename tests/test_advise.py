@@ -101,6 +101,37 @@ class PanelTest(unittest.TestCase):
         old.tags["TAVERN_SPELL_ATTACK_INCREASE"], pe.tags["TAVERN_SPELL_ATTACK_INCREASE"] = "16", "20"
         self.assertEqual(t.recruit_snapshot()["me"]["player"]["TAVERN_SPELL_ATTACK_INCREASE"], 20)
 
+    def test_effects_for_the_simulator(self):
+        """What lasts this game or waits for the next purchase, by its enchantment: on the player or the hero, added up
+        where each copy counts; the types of Eonar's Favor from the Tavern's minions that carry it."""
+        from taverncompass.logparse import Entity
+        from taverncompass.sim import side_input
+        t = turn7()
+        g = t.parser.game
+        me, hero = g.player_entity(g.local_player_id), t._local_hero(g)
+        shop = [e for e in t._minions.values() if e.tag("ZONE") == "PLAY" and e.tag("CONTROLLER") != str(g.local_player_id)]
+        host = next(e for e in shop if len(cards.races_of(e.card_id)) == 1)
+
+        def attach(card, to, a=0, b=0, creator="7"):
+            n = max(g.entities) + 1
+            g.entities[n] = g.in_play[n] = Entity(n, card, tags={"CARDTYPE": "ENCHANTMENT", "ZONE": "PLAY", "ATTACHED": str(to.id),
+                                                                 "TAG_SCRIPT_DATA_NUM_1": str(a), "TAG_SCRIPT_DATA_NUM_2": str(b), "CREATOR": creator})
+        for card, to, a, b in (("BG37_009e", hero, 1, 0), ("BG37_009e", hero, 2, 0), ("BG31_330e", hero, 1, 0), ("BG31_873pe2", me, 8, 0),
+                               ("BG34_854pe", me, 26, 26), ("BG34_Treasure_917e", me, 0, 0), ("BG_ShopBuff_Elemental", me, 2, 3)):
+            attach(card, to, a, b)
+        me.tags["1853"] = "9"
+        attach("BG_ShopBuff_MultiRace_Ench", host, 3, 4)
+        attach("BG_ShopBuff_MultiRace_Ench", host, creator="8")  # another cast, its numbers not in the log yet
+        race = cards.races_of(host.card_id)[0]
+        got = side_input(t.recruit_snapshot()["me"])["player"]
+        for k, v in {"BATTLECRY_OFF": 4,  # one was there
+                      "SPELL_OFF": 1, "TURN_TAVERN": 8, "REFRESH_ATK": 26, "BG34_Treasure_917": 1, "ELEMENTAL_ATK": 2,
+                     "ELEMENTAL_HP": 3, "1853": 9, f"{race}_TAVERN_ATK": 6, f"{race}_TAVERN_HP": 7}.items():
+            self.assertEqual(got.get(k), v, k)
+        hero.tags["PLAYER_TECH_LEVEL"] = "6"  # a client started again brings the Tier with the hero
+        t.on_tag(g, me, "RESOURCES", "9", "9")
+        self.assertEqual((t.game.tier, t.recruit_snapshot()["me"]["tier"]), (6, 6))
+
     def test_free_refreshes_kept_for_the_next_turn(self):
         """In the Timewarped Tavern the Refresh button has no count yet: the enchantment says it."""
         t = turn7()
@@ -152,6 +183,13 @@ class PanelTest(unittest.TestCase):
                          f"{m}  吸附到 {n} 左边的")
         self.assertEqual(ingame.advice_text({"kind": "play", "card": "BG28_300", "pos": 0, "mode": 1}),
                          f"打出 {m}  第 1 位  右边")
+
+    def test_a_long_name_stays_whole_on_its_own_line(self):
+        def lines(target):
+            a = {"kind": "magnetize", "card": "BG_DEEP_015", "target": target}
+            return [row[1].text for row in ingame.advice_rows(({"best": a}, True))]
+        self.assertEqual(lines("BG37_Giant_911"), ["义肢假手  吸附到", "时空扭曲深海融合怪"])
+        self.assertEqual(lines("BG30_123"), ["义肢假手", "吸附到 无畏的食客"])
 
     def test_nothing_left_to_do(self):
         """The player cannot end the turn, nor leave the Timewarped Tavern: neither is advised."""

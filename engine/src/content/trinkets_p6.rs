@@ -224,8 +224,6 @@ fn eligible(
         .collect()
 }
 
-const CUBE: &str = "BG30_MagicItem_703";
-
 /// Lesser Trinkets Mystery Cube does not offer (rulings 2026-10-09, 2026-10-10 and the
 /// re-check of all 114 Lesser Trinkets on 2026-10-11): itself; a trinket that acts on other
 /// trinkets (gives one, turns into one, changes the next offer); one that counts toward
@@ -268,15 +266,6 @@ const CUBE_EXCLUDED: [&str; 25] = [
 /// runs after the start of turn effects, so the trinket being replaced still acts this turn
 /// and the new one's "when you get it" effect follows.
 pub fn cube_turn_start(c: &mut Ctx, side: Side) {
-    let cube = cid(CUBE);
-    // Migrate old saves that only kept a single Cube pointer.
-    let legacy = c.card_data(side, cube);
-    if let Some(p) = c.player(side)
-        && p.cube_sources.is_empty()
-        && legacy > 0
-    {
-        p.cube_sources.push(CardId((legacy - 1) as u32));
-    }
     let Some(p) = c.player(side) else { return };
     p.cube_sources
         .retain(|cur| p.trinkets.contains(cur) || p.powers.iter().any(|h| h.card == *cur));

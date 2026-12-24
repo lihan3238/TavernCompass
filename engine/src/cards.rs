@@ -306,9 +306,6 @@ struct RawCard {
 pub struct CardDb {
     pub client_version: String,
     pub server_patch: String,
-    /// A hash of the card ids in table order. A `CardId` is a position in this table, so a
-    /// saved game is only good for the table it was written with (`Game::check_loaded`).
-    pub fingerprint: u64,
     cards: Vec<CardDef>,
     by_id: FxMap<String, CardId>,
 }
@@ -417,17 +414,9 @@ impl CardDb {
                 }
             })
             .collect();
-        // FNV-1a over the ids, each followed by a separator.
-        let mut fingerprint = 0xcbf2_9ce4_8422_2325u64;
-        for c in &raw.cards {
-            for b in c.id.bytes().chain(std::iter::once(0)) {
-                fingerprint = (fingerprint ^ b as u64).wrapping_mul(0x0100_0000_01b3);
-            }
-        }
         CardDb {
             client_version: raw.meta.client_version,
             server_patch: raw.meta.server_patch,
-            fingerprint,
             cards,
             by_id,
         }
@@ -497,10 +486,10 @@ mod tests {
     #[test]
     fn pool_counts_match_current_ruleset() {
         let d = db();
-        // 37.2.0.258741：minion 256（含 NAGA 池 tag）、hero 120、spell 77、trinket 234。
-        assert_eq!(d.iter().filter(|c| c.pools.minion).count(), 256);
+        // 37.2.0.258741：minion 252（含 NAGA 池 tag；真实对局里没出现的不算，见 tools/engine_cards.py）、hero 120、spell 78、trinket 234。
+        assert_eq!(d.iter().filter(|c| c.pools.minion).count(), 252);
         assert_eq!(d.iter().filter(|c| c.pools.hero).count(), 120);
-        assert_eq!(d.iter().filter(|c| c.pools.spell).count(), 77);
+        assert_eq!(d.iter().filter(|c| c.pools.spell).count(), 78);
         assert_eq!(d.iter().filter(|c| c.pools.trinket).count(), 234);
     }
 

@@ -8,6 +8,7 @@ use crate::config::{ContentMode, RulesConfig};
 use crate::engine::{Game, Phase};
 use crate::rng::Rng;
 use crate::script::{implemented, script};
+use crate::shared::Shared;
 use crate::state::{DeityState, Item, Minion, Pending, Player, Pool, Scouted};
 use crate::types::{EntityId, Kw, PlayerId, Races};
 
@@ -64,14 +65,6 @@ fn hero_fits_from(
         && (c.lobby_req.is_none() || c.lobby_req.intersects(lobby))
 }
 
-/// Dark Paradox variants (one per lobby).
-pub const PARADOX_VARIANTS: [&str; 5] = [
-    "BG36_360t3",
-    "BG36_360t4",
-    "BG36_360t5",
-    "BG36_360t6",
-    "BG36_360t9",
-];
 pub const DEITIES: [&str; 3] = ["BGFYM_000", "BGFYM_011", "BGFYM_009"];
 
 impl Game {
@@ -85,7 +78,7 @@ impl Game {
             .filter(move |c| hero_fits(&self.cfg, self.lobby_races, yshaarj, c))
     }
 
-    /// Create a lobby: pick types, deity and Dark Paradox variant, build pools, deal hero
+    /// Create a lobby: pick types and deity, build pools, deal hero
     /// offers. The game starts in `Phase::HeroSelect`.
     pub fn new(seed: u64, mut cfg: RulesConfig) -> Game {
         if cfg.experimental_mode {
@@ -139,20 +132,6 @@ impl Game {
         };
         let yshaarj = d.get(deity).id == "BGFYM_011";
 
-        // Dark Paradox: one form per lobby, in every lobby (its base card is not an
-        // Aberration-subset card). The tier-5 form is banned with Undead; tiers 5/6 are banned with
-        // Y'Shaarj (only a Deity in Aberration lobbies). The bans go by Tavern Tier, not by the id
-        // suffix: the Tier 5 form is BG36_360t4 and the Tier 6 form is BG36_360t9.
-        let mut variants: Vec<&str> = PARADOX_VARIANTS.to_vec();
-        let form_tier = |v: &str| d.get(d.id(v)).tier;
-        if lobby.intersects(Races::UNDEAD) {
-            variants.retain(|v| form_tier(v) != 5);
-        }
-        if yshaarj && aberrations {
-            variants.retain(|v| !matches!(form_tier(v), 5 | 6));
-        }
-        let paradox = d.id(variants[rng.below(variants.len())]);
-
         let content_ok = |c: CardId| cfg.content == ContentMode::AllVanilla || implemented(c);
         let universe: Vec<CardId> = d
             .iter()
@@ -162,12 +141,7 @@ impl Game {
                 (c.pools.minion || t7) && c.kind == CardKind::Minion
             })
             .filter(|c| c.tier >= 1 && (c.tier <= cfg.max_regular_tier || c.pools.tier7))
-            .filter(|c| {
-                if c.id.starts_with("BG36_360t") {
-                    return c.cid == paradox;
-                }
-                c.races.is_none() || c.races == Races::ALL || c.races.intersects(lobby)
-            })
+            .filter(|c| c.races.is_none() || c.races == Races::ALL || c.races.intersects(lobby))
             // 37.0.0.255790：池内存在 DRAGON/NAGA 双种族卡（BG32_820）；按官方池数据保留，
             // 但不把 NAGA 作为大厅种族开放。ALL 种族的聚合卡不在此过滤。
             // Typeless minions tied to a type (Nadina the Red: Dragons, Disguised
@@ -293,22 +267,21 @@ impl Game {
         }
 
         let mut g = Game {
-            cfg,
+            cfg: cfg.into(),
             seed,
             rng,
             turn: 0,
             phase: Phase::HeroSelect,
-            players,
-            pool,
+            players: players.into_iter().map(Shared::from).collect(),
+            pool: pool.into(),
             next_eid: 0,
             lobby_races: lobby,
             deity: Some(deity),
-            paradox: Some(paradox),
-            universe,
+            universe: universe.into(),
             uidx: Default::default(),
-            spell_universe,
-            trinket_universe,
-            gift_universe,
+            spell_universe: spell_universe.into(),
+            trinket_universe: trinket_universe.into(),
+            gift_universe: gift_universe.into(),
             eliminated: vec![],
             ghost_player: None,
             ending_turn: false,
@@ -317,7 +290,6 @@ impl Game {
             truncated_recruit_contexts: 0,
             stopped_reason: None,
             turn_limit_end: false,
-            card_table: d.fingerprint,
             pairs: vec![],
             turn_alive: 0,
             log: vec![],
@@ -325,9 +297,8 @@ impl Game {
         };
         g.log(|| {
             format!(
-                "lobby types {lobby:?}, deity {}, paradox {}",
-                d.get(deity).name,
-                d.get(paradox).id
+                "lobby types {lobby:?}, deity {}",
+                d.get(deity).name
             )
         });
         g
@@ -385,7 +356,7 @@ impl Game {
         let base = (cfg.start_gold + cfg.gold_increment * (turn - 1)).min(cfg.gold_refill_cap);
         let discount = cfg.upgrade_discount_per_turn;
         let gold_bonus = cfg.gold_bonus_at(turn as u32);
-        let pl = &mut self.players[p];
+        let pl = &mut *self.players[p];
         pl.ended_turn = false;
         pl.actions_this_turn = 0;
         pl.freezes_this_turn = 0;
@@ -965,8 +936,7 @@ impl Game {
         let alive: Vec<PlayerId> = (0..self.players.len())
             .filter(|p| self.players[*p].alive)
             .collect();
-        // Use the pairings announced at turn start (recompute only if they no longer match,
-        // e.g. an old snapshot without pairings).
+        // Use the pairings announced at turn start (recompute only if they no longer match).
         let valid = !self.pairs.is_empty()
             && self
                 .pairs
@@ -1015,7 +985,7 @@ impl Game {
             }
         }
         // The warband each player showed this round (the ghost still uses `last_board`)...
-        for p in self.players.iter_mut() {
+        for p in self.players.iter_mut().map(|p| &mut **p) {
             p.seen_board.clone_from(&p.last_board);
         }
         // ... and who saw it: the two sides of a combat see each other, nobody else does.

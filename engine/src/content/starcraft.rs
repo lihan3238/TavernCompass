@@ -167,12 +167,7 @@ pub fn upgrade_available(c: &Ctx, side: Side, card: CardId) -> bool {
     let Some(bit) = ONCE_FAMILIES.iter().position(|x| *x == f) else {
         return true;
     };
-    // Also accept memory from snapshots saved before history moved to player card_data.
-    let legacy_bought = c
-        .player_ref(side)
-        .and_then(|p| p.power_of(cid("BG31_HERO_801p")))
-        .is_some_and(|h| h.memory.iter().any(|b| family(&db().get(*b).id) == Some(f)));
-    c.card_data(side, cid(BATTLECRUISER)) & (1 << bit) == 0 && !legacy_bought
+    c.card_data(side, cid(BATTLECRUISER)) & (1 << bit) == 0
 }
 
 /// Record every real Upgrade purchase, regardless of the current Hero Power.

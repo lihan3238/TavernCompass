@@ -173,7 +173,7 @@ fn unholy_ritual_casts_add_up() {
 
 #[test]
 fn invocation_of_air_buffs_and_gives_windfury_only_to_elementals() {
-    let mut g = game(37203);
+    let mut g = game(37213);
     let (elemental, other) = {
         let e = board(&mut g, &["BGS_115t", "BG28_300"]);
         (e[0], e[1])

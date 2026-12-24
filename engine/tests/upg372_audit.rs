@@ -9,7 +9,7 @@
 //!
 //! 只做自动化能可靠判断的部分：不猜 `{0}` 占位语义（p2_372 数据文本是已展开的数字）。
 //!
-//! 运行：`cargo test --release -p hsbg-engine --test upg372_audit -- --nocapture`
+//! 运行：`cargo test --release --test upg372_audit -- --nocapture`
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;

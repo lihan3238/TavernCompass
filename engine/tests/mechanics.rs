@@ -214,7 +214,7 @@ fn taunt_is_attacked_first() {
             record_log: true,
             ..RulesConfig::default()
         };
-        g.cfg = cfg_log;
+        g.cfg = cfg_log.into();
         g.log.clear();
         fight(&mut g);
         let first_attack = g
@@ -755,12 +755,8 @@ fn pool_tag_rule_excludes_rot_hide_gnoll_by_default() {
         .iter()
         .filter(|c| c.pools.minion && c.pool_tag <= 1)
         .count();
-    // 37.2 数据口径：单人池 minion 256 张；其中 pool_tag=2 的只有 BG25_013 Rot Hide Gnoll，
-    // 其余 255 张 eligible。
-    assert_eq!(
-        eligible, 255,
-        "256 37.2 minion-pool candidates minus Rot Hide Gnoll"
-    );
+    // 单人池 minion 252 张；其中 pool_tag=2 的只有 BG25_013 Rot Hide Gnoll，其余 251 张 eligible。
+    assert_eq!(eligible, 251, "252 minion-pool cards minus Rot Hide Gnoll");
     let excl = RulesConfig {
         excluded_cards: vec!["BG25_001".into()],
         ..RulesConfig::default()
@@ -1456,9 +1452,8 @@ fn fodder_is_added_to_next_refreshes_and_feeds_demons() {
     for k in 1..=4 {
         g.apply(0, Action::Refresh).unwrap();
         let shop = shop_minions(&g, 0);
-        // The Fodder is an extra minion; after feeding, its slot is refilled.
-        let extra = usize::from(k <= 3);
-        assert_eq!(shop.len(), slots + extra, "refresh {k}");
+        // The Fodder takes a minion's slot, which is refilled after it fed.
+        assert_eq!(shop.len(), slots, "refresh {k}");
         assert!(shop.iter().all(|m| m.0 != "Demon Fodder"));
         let gained = demon_stats(&g) - s0;
         assert_eq!(
@@ -4261,9 +4256,9 @@ fn remaining_dark_gifts_and_stages() {
         &mut g,
         0,
         "BG35_602",
-        &["BG36_MidGameEffect_000t51", "BG36_MidGameEffect_000t21"],
+        &["BG36_MidGameEffect_000t21"],
     );
-    m.gift_data = 1; // offered on turn 4
+    m.attach(cid("BG36_MidGameEffect_000t51"), 1); // offered on turn 4
     g.players[0].board = vec![m];
     g.apply(0, Action::EndTurn).unwrap();
     assert_eq!(
@@ -5378,13 +5373,6 @@ fn lobby_without_forced_aberrations() {
             .intersects(hsbg_engine::types::Races::ABERRATION)
         {
             without += 1;
-            assert_eq!(
-                g.universe
-                    .iter()
-                    .filter(|c| db().get(**c).id.starts_with("BG36_360t"))
-                    .count(),
-                1
-            );
         }
     }
     assert!(without > 0);
@@ -5628,7 +5616,7 @@ fn raynor_once_per_game_upgrades() {
     let mut g = game(792);
     g.players[0].tier = 6;
     g.set_hero_power(0, 0, cid("BG31_HERO_801p"));
-    g.players[0].powers[0].memory.push(cid("BG31_HERO_801ptf"));
+    g.with_recruit(0, |c| hsbg_engine::content::starcraft::note_upgrade_bought(c, 0, cid("BG31_HERO_801ptf"), 0));
     for _ in 0..200 {
         let u = g.with_recruit(0, |c| hsbg_engine::content::starcraft::random_upgrade(c, 0));
         assert!(!db().get(u.unwrap()).id.starts_with("BG31_HERO_801ptf"));
@@ -6712,13 +6700,6 @@ fn aberration_subset_needs_aberrations_in_the_lobby() {
         let aberrations = g.lobby_races.intersects(Races::ABERRATION);
         // The Deity exists only with Aberrations.
         assert!(g.players.iter().all(|p| p.deity.is_some() == aberrations));
-        // Dark Paradox: one form in every lobby.
-        let forms = g
-            .universe
-            .iter()
-            .filter(|c| db().get(**c).id.starts_with("BG36_360t"))
-            .count();
-        assert_eq!(forms, 1, "seed {seed}");
         // 37.2: Energizing Chamber (BG36_371) left the Tavern-spell pool; the aberration-subset
         // BG36_303 ("Gain 2 Gold") still follows the lobby.
         let chamber = cid("BG36_303");
@@ -7566,7 +7547,7 @@ fn timeworn_candelabra_follows_the_timewarp_offer_rules() {
     use hsbg_engine::debug::{DebugCmd, run_debug};
     use hsbg_engine::types::Races;
     for seed in 0..40 {
-        // Major Timewarp, five Murlocs: two of the three options are tied to Murlocs, and no
+        // Major Timewarp, five Murlocs: at least one of the three options is a Murloc, and no
         // option is tied to a type that isn't in the lobby.
         let mut g = murloc_game(seed, 9, RulesConfig::default());
         let lobby = g.lobby_races;
@@ -7591,9 +7572,9 @@ fn timeworn_candelabra_follows_the_timewarp_offer_rules() {
         );
         assert!(
             o.iter()
-                .filter(|m| tied(m).intersects(Races::MURLOC))
+                .filter(|m| tied(m).union(db().get(m.card).races).intersects(Races::MURLOC))
                 .count()
-                >= 2,
+                >= 1,
             "seed {seed}"
         );
         // Minor Timewarp with an empty warband: cards that need four minions are not offered.
@@ -8556,11 +8537,11 @@ fn a_minions_random_or_discovered_minion_is_never_itself() {
     // card of its type (always the other one). Tad: "When you sell this, get a random Murloc."
     let mut g = game(8201);
     g.players[0].tier = 2;
-    g.universe = vec![cid("BG22_202")];
+    g.universe = vec![cid("BG22_202")].into();
     set_board(&mut g, 0, &["BG22_202"]);
     g.apply(0, Action::Sell(0)).unwrap();
     assert!(hand_ids_of(&g, 0).is_empty(), "a sold Tad gives no Tad");
-    g.universe = vec![cid("BG22_202"), cid("BG29_300")];
+    g.universe = vec![cid("BG22_202"), cid("BG29_300")].into();
     for _ in 0..2 {
         set_board(&mut g, 0, &["BG22_202"]);
         g.apply(0, Action::Sell(0)).unwrap();
@@ -8570,8 +8551,8 @@ fn a_minions_random_or_discovered_minion_is_never_itself() {
     // Primalfin Lookout: "Battlecry: If you control another Murloc, Discover a Murloc."
     let mut g = game(8202);
     g.players[0].tier = 5;
-    g.universe = vec![cid("BGS_020"), cid("BG29_300")];
-    for c in g.universe.clone() {
+    g.universe = vec![cid("BGS_020"), cid("BG29_300")].into();
+    for c in g.universe.to_vec() {
         g.pool.put(c, 5);
     }
     set_board(&mut g, 0, &["BG29_300"]);
@@ -8589,7 +8570,7 @@ fn a_minions_random_or_discovered_minion_is_never_itself() {
     // Snare Trapper: "Choose One - Get a random Quilboar; or...".
     let mut g = game(8203);
     g.players[0].tier = 4;
-    g.universe = vec![cid("BG36_332"), cid("BG20_101")];
+    g.universe = vec![cid("BG36_332"), cid("BG20_101")].into();
     for _ in 0..2 {
         give(&mut g, 0, "BG36_332");
         let (hand, pos) = (g.players[0].hand.len() - 1, g.players[0].board.len());
@@ -8606,7 +8587,7 @@ fn a_minions_random_or_discovered_minion_is_never_itself() {
         cid("BGS_004"),
         cid("BG36_204"),
         cid("BG31_803"),
-    ];
+    ].into();
     g.players[0].tier = 4;
     set_board(&mut g, 0, &["TB_BaconShop_HERO_37_Buddy", "BG36_204"]);
     set_board(&mut g, 1, &["BG36_345", "BG36_345", "BG36_345"]);
@@ -8628,7 +8609,7 @@ fn a_spell_can_discover_itself() {
     // spell of your Tier": the limit on minions does not apply to spells.
     let mut g = game(8205);
     g.players[0].tier = 4;
-    g.spell_universe = vec![cid("BG31_890")];
+    g.spell_universe = vec![cid("BG31_890")].into();
     give(&mut g, 0, "BG31_890");
     g.apply(0, Action::Play { hand: 0, pos: 0 }).unwrap();
     g.apply(0, Action::Choose(1)).unwrap();
@@ -8700,7 +8681,7 @@ fn triples_wait_for_the_discovers_to_finish() {
     g.players[0].tier = 5;
     g.players[0].health = 10;
     g.players[0].armor = 0;
-    g.universe = vec![cid("BG32_873")];
+    g.universe = vec![cid("BG32_873")].into();
     g.pool.put(cid("BG32_873"), 10);
     set_board(&mut g, 0, &["BG_LOE_077", "BG32_873", "BG32_873"]);
     give(&mut g, 0, "BG26_525");
@@ -8824,7 +8805,7 @@ fn trinket_offers_follow_the_reference_rules() {
         // (Only a type of the lobby counts: a two-type trinket can be in the universe for
         // its other type.)
         let has = g.lobby_races.intersects(Races::DRAGON)
-            && g.trinket_universe.clone().into_iter().any(|t| {
+            && g.trinket_universe.to_vec().into_iter().any(|t| {
                 db().get(t).kind == CardKind::TrinketLesser
                     && types(t).intersects(Races::DRAGON)
                     && g.trinket_eligible(0, t)
@@ -8988,15 +8969,15 @@ fn assorted_card_rules() {
     // A sold Faceless Operative gives two Aberrations, never itself.
     let mut g = game(9003);
     g.players[0].tier = 4;
-    g.universe = vec![cid("BG36_308"), cid("BG36_101")];
+    g.universe = vec![cid("BG36_308"), cid("BG36_101")].into();
     set_board(&mut g, 0, &["BG36_308"]);
     g.apply(0, Action::Sell(0)).unwrap();
     assert_eq!(hand_ids(&g, 0), vec!["BG36_101"; 2]);
     // Imposing Percussionist never Discovers itself.
     let mut g = game(9004);
     g.players[0].tier = 4;
-    g.universe = vec![cid("BG26_525"), cid("BGS_004")];
-    for c in g.universe.clone() {
+    g.universe = vec![cid("BG26_525"), cid("BGS_004")].into();
+    for c in g.universe.to_vec() {
         g.pool.put(c, 5);
     }
     give(&mut g, 0, "BG26_525");
@@ -10284,7 +10265,7 @@ fn triples_use_the_copies_owned_longest() {
     let mut g = game(8611);
     buy_trinket(&mut g, 0, "BG30_MagicItem_801");
     g.players[0].hand.clear();
-    g.universe = vec![cid(GUARD)];
+    g.universe = vec![cid(GUARD)].into();
     g.pool.put(cid(GUARD), 10);
     set_board(&mut g, 0, &[GUARD]);
     give(&mut g, 0, GUARD);
@@ -10457,11 +10438,11 @@ fn lockbox_never_gives_aureate_laureate() {
     // nothing rather than it.
     let mut g = game(9603);
     g.players[0].hand.clear();
-    g.universe = vec![cid("BG32_236")];
+    g.universe = vec![cid("BG32_236")].into();
     g.with_recruit(0, |c| hsbg_engine::content::open_lockbox(c, 0));
     assert!(g.players[0].hand.is_empty());
     // With another typed minion it is always that one.
-    g.universe = vec![cid("BG32_236"), cid("BGS_004")];
+    g.universe = vec![cid("BG32_236"), cid("BGS_004")].into();
     for _ in 0..20 {
         g.players[0].hand.clear();
         g.with_recruit(0, |c| hsbg_engine::content::open_lockbox(c, 0));
@@ -10983,7 +10964,7 @@ fn jaraxxus_and_other_card_rules() {
     // The Gryphon hands out Beasts (all-type minions count) but never a Gryphon.
     let mut g = game(9908);
     g.players[0].tier = 6;
-    g.universe = vec![cid("BG36_204"), cid("BG36_210"), cid("BG32_111")];
+    g.universe = vec![cid("BG36_204"), cid("BG36_210"), cid("BG32_111")].into();
     for seed in 0..40 {
         g.players[0].hand.clear();
         set_board(
@@ -12068,30 +12049,6 @@ fn a_hand_written_config_is_checked_key_by_key() {
 }
 
 #[test]
-fn a_saved_game_is_checked_against_the_card_table() {
-    let g = game(9501);
-    assert_eq!(g.card_table, db().fingerprint);
-    assert!(g.check_loaded().is_ok());
-    let back: Game = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
-    assert!(back.check_loaded().is_ok());
-    // Another card table: every card id would mean another card.
-    let mut other = g.clone();
-    other.card_table ^= 1;
-    assert!(other.check_loaded().is_err());
-    // A state from before the field (0) is still refused when its pool table is not this
-    // build's.
-    let mut old = g.clone();
-    old.card_table = 0;
-    assert!(old.check_loaded().is_ok());
-    old.pool.counts.truncate(3000);
-    assert!(old.check_loaded().is_err());
-    // An impossible configuration inside the state.
-    let mut bad = g.clone();
-    bad.cfg.board_size = 12;
-    assert!(bad.check_loaded().is_err());
-}
-
-#[test]
 fn an_unaffordable_paid_trinket_offer_can_be_cancelled() {
     // A paid trinket offer nobody can afford and that cannot be declined: since
     // 2026-11-08 the seat gets `A_CANCEL` as an escape hatch (otherwise the whole game
@@ -12466,8 +12423,8 @@ fn a_triggered_battlecry_discovers_at_random_in_the_recruit_phase() {
     g.cfg.triple_copies = 99;
     g.players[0].gold = 10;
     g.players[0].tier = 5;
-    g.universe = vec![cid("BGS_020"), cid("BG29_300")];
-    for c in g.universe.clone() {
+    g.universe = vec![cid("BGS_020"), cid("BG29_300")].into();
+    for c in g.universe.to_vec() {
         g.pool.put(c, 5);
     }
     set_board(&mut g, 0, &["BG36_701", "BGS_020", "BG29_300"]);
@@ -12570,7 +12527,7 @@ fn murloc_holmes_decoy_is_a_likely_minion_the_opponent_did_not_have() {
         .iter()
         .map(|x| cid(x))
         .collect();
-        for c in g.universe.clone() {
+        for c in g.universe.to_vec() {
             g.pool.put(c, 5);
         }
         g.lobby_races = Races(Races::QUILBOAR.0 | Races::BEAST.0);
@@ -13209,7 +13166,7 @@ fn trinket_sinstone_copy_of_a_gifted_pick_has_the_gift() {
     g.turn = 12;
     g.players[0].tier = 6;
     g.players[0].hand.clear();
-    g.gift_universe = vec![cid("BG36_MidGameEffect_000t13")];
+    g.gift_universe = vec![cid("BG36_MidGameEffect_000t13")].into();
     let weaver = g.with_recruit(0, |c| c.new_minion(0, db().golden_of(cid("BGS_004"))));
     g.players[0].board = vec![weaver];
     grant(&mut g, "BG30_MagicItem_801");

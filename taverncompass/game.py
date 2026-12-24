@@ -155,14 +155,33 @@ def _deity(pe, ent, lobby_dbf) -> list | None:
 # without a name in the client yet): spells cast, Tavern spells cast, Battlecries and Deathrattles
 # triggered, Elementals played, golden minions played, cards discarded, magnetizations, Volumizer
 # stats, Tavern spell and Blood Gem bonuses.
-COUNTER_TAGS = ("NUM_SPELLS_PLAYED_THIS_GAME", "3088", "3873", "4639", "2878", "4799", "4768", "3670", "4468", "4469",
+# 1853: damage our hero took this game (51 of 51 times what a Misery Collector in the Tavern had).
+COUNTER_TAGS = ("NUM_SPELLS_PLAYED_THIS_GAME", "1853", "3088", "3873", "4639", "2878", "4799", "4768", "3670", "4468", "4469",
                 "TAVERN_SPELL_ATTACK_INCREASE", "TAVERN_SPELL_HEALTH_INCREASE",
                 "BACON_BLOODGEMBUFFATKVALUE", "BACON_BLOODGEMBUFFHEALTHVALUE")
-# Player enchantments whose script data is a counter: card -> names for data 1 and 2.
+# Enchantments on the player or its hero whose script data is a counter: card -> names for data 1 and 2.
+# The newest of each card counts; those of ADDED add up, over cards too.
 PLAYER_ENCHANTS = {"BG_TTN_401pe": ("AUTOMATONS", None), "BG25_011pe": ("UNDEAD_ATK", "UNDEAD_HP"),
                    "BG34_Giant_362pe": ("BEAST_ATK", "BEAST_HP"),  # Goldrinn's Blessing, whatever cast it
                    "BG_ShopBuff": ("TAVERN_ATK", "TAVERN_HP"),  # minions in the Tavern, this game
-                   "BG35_152pe": ("TAVERN3_ATK", "TAVERN3_HP")}  # those of Tier 3 or lower
+                   "BG35_152pe": ("TAVERN3_ATK", "TAVERN3_HP"),  # those of Tier 3 or lower
+                   "BG_ShopBuff_Elemental": ("ELEMENTAL_ATK", "ELEMENTAL_HP"),
+                   "BG34_854pe": ("REFRESH_ATK", "REFRESH_HP"),  # a random minion of each Refresh
+                   "BG31_873pe2": ("TURN_TAVERN", None),  # minions in the Tavern, this turn: +n/+n
+                   "BG31_816pe": ("BALLERS", None), "BG36_305pe": ("OOZES", None),
+                   # What the next Tavern spell and the next Battlecry minion bought cost less
+                   "BG31_330e": ("SPELL_OFF", None), "BG31_HERO_006pe": ("SPELL_OFF", None),
+                   "BG37_009e": ("BATTLECRY_OFF", None)}
+ADDED = {"SPELL_OFF", "BATTLECRY_OFF"}
+# Eonar's Favor (BG35_912), "+3/+3 to minions of its type in the Tavern this game": the player's own
+# enchantment does not say the type. The Tavern's minions of it carry one made by it, most with the
+# numbers: the types are read there (all of them for an Amalgam).
+TYPE_BUFF, TYPE_BUFF_BASE = "BG_ShopBuff_MultiRace_Ench", 3
+TYPE_STATS = ("TAVERN_ATK", "TAVERN_HP")
+# Those that are there or not, by the card that gave them: something each turn or at each Refresh, or due
+# at the start of the next turn (Overconfidence).
+PLAYER_EFFECTS = {"BG34_Treasure_609pe": "BG34_Treasure_609", "BG34_Treasure_900e": "BG34_Treasure_900",
+                  "BG34_Treasure_917e": "BG34_Treasure_917", "BG28_884e": "BG28_884"}
 COUNTER_ENCHANTS = ("BG25_011pe",)  # read by Tracker._counters
 DEITY = "BG_OldGod"  # each player's hidden Deity: BACON_EVOLUTION_CARD_ID names it
 # Powers aimed at a minion on the board: TAG_SCRIPT_DATA_ENT_1 is a set-aside copy of it (Teron
@@ -178,7 +197,8 @@ def _player_counters(game: Game, pe, ours: bool) -> dict:
     attaches for this combat (Bacon_TagTransferPlayerE, HDT and Firestone read it too) win. Ours
     stay from the last combat while the player's own tags go on: there these win (16 of a spell
     bonus of 20 was read, 2026-12-23)."""
-    attached = sorted((e for e in game.in_play.values() if e.tag("ATTACHED") == str(pe.id)), key=lambda e: e.id)
+    on = {str(pe.id), pe.tag("HERO_ENTITY")}
+    attached = sorted((e for e in game.in_play.values() if e.tag("ATTACHED") in on), key=lambda e: e.id)
     sources = [pe] + [e for e in attached if e.card_id == TAG_TRANSFER][-1:]
     out = {}
     for src in reversed(sources) if ours else sources:
@@ -191,7 +211,10 @@ def _player_counters(game: Game, pe, ours: bool) -> dict:
         if names:
             for name, tag in zip(names, ("TAG_SCRIPT_DATA_NUM_1", "TAG_SCRIPT_DATA_NUM_2")):
                 if name:
-                    out[name] = _num(e, tag)
+                    out[name] = _num(e, tag) + (out.get(name, 0) if name in ADDED else 0)
+        effect = PLAYER_EFFECTS.get(e.card_id)
+        if effect:
+            out[effect] = out.get(effect, 0) + 1
     return {k: v for k, v in out.items() if v}
 
 
@@ -514,9 +537,11 @@ class Tracker:
             # row's order (where its cards are marked) changes with no card coming or going.
             self._board_changed = True
         hero = self._local_hero(game)
-        if hero is not None and e.id == hero.id and tag == "PLAYER_TECH_LEVEL" and new.isdigit() and int(new) != bg.tier:
-            bg.tier = int(new)
-            bg.tier_turns.setdefault(bg.tier, bg.turn)
+        tier = _num(hero, "PLAYER_TECH_LEVEL") if hero is not None else 0
+        if tier > bg.tier:  # looked at on every change: a client started again brings it with the hero
+            if tier == bg.tier + 1:
+                bg.tier_turns.setdefault(tier, bg.turn)
+            bg.tier = tier
             self._emit(ev.TierChanged)
         if tag in LOBBY_TAGS and e.tag("PLAYER_ID") and e.tag("CARDTYPE") == "HERO":
             self._update_opponent(game, e)
@@ -673,6 +698,18 @@ class Tracker:
         if ids is not None:
             ids.update(board=[e.id for e in _play_minions(game) if e.tag("CONTROLLER") == pid],
                        hand=[e.id for e in hand], shop=[e.id for e in shop], choice=[])
+        for e in shop:
+            races = cards.races_of(e.card_id)
+            for x in enchants.get(str(e.id), ()):
+                if x.card_id == TYPE_BUFF and len(races) == 1 and races != ["ALL"]:  # two types: either could be it
+                    types, both = bg.tavern_types.setdefault(x.tag("CREATOR"), (set(), [
+                        TYPE_BUFF_BASE + me["player"].get(f"TAVERN_SPELL_{stat}_INCREASE", 0) for stat in ("ATTACK", "HEALTH")]))
+                    types.add(races[0])
+                    both[:] = [_num(x, tag) or n for tag, n in zip(("TAG_SCRIPT_DATA_NUM_1", "TAG_SCRIPT_DATA_NUM_2"), both)]
+        for types, both in bg.tavern_types.values():
+            for race in types:
+                for stat, n in zip(TYPE_STATS, both):
+                    me["player"][f"{race}_{stat}"] = me["player"].get(f"{race}_{stat}", 0) + n
         held = [e for e in game.in_play.values() if e.tag("CONTROLLER") == pid]
         powers = [e for e in held if e.tag("CARDTYPE") == "HERO_POWER"]
         up = next((e for e in held if e.card_id.startswith(TECH_UP)), None)

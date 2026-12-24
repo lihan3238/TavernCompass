@@ -743,11 +743,7 @@ pub fn gift_fits(
 pub fn gift_init(m: &mut Minion, gift: CardId, turn: u32) {
     if db().get(gift).id == "BG36_MidGameEffect_000t51" {
         let stage = (turn.saturating_sub(3)).min(2) as i32;
-        let data: Vec<i32> = (0..m.attached.len())
-            .map(|i| m.attachment_data_at(i))
-            .collect();
-        m.attachment_data = data;
-        m.gift_data = stage; // Compatibility with saves predating attachment_data.
+        m.attachment_data.resize(m.attached.len(), 0);
         if let Some(index) = m.attached.iter().rposition(|card| *card == gift) {
             m.attachment_data[index] = stage;
         }
@@ -885,12 +881,13 @@ pub fn gifted_options(
     c: &mut Ctx,
     side: Side,
     cands: &[CardId],
+    pooled: bool,
     n: usize,
     gifts: &[CardId],
     first_race: Races,
     golden: bool,
 ) -> Vec<Item> {
-    gifted_options_with(c, side, cands, n, gifts, golden, &|k, def, _| {
+    gifted_options_with(c, side, cands, pooled, n, gifts, golden, &|k, def, _| {
         k != 0 || first_race.is_none() || def.races.intersects(first_race)
     })
 }
@@ -903,6 +900,7 @@ pub fn gifted_options_with(
     c: &mut Ctx,
     side: Side,
     cands: &[CardId],
+    pooled: bool,
     n: usize,
     gifts: &[CardId],
     golden: bool,
@@ -911,9 +909,11 @@ pub fn gifted_options_with(
     let d = db();
     let turn = c.g.turn;
     let lowest = cands.iter().map(|x| d.get(*x).tier).min().unwrap_or(0);
-    let mut cands: Vec<CardId> = cands.to_vec();
+    // Drawn by copies left, as every Discover (27 of Timewarped Wallow: Tiers 4/5/6 41/28/12).
+    // The Dagger's are copies of friendly minions, not from the pool: as likely as each other.
+    let by_copies = cands.iter().map(|x| (*x, if pooled { c.g.pool.get(*x) as u64 } else { 1 })).collect();
+    let cands = c.weighted_distinct(by_copies, cands.len());
     let mut gifts: Vec<CardId> = gifts.to_vec();
-    c.g.rng.shuffle(&mut cands);
     c.g.rng.shuffle(&mut gifts);
     let mut used_m: Vec<CardId> = vec![];
     let mut used_g: Vec<CardId> = vec![];

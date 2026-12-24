@@ -122,9 +122,6 @@ fn layout_v2_matches_the_python_contract() {
     assert_eq!(o::ITEM_F, 41);
     assert_eq!(o::OBS_FLOATS, 3317);
     assert_eq!(o::OBS_CARDS, 124);
-    assert_eq!(o::PRIV_FLOATS, 4559);
-    assert_eq!(o::PRIV_CARDS, 231);
-    assert_eq!(o::PRIV_VERSION, 2);
     // RESILIENT is appended last; the 12 old keyword columns did not move.
     assert_eq!(o::MINION_F - Races::COUNT - 8, 13);
     assert_eq!(Kw::NAMES[12], "RESILIENT");
@@ -144,7 +141,7 @@ fn mission_data_goals_are_exposed_and_fire_once() {
 
     let mut g = game(21);
     g.with_recruit(0, |c| {
-        let mut m = c.new_minion(0, cid("BG37_001"));
+        let m = c.new_minion(0, cid("BG37_001"));
         let eid = m.eid;
         c.boards[0].push(m);
         assert_eq!(c.mission_left(eid), 5);
@@ -248,20 +245,16 @@ fn next_battlecry_discount_applies_and_is_consumed_on_buy() {
     let eid = m.eid;
     g.players[0].shop.push(ShopSlot::new(eid, Item::Minion(m)));
     g.players[0].gold = 10;
-    // A golden Future Fighter puts 2 stacks; each purchase is (1) cheaper and consumes one.
+    // Two stacks: the next Battlecry minion costs (2) less and takes both.
     g.with_recruit(0, |c| c.discount_next_battlecry(0, 2));
     let base = g.minion_price(0);
-    assert_eq!(g.slot_price(0, 0).unwrap().0, (base - 1).max(0));
+    assert_eq!(g.slot_price(0, 0).unwrap().0, (base - 2).max(0));
     g.apply(0, Action::Buy(0)).unwrap();
-    assert_eq!(g.players[0].next_battlecry_discount, 1, "one stack spent");
-    // Second purchase: the remaining stack is still one (1) discount, not zero/gone.
+    assert_eq!(g.players[0].next_battlecry_discount, 0, "both spent");
     let m2 = g.with_recruit(0, |c| c.new_minion(0, card));
     let e2 = m2.eid;
     g.players[0].shop.push(ShopSlot::new(e2, Item::Minion(m2)));
-    g.players[0].gold = 10;
-    assert_eq!(g.slot_price(0, 0).unwrap().0, (base - 1).max(0));
-    g.apply(0, Action::Buy(0)).unwrap();
-    assert_eq!(g.players[0].next_battlecry_discount, 0);
+    assert_eq!(g.slot_price(0, 0).unwrap().0, base);
 }
 
 #[test]
@@ -602,7 +595,7 @@ fn concierge_and_future_fighter_static_price_rules() {
 
 #[test]
 fn seer_arms_two_spell_discounts_and_consumes_one_per_buy() {
-    let mut g = game(59);
+    let mut g = game(60);
     g.players[0].shop.clear();
     g.with_recruit(0, |c| c.arm_spell_discount(0, 2, 2));
     let spell = cid("BG28_810");

@@ -1,4 +1,4 @@
-//! Timewarp cards (undead): the Timewarped Tavern's own pool (docs/TIMEWARP.md).
+//! Timewarp cards (undead): the Timewarped Tavern's own pool.
 
 use super::*;
 use crate::script::{Hook, minion_has};

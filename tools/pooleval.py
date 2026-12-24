@@ -82,7 +82,8 @@ def draws_of(path: Path):
             why = "reroll" if rerolled else "turn" if (bg.game_seed, bg.turn) != last_turn else "other"
             rerolled, last_turn = False, (bg.game_seed, bg.turn)
             state = {"seed": bg.game_seed, "build": bg.build, "game_type": bg.game_type, "turn": bg.turn,
-                     "tier": bg.tier, "owned": list(bg.owned), "opponents": copy.deepcopy(bg.opponents), "why": why}
+                     "tier": bg.tier, "owned": list(bg.owned), "golden": list(bg.golden), "merged": list(bg.merged),
+                     "opponents": copy.deepcopy(bg.opponents), "why": why}
             group, group_ts = (state, []), ts
         for e in new:
             seen.add(e.id)
@@ -93,7 +94,8 @@ def draws_of(path: Path):
 
 def record(st: dict, tribes, drawn) -> dict:
     """What the model expects of a draw of len(drawn) minions in state `st`, and what came."""
-    game = SimpleNamespace(lobby_races=tribes, game_type=st["game_type"], tier=st["tier"], owned=st["owned"],
+    game = SimpleNamespace(lobby_races=tribes, duos="DUO" in (st["game_type"] or ""), tier=st["tier"], owned=st["owned"],
+                           golden=st["golden"], merged=st["merged"],
                            opponents=st["opponents"])
     left = pool._left(game)
     offered = pool.offered(game)

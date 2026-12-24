@@ -30,7 +30,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::path::Path;
 
-use hsbg_engine::Game;
+use hsbg_engine::{Game, guard};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -137,7 +137,7 @@ fn answer(req: Request) -> Value {
         let handles: Vec<_> = (0..threads)
             .map(|t| {
                 let (lo, hi) = (n * t as u32 / threads as u32, n * (t as u32 + 1) / threads as u32);
-                sc.spawn(move || run_range(g, seed, ghost, lo..hi))
+                guard::spawn(sc, move || run_range(g, seed, ghost, lo..hi))
             })
             .collect();
         handles.into_iter().map(|h| h.join().expect("a simulation thread panicked")).collect()
@@ -159,7 +159,7 @@ fn answer(req: Request) -> Value {
 fn layout() -> Value {
     use hsbg_engine::actions::{N_ACTIONS, N_BOARD, N_CHOICE, N_HAND, N_POWERS, N_SHOP};
     use hsbg_engine::obs::*;
-    json!({"OBS_FLOATS": comp::NET_FLOATS, "OBS_CARDS": comp::NET_CARDS, "GOAL_G": comp::GOAL_G, "GOAL_C": comp::GOAL_C, "N_ACTIONS": N_ACTIONS, "GLOBAL_F": GLOBAL_F,
+    json!({"OBS_FLOATS": comp::NET_FLOATS, "OBS_CARDS": comp::NET_CARDS, "GOAL_G": comp::GOAL_G, "GOAL_C": comp::GOAL_C, "N_GIFT": comp::N_GIFT, "N_ACTIONS": N_ACTIONS, "GLOBAL_F": GLOBAL_F,
            "N_QUESTS": N_QUESTS, "QUEST_F": QUEST_F, "PENDING_KINDS": PENDING_KINDS, "MINION_F": MINION_F,
            "ITEM_F": ITEM_F, "OPP_F": OPP_F, "N_OPP": N_OPP, "N_BOARD": N_BOARD, "N_HAND": N_HAND, "N_SHOP": N_SHOP,
            "N_CHOICE": N_CHOICE, "N_POWERS": N_POWERS, "N_SECRETS": N_SECRETS,
@@ -251,7 +251,7 @@ fn advise(nets: &mut Nets, v: &Value) -> Result<Value, String> {
     let net = nets.get(v["net"].as_str().ok_or("no net")?)?;
     let (comp, comp_unknown) = comp_of(v);
     let tactics = tactics::Tactics::from_json(&v["tactics"]);
-    let budget = advise::Budget { ms: v["ms"].as_u64().unwrap_or(150), seed, tactics, c_q: net.c_q, width: 16, fights: 16, comp };
+    let budget = advise::Budget { ms: v["ms"].as_u64().unwrap_or(150), seed, tactics, width: 16, fights: 16, comp };
     let mut out = advise::advise(net, &built, &budget);
     if !comp_unknown.is_empty() {
         out["comp_unknown"] = json!(comp_unknown);
@@ -301,6 +301,10 @@ fn main() {
         println!("{}", layout());
         return;
     }
+    std::thread::scope(|s| guard::spawn(s, serve).join().expect("the thread that answers panicked"));
+}
+
+fn serve() {
     let stdin = std::io::stdin();
     let mut out = std::io::stdout().lock();
     let mut nets = Nets(HashMap::new());

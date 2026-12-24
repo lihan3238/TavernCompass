@@ -56,7 +56,7 @@ fn telescope(c: &mut Ctx, me: Me, _t: EntityId) {
                 && (race.is_none() || d.races.intersects(race))
         })
         .collect();
-    let options = gifted_options(c, me.side, &cands, 3, &gifts, race, false);
+    let options = gifted_options(c, me.side, &cands, true, 3, &gifts, race, false);
     if !options.is_empty() {
         c.offer_discover(me.side, me.card, options);
     }

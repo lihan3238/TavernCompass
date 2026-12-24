@@ -92,7 +92,7 @@ fn discover_gifted(c: &mut Ctx, side: Side, source: CardId, cands: Vec<CardId>, 
         })
         .collect();
     let gifts = window_gifts(c);
-    let options = gifted_options(c, side, &cands, 3, &gifts, Races::NONE, golden);
+    let options = gifted_options(c, side, &cands, !dagger, 3, &gifts, Races::NONE, golden);
     c.offer_discover(side, source, options);
 }
 

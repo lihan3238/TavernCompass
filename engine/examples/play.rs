@@ -1,5 +1,5 @@
 //! Run one bot game with the event log enabled and print it.
-//! Usage: cargo run --release -p hsbg-engine --example play -- [seed]
+//! Usage: cargo run --release --example play -- [seed]
 
 use hsbg_engine::RulesConfig;
 use hsbg_engine::bot::run_bot_game;

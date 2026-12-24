@@ -79,7 +79,7 @@ fn choose_id(g: &mut Game, id: &str) {
 fn kiri_pays_once_initializes_two_copies_and_preserves_second_power() {
     let mut g = fixture(370201);
     let bob = cid("BG30_MagicItem_998");
-    g.trinket_universe = vec![bob, cid("BG36_MagicItem_414")];
+    g.trinket_universe = vec![bob, cid("BG36_MagicItem_414")].into();
     g.with_recruit(0, |c| c.set_hero_power(0, 1, cid("TB_BaconShop_HP_035")));
     let second = g.players[0].powers[1].card;
     let gold = g.players[0].gold;
@@ -105,7 +105,7 @@ fn kiri_pays_once_initializes_two_copies_and_preserves_second_power() {
 fn kiri_batteries_have_two_independent_purchases_each_and_reset_next_turn() {
     let mut g = fixture(370202);
     let batteries = cid("BG32_MagicItem_278");
-    g.trinket_universe = vec![batteries];
+    g.trinket_universe = vec![batteries].into();
     buy_trinket(&mut g, "BG36_MagicItem_412");
     choose_id(&mut g, "BG32_MagicItem_278");
     shop(&mut g, &["BG36_345", "BG36_345", "BG36_345"]);
@@ -127,7 +127,7 @@ fn stand_and_greater_kiri_keep_three_distinct_growing_instances() {
     // 37.2: Weighted Gauntlet (BG36_MagicItem_414) costs 5, above Kiri's "(4) or less";
     // use the still-eligible growing instance Transcribing Typewriter (cost 4).
     let gauntlet = cid("BG35_MagicItem_931t");
-    g.trinket_universe = vec![gauntlet];
+    g.trinket_universe = vec![gauntlet].into();
     trinket(&mut g, "BG30_MagicItem_888");
     buy_trinket(&mut g, "BG36_MagicItem_412t2");
     assert_eq!(g.players[0].pending.len(), 2);
@@ -253,7 +253,7 @@ fn new_gift_windows_override_old_observations_and_pair_bans_cover_golden() {
         ("BG36_MidGameEffect_000t89", 11, 20),
     ] {
         // Force membership to test the turn window independently of lobby exclusions.
-        g.gift_universe = vec![cid(id)];
+        g.gift_universe = vec![cid(id)].into();
         for turn in [lo - 1, lo, hi, hi + 1] {
             g.turn = turn;
             let expected = turn >= lo && (id.ends_with("t89") || turn <= hi);
@@ -463,7 +463,7 @@ fn bait_fixes_a_public_menu_type_and_respects_full_frozen_tavern_and_empty_pool(
     let mut g = fixture(370244);
     set_board(&mut g, 0, &["BG32_860", "BG32_860"]);
     let bait = cid("BG30_MagicItem_973");
-    g.trinket_universe = vec![bait];
+    g.trinket_universe = vec![bait].into();
     g.offer_trinkets(0, hsbg_engine::cards::CardKind::TrinketLesser);
     assert_eq!(
         g.with_recruit(0, |c| c.card_data(0, bait)),
@@ -631,7 +631,7 @@ fn wand_lobby_ban_and_schematic_minimum_cost_apply_to_real_offers_and_purchases(
     trinket(&mut g, "BG36_MagicItem_840");
     g.players[0].tier = 6;
     // Include both one-Gold and two-Gold Tavern spells; only the latter is eligible.
-    g.spell_universe = vec![cid("BG28_810"), cid("BG28_838"), cid("BG28_888")];
+    g.spell_universe = vec![cid("BG28_810"), cid("BG28_838"), cid("BG28_888")].into();
     for _ in 0..4 {
         g.players[0].hand.clear();
         shop(&mut g, &["BG36_851"]);

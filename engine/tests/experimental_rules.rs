@@ -284,7 +284,7 @@ fn normal_and_timewarped_versions_do_not_form_a_mixed_triple() {
 }
 
 #[test]
-fn serialization_restores_claim_currency_and_overflow_and_defaults_old_states() {
+fn serialization_restores_claim_currency_and_overflow() {
     let mut g = experiment(PATCH);
     g.players[0].chronum_balance = 1;
     g.players[0].timewarp_hand_limit = 12;
@@ -292,20 +292,6 @@ fn serialization_restores_claim_currency_and_overflow_and_defaults_old_states() 
     let raw = serde_json::to_string(&g).unwrap();
     let restored: Game = serde_json::from_str(&raw).unwrap();
     assert_eq!(restored.players, g.players);
-    let mut value: serde_json::Value = serde_json::from_str(&raw).unwrap();
-    for p in value["players"].as_array_mut().unwrap() {
-        for k in [
-            "buddy_button",
-            "chronum_balance",
-            "chronum_granted_turn",
-            "timewarp_hand_limit",
-        ] {
-            p.as_object_mut().unwrap().remove(k);
-        }
-    }
-    let old: Game = serde_json::from_value(value).unwrap();
-    assert!(old.players[0].buddy_button.is_none());
-    assert_eq!(old.players[0].chronum_balance, 0);
 }
 
 #[test]

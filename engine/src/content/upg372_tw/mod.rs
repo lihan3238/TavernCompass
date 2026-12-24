@@ -418,9 +418,10 @@ fn amalgam(c: &mut Ctx, me: Me, t: EntityId) {
         return;
     };
     let race = target_type(c, races);
+    let tier = c.tier(me.side); // of up to your Tier (130 real Discovers, none above it)
     for _ in 0..me.g() {
         offer_matching(c, me, 3, false, |d| {
-            d.is_minion() && d.races.intersects(race)
+            d.is_minion() && d.tier <= tier && d.races.intersects(race)
         });
     }
 }
@@ -468,8 +469,9 @@ fn reflector(c: &mut Ctx, me: Me, e: &Event) {
     }
 }
 
-fn sr_tier(turn: u32) -> u8 {
-    2 + turn.saturating_sub(1).min(4) as u8
+/// Tier 2 on the turn it comes, then 4 and 6 (every one of 6 real games, 2026-12-24).
+fn sr_tier(turns: i32) -> u8 {
+    2 + 2 * turns.clamp(0, 2) as u8
 }
 
 fn shown_mission_left(c: &Ctx, sh: &crate::script::Shown, goal: i32) -> i32 {
@@ -478,7 +480,7 @@ fn shown_mission_left(c: &Ctx, sh: &crate::script::Shown, goal: i32) -> i32 {
 }
 
 fn sr_scout(c: &mut Ctx, me: Me) {
-    let tier = sr_tier(c.g.turn);
+    let tier = sr_tier(me.data);
     for _ in 0..me.g() {
         super::heroes_special::discover_with_gift(c, me.side, me.card, tier, tier);
     }
@@ -487,17 +489,18 @@ fn sr_scout(c: &mut Ctx, me: Me) {
 fn wallow(c: &mut Ctx, me: Me) {
     let race = c.most_common_race(me.side).unwrap_or(Races::NONE);
     let gifts = super::window_gifts(c);
+    let top = c.tier(me.side).max(4); // up to your Tier (27 real Discovers, none above it)
     let cands: Vec<CardId> =
         c.g.universe
             .iter()
             .copied()
             .filter(|x| {
                 let d = db().get(*x);
-                d.is_minion() && d.tier >= 4 && d.races.intersects(race)
+                d.is_minion() && (4..=top).contains(&d.tier) && d.races.intersects(race)
             })
             .collect();
     for _ in 0..me.g() {
-        let options = super::gifted_options(c, me.side, &cands, 3, &gifts, race, false);
+        let options = super::gifted_options(c, me.side, &cands, true, 3, &gifts, race, false);
         c.offer_discover(me.side, me.card, options);
     }
 }
@@ -1279,8 +1282,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_895",
             Script {
+                start_of_turn: Some(|c, me| {
+                    if let Some(m) = c.find_any_mut(me.eid) {
+                        m.counter = m.counter.saturating_add(1);
+                    }
+                }),
                 on_sell: Some(sr_scout),
-                shown: Some(|c, _| vec![sr_tier(c.g.turn) as i32]),
+                shown: Some(|_, sh| vec![sr_tier(sh.counter()) as i32]),
+                flags: flag::IMPROVES,
                 ..E
             },
         ),

@@ -154,6 +154,20 @@ class InGameHelpTest(unittest.TestCase):
             store.close()
 
 
+class HeroFiguresTest(unittest.TestCase):
+    def test_a_few_games_say_nothing(self):
+        from taverncompass.stats import JsonFileStats
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "s.json"
+            p.write_text(json.dumps({"heroes": {
+                "A": {"games": 1, "avg_place": 7.0, "top4": 0.0, "pick_rate": 0.5, "offered": 2},
+                "B": {"games": 40, "avg_place": 4.1, "top4": 0.6, "pick_rate": 0.0, "offered": 3},
+                "C": {"avg_place": 3.9, "pick_rate": 0.2, "top4": 0.7}}}), encoding="utf-8")  # the player's own file: no counts
+            h = JsonFileStats(p).hero_stats(["A", "B", "C", "D"])
+            self.assertEqual(sorted(h), ["B", "C"])
+            self.assertEqual((h["B"].avg_place, h["B"].pick_rate, h["C"].pick_rate), (4.1, None, 0.2))
+
+
 class ViewTest(unittest.TestCase):
     def test_hero_panel_order_and_locks(self):
         from taverncompass.stats import HeroStat

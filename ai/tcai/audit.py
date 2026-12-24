@@ -7,7 +7,7 @@ By playing: on turn 9 a seat is given tavern tier 6 and the core cards in hand a
 on by the guide (set_deals) against seven real players' boards. The other
 half of the games deal decoys: for each core card another of its tier and tribes, played by the same
 bias. `gain` is how many places the core finishes above its decoys. This asks what the cards are worth
-once held, not whether the network can collect them (it can not, tcai.comps), so an unusual comp is not
+once held, not whether the network can collect them, so an unusual comp is not
 marked down for being hard to put together.
 
 Verdicts, lenient on purpose:
@@ -74,29 +74,34 @@ def decoys(comp, minions, rng) -> list:
     return out
 
 
-def play(fn, L, dev, comp, minions, games: int, seed: int, rows: str) -> dict:
+def play(net, fn, L, comp, minions, games: int, seed: int, rows: str) -> dict:
     import tcarena
 
-    from . import train as T
-    from .ppo import REAL_MIN, act
+    from .lobbies import LIVE_RULES, REAL_MIN
+    from .play import Turns
     rng, ids = random.Random(seed), cards.ids_by_name()
     req = comp_request(comp)
     real = dict(req, core=[ids[n] for n in comp.core])
     deals = [real if k % 2 == 0 else dict(real, core=[ids[n] for n in decoys(comp, minions, rng)], support=[], early=[])
              for k in range(2 * DECOYS)]
-    rules = json.loads(T.LIVE_RULES)
+    rules = json.loads(LIVE_RULES)
     far = {t for n in outside(comp) for t in list(minions[n][1])[:1]}
     rules["lobby_types"] = sorted({t for t in comp.tribes if t != "ALL"} | far)[:5]
-    a = tcarena.Arena(games, seed, json.dumps(rules), phases=[], explore=False, record=0.0)
+    a = tcarena.Arena(games, seed, json.dumps(rules))
     a.set_real_seats(rows, list(range(1, 8)), REAL_MIN)
     a.set_book("[]", json.dumps(comp_request(None)))
     unknown = a.set_deals(json.dumps(deals), TURN, TIER)
     got = defaultdict(list)
-    while sum(map(len, got.values())) < games:
-        act(a, (fn, None), L, dev)
+
+    def done(_):
         for p, d in zip(a.take_placements(), a.take_dealt()):
             if d is not None:
                 got[d].append(p[0])
+        return sum(map(len, got.values())) >= games
+
+    turns = Turns([[(a, 0)]], net, L)
+    while turns.queue:
+        turns.step((fn, None), done=done)
     mine = np.array([x for d, v in got.items() if d % 2 == 0 for x in v], float)
     sets = np.array([np.mean(v) for d, v in got.items() if d % 2])
     return {"place": round(float(mine.mean()), 2), "decoys": round(float(sets.mean()), 2),
@@ -112,9 +117,11 @@ def held(comp, boards) -> int:
 
 
 def main():
-    from .comps import load
-    from .ppo import harder, real_boards
     import tcarena
+
+    from .lobbies import real_boards
+    from .model import net_of
+    from .play import player
     ap = argparse.ArgumentParser()
     ap.add_argument("checkpoint")
     ap.add_argument("out")
@@ -122,7 +129,6 @@ def main():
     ap.add_argument("--only", nargs="*", default=None, help="comp names or ids")
     ap.add_argument("--part", default="0/1", help="i/n: every n-th guide from the i-th, to run several at once")
     ap.add_argument("--games", type=int, default=512)
-    ap.add_argument("--scale", type=float, default=1, help="the real players' late stats, times this")
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--text", default=str(ROOT / "ai/runs/cardtext.npy"))
     ap.add_argument("--human", default=str(Path.home() / ".local/share/taverncompass/human"))
@@ -130,9 +136,9 @@ def main():
     args = ap.parse_args()
     torch.cuda.set_per_process_memory_fraction(args.gpu_mem)
     L = tcarena.layout()
-    fn = torch.compile(load(args.checkpoint, L, "cuda", np.load(args.text)), mode="reduce-overhead")
-    train, _, everyone, _ = real_boards(args.human)
-    rows = harder(train, [args.scale])
+    net = net_of(torch.load(args.checkpoint, map_location="cpu", weights_only=False)["net"], L, np.load(args.text)).cuda().eval()
+    fn = player(net)
+    rows, _, everyone = real_boards(args.human)
     boards = defaultdict(list)
     for r in map(json.loads, everyone.splitlines()):
         if r["turn"] >= 9:
@@ -146,7 +152,7 @@ def main():
             bad, look = by_rule(c, book.everything)
             r = {"name": c.name, "id": c.id, "file": c.file, "core": c.core, "held": held(c, boards)}
             if c.core and all(n in minions for n in c.core):
-                r.update(play(fn, L, "cuda", c, minions, args.games, args.seed, rows))
+                r.update(play(net, fn, L, c, minions, args.games, args.seed, rows))
                 if r["gain"] < -min(WORSE, 2 * r["se"]):
                     (bad if r["held"] < PROVEN else look).append("AI 打下来核心不如同星级的随机卡")
                 elif r["gain"] < 0:

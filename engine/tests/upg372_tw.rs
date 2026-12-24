@@ -1,7 +1,7 @@
 //! 37.2.0 Timewarped Tavern 第一批（`upg372_tw`）行为契约测试。
 //!
 //! 每张已实现卡至少一条真实引擎路径用例；随机效果通过收窄目标集合变成确定性断言。
-//! 运行：cargo test --release -p hsbg-engine --test upg372_tw
+//! 运行：cargo test --release --test upg372_tw
 
 mod common;
 
@@ -1025,11 +1025,12 @@ fn amalgam_of_the_deep_discovers_a_minion_of_the_chosen_type() {
         g.players[0].pending.last(),
         Some(Pending::Target { .. })
     ));
+    g.players[0].tier = 2;
     g.apply(0, Action::Choose(0)).unwrap();
-    assert!(matches!(
-        g.players[0].pending.last(),
-        Some(Pending::Discover { .. })
-    ));
+    let Some(Pending::Discover { options, .. }) = g.players[0].pending.last() else {
+        panic!("a Discover")
+    };
+    assert!(options.iter().all(|o| db().get(o.card()).tier <= 2), "of up to your Tier");
     g.apply(0, Action::Choose(0)).unwrap();
     let card = g.players[0].hand.last().unwrap().item.card();
     assert!(db().get(card).is_minion());
@@ -1082,16 +1083,27 @@ fn reflector_recasts_the_spell_on_the_left_neighbour() {
 }
 
 #[test]
-fn sr_scout_discovers_a_tier_two_minion_with_a_dark_gift() {
+fn sr_scout_discovers_from_tier_two_and_two_higher_each_turn_kept() {
     let mut g = game(283);
     g.turn = 12;
-    g.gift_universe = vec![cid("BG36_MidGameEffect_000t13")];
+    g.gift_universe = vec![cid("BG36_MidGameEffect_000t13")].into();
     set_board(&mut g, 0, &["BG37_Giant_895"]);
     let eid = g.players[0].board[0].eid;
     g.with_recruit(0, |c| {
         let s = script(cid("BG37_Giant_895")).unwrap();
-        (s.on_sell.unwrap())(c, me_for(c, 0, eid));
+        let shows = |c: &hsbg_engine::engine::Ctx| {
+            let m = c.minion(eid).unwrap();
+            (s.shown.unwrap())(c, &hsbg_engine::script::Shown { side: 0, card: m.card, golden: false, minion: Some(m), data: 0 })
+        };
+        assert_eq!(shows(c), [2]);
+        (s.start_of_turn.unwrap())(c, me_for(c, 0, eid));
+        assert_eq!(shows(c), [4]);
+        for _ in 0..3 {
+            (s.start_of_turn.unwrap())(c, me_for(c, 0, eid));
+        }
+        assert_eq!(shows(c), [6]);
     });
+    g.apply(0, Action::Sell(0)).unwrap();
     assert!(matches!(
         g.players[0].pending.last(),
         Some(Pending::Discover { .. })
@@ -1103,17 +1115,18 @@ fn sr_scout_discovers_a_tier_two_minion_with_a_dark_gift() {
 
 #[test]
 fn wallow_discovers_a_tier_four_plus_minion_of_the_most_common_type() {
-    let mut g = game(284);
-    g.gift_universe = vec![cid("BG36_MidGameEffect_000t13")];
+    let mut g = game(286);
+    g.gift_universe = vec![cid("BG36_MidGameEffect_000t13")].into();
     g.turn = 12;
     g.lobby_races = Races::QUILBOAR;
     set_board(&mut g, 0, &["BG37_Giant_892", "BG20_100"]);
     g.players[0].gold = 5;
+    g.players[0].tier = 5;
     g.apply(0, Action::Activate(0)).unwrap();
-    assert!(matches!(
-        g.players[0].pending.last(),
-        Some(Pending::Discover { .. })
-    ));
+    let Some(Pending::Discover { options, .. }) = g.players[0].pending.last() else {
+        panic!("a Discover")
+    };
+    assert!(options.iter().all(|o| db().get(o.card()).tier <= 5), "up to your Tier");
     g.apply(0, Action::Choose(0)).unwrap();
     let card = g.players[0].hand.last().unwrap().item.card();
     assert!(db().get(card).is_minion());

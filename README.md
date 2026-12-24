@@ -19,7 +19,7 @@
 
 <sub>示意图：深色的是浮窗，彩色框是游戏自己的界面区域，浮窗只占游戏画面两边的空白竖条和顶部正中。图由 `tools/preview.py` 用测试对局生成，不是真实截图；左上的“建议”来自还在训练的网络，发布的程序还没带网络。</sub>
 
-> An open-source Hearthstone Battlegrounds overlay for Windows, built for the Chinese (NetEase) client: lethal warnings, combat simulation, opponents' boards, comp guides, and a move advisor trained on real games (AlphaZero-style search over the real game engine, self-play plus players' opt-in decision traces). It reads the game's own log, and from memory, read-only, just the lobby's tribes and the rating: no writing, no injection. Guides and anonymous results are signed items that every overlay keeps and checks itself; community sites such as [bg.lihan3238.com](https://bg.lihan3238.com) only relay them, so nothing depends on a central server. UI and docs are in Chinese.
+> An open-source Hearthstone Battlegrounds overlay for Windows, built for the Chinese (NetEase) client: lethal warnings, combat simulation, opponents' boards, comp guides, and a move advisor in training (a network that plays itself and players' real boards in a full rules engine; players' opt-in decision traces). It reads the game's own log, and from memory, read-only, just the lobby's tribes and the rating: no writing, no injection. Guides and anonymous results are signed items that every overlay keeps and checks itself; community sites such as [bg.lihan3238.com](https://bg.lihan3238.com) only relay them, so nothing depends on a central server. UI and docs are in Chinese.
 
 ## 为什么用它
 
@@ -49,10 +49,10 @@
 
 ## 出牌 AI（训练中）
 
-出牌建议来自一个神经网络，做法和 AlphaZero、MuZero 一脉相承：
+出牌建议来自一个神经网络：
 
 - **在真实的游戏引擎里想几步**：每次给建议前，用网络在模拟引擎里推演候选动作，挑最好的，不是查表；只用你看得到的信息，对手的阵容是上次交手时的。
-- **自己和自己打**：先模仿引擎自带的机器人入门，再自我对弈、和过去的自己对打，不断变强。
+- **在模拟引擎里练**：一半对局和自己、过去的自己同桌，一半和照真实对局阵容走的对手同桌，只按最后的名次学。
 - **从玩家的真实对局里学**：开了上传的浮窗，每局结束后自动把这局的操作记录（每一步的局面和你的操作，匿名）传给社区站；训练端从各个社区站收集，在引擎里逐步核对后用来训练。你打得越多，它越懂真实的大厅。
 - **随自动更新送达**：网络达标后放进发布包，浮窗自动装上；没有网络文件时不给建议，右键菜单里也可以关掉。
 

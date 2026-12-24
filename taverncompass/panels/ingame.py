@@ -6,7 +6,8 @@ from .. import cards, ratings
 from ..events import KEYWORD_ZH, RACE_ZH, BgGame
 from ..guides import Comp, Match
 from ..pool import refresh_any
-from .base import SEP, Cell, Panel, ago_text, board_summary, card_rows, hp_text, pct, race_tabs, text_rows, watched
+from .base import (SEP, TEXT_CHARS, Cell, Panel, ago_text, board_summary, card_rows, hp_text, pct, race_tabs, text_rows,
+                   text_width, watched)
 
 
 def choice_rows(choices) -> list:
@@ -371,7 +372,8 @@ def advice_rows(advice) -> list:
         return []
     answer, fresh = advice
     first = (answer.get("order") or [answer["best"]])[0]
-    text = advice_text(first)
+    # A long name goes on its own line whole ("吸附到" stays on the one before).
+    text = SEP.join(x.replace(" ", SEP, 1) if text_width(x) > TEXT_CHARS else x for x in advice_text(first).split(SEP))
     return text_rows("建议", text, "gold" if fresh else "dim") if text else []
 
 

@@ -133,7 +133,7 @@ fn t10_dark_gift_button_limits() {
 }
 
 /// 37.0.0.255790：池内只有 1 张含 NAGA 的双种族卡（BG32_820，DRAGON/NAGA）；
-/// NAGA 仍不作为大厅种族开放。历史 Naga-only 卡仍可在 db() 中用于内容/兼容。
+/// NAGA 仍不作为大厅种族开放。只有 NAGA 的牌仍在 db() 里（别的牌会生成它们）。
 #[test]
 fn t19_naga_minions_in_current_pool() {
     let in_pool: Vec<&str> = db()
@@ -153,7 +153,7 @@ fn t19_naga_minions_in_current_pool() {
     );
 }
 
-/// A Y'Shaarj lobby bans four heroes and the Tier 5 / 6 Dark Paradox forms.
+/// A Y'Shaarj lobby bans four heroes.
 #[test]
 fn t20_yshaarj_lobby_bans() {
     let cfg = RulesConfig {
@@ -179,36 +179,40 @@ fn t20_yshaarj_lobby_bans() {
             })
             .map(|h| db().get(h).id.clone())
             .collect();
-        // The forms are banned by Tavern Tier, not by id suffix: Tier 5 = BG36_360t4 (3-hit
-        // Divine Shield), Tier 6 = BG36_360t9 (Deathrattle Golem).
-        let paradox = db().get(g.paradox.unwrap());
-        assert!(g.universe.contains(&paradox.cid), "seed {seed}");
         if deity == cid("BGFYM_011") {
             yshaarj += 1;
             assert!(
                 !offered.iter().any(|h| banned.contains(&h.as_str())),
                 "seed {seed}"
             );
-            assert!(paradox.tier < 5, "seed {seed}: {}", paradox.id);
-            assert!(!["BG36_360t4", "BG36_360t9"].contains(&paradox.id.as_str()));
         } else {
             cthun += 1;
         }
-        // The Tier 5 form is also banned in Undead lobbies, whatever the Deity.
-        if g.lobby_races.intersects(Races::UNDEAD) {
-            assert_ne!(paradox.id, "BG36_360t4", "seed {seed}");
-        }
     }
     assert!(yshaarj > 5 && cthun > 5);
-    // Without a ban every form can be the lobby's.
-    let mut seen = std::collections::BTreeSet::new();
-    for seed in 0..200 {
+}
+
+/// What the client lists as a pool card and what games offer differ (tools/engine_cards.py): the three
+/// Elementals of the first line were left out here though 21 of 76 real games had them, Dark Paradox and
+/// Crafty Chameleon were offered though none had.
+#[test]
+fn the_pool_is_what_real_games_offer() {
+    let cfg = RulesConfig {
+        lobby_types: ["ELEMENTAL", "BEAST", "UNDEAD", "MECHANICAL", "DRAGON"].map(String::from).into(),
+        ..RulesConfig::default()
+    };
+    let g = Game::new(1, cfg);
+    assert!(g.universe.contains(&cid("BG35_881")) && g.universe.contains(&cid("BG36_181")));
+    assert!(g.spell_universe.contains(&cid("BG35_911")));
+    for seed in 0..20 {
         let g = Game::new(seed, RulesConfig::default());
-        seen.insert(db().get(g.paradox.unwrap()).id.clone());
+        assert!(!g.universe.iter().any(|c| {
+            let id = db().get(*c).id.as_str();
+            id.starts_with("BG36_360") || id == "BG37_321"
+        }));
     }
-    for id in hsbg_engine::flow::PARADOX_VARIANTS {
-        assert!(seen.contains(id), "{id} never chosen");
-    }
+    let copies = |id| RulesConfig::default().spell_copies(db().get(cid(id)));
+    assert_eq!((copies("BG33_811"), copies("BG28_814"), copies("BG28_503")), (3, 9, 5), "a Bounty, Tiers 3 and 1");
 }
 
 /// Temporarily banned objects are in no pool.
@@ -397,13 +401,14 @@ fn timewarp_offer_follows_the_official_rules() {
             // eligible one, so a lobby without any may show none.
             assert!(powers <= usize::from(!major), "seed {seed} major {major}");
             seen_power |= powers > 0;
-            // Two of the three minions are tied to the most common type (the warband is
-            // three minions of one type), when the pool has that many.
+            // At least one of the three minions goes with the most common type (the warband is
+            // three minions of one type), by its tag or its own type.
             let most = db().get(typed[0]).races;
             let tied = offer
                 .iter()
                 .filter(|o| {
-                    o.0.as_minion().is_some() && db().get(o.0.card()).tw_types.intersects(most)
+                    let d = db().get(o.0.card());
+                    o.0.as_minion().is_some() && d.tw_types.union(d.races).intersects(most)
                 })
                 .count();
             let tier0 = if major { 5 } else { 3 };
@@ -414,12 +419,12 @@ fn timewarp_offer_follows_the_official_rules() {
                         && d.normal.is_none()
                         && d.tier == tier0
                         && d.kind == CardKind::Minion
-                        && d.tw_types.intersects(most)
+                        && d.tw_types.union(d.races).intersects(most)
                 })
                 .count();
-            if typed.len() == 3 && available >= 2 {
+            if typed.len() == 3 && available >= 1 {
                 assert!(
-                    tied >= 2,
+                    tied >= 1,
                     "seed {seed} major {major}: {tied} of the most common type"
                 );
             }

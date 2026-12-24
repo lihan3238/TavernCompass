@@ -52,7 +52,7 @@ pub fn discover_with_gift(c: &mut Ctx, side: Side, source: CardId, min: u8, max:
             })
             .collect();
     c.gift_start = trastath;
-    let options = gifted_options(c, side, &cands, 3, &gifts, Races::NONE, false);
+    let options = gifted_options(c, side, &cands, true, 3, &gifts, Races::NONE, false);
     c.gift_start = false;
     c.offer_discover(side, source, options);
 }

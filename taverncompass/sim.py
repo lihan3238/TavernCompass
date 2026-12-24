@@ -16,8 +16,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import cards
-from .events import base_hero_id
-from .game import COUNTER_TAGS, PLAYER_ENCHANTS
+from .events import RACE_ZH, base_hero_id
+from .game import COUNTER_TAGS, PLAYER_EFFECTS, PLAYER_ENCHANTS, TYPE_STATS
 
 EXE = "bgsim.exe" if sys.platform == "win32" else "bgsim"
 NET = "advisor.safetensors"  # the advisor's network, beside EXE; without it there is no advice
@@ -38,7 +38,8 @@ class Odds:
 
 
 # What bgsim maps to the engine's player counters (see Tracker._player_counters and sim/src/main.rs).
-PLAYER_TAGS = COUNTER_TAGS + tuple(n for names in PLAYER_ENCHANTS.values() for n in names if n)
+PLAYER_TAGS = COUNTER_TAGS + tuple(n for names in PLAYER_ENCHANTS.values() for n in names if n) + tuple(PLAYER_EFFECTS.values()) \
+    + tuple(f"{race}_{stat}" for race in RACE_ZH for stat in TYPE_STATS)
 
 
 def side_input(side: dict) -> dict:

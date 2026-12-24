@@ -4,7 +4,7 @@
 //! 属性滚到很高，从而掩盖"不升本"的策略。为了做「禁 / 不禁」的对照实验，引擎在生成
 //! 饰品报价时直接剔除被禁 id（见 `flow.rs::trinket_offer`）。
 
-use hsbg_engine::cards::{cid, db};
+use hsbg_engine::cards::db;
 use hsbg_engine::cards::CardKind;
 use hsbg_engine::{Game, RulesConfig};
 

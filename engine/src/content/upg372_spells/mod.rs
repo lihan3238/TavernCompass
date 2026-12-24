@@ -73,9 +73,7 @@ fn cast_random_tavern_spells(c: &mut Ctx, side: Side, source: EntityId, n: i32) 
 fn power_of() -> Script {
     Script {
         spell: Some(|c, me, _| {
-            let text = &db().get(me.card).text;
-            let name = text.split('\'').nth(1).unwrap_or_default();
-            if let Some(hp) = hero_power_named(name) {
+            if let Some(hp) = named_power(me.card) {
                 storm_replaced(c, me.side, 1);
                 c.set_hero_power(me.side, 1, hp);
             }
