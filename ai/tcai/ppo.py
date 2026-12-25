@@ -1,7 +1,8 @@
 """Trains the recruit network by policy gradients (PPO): it plays by sampling its policy, one forward pass a
 decision, and learns from the placements.
 
-  python -m tcai.ppo RUN_DIR --init CHECKPOINT --ref CHECKPOINT --human DIR
+  python -m tcai.ppo RUN --init CHECKPOINT_OR_RUN --ref CHECKPOINT [settings]    begins a run in a new folder
+  python -m tcai.ppo RUN [settings to change]                                    goes on with it (tcai.run)
 
 No search: the published agents of this kind of game learn from far more decisions without one: AutoTavern
 (Battlegrounds, arXiv 2610.33845: PPO, a million decisions an iteration, all seven opponents following boards
@@ -38,52 +39,30 @@ import torch.nn.functional as F
 import tcarena
 from .exam import KINDS, Exams, as_players, summary
 from .lobbies import LIVE_RULES, TACTICS, arenas, bend_of
-from .model import UTILITY, expected_utility, net_of
+from .model import UTILITY, critic_of, expected_utility, net_of
 from .play import SPENT, Rows, Turns, compiled, finish, finite, player, tick, tokens_for
+from .run import begin, print_to
 
 EVAL_SEED = 31
 TIER_TURNS = [8, 10]  # the tavern tiers a log line reports
-ADDED = ("goal", "worth", "copies", "gift")  # the inputs sim/src/comp.rs observe adds
-
-
-def advantages(game, seat, value, place, lam):
-    """How much better than foretold each decision turned out, looking `lam` far (GAE without a discount): at 0
-    only as far as the seat's next decision, V(next) - V(now), the last one's being its placement."""
-    order = np.lexsort((np.arange(len(value)), seat, game))
-    key = game[order].astype(np.int64) * 8 + seat[order]
-    starts = np.flatnonzero(np.r_[True, key[1:] != key[:-1]])
-    ends = np.r_[starts[1:], len(key)] - 1
-    if (place[order] != np.repeat(place[order][ends], ends - starts + 1)).any():
-        raise ValueError("one seat of one game with two places: games of different arenas share a number")
-    v = value[order]
-    after = np.r_[v[1:], 0.0].astype(np.float32)
-    after[ends] = UTILITY.cpu().numpy()[place[order][ends].astype(np.int64) - 1]
-    delta = after - v
-    out = delta.copy()
-    if lam:
-        length = ends - starts
-        for back in range(1, int(length.max()) + 1):  # back from each seat's end, all seats at once
-            i = ends[length >= back] - back
-            out[i] = delta[i] + lam * out[i + 1]
-    adv = np.empty_like(out)
-    adv[order] = out
-    return adv
+ADDED = ("goal", "worth", "copies", "gift", "grown", "tally", "seen")  # the inputs sim/src/comp.rs observe adds
 
 
 class Batch:
     """An iteration's decisions, on the host, and the way of some of them to the card."""
 
     COLUMNS = {"floats": torch.float16, "cards": torch.int16, "mask": torch.bool, "action": torch.uint8, "logp": torch.float32,
-               "bias": torch.float16, "adv": torch.float32, "ret": torch.float32, "place": torch.uint8, "damage": torch.uint8}
+               "bias": torch.float16, "adv": torch.float32, "ret": torch.float32, "place": torch.uint8, "damage": torch.uint8, "stray": torch.bool}
 
-    def __init__(self, rows, net, lam):
+    def __init__(self, rows, net):
         self.n = rows.n
         self.of = {k: rows[k] for k in self.COLUMNS if k != "adv"}
+        self.of["stray"] = self.of["stray"].astype(bool)
         self.value = rows["value"]
         self.tokens = np.empty(self.n, np.uint8)
         for i in range(0, self.n, 65536):
             self.tokens[i:i + 65536] = net.present(rows["cards"][i:i + 65536]).sum(1)
-        adv = advantages(rows["game"].astype(np.int64) << 8 | rows["arena"], rows["seat"], self.value, rows["place"], lam)
+        adv = rows["ret"] - self.value  # how much better than foretold it turned out
         self.of["adv"] = (adv - adv.mean()) / (adv.std() + 1e-6)
 
     def by_tokens(self, idx):
@@ -122,14 +101,43 @@ class Feed:
             x = {k: v.to("cuda", non_blocking=True) for k, v in here.items()}
             event.record()
             yield (finite(x["floats"]), x["cards"].long(), x["mask"], x["action"].long(), x["logp"], x["bias"].float(), x["adv"], x["ret"],
-                   x["place"].long() - 1, x["damage"].long())
+                   x["place"].long() - 1, x["damage"].long(), x["stray"])
+
+
+def explained(b):
+    """The share of the variance of how the games ended that the values foretold."""
+    end = UTILITY.numpy()[b.of["place"].astype(np.int64) - 1]
+    return round(1 - float(np.mean((end - b.value) ** 2) / np.var(end)), 3)
+
+
+class Heads(torch.nn.Module):
+    """A network's values and damage read off a trunk that they do not move."""
+
+    def __init__(self, net):
+        super().__init__()
+        self.net = net
+
+    def forward(self, floats, cards, tokens):
+        with torch.no_grad():
+            g = self.net.read(floats, cards, tokens)[:, 0]
+        return self.net.value(g), self.net.damage(g)
+
+
+def optimizers(net, lr, added=ADDED, scale=1.0):
+    """`added`: the layers that start from nothing, and learn `scale` times as fast."""
+    named = list(net.named_parameters())
+    hidden = [p for n, p in named if p.ndim == 2 and n.startswith("blocks.")]
+    new = [p for n, p in named if n.startswith(added)]
+    rest = [p for n, p in named if not (p.ndim == 2 and n.startswith("blocks.")) and not n.startswith(added)]
+    return [torch.optim.Muon(hidden, lr=lr, weight_decay=0.01, adjust_lr_fn="match_rms_adamw"),
+            torch.optim.AdamW([{"params": rest}, {"params": new, "lr": lr * scale, "scale": scale}], lr=lr, weight_decay=0.01, fused=True)]
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("run")
-    ap.add_argument("--init", required=True, help="the checkpoint to start from (a run of its own goes on from its net.pt)")
-    ap.add_argument("--ref", required=True, help="the checkpoint to play head to head (ref_place)")
+    ap.add_argument("run", help="the run's folder")
+    ap.add_argument("--init", help="begin a new run from this checkpoint, or from this run, whose earlier networks come along")
+    ap.add_argument("--ref", help="the checkpoint to play head to head (ref_place)")
     ap.add_argument("--human", default=str(Path.home() / ".local/share/taverncompass/human"), help="tcai.human's output directory")
     ap.add_argument("--guides", default="../guides", help="the guides the network's seats play by, as the overlay does")
     ap.add_argument("--text", default="runs/cardtext.npy")
@@ -141,12 +149,15 @@ def main():
     ap.add_argument("--gifts", type=float, default=0.2, help="share of the network's seats given 1 or 2 tavern tiers for free "
                                                              "on a turn from 3 to 10, to learn the higher tiers (Arena.set_gifts)")
     ap.add_argument("--starts", type=float, default=0.5, help="share of the network's seats that go on from a real player's side of a "
-                                                              "turn from 5 to 10, to learn to play the boards of tiers 5 and 6 (Arena.set_starts)")
+                                                              "turn (--starts-turns), to learn to play the boards of tiers 5 and 6 (Arena.set_starts)")
+    ap.add_argument("--starts-turns", type=int, nargs=2, default=(5, 10), metavar=("FIRST", "LAST"), help="the turns those boards are of")
     ap.add_argument("--starts-top", type=float, default=0.5, help="of the real boards to take over, the strongest share of each turn's")
-    ap.add_argument("--win", type=float, default=0.0, help="share of the reward that only first place earns, the rest by placement: a strong early "
+    ap.add_argument("--win", type=float, default=0.5, help="share of the reward that only first place earns, the rest by placement: a strong early "
                                                            "board comes second or third most games, and what would win them costs places while it is learned")
     ap.add_argument("--decisions", type=int, default=524_288, help="an iteration's")
     ap.add_argument("--keep", type=float, default=0.25, help="share of the decisions the policy learns from, by |advantage|")
+    ap.add_argument("--doubt", action="store_true", help="--keep by |advantage| x (1 - the chance the action had)")
+    ap.add_argument("--stray", type=float, default=0.0, help="share of the decisions at which another kind of action than the policy's is tried (Arena.set_stray)")
     ap.add_argument("--batch", type=int, default=4096)
     ap.add_argument("--micro", type=int, default=1024, help="rows a backward pass takes at once, half for the policy (gradients add up to --batch of each)")
     ap.add_argument("--lr", type=float, default=3e-5)
@@ -156,6 +167,10 @@ def main():
     ap.add_argument("--clip", type=float, default=0.2)
     ap.add_argument("--lam", type=float, default=0.99, help="how far advantages and the value's targets look: looking only at the next decision (0) "
                                                             "learned faster at first, then went astray with the value's errors")
+    ap.add_argument("--critic", action="store_true", help="measure what is learnt against a critic that knows the opponents' coming boards, a network of its own (model.critic_of)")
+    ap.add_argument("--critic-lr", type=float, default=1e-4)
+    ap.add_argument("--critic-first", type=int, default=8, help="iterations a new critic learns alone")
+    ap.add_argument("--tactics", type=json.loads, default={}, help="other weights for lobbies.TACTICS, as JSON")
     ap.add_argument("--entropy", type=float, default=0.002)
     ap.add_argument("--magnet", type=float, default=0.02, help="weight of KL(policy || average network)")
     ap.add_argument("--ema", type=float, default=0.995, help="the average network's decay per update")
@@ -174,41 +189,45 @@ def main():
     ap.add_argument("--threads", type=int, default=0)
     ap.add_argument("--groups", type=int, default=2, help="the games are split among so many groups, which take turns (play.Turns)")
     ap.add_argument("--seed", type=int, default=1)
-    args = ap.parse_args()
+    args = begin(ap)
+    TACTICS.update(args.tactics)
 
     run = Path(args.run)
-    (run / "pool").mkdir(parents=True, exist_ok=True)
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.cuda.set_per_process_memory_fraction(args.gpu_mem)
     L, text = tcarena.layout(), np.load(args.text)
     load = lambda p: torch.load(p, map_location="cuda", weights_only=False)  # noqa: E731
     new = lambda sd: net_of(sd, L, text).cuda()  # noqa: E731
     ckpt = run / "net.pt"
-    state = load(ckpt if ckpt.exists() else args.init)
+    state = load(ckpt)
     it = state.get("iteration", 0)
+    if args.iterations and it >= args.iterations:
+        raise SystemExit(f"{run} is at round {it}: nothing to do up to --iterations {args.iterations}")
+    print_to(run)
     ema, net = new(state["net"]).eval(), new(state.get("raw", state["net"]))
     old, ref = copy.deepcopy(ema).eval(), new(load(args.ref)["net"]).eval()
-    play_fn, ema_fn, old_fn, ref_fn = map(player, (net, ema, old, ref))
+    critic = None
+    if args.critic:
+        critic = (new(state["critic"]) if "critic" in state else critic_of(state["net"], L, text).cuda()).eval()
+    play_fn, ema_fn, old_fn, ref_fn = player(net, critic), *map(player, (ema, old, ref))
     train_fn, magnet_fn = compiled(net), compiled(ema)
+    critic_fn, heads_fn = (compiled(critic), compiled(Heads(net))) if critic else (None, None)
     if not list((run / "pool").glob("*.pt")):
         torch.save(ema.state_dict(), run / "pool" / "0.pt")
-    named = list(net.named_parameters())
-    muon = [p for n, p in named if p.ndim == 2 and n.startswith("blocks.")]
-    added = [p for n, p in named if n.startswith(ADDED)]
-    rest = [p for n, p in named if not (p.ndim == 2 and n.startswith("blocks.")) and not n.startswith(ADDED)]
     lr = state.get("lr", args.lr)
-    opts = [torch.optim.Muon(muon, lr=lr, weight_decay=0.01, adjust_lr_fn="match_rms_adamw"),
-            torch.optim.AdamW([{"params": rest}, {"params": added, "scale": args.added_lr}], lr=lr, weight_decay=0.01, fused=True)]
-    for o, s in zip(opts, state.get("opts", [])):
-        o.load_state_dict(s)
+    opts, critic_opts = optimizers(net, lr, ADDED, args.added_lr), optimizers(critic, args.critic_lr, ("known",), 10.0) if critic else []
+    for of, saved in ((opts, "opts"), (critic_opts, "critic_opts")):
+        for o, s in zip(of, state.get(saved, [])):
+            o.load_state_dict(s)
 
     UTILITY.copy_(UTILITY * (1 - args.win) + args.win * torch.tensor([1.0] + [-1.0] * 7))  # expected_utility's too
     exams = Exams(args.human, args.guides)
     kinds = arenas(exams.train, bend_of(args.human), exams.book, args.games, args.real_games, args.groups, args.real_seats, args.giants, args.gifts,
-                   args.starts, args.starts_top, args.lam, args.seed + 1000 * it, args.threads)
+                   args.starts, args.starts_top, args.starts_turns, args.lam, args.seed + 1000 * it, args.threads)
     for a in kinds["self"] + kinds["real"]:
         a.set_marks(TIER_TURNS)
         a.set_utility(UTILITY.tolist())
+        a.set_stray(args.stray)
     league = int(args.games // args.groups * args.league)
     groups = [[(a, league if name == "self" else 0) for name in kinds for a in kinds[name][j:j + 1]] for j in range(args.groups)]
     turns, rows, feed = Turns(groups, net, L), Rows(args.decisions + args.decisions // 16, L), Feed(args.micro, L)
@@ -233,30 +252,45 @@ def main():
         return {**out, "ref_place": round(float(mine.mean()), 3), "ref_se": round(float(mine.std() / len(mine) ** 0.5), 3),
                 **as_players(ema, args.human), "eval_s": round(time.perf_counter() - t)}
 
-    def losses(batch, tokens):
-        """The policy's loss (the first half of the rows), the value heads' (the rest) and their parts."""
+    def losses(batch, tokens, policy=True):
+        """The policy's loss (the first half of the rows), the value heads' (the rest) and their parts. With a critic
+        the values are its own business, and the network's are read off without moving what the policy stands on."""
         h = len(batch[0]) // 2
-        f, c, m, action, logp0, bias, adv, ret, place, dmg = batch
+        f, c, m, action, logp0, bias, adv, ret, place, dmg, stray = batch
+        foretold = lambda name, v, d: {  # noqa: E731
+            f"{name}vl": F.cross_entropy(v.float(), place[h:], label_smoothing=args.place_smoothing),
+            f"{name}tl": F.mse_loss(expected_utility(v.float()), ret[h:]), f"{name}dl": F.cross_entropy(d.float(), dmg[h:])}
+        weigh = lambda s, name: args.value * (s[f"{name}vl"] + s[f"{name}tl"]) + args.aux * s[f"{name}dl"]  # noqa: E731
+        loss, s = 0.0, {}
         with torch.autocast("cuda", torch.bfloat16):
-            logits, v, d = train_fn(f, c, tokens)
+            if critic:
+                _, v, d = critic_fn(f[h:], c[h:], tokens)
+                s.update(foretold("c", v, d))
+                loss = loss + weigh(s, "c")
+                if not policy:
+                    return loss, s
+                logits, (v, d) = train_fn(f[:h], c[:h], tokens)[0], heads_fn(f[h:], c[h:], tokens)
+            else:
+                logits, v, d = train_fn(f, c, tokens)
+                with torch.no_grad():  # how far the policy moved, over decisions like any other
+                    r = F.log_softmax((logits[h:].float() + bias[h:]).masked_fill(~m[h:], -1e9), -1).gather(1, action[h:, None]).squeeze(1) - logp0[h:]
+                    s["moved"] = ((r.exp() - 1 - r) * ~stray[h:]).mean()
+                logits, v, d = logits[:h], v[h:], d[h:]
             with torch.no_grad():
                 lm = magnet_fn(f[:h], c[:h], tokens)[0]
-        logits, bias, m, action, logp0, adv = (x[:h] for x in (logits, bias, m, action, logp0, adv))
+        bias, m, action, logp0, adv = (x[:h] for x in (bias, m, action, logp0, adv))
         lp, lpm = (F.log_softmax((x.float() + bias).masked_fill(~m, -1e9), -1) for x in (logits, lm))
         p, logp = lp.exp(), lp.gather(1, action[:, None]).squeeze(1)
-        v, d, place, ret, dmg = (x[h:] for x in (v, d, place, ret, dmg))
         ratio = (logp - logp0).exp()
-        s = {"pg": -torch.min(ratio * adv, ratio.clamp(1 - args.clip, 1 + args.clip) * adv).mean(),
-             "ent": -(p * lp.masked_fill(~m, 0)).sum(-1).mean(),
-             "mag": (p * (lp - lpm).masked_fill(~m, 0)).sum(-1).mean(),
-             "vl": F.cross_entropy(v.float(), place, label_smoothing=args.place_smoothing), "tl": F.mse_loss(expected_utility(v.float()), ret),
-             "dl": F.cross_entropy(d.float(), dmg), "kl": ((ratio - 1) - (logp - logp0)).mean(),
-             "clipped": ((ratio - 1).abs() > args.clip).float().mean()}
-        return s["pg"] - args.entropy * s["ent"] + args.magnet * s["mag"] + args.value * (s["vl"] + s["tl"]) + args.aux * s["dl"], s
+        s.update({"pg": -torch.min(ratio * adv, ratio.clamp(1 - args.clip, 1 + args.clip) * adv).mean(),
+                  "ent": -(p * lp.masked_fill(~m, 0)).sum(-1).mean(), "mag": (p * (lp - lpm).masked_fill(~m, 0)).sum(-1).mean(),
+                  **foretold("", v, d), "kl": ((ratio - 1) - (logp - logp0)).mean(), "clipped": ((ratio - 1).abs() > args.clip).float().mean()})
+        return loss + s["pg"] - args.entropy * s["ent"] + args.magnet * s["mag"] + weigh(s, ""), s
 
-    def learn(b):
-        """One pass over the decisions chosen; the mean of every part of the loss at each step."""
-        order = np.argsort(-np.abs(b.of["adv"]))[:max(args.batch, int(b.n * args.keep) // args.batch * args.batch)]
+    def learn(b, policy=True):
+        """One pass over the decisions chosen; the mean of every part of the loss at each step. `policy`: or only the critic learns."""
+        doubt = 1 - np.exp(b.of["logp"]) if args.doubt else 1  # what is sure to be done hardly moves the policy
+        order = np.argsort(-np.abs(b.of["adv"]) * doubt)[:max(args.batch, int(b.n * args.keep) // args.batch * args.batch)]
         np.random.shuffle(order)
         anyone = np.random.permutation(b.n)[:len(order)]  # for the value heads
         half, parts, acc = args.micro // 2, [], defaultdict(list)
@@ -270,25 +304,29 @@ def main():
             for g in o.param_groups:
                 g["lr"] = lr * g.get("scale", 1.0)
         for k, (idx, batch) in enumerate(zip(parts, feed(b, parts))):
-            loss, stats = losses(batch, tokens_for(b.tokens[idx].max()))
+            loss, stats = losses(batch, tokens_for(b.tokens[idx].max()), policy)
             (loss / each).backward()
             for name, x in stats.items():
                 acc[name].append(x.detach())
             if (k + 1) % each == 0:
-                acc["gnorm"].append(torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0).detach())
-                for o in opts:
+                if policy:
+                    acc["gnorm"].append(torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0).detach())
+                if critic:
+                    torch.nn.utils.clip_grad_norm_(critic.parameters(), 1.0)
+                for o in [*(opts if policy else ()), *critic_opts]:
                     o.step()
                     o.zero_grad(set_to_none=True)
-                with torch.no_grad():
-                    torch._foreach_lerp_(list(ema.parameters()), list(net.parameters()), 1 - args.ema)
+                if policy:
+                    with torch.no_grad():
+                        torch._foreach_lerp_(list(ema.parameters()), list(net.parameters()), 1 - args.ema)
         net.eval()
         acc = {k: torch.stack(x).float().cpu().numpy() for k, x in acc.items()}
-        return acc, float(acc["kl"][-4 * each:].mean())
+        return acc, float(acc["kl" if critic else "moved"][-4 * each:].mean()) if policy else 0.0
 
     if it == 0 and not log.tell():  # not again when a run starts over before its first save
         write({"iteration": 0, "args": vars(args), **evaluation()})
         torch.cuda.empty_cache()  # what one phase cached is no use to the next, and --gpu-mem may be tight
-    t_start, decisions, opponent = time.time(), state.get("decisions", 0), None
+    t_start, decisions, opponent, lessons = time.time(), state.get("decisions", 0), None, 0
     net.eval()
     while not args.iterations or it < args.iterations:
         if opponent is None or it % 5 == 0:
@@ -302,8 +340,14 @@ def main():
         turns.settle()  # the samples are in
         t1 = time.perf_counter()
         torch.cuda.empty_cache()
-        b = Batch(rows, net, args.lam)
+        b = Batch(rows, net)
         tick("batch", t1)
+        if critic and lessons < args.critic_first and "critic" not in state:  # the policy is not to follow one that knows nothing yet
+            lessons += 1
+            acc, _ = learn(b, policy=False)
+            print(json.dumps({"critic": lessons, **{k: round(float(x.mean()), 4) for k, x in acc.items()}, "explained": explained(b)}), flush=True)
+            torch.cuda.empty_cache()
+            continue
         acc, kl_end = learn(b)
         t2 = time.perf_counter()
         torch.cuda.empty_cache()
@@ -312,7 +356,7 @@ def main():
         rec = {"iteration": it, "decisions": decisions, "time": round(time.time() - t_start), "n": b.n,
                "dec_per_s": round(b.n / (t2 - t0)), "play_s": round(t1 - t0, 1), "train_s": round(t2 - t1, 1), "lr": lr,
                **{k: round(float(x.mean()), 4) for k, x in acc.items()}, "kl_end": round(kl_end, 5),
-               "explained": round(1 - float(np.var(b.of["ret"] - b.value) / np.var(b.of["ret"])), 3),
+               "explained": explained(b),
                "spent": {k: round(x, 1) for k, x in SPENT.items()}}
         for name, of in kinds.items():
             mine = 4 if name == "self" else 8 - args.real_seats
@@ -327,7 +371,8 @@ def main():
             torch.save(ema.state_dict(), run / "pool" / f"{it}.pt")
         if it % args.eval_every == 0 or it % args.save_every == 0:  # before the evaluation: a crash there costs nothing
             tmp = run / "net.tmp"
-            torch.save({"net": ema.state_dict(), "raw": net.state_dict(), "opts": [o.state_dict() for o in opts], "lr": lr,
+            told = {"critic": critic.state_dict(), "critic_opts": [o.state_dict() for o in critic_opts]} if critic else {}
+            torch.save({"net": ema.state_dict(), "raw": net.state_dict(), "opts": [o.state_dict() for o in opts], **told, "lr": lr,
                         "iteration": it, "decisions": decisions, "args": vars(args)}, tmp)
             tmp.replace(ckpt)
         if it % args.eval_every == 0:

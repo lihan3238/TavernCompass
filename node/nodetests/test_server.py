@@ -9,12 +9,14 @@ import importlib.util
 import io
 import json
 import socket
+import sqlite3
 import threading
 import time
 import os
 import sys
 import tempfile
 import unittest
+from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -173,7 +175,7 @@ class NodeTest(LowWork):
                 r = self.client.get(f"/api/v2/release/{name}")
                 self.assertEqual(r.content, data)
                 self.assertEqual(r.headers["cache-control"],  # a zip's name has the version: it never changes
-                                 "public, max-age=300" if name == "latest.json" else self.app.FOREVER)
+                                 self.app.MANIFEST if name == "latest.json" else self.app.FOREVER)
             (self.app.mirror.dir / "TavernCompass-20261217.0100.zip").unlink()  # mirrored before there was one
             self.assertEqual(self.app.mirror.refresh(), "20261217.0100")
             upstream = release("20261218.0100")
@@ -182,6 +184,39 @@ class NodeTest(LowWork):
                          ["TavernCompass-20261218.0100-update.zip", "TavernCompass-20261218.0100.zip", "latest.json"])
         self.assertEqual(self.client.get("/api/v2/release/TavernCompass-20261217.0100.zip").status_code, 404)
         self.assertEqual(self.client.get("/api/v2/release/app.py").status_code, 404)
+
+    def test_version_checks(self):
+        """Overlays asking for the newest release are counted by day and version, nobody else is."""
+        from taverncompass import update
+        db, today = self.app.db, date.today()
+        manifest = Path(self.app.DB_PATH).parent / "manifest.json"
+        manifest.write_text("{}")
+
+        def ask(agent, name="latest.json"):
+            self.assertEqual(self.client.get(f"/api/v2/release/{name}", headers={"User-Agent": agent}).status_code, 200)
+        with mock.patch.object(self.app.mirror, "file", lambda name: manifest), running(self.app.app) as port:
+            update.fetch(f"http://127.0.0.1:{port}/api/v2/release/latest.json", 100, "20261224.1942")  # as the overlay asks
+            ask("TavernCompass/20261224.1942")
+            ask("TavernCompass/20261223.1125")
+            ask("TavernCompass/0")  # a source download
+            ask("TavernCompass/20261224.1942", "TavernCompass-20261224.1942.zip")  # the download that follows
+            for agent in ("TavernCompass/2", "TavernCompass/node", "Mozilla/5.0", "TavernCompass/20261224.1942 x"):
+                ask(agent)
+            day = today.isoformat()
+            counted = [(day, "20261224.1942", 2), (day, "20261223.1125", 1), (day, "0", 1)]
+            self.assertEqual(db.version_checks(1), counted)
+            with mock.patch.object(db, "count_check", side_effect=sqlite3.OperationalError("database is locked")):
+                ask("TavernCompass/20261224.1942")  # served all the same
+        with mock.patch("compassnode.db.DAY_VERSIONS", 3):
+            db.count_check("20990101.0000")  # made up, one too many
+            db.count_check("0")
+        self.assertEqual(db.version_checks(1), counted[:2] + [(day, "0", 2)])
+        db.count_check("20261218.1717", today - timedelta(days=1))
+        db.count_check("20261218.1717", today - timedelta(days=200))
+        self.assertEqual(len(db.version_checks(1)), 3)
+        self.assertEqual(db.version_checks(2)[-1], ((today - timedelta(days=1)).isoformat(), "20261218.1717", 1))
+        db.prune()
+        self.assertEqual(len(db.version_checks(365)), 4)
 
     def test_cache_headers(self):
         """Public reads may be kept FRESH seconds by browsers and CDNs; what depends on the visitor

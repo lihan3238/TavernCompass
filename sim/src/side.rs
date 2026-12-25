@@ -227,10 +227,10 @@ const POWER_DATA: [(&str, fn(&mut HeroPowerState, &[i32])); 1] = [("BG22_HERO_30
 const AIMED: [(&str, &str); 1] = [("BG25_HERO_103p", "BG25_HERO_103pe")];
 
 /// What lasts this game or waits for the next turn without a number of its own (game.PLAYER_EFFECTS).
-const LASTING: [&str; 3] = ["BG34_Treasure_609", "BG34_Treasure_900", "BG34_Treasure_917"];
-const OVERCONFIDENCE: &str = "BG28_884";
+pub const LASTING: [&str; 3] = ["BG34_Treasure_609", "BG34_Treasure_900", "BG34_Treasure_917"];
+pub const OVERCONFIDENCE: &str = "BG28_884";
 /// "After the Tavern is Refreshed this game, give a random minion in it +n/+n": the cards that add to it.
-const REFRESH_GAINS: [(&str, i32); 2] = [("BG34_865", 10), ("BG34_856", 6)];
+pub const REFRESH_GAINS: [(&str, i32); 2] = [("BG34_865", 10), ("BG34_856", 6)];
 
 /// Dancin' Deryl's power and the enchantment of each hat it gave.
 const HATS: (&str, &str) = ("TB_BaconShop_HP_042", "TB_BaconShop_HP_042e");
@@ -348,7 +348,7 @@ fn power_counter(g: &mut Game, p: usize, card: CardId, data: &[i32]) {
 
 /// Enchantments that are "At the end of your turn, gain +a/+h" with their sum so far as numbers, and
 /// the spell that gives them (2026-12-23: left out, Dragons lost all their end of turn growth).
-const GAINS: [(&str, &str); 2] = [("BG37_311e", "BG37_311"), ("BG28_814e", "BG28_814")];
+pub const GAINS: [(&str, &str); 2] = [("BG37_311e", "BG37_311"), ("BG28_814e", "BG28_814")];
 
 /// The minion `m` describes, for player `p`'s `place` (Board also for one summoned in combat).
 pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, place: Place, unknown: &mut Vec<String>, unmatched: &mut Vec<String>) -> Option<Minion> {

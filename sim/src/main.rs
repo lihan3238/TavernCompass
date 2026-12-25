@@ -36,6 +36,7 @@ use serde_json::{Value, json};
 
 mod advise;
 mod comp;
+mod grown;
 mod net;
 mod plan;
 mod recruit;
@@ -159,7 +160,7 @@ fn answer(req: Request) -> Value {
 fn layout() -> Value {
     use hsbg_engine::actions::{N_ACTIONS, N_BOARD, N_CHOICE, N_HAND, N_POWERS, N_SHOP};
     use hsbg_engine::obs::*;
-    json!({"OBS_FLOATS": comp::NET_FLOATS, "OBS_CARDS": comp::NET_CARDS, "GOAL_G": comp::GOAL_G, "GOAL_C": comp::GOAL_C, "N_GIFT": comp::N_GIFT, "N_ACTIONS": N_ACTIONS, "GLOBAL_F": GLOBAL_F,
+    json!({"OBS_FLOATS": comp::NET_FLOATS, "OBS_CARDS": comp::NET_CARDS, "GOAL_G": comp::GOAL_G, "GOAL_C": comp::GOAL_C, "N_GIFT": comp::N_GIFT, "GROWN_F": grown::GROWN_F, "TALLY_F": grown::TALLY_F, "N_ACTIONS": N_ACTIONS, "GLOBAL_F": GLOBAL_F,
            "N_QUESTS": N_QUESTS, "QUEST_F": QUEST_F, "PENDING_KINDS": PENDING_KINDS, "MINION_F": MINION_F,
            "ITEM_F": ITEM_F, "OPP_F": OPP_F, "N_OPP": N_OPP, "N_BOARD": N_BOARD, "N_HAND": N_HAND, "N_SHOP": N_SHOP,
            "N_CHOICE": N_CHOICE, "N_POWERS": N_POWERS, "N_SECRETS": N_SECRETS,

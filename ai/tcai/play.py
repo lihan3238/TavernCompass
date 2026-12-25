@@ -63,18 +63,21 @@ class Answer(torch.nn.Module):
     place is. All in one graph once compiled: every operation outside one costs the graphics card's driver
     some 15 us under WSL, whatever its size."""
 
-    def __init__(self, net):
+    def __init__(self, net, critic):
         super().__init__()
-        self.net = net
+        self.net, self.critic = net, critic
 
     def forward(self, floats, cards, tokens):
-        logits, v, _ = self.net(finite(floats), cards.long(), tokens)
+        floats = finite(floats)
+        logits, v, _ = self.net(floats, cards.long(), tokens)
+        if self.critic:
+            v = self.critic(floats, cards.long(), tokens)[1]
         return logits.float(), F.softmax(v.float(), -1)
 
 
-def player(net):
-    """`net`, compiled to play."""
-    return compiled(Answer(net), mode="reduce-overhead")
+def player(net, critic=None):
+    """`net`, compiled to play; the places are `critic`'s if there is one."""
+    return compiled(Answer(net, critic), mode="reduce-overhead")
 
 
 class Group:
@@ -199,7 +202,7 @@ class Rows:
 
     def __init__(self, room, L):
         self.n, self.arenas = 0, {}
-        one = {"action": np.uint8, "logp": np.float32, "value": np.float32, "ret": np.float32, "place": np.uint8, "damage": np.uint8,
+        one = {"action": np.uint8, "logp": np.float32, "value": np.float32, "ret": np.float32, "place": np.uint8, "damage": np.uint8, "stray": np.uint8,
                "turn": np.uint16, "seat": np.uint8, "game": np.uint32, "arena": np.uint8}
         self.at = {"floats": np.empty((room, L["OBS_FLOATS"]), np.float16), "cards": np.empty((room, L["OBS_CARDS"]), np.int16),
                    "mask": np.empty((room, L["N_ACTIONS"]), bool), "bias": np.empty((room, L["N_ACTIONS"]), np.float16),

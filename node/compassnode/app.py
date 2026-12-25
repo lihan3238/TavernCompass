@@ -12,13 +12,15 @@ address or player name is stored.
 
 Every response says how long caches may keep it (CachePolicy), so a CDN in front of a node can
 answer most reads: public reads for a minute, hashed assets and release zips for good, nothing
-that depends on the visitor or changes anything.
+that depends on the visitor or changes anything, nor the release manifest (requests are counted).
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import os
+import re
+import sqlite3
 import sys
 import threading
 import time
@@ -61,6 +63,8 @@ STATIC = Path(__file__).parent / "static"  # the built web app (node/web)
 SHORT = f"public, max-age={FRESH}"
 FOREVER = "public, max-age=31536000, immutable"
 PRIVATE = "private, no-cache"  # depends on the visitor's cookie: never kept for others
+MANIFEST = "private, max-age=300"  # not by CDNs: api_release counts who asks
+OVERLAY = re.compile(r"TavernCompass/(0|\d{8}\.\d{4})")  # the User-Agent of taverncompass.update.fetch
 
 
 class CachePolicy:
@@ -220,14 +224,20 @@ async def api_announce(request: Request):
 
 
 @app.get("/api/v2/release/{name}")
-def api_release(name: str):
+def api_release(name: str, request: Request):
     """The overlay's newest release, mirrored (release.py): latest.json and the zips it names (their
-    names carry the version, so they never change)."""
+    names carry the version, so they never change). An overlay that asks for latest.json says its own
+    version: counted by day, with nothing about who asked."""
     path = mirror.file(name)
     if path is None:
         raise HTTPException(404)
     if name == "latest.json":
-        return FileResponse(path, media_type="application/json", headers={"Cache-Control": "public, max-age=300"})
+        if m := OVERLAY.fullmatch(request.headers.get("user-agent", "")):
+            try:
+                db.count_check(m[1])
+            except sqlite3.Error:  # a busy or full database must not keep an update back
+                pass
+        return FileResponse(path, media_type="application/json", headers={"Cache-Control": MANIFEST})
     return FileResponse(path, media_type="application/zip", headers={"Cache-Control": FOREVER})
 
 

@@ -8,7 +8,8 @@
 - start: it takes over a held-out player's side of a turn from 5 to 10 and plays at a player's pace, by no guide.
 
 Two networks meet the same lobbies under one seed. 2048 games tell places 0.022 apart by one standard error,
-four seeds of them 0.011: what is smaller is luck. A training run sits all three every few iterations (tcai.ppo).
+four seeds of them 0.011: what is smaller is luck. Each plays with the bonuses it was trained with
+(tcai.ppo --tactics; those of lobbies.TACTICS otherwise). A training run sits all three every few iterations (tcai.ppo).
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ import torch
 import torch.nn.functional as F
 
 import tcarena
-from .lobbies import LIVE_RULES, REAL_MIN, TACTICS, bend_of, book_of, carried_on, met, real_boards, with_giants
+from .lobbies import LIVE_RULES, REAL_MIN, TACTICS, bend_of, book_of, carried_on, met, on_turns, real_boards, with_giants
 from .model import net_of
 from .play import finish, finite, player
 
@@ -46,7 +47,7 @@ class Exams:
         a.set_book(*(("[]", self.book[1]) if kind == "start" else self.book))
         a.set_tactics(**TACTICS)
         if kind == "start":
-            a.set_starts(self.held, 1.0)
+            a.set_starts(on_turns(self.held, 5, 10), 1.0)
         return a
 
     def sit(self, net, fn, L, kinds, seeds, games, threads=0):
@@ -116,9 +117,11 @@ def main():
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.cuda.set_per_process_memory_fraction(args.gpu_mem)
     L, exams, text = tcarena.layout(), Exams(args.human, args.guides), np.load(args.text)
-    first = {}
+    first, live = {}, dict(TACTICS)
     for path in args.nets:
-        net, t = net_of(torch.load(path, map_location="cpu", weights_only=False)["net"], L, text).cuda().eval(), time.time()
+        state, t = torch.load(path, map_location="cpu", weights_only=False), time.time()
+        net = net_of(state["net"], L, text).cuda().eval()
+        TACTICS.update({**live, **state.get("args", {}).get("tactics", {})})
         for kind in args.kinds:  # the seeds of a kind at once: more at a time only take more memory
             got = exams.sit(net, player(net), L, [kind], args.seeds, args.games, args.threads)[kind]
             out = summary([p for p, _ in got.values()], [m for _, m in got.values()])

@@ -169,7 +169,7 @@ python -m compassnode load 社区.jsonl.gz
 | `POST /api/v2/items` | `{"items": [...]}`（最多 100 个）→ `{"new", "known", "refused", "invalid", "errors"}`。同一地址每天最多 5000 条，按地址计数只在内存里 |
 | `GET /api/v2/stats/heroes` | 英雄统计（格式见下文），给不存整个集合的客户端 |
 | `GET /api/v2/guides` | 没被淘汰的攻略（`status` 为 `active`，见 [comp-rating.md](comp-rating.md)），好的在前，带评级和全文 |
-| `GET /api/v2/release/latest.json`、`GET /api/v2/release/<文件>` | 浮窗最新发布的镜像：签名的清单和它指的两个压缩包（已装浮窗用的更新包，新玩家下载的带 Python 运行环境的完整包），节点每小时从 GitHub 取一次。浮窗先问节点再问 GitHub，自己核对签名和哈希，所以节点只能不给某个版本，改不了它。没有镜像时是 404 |
+| `GET /api/v2/release/latest.json`、`GET /api/v2/release/<文件>` | 浮窗最新发布的镜像：签名的清单和它指的两个压缩包（已装浮窗用的更新包，新玩家下载的带 Python 运行环境的完整包），节点每小时从 GitHub 取一次。浮窗先问节点再问 GitHub，自己核对签名和哈希，所以节点只能不给某个版本，改不了它。没有镜像时是 404。浮窗取 `latest.json` 时在 `User-Agent` 里写自己的版本（`TavernCompass/20261224.1942`），节点按天累计各版本来查的次数（见“管理与信任”的隐私一条） |
 | `POST /api/v2/check` | 网页发布表单的实时核对：`{"text", "author", "license"}` → 解析结果、对不上的名字、完整度 |
 
 浮窗不用 `stats/heroes` 和 `guides` 这两个接口：它用自己的集合计算英雄统计和攻略排名，所以不必相信任何一个节点算的数。
@@ -183,7 +183,7 @@ python -m compassnode load 社区.jsonl.gz
 | `GET` 的公开读取（`node`、`buckets`、`stats/*`、`guides`、`web/*`、页面外壳），状态 200 | `public, max-age=60` |
 | `GET /api/v2/web/guides/{id}`（带这位访问者赞没赞过） | `private, no-cache` |
 | `/_app/immutable/*`、`GET /api/v2/release/<压缩包>`（文件名里有哈希或版本号） | `public, max-age=31536000, immutable` |
-| `GET /api/v2/release/latest.json` | `public, max-age=300` |
+| `GET /api/v2/release/latest.json`（CDN 不缓存，节点要数各版本来查的次数） | `private, max-age=300` |
 | 所有 `POST`、出错的响应 | `no-store` |
 
 晚一分钟不影响同步结果：拿到旧的桶列表时，拉取方会多取一次编号或者晚一轮发现变化，但条目只增不改，下一轮总能补齐。节点自己算统计和排名也一样：数据在变时，英雄统计、桶列表最多 60 秒重算一次，攻略排名和卡牌统计最多 10 分钟，在后台重算，期间照旧返回上一份；本站网页上发布和点赞立即生效，站长在命令行里下架和屏蔽最迟一分钟生效。
@@ -241,7 +241,7 @@ python -m compassnode load 社区.jsonl.gz
 
 - **管理只管自己那份。** 节点站长可以下架攻略（`hide`）、屏蔽一把钥匙（`block`），浮窗用户将来也可以。这只影响本机的集合和网页，被下架或屏蔽的条目不再从这里传出去，但别处的副本不受影响。
 - **签名防的是篡改，不是编造。** 钥匙谁都能生成，所以签名只能证明“条目没被改过”，不能证明“这局真的打过”。同一大厅几个上传者的记录可以互相核对（名次、英雄），这是以后要做的（AGENTS.md 待做的“对局可信度”）。发现某个节点在灌假数据，用 `python -m compassnode forget URL` 停止关注它，并删掉最先从它那里来的条目。
-- **隐私**：节点不存 IP 地址，也不开访问日志；只在内存里按“日期 + 地址”的哈希计数，用来限制每天的提交量。
+- **隐私**：节点不存 IP 地址，也不开访问日志；只在内存里按“日期 + 地址”的哈希计数，用来限制每天的提交量。浮窗来查更新时，只存“日期、浮窗版本、次数”，不存是谁查的，保留 180 天，只给站长看（`python -m compassnode versions`）；这是检查的次数，不是人数。
 
 ## 已知不足
 

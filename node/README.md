@@ -56,7 +56,7 @@ COMPASSNODE_DB=/path/compassnode.sqlite PYTHONPATH=.:node node/.venv/bin/uvicorn
 
 ### 放在 CDN 后面
 
-每个响应都写了 `Cache-Control`（见 [protocol.md](../docs/protocol.md) 的“缓存”）：公开的读取 60 秒，带哈希的网页文件和浮窗压缩包永久，按访问者变的和 `POST` 不缓存。Cloudflare 默认不缓存 JSON 和网页，要加一条缓存规则（Caching → Cache Rules）：
+每个响应都写了 `Cache-Control`（见 [protocol.md](../docs/protocol.md) 的“缓存”）：公开的读取 60 秒，带哈希的网页文件和浮窗压缩包永久，按访问者变的、浮窗的更新清单和 `POST` 不缓存。Cloudflare 默认不缓存 JSON 和网页，要加一条缓存规则（Caching → Cache Rules）：
 
 - 条件：主机名是本站，请求方法是 `GET`，路径以 `/api/v2/` 开头，或者是网页的路径（`/`、`/guides`、`/cards`、`/nodes` 及其下的路径）；
 - 动作：Eligible for cache；Edge TTL 选 “Use cache-control header if present, bypass cache if not”，Browser TTL 选 “Respect origin TTL”（都按源站的头）。
@@ -70,6 +70,7 @@ docker exec compassnode python -m compassnode show c7493a3f771d  # 恢复（下�
 docker exec compassnode python -m compassnode block <公钥>        # 屏蔽一把钥匙签的所有条目
 docker exec compassnode python -m compassnode unblock <公钥>      # 取消屏蔽
 docker exec compassnode python -m compassnode peers              # 关注的社区站和同步状态
+docker exec compassnode python -m compassnode versions           # 近 14 天各版本浮窗来查更新的次数（不是人数；日期按容器的时区，默认 UTC）
 docker exec compassnode python -m compassnode pull https://某社区站  # 关注并马上复制
 docker exec compassnode python -m compassnode forget https://某社区站 # 停止关注，并删掉最先从它来的条目
 docker exec compassnode python -m compassnode export /data/all.jsonl.gz  # 导出数据包

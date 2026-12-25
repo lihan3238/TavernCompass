@@ -9,6 +9,8 @@
   python -m compassnode peers                    nodes this one copies from
   python -m compassnode pull URL                 copy what that node has (and keep following it)
   python -m compassnode forget URL               stop following it and drop what came only from it
+  python -m compassnode versions                 overlay versions that asked for updates in the last 14
+                                                 days: day, version, times (checks, not players)
   python -m compassnode export FILE              write every item to a bundle (.jsonl or .jsonl.gz)
   python -m compassnode load FILE                add the items of a bundle
 """
@@ -38,6 +40,9 @@ def main(argv):
     elif cmd == "peers" and not args:
         for p in db.peers():
             print(p["url"], p["checked"] or "-", p["error"] or "ok", sep="\t")
+    elif cmd == "versions" and not args:
+        for row in db.version_checks(14):
+            print(*row, sep="\t")
     elif cmd == "pull" and len(args) == 1:
         print(dict(sync_with(db, args[0])))
     elif cmd == "forget" and len(args) == 1:

@@ -26,6 +26,8 @@ use hsbg_engine::cards::{CardId, db};
 use hsbg_engine::state::{Item, Minion, Pending};
 use serde_json::Value;
 
+use crate::grown;
+
 /// The bias of a core card, in logits (the policy's two best actions lie about 5 apart). Played by
 /// the policy in lobbies with the comp's tribes, four seats following against four free (64
 /// games a point, l11 at 253000), three players' comps and one of the network's favourite cards:
@@ -56,7 +58,8 @@ pub struct Comp {
 /// it plays by (board, hand, shop, choice options), how many normal copies of each are owned (the
 /// same cards; a third makes a triple), then `GOAL_G` numbers, the comp's (6) and the tavern's
 /// (`tavern`); and the comp's core cards not owned yet, then what is attached to each of the same
-/// cards (its Dark Gifts, magnetized cards; the engine's observation only counts them).
+/// cards (its Dark Gifts, magnetized cards; the engine's observation only counts them). Then what has
+/// grown (grown.rs).
 pub const GOAL_G: usize = 6 + TAVERN_G;
 const TAVERN_G: usize = 11;
 const N_OWN: usize = N_BOARD + N_HAND + N_SHOP + N_CHOICE;
@@ -64,21 +67,22 @@ pub const GOAL_F: usize = 2 * N_OWN + GOAL_G;
 pub const GOAL_C: usize = 8;
 /// Attachments seen of each card.
 pub const N_GIFT: usize = 2;
-/// The network's observation: the engine's and the goal's.
-pub const NET_FLOATS: usize = hsbg_engine::obs::OBS_FLOATS + GOAL_F;
+/// The network's observation: the engine's, the goal's and what has grown.
+pub const NET_FLOATS: usize = hsbg_engine::obs::OBS_FLOATS + GOAL_F + grown::ALL_F;
 pub const NET_CARDS: usize = hsbg_engine::obs::OBS_CARDS + GOAL_C + N_OWN * N_GIFT;
 
 /// What the network sees when seat `p` plays by `comp` (none: no worth, no comp).
 pub fn observe(g: &Game, p: usize, comp: Option<&Comp>) -> hsbg_engine::obs::Observation {
     let mut o = hsbg_engine::obs::observe(g, p);
     let (nf, nc) = (o.floats.len(), o.cards.len());
-    o.floats.resize(nf + GOAL_F, 0.0);
+    o.floats.resize(NET_FLOATS, 0.0);
+    grown::observe(g, p, &mut o.floats[nf + GOAL_F..]);
     o.cards.resize(nc + GOAL_C + N_OWN * N_GIFT, 0);
     // As the engine's observation names cards (obs.rs): 0 is no card.
     each_minion(g, p, |i, m| {
         m.attached.iter().take(N_GIFT).enumerate().for_each(|(k, x)| o.cards[nc + GOAL_C + i * N_GIFT + k] = x.idx() as i32 + 1);
     });
-    let (pl, turn, f) = (&g.players[p], g.turn, &mut o.floats[nf..]);
+    let (pl, turn, f) = (&g.players[p], g.turn, &mut o.floats[nf..nf + GOAL_F]);
     let (worth, f) = f.split_at_mut(N_OWN);
     let (copies, f) = f.split_at_mut(N_OWN);
     let missing: Vec<CardId> = comp.map_or(vec![], |c| c.missing(g, p).collect());

@@ -49,7 +49,7 @@ class Block(nn.Module):
 
 
 class Net(nn.Module):
-    def __init__(self, L: dict, d: int = 256, layers: int = 6, heads: int = 8, text=None):
+    def __init__(self, L: dict, d: int = 256, layers: int = 6, heads: int = 8, text=None, knows: bool = False):
         super().__init__()
         g_in = L["GLOBAL_F"] + L["N_QUESTS"] * L["QUEST_F"] + L["PENDING_KINDS"]
         self.card = nn.Embedding(L["N_CARDS"], d, padding_idx=0)
@@ -72,6 +72,16 @@ class Net(nn.Module):
         self.worth, self.copies = nn.Parameter(torch.zeros(d)), nn.Parameter(torch.zeros(d))
         for p in (self.goal.weight, self.goal.bias, self.goal_card.weight, self.gift.weight):
             nn.init.zeros_(p)
+        # What has grown (sim/src/grown.rs): the numbers on each own card now and how far they are from the printed
+        # ones, those the game keeps for the player, and how many turns ago each opponent's board was seen. Zero at first too.
+        self.grown, self.tally = nn.Linear(L["GROWN_F"], d, bias=False), nn.Linear(L["TALLY_F"], d, bias=False)
+        self.seen = nn.Parameter(torch.zeros(d))
+        nn.init.zeros_(self.grown.weight), nn.init.zeros_(self.tally.weight)
+        # A critic's: the boards the opponents are going to have (ai/arena privy). What the policy learns is measured
+        # against a network of its own that knows them (tcai.ppo); the one that plays never sees them.
+        self.knows, self.known = (L["NET_FLOATS"], nn.Linear(L["PRIVY_F"], d, bias=False)) if knows else (None, None)
+        if knows:
+            nn.init.zeros_(self.known.weight)
         self.slot = nn.Parameter(torch.randn(N_TOKENS, d) * 0.02)
         self.blocks = nn.ModuleList(Block(d, heads) for _ in range(layers))
         self.norm = nn.RMSNorm(d)
@@ -89,7 +99,8 @@ class Net(nn.Module):
         self.fs = {}
         for name, n in (("glob", g_in), ("board", 7 * L["MINION_F"]), ("hand", 10 * L["ITEM_F"]),
                         ("shop", 8 * L["ITEM_F"]), ("choice", 16 * L["ITEM_F"]), ("opp", 7 * L["OPP_F"]),
-                        ("opp_board", 49 * L["MINION_F"]), ("worth", 7 + 10 + 8 + 16), ("copies", 7 + 10 + 8 + 16), ("goal", L["GOAL_G"])):
+                        ("opp_board", 49 * L["MINION_F"]), ("worth", 7 + 10 + 8 + 16), ("copies", 7 + 10 + 8 + 16), ("goal", L["GOAL_G"]),
+                        ("grown", (7 + 10 + 8 + 16) * L["GROWN_F"]), ("tally", L["TALLY_F"]), ("seen", 7)):
             self.fs[name] = (f, f + n)
             f += n
         self.cs = {}
@@ -105,10 +116,8 @@ class Net(nn.Module):
         cat, ones = (torch.cat, torch.ones(len(cards), 2, dtype=torch.bool, device=cards.device)) if torch.is_tensor(cards) else (np.concatenate, np.ones((len(cards), 2), bool))
         return cat([ones, cards[:, self.cs["board"][0]:self.cs["choice"][1]] > 0, cards[:, self.cs["opp"][0]:self.cs["opp"][1]] > 0], 1)
 
-    def forward(self, floats, cards, tokens=N_TOKENS):
-        """floats [B, OBS_FLOATS], cards [B, OBS_CARDS] (long) -> policy logits [B, 245],
-        value logits [B, 8], damage logits [B, DAMAGE_BINS]. `tokens`: no row has more of them
-        present; the blocks work on that many (22 of the 50 are, on average)."""
+    def read(self, floats, cards, tokens=N_TOKENS):
+        """The tokens once read, [B, N_TOKENS, d] (zero where nothing is). `tokens`: no row has more of them; the blocks work on that many (22 of the 50 are, on average)."""
         B = floats.shape[0]
         x = symlog(floats)
         seg = lambda n: x[:, self.fs[n][0]:self.fs[n][1]]  # noqa: E731
@@ -117,7 +126,7 @@ class Net(nn.Module):
         emb = lambda i: F.embedding(i, table, padding_idx=0)  # noqa: E731
         player = self.glob(seg("glob")) + emb(cid("player")).sum(1)
         missing = (emb(cid("goal")) * (cid("goal") > 0).unsqueeze(-1)).sum(1)
-        player = player + self.goal(seg("goal")) + self.goal_card(missing)
+        player = player + self.goal(seg("goal")) + self.goal_card(missing) + self.tally(seg("tally"))
         owned = emb(cid("owned")).sum(1) + emb(cid("trinkets")).sum(1)
         board = self.minion(seg("board").view(B, 7, -1)) + emb(cid("board"))
         hand = self.item(seg("hand").view(B, 10, -1)) + emb(cid("hand"))
@@ -125,8 +134,11 @@ class Net(nn.Module):
         choice = self.item(seg("choice").view(B, 16, -1)) + emb(cid("choice"))
         ob = self.opp_board(seg("opp_board").view(B, 7, 7, -1)) + emb(cid("opp_board")).view(B, 7, 7, -1)
         ob_present = (cid("opp_board").view(B, 7, 7) > 0).unsqueeze(-1)
-        opp = self.opp(seg("opp").view(B, 7, -1)) + emb(cid("opp")) + (ob * ob_present).sum(2) / 7
+        opp = self.opp(seg("opp").view(B, 7, -1)) + emb(cid("opp")) + (ob * ob_present).sum(2) / 7 + seg("seen").unsqueeze(-1) * self.seen
+        if self.known is not None:
+            opp = opp + self.known(floats[:, self.knows:].view(B, 7, -1))
         own = torch.cat([board, hand, shop, choice], 1) + seg("worth").unsqueeze(-1) * self.worth + seg("copies").unsqueeze(-1) * self.copies
+        own = own + self.grown(seg("grown").view(B, own.shape[1], -1))
         on = cid("gift").view(B, own.shape[1], -1)
         own = own + self.gift((emb(on) * (on > 0).unsqueeze(-1)).sum(2))
         h = torch.cat([player[:, None], owned[:, None], own, opp], 1) + self.slot
@@ -140,6 +152,15 @@ class Net(nn.Module):
         h = self.norm(h)
         if tokens < N_TOKENS:
             h = h.new_zeros(B, N_TOKENS, h.shape[-1]).scatter(1, at, h)
+        return h
+
+    def forward(self, floats, cards, tokens=N_TOKENS):
+        """floats [B, NET_FLOATS or more], cards [B, OBS_CARDS] (long) -> policy logits [B, 245], value logits [B, 8],
+        damage logits [B, DAMAGE_BINS]."""
+        return self.answer(self.read(floats, cards, tokens))
+
+    def answer(self, h):
+        B = len(h)
         g, bd, hd, sh, ch = h[:, 0], h[:, 2:9], h[:, 9:19], h[:, 19:27], h[:, 27:43]
         ba = self.board_act(bd)
         logits = torch.cat([
@@ -149,16 +170,21 @@ class Net(nn.Module):
             self.choose(ch).squeeze(-1),
             self.play(hd).flatten(1),
             torch.einsum("bhd,bkd->bhk", self.mag_h(hd), self.mag_b(bd)).flatten(1) / hd.shape[-1] ** 0.5,
-            torch.zeros(B, 49, device=h.device, dtype=h.dtype),  # moves: never chosen
+            h.new_zeros(B, 49),  # moves: never chosen
         ], 1)
         return logits, self.value(g), self.damage(g)
 
 
 def net_of(sd, L, text):
     """The network of a checkpoint's weights, of whatever size."""
-    net = Net(L, d=sd["card.weight"].shape[1], layers=1 + max(int(k.split(".")[1]) for k in sd if k.startswith("blocks.")), text=text)
+    net = Net(L, d=sd["card.weight"].shape[1], layers=1 + max(int(k.split(".")[1]) for k in sd if k.startswith("blocks.")), text=text, knows="known.weight" in sd)
     net.load_state_dict(sd)
     return net
+
+
+def critic_of(sd, L, text):
+    """A critic that values positions as the network of these weights does, until it learns from what it knows."""
+    return net_of({**sd, "known.weight": torch.zeros(sd["card.weight"].shape[1], L["PRIVY_F"])}, L, text)
 
 
 def expected_utility(value_logits):

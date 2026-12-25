@@ -145,12 +145,19 @@ def book_of(folder):
     return json.dumps([dict(comp_request(c), tribes=c.tribes) for c in b.comps]), json.dumps(comp_request(None))
 
 
+def on_turns(lines, first, last):
+    """The boards of `lines` of the turns `first` to `last`."""
+    return "\n".join(x for x in lines.splitlines() if first <= json.loads(x)["turn"] <= last)
+
+
 def arenas(lines, bend, book, games=72, real_games=576, groups=2, real_seats=7, giants=0.0, gifts=0.2, starts=0.5, starts_top=0.5,
-           lam=0.99, seed=1, threads=0):
+           starts_turns=(5, 10), lam=0.99, seed=1, threads=0):
     """The lobbies a network learns in, one arena of each kind for every group: {"self": of networks alone,
     "real": the last `real_seats` seats follow players made of `lines` (`met`)}. `gifts`, `starts`: the shares of the
-    network's seats given tavern tiers for free, and going on from the strongest `starts_top` of real boards."""
-    opponents, sides, out = with_giants(met(lines, bend=bend), lines, lines, giants), stronger(lines, starts_top), {"self": [], "real": []}
+    network's seats given tavern tiers for free, and going on from the strongest `starts_top` of real boards of
+    `starts_turns`."""
+    opponents, out = with_giants(met(lines, bend=bend), lines, lines, giants), {"self": [], "real": []}
+    sides = stronger(on_turns(lines, *starts_turns), starts_top)
     for j in range(groups):
         for k, (name, n) in enumerate((("self", games // groups), ("real", real_games // groups))):
             if n:
