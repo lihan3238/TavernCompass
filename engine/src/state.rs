@@ -531,6 +531,10 @@ pub struct PlayerStats {
     pub gold_spent_total: i32,
     pub gold_spent_turn: i32,
     pub refreshes: i32,
+    /// Triples made this game (the leaderboard shows everybody's).
+    pub triples: i32,
+    /// Cards that came to the hand in the last combat.
+    pub combat_cards: i32,
     // "this game" type bonuses (applied to instances as `pbonus_*`)
     pub undead_atk: i32,
     /// Health your Undead have this game: only Butchering cast with a Tavern-spell bonus gives any

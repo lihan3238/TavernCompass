@@ -42,7 +42,7 @@ from .game import DRAG_SELL, FREEZE, REROLL, TECH_UP, Tracker
 from .logparse import REF_RE
 from .sim import side_input
 
-VERSION = 18
+VERSION = 19
 WHOLE = 9  # the first format whose states hold all that bears on a decision (before: no bonus of the Tavern's minions)
 OPTION_RE = re.compile(r"^option (\d+) type=\w+ mainEntity=(.*?) error=")
 SENT_RE = re.compile(r"^selectedOption=(\d+) selectedSubOption=(-?\d+) selectedTarget=(\d+) selectedPosition=(\d+)")

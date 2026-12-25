@@ -144,6 +144,7 @@ def write(found: list[games.Game], rules: str, out: Path, bgsim: Path) -> dict:
     kept = total["kept, checked"] + total["kept, not checkable"]
     summary = {"rules": rules, "games": len(found), "with decisions": len(now), "decisions": decisions, "kept": kept, "kept share": round(kept / max(decisions, 1), 3),
                "checked against the log": total["kept, checked"], "samples": total["samples"], "moves": total["moves"],
+               "games that gave none": sum(not v["samples"] for v in now.values()),
                "dropped": dict(sorted(((k[6:], n) for k, n in total.items() if k.startswith("drop: ")), key=lambda x: -x[1])),
                "kept by action": {k[:-6]: f"{n}/{n + total.get(k[:-6] + ': dropped', 0)}"
                                   for k, n in sorted(total.items()) if k.endswith(": kept")},

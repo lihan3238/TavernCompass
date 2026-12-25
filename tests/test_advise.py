@@ -311,6 +311,11 @@ class SessionAdviceTest(unittest.TestCase):
             self.assertEqual(len(w.asked), 1)
             s.feed(["\n"])
             self.assertEqual(len(w.asked), 1)  # nothing changed: not asked again
+            foe = next(o for o in s.tracker.game.opponents.values() if o.tier)
+            foe.tier += 1
+            s.feed(["\n"])
+            s._request_advice()
+            self.assertEqual(len(w.asked), 1)  # nor for an opponent's upgrade: the advice stays still
             w.done = (w.asked[0][0], ANSWER)
             s.tick()
             self.assertIn("建议 买 ", s.panel.text())

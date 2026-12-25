@@ -41,6 +41,11 @@ pub struct OppIn {
     pub dead: bool,
     #[serde(default)]
     pub place: u8,
+    /// Triples made, and the health the last combat cost it.
+    #[serde(default)]
+    pub triples: i32,
+    #[serde(default)]
+    pub lost: i32,
     /// The board we last fought, and the turn of that fight (0: never).
     #[serde(default)]
     pub board: Vec<MinionIn>,
@@ -146,6 +151,9 @@ pub struct Snapshot {
     /// The last combat: "W", "L", "T" or "".
     #[serde(default)]
     pub result: String,
+    /// The damage it did: to the opponent's hero, or (below 0) to ours.
+    #[serde(default)]
+    pub damage: i32,
     /// The last Tavern spell cast.
     #[serde(default)]
     pub last_spell: Option<String>,
@@ -384,6 +392,7 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
         pl.gold_next_turn = s.gold_next.max(0);
         pl.max_gold_bonus = (s.max_gold - refill_cap).max(0);
         (pl.stats.won_last, pl.stats.lost_last, pl.stats.tied_last) = (s.result == "W", s.result == "L", s.result == "T");
+        pl.stats.last_damage = s.damage;
         pl.stats.last_spell_cast = s.last_spell.as_deref().and_then(|c| db().find(c));
     }
     // The Tavern Elementals' bonus is in their logged stats too.
@@ -420,6 +429,7 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
         }
         pl.armor = o.armor.max(0);
         pl.tier = o.tier.clamp(1, 7);
+        (pl.stats.triples, pl.stats.last_damage) = (o.triples, -o.lost);
         pl.alive = !o.dead;
         if o.dead {
             pl.placement = o.place;

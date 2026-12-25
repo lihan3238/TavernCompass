@@ -284,7 +284,24 @@ const SLAB: &str = "BG34_950";
 /// The mark of a Winner's Bread on its minion, with what a won fight adds.
 const BREAD: (&str, &str) = ("BG36_883", "BG36_883e");
 /// "After the Tavern is Refreshed this game, give a random minion in it +n/+n": the cards that add to it.
-pub const REFRESH_GAINS: [(&str, i32); 2] = [("BG34_865", 10), ("BG34_856", 6)];
+/// The log has only their sum, read as the first two.
+pub const REFRESH_GAINS: [(&str, i32); 3] = [("BG34_865", 10), ("BG34_856", 6), ("BG34_444", 10)];
+/// The enchantments whose keyword leaves the minion at the start of the next turn: Temple Keeper's six, the
+/// Faceless Necromancer's, the Invocations', Reborn Rites'.
+const UNTIL_NEXT_TURN: [(&str, Kw); 12] = [
+    ("BG37_312e", Kw::WINDFURY),
+    ("BG37_312e2", Kw::REBORN),
+    ("BG37_312e3", Kw::TAUNT),
+    ("BG37_312e4", Kw::RESILIENT),
+    ("BG37_312e5", Kw::VENOMOUS),
+    ("BG37_312e6", Kw::DIVINE_SHIELD),
+    ("BG37_512e2", Kw::REBORN),
+    ("BG37_890e", Kw::DIVINE_SHIELD),
+    ("BG37_891e", Kw::TAUNT),
+    ("BG37_892e", Kw::REBORN),
+    ("BG37_893e", Kw::WINDFURY),
+    ("TB_BaconShop_HP_024e2", Kw::REBORN),
+];
 
 /// Dancin' Deryl's power and the enchantment of each hat it gave.
 const HATS: (&str, &str) = ("TB_BaconShop_HP_042", "TB_BaconShop_HP_042e");
@@ -564,6 +581,8 @@ pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, place: Place, unknown:
         kw = Kw((kw.0 & !Kw::WINDFURY.0) | Kw::MEGA_WINDFURY.0);
     }
     x.kw = kw;
+    let leaves = UNTIL_NEXT_TURN.iter().filter(|(e, _)| m.ench.iter().any(|x| x == e)).fold(0, |k, (_, f)| k | f.0);
+    x.temp_kw = Kw(leaves & kw.0 & !db().get(x.card).kw.0);
     // The tag counts the hits a Divine Shield still takes (Toreth's Blessing: 3).
     let hits = m.kw.get("DIVINE_SHIELD").map_or(0, |&n| n.clamp(0, 255) as u8);
     x.shield_hits = if kw.0 & Kw::DIVINE_SHIELD.0 != 0 { x.shield_hits.max(hits).max(1) } else { 0 };
@@ -664,6 +683,7 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
     st.spells_cast_turn = tag("430");
     st.tavern_spells_cast_turn = tag("5088");
     st.elementals_played_turn = tag("ELEMENTALS_TURN");
+    st.combat_cards = tag("COMBAT_CARDS");
     (st.beetle_atk, st.beetle_hp) = (tag("BEETLE_ATK"), tag("BEETLE_HP"));
     (st.eternal_knight_deaths, st.knight_bonus) = (tag("KNIGHTS"), tag("KNIGHT_BONUS"));
     st.tavern_race = Races::NAMES

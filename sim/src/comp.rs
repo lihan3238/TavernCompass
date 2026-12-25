@@ -20,6 +20,8 @@
 //! judges the placement, so a search leaves the comp where following it costs more than the bias
 //! is worth.
 
+use std::sync::LazyLock;
+
 use hsbg_engine::Game;
 use hsbg_engine::actions::{A_CANCEL, A_FREEZE, A_MOVE, Action, N_BOARD, N_CHOICE, N_HAND, N_SHOP};
 use hsbg_engine::cards::{CardId, db};
@@ -58,18 +60,21 @@ pub struct Comp {
 /// it plays by (board, hand, shop, choice options), how many normal copies of each are owned (the
 /// same cards; a third makes a triple), then `GOAL_G` numbers, the comp's (6) and the tavern's
 /// (`tavern`); and the comp's core cards not owned yet, then what is attached to each of the same
-/// cards (its Dark Gifts, magnetized cards; the engine's observation only counts them). Then what has
-/// grown (grown.rs).
+/// cards (its Dark Gifts, magnetized cards; the engine's observation only counts them), and the rest of
+/// what is attached to those on the board. Then what has grown (grown.rs).
 pub const GOAL_G: usize = 6 + TAVERN_G;
-const TAVERN_G: usize = 11;
+const TAVERN_G: usize = 13;
 const N_OWN: usize = N_BOARD + N_HAND + N_SHOP + N_CHOICE;
 pub const GOAL_F: usize = 2 * N_OWN + GOAL_G;
 pub const GOAL_C: usize = 8;
 /// Attachments seen of each card.
 pub const N_GIFT: usize = 2;
+/// More of them on the board, Deathrattles and Rallies got from others too: real boards had more than two on a
+/// minion in 13% of the positions, more than eight in 4% (2026-12-26).
+pub const N_MORE: usize = 10;
 /// The network's observation: the engine's, the goal's and what has grown.
 pub const NET_FLOATS: usize = hsbg_engine::obs::OBS_FLOATS + GOAL_F + grown::ALL_F;
-pub const NET_CARDS: usize = hsbg_engine::obs::OBS_CARDS + GOAL_C + N_OWN * N_GIFT;
+pub const NET_CARDS: usize = hsbg_engine::obs::OBS_CARDS + GOAL_C + N_OWN * N_GIFT + N_BOARD * N_MORE;
 
 /// What the network sees when seat `p` plays by `comp` (none: no worth, no comp).
 pub fn observe(g: &Game, p: usize, comp: Option<&Comp>) -> hsbg_engine::obs::Observation {
@@ -77,10 +82,15 @@ pub fn observe(g: &Game, p: usize, comp: Option<&Comp>) -> hsbg_engine::obs::Obs
     let (nf, nc) = (o.floats.len(), o.cards.len());
     o.floats.resize(NET_FLOATS, 0.0);
     grown::observe(g, p, &mut o.floats[nf + GOAL_F..]);
-    o.cards.resize(nc + GOAL_C + N_OWN * N_GIFT, 0);
+    o.cards.resize(NET_CARDS, 0);
     // As the engine's observation names cards (obs.rs): 0 is no card.
+    let on = &mut o.cards[nc + GOAL_C..];
     each_minion(g, p, |i, m| {
-        m.attached.iter().take(N_GIFT).enumerate().for_each(|(k, x)| o.cards[nc + GOAL_C + i * N_GIFT + k] = x.idx() as i32 + 1);
+        m.attached.iter().take(N_GIFT).enumerate().for_each(|(k, x)| on[i * N_GIFT + k] = x.idx() as i32 + 1);
+        if i < N_BOARD {
+            let more = m.attached.iter().skip(N_GIFT).chain(&m.gained_dr).chain(&m.temp_dr).chain(&m.gained_rally);
+            more.take(N_MORE).enumerate().for_each(|(k, x)| on[N_OWN * N_GIFT + i * N_MORE + k] = x.idx() as i32 + 1);
+        }
     });
     let (pl, turn, f) = (&g.players[p], g.turn, &mut o.floats[nf..nf + GOAL_F]);
     let (worth, f) = f.split_at_mut(N_OWN);
@@ -146,7 +156,9 @@ fn normal_copies(g: &Game, p: usize, c: CardId) -> usize {
 /// The chance that a refresh shows a missing core card, now and one tier up; missing core cards
 /// above this tier, and the tiers up to the nearest; the chance that it shows the third copy of a
 /// pair, now and one tier up; the chance of a card of the highest tier, now and one tier up;
-/// refreshes the gold pays for; gold left after levelling, and the cards it buys then.
+/// refreshes the gold pays for; gold left after levelling, and the cards it buys then. Then the places
+/// free in the hand once the turn ends, and the cards that may come before the next (`coming`): with no
+/// place left they are lost.
 fn tavern(g: &Game, p: usize, missing: &[CardId], f: &mut [f32]) {
     let pl = &g.players[p];
     let mut out: Vec<(CardId, u16)> = vec![];
@@ -199,7 +211,45 @@ fn tavern(g: &Game, p: usize, missing: &[CardId], f: &mut [f32]) {
         (pl.free_refreshes as i32 + pl.gold / g.refresh_price(p).max(1)) as f32,
         after as f32,
         (after.max(0) / g.minion_price(p).max(1)) as f32,
+        g.cfg.hand_size as f32 - (pl.hand.iter().filter(|h| !h.temporary).count() + pl.hand_queue.len()) as f32,
+        coming(pl) as f32,
     ]);
+}
+
+/// Cards that what the player has may bring to its hand between the end of this turn and the first action of the
+/// next: each source once, and a Spellcraft spell of each minion that has one.
+fn coming(pl: &hsbg_engine::state::Player) -> i32 {
+    let gives = |c: &CardId| BRINGS[c.idx()];
+    let of = |m: &Minion| {
+        let own = if m.mission_done { 0 } else { gives(&m.card) };
+        own + m.attached.iter().chain(&m.gained_dr).map(gives).sum::<i32>() + db().get(m.card).spellcraft.is_some() as i32
+    };
+    pl.board.iter().map(of).sum::<i32>() + pl.trinkets.iter().chain(&pl.rewards).chain(pl.powers.iter().map(|h| &h.card)).map(gives).sum::<i32>()
+}
+
+/// By card: how many cards its text gives at the end of the turn, in combat or as a turn starts.
+static BRINGS: LazyLock<Vec<i32>> = LazyLock::new(|| db().iter().map(|d| brings(&d.text)).collect());
+
+/// What such a sentence names. In the network's own games these were behind 95% of the cards that came in combat.
+const WHEN: [&str; 13] = [
+    "deathrattle", "avenge", "rally", "combat", "attack", "divine shield", "dies", " die", "deals ", "of your turn", "of each turn", "of every",
+    "next turn",
+];
+
+fn brings(text: &str) -> i32 {
+    let text = text.to_lowercase().replace('\n', " ");
+    let of = |s: &str| {
+        let mut words = s.split(' ').skip_while(|w| *w != "get").skip(1);
+        match (words.next().unwrap_or(""), words.next().unwrap_or("")) {
+            ("", _) => 0,
+            (n, what) if n.starts_with('+') || what.starts_with("gold") && what != "golden" => 0,
+            ("2" | "two", _) => 2,
+            ("3" | "three", _) => 3,
+            ("4" | "four", _) => 4,
+            _ => 1,
+        }
+    };
+    text.split(['.', '!']).filter(|s| WHEN.iter().any(|w| s.contains(w))).map(of).sum()
 }
 
 /// Whether seat `p` has the card (normal form), golden or not: on the board, in hand, or
@@ -397,6 +447,16 @@ mod tests {
         let mut f = vec![0.0; TAVERN_G];
         tavern(g, 0, missing, &mut f);
         f
+    }
+
+    #[test]
+    fn what_a_card_may_bring_is_told_by_its_text() {
+        let of = |id: &str| brings(&db().get(db().id(id)).text);
+        // Flying Monkey, golden: "Deathrattle: Get 4 ..."; Bot Launcher: a Mission of the combat gives two;
+        // Patient Scout only when it is sold.
+        assert_eq!((of("BG37_326"), of("BG37_326_G"), of("BG37_180"), of("BG24_715")), (2, 4, 2, 0));
+        assert_eq!(brings("After you sell a minion, get a Tavern Coin. Your minions attack twice."), 0);
+        assert_eq!(brings("At the start of your turn, get 2 Gold."), 0);
     }
 
     #[test]

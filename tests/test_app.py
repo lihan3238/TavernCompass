@@ -167,7 +167,8 @@ class ViewTest(unittest.TestCase):
         self.assertEqual(p.rows[0][1].style, "good")
         self.assertEqual(p.rows[1][1].style, "bad")
         self.assertEqual(p.rows[3][0].style, "dim")
-        self.assertEqual(hero.hero_offer(offer, {}).rows, [])  # no numbers: the game shows the names
+        p = hero.hero_offer(offer, {})  # no numbers: the game shows the names, and the panel says why it has none
+        self.assertEqual((p.rows, [c.text for c in p.footer]), ([], ["社区战绩还太少，分不出英雄强弱"]))
 
     def test_in_game_block(self):
         g = ev.BgGame(hero_name="玛维", turn=4, tier=1, placement=5)

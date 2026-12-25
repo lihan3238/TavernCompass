@@ -1136,6 +1136,8 @@ fn layout(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
         ("N_GIFT", comp::N_GIFT),
         ("GROWN_F", grown::GROWN_F),
         ("TALLY_F", grown::TALLY_F),
+        ("N_MORE", comp::N_MORE),
+        ("THEIRS_F", grown::THEIRS_F),
         ("N_ACTIONS", N_ACTIONS),
         ("GLOBAL_F", GLOBAL_F),
         ("N_QUESTS", N_QUESTS),

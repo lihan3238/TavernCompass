@@ -62,7 +62,7 @@ class TraceTest(unittest.TestCase):
         keep anew only when `trace.VERSION` goes up. Changed on purpose: raise it and put the new digest."""
         out = [trace.from_log(f) for f in sorted(TWO_GAMES.parent.glob("*.gz"))]
         digest = hashlib.sha256(json.dumps(out, sort_keys=True).encode()).hexdigest()[:16]
-        self.assertEqual((trace.VERSION, digest), (18, "aa469d5c3ce90e66"))
+        self.assertEqual((trace.VERSION, digest), (19, "584f3c9d426bb3bd"))
 
     def test_actions_the_game_refused(self):
         """Nothing at all changed: the card was let go. A minion moved to where it was, or a turn ended, is none."""

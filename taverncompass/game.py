@@ -287,6 +287,7 @@ class Tracker:
         self._elementals = 0  # Elementals played this game when the turn began
         self._frozen: list = []  # cards the last turn left frozen, not back in the Tavern yet
         self._kept: set = set()  # Tavern cards (entity ids) a Freeze kept from the turn before
+        self._came: set = set()  # cards (entity ids) that came to our hand in the last combat
         self._power_uses: Counter = Counter()  # Hero Power (entity id) -> uses this game
         self._log_day: datetime | None = None  # date of the log folder; lines only carry a time
         self._last_secs: int | None = None
@@ -472,7 +473,7 @@ class Tracker:
         self.other_mode = None
         self.turn_tag, self.screen_turn, self.screen_over = 0, None, False
         self._used_offers = 0
-        self._elementals, self._frozen, self._kept, self._power_uses = 0, [], set(), Counter()
+        self._elementals, self._frozen, self._kept, self._came, self._power_uses = 0, [], set(), set(), Counter()
         self.game = BgGame(game_seed=seed, game_type=value, build=game.info.get("BuildNumber", ""),
                            started_at=self.now(), anomaly_dbf=_dbf(ge, "BACON_GLOBAL_ANOMALY_DBID"),
                            deity_dbf=_dbf(ge, "BACON_GLOBAL_OLD_GOD_DBID"), spectated=self.spectating)
@@ -810,13 +811,16 @@ class Tracker:
             seen = bg.opponent_side(seat)
             opponents.append({"seat": seat, "hero": ev.base_hero_id(o.hero_card), "tier": o.tier, "armor": o.armor,
                               "health": o.health - o.armor if o.health is not None else None,
-                              "dead": o.dead_turn is not None, "place": o.place or 0,
+                              "dead": o.dead_turn is not None, "place": o.place or 0, "triples": o.triples,
+                              "lost": max(0, o.before - o.health) if None not in (o.before, o.health) else 0,
                               "board": seen[0]["minions"] if seen else [], "board_turn": seen[1] if seen else 0})
         last = bg.turns.get(bg.turn - 1)
         n = lambda tag: _num(pe, tag)  # noqa: E731
         me["player"].update({tag: n(tag) for tag in OWN_TAGS if n(tag)})
         if n(ELEMENTALS) > self._elementals:
             me["player"]["ELEMENTALS_TURN"] = n(ELEMENTALS) - self._elementals
+        if self._came:
+            me["player"]["COMBAT_CARDS"] = len(self._came)
         gift = {e.tag("ATTACHED"): (e.tag(SCRIPT_DATA[1]), _num(e, SCRIPT_DATA[0])) for e in game.in_play.values() if e.card_id in GIFTS}
         gifts = [gift.get(str(e.id)) if e.tag(LINKED, "0") != "0" else None for e in hand]
         spell = cards._table()[1].get(_dbf(pe, LAST_SPELL))
@@ -843,6 +847,7 @@ class Tracker:
                 "power_off": [i for i, e in enumerate(powers) if _power_off(e)],  # places in me's powers
                 "opponents": opponents, "next": bg.next_opponent,
                 "last": last.opponent if last else None, "result": last.result if last else "",
+                "damage": (last.dealt or 0) - last.taken if last else 0,
                 **({"last_spell": spell[0]} if spell else {})}
         if bg.deity_dbf and "ABERRATION" in bg.lobby_races:
             hit = cards._table()[1].get(bg.deity_dbf)
@@ -935,6 +940,9 @@ class Tracker:
         if pe is not None:
             rec.gold = _num(pe, "RESOURCES")
             rec.unspent = max(0, rec.gold + _num(pe, "TEMP_RESOURCES") - _num(pe, "RESOURCES_USED"))
+        self._came.clear()
+        for o in bg.opponents.values():
+            o.before = o.health
         rec.tier = bg.tier
         rec.opponent = bg.next_opponent
         o = bg.opponents.get(bg.next_opponent)
@@ -986,6 +994,9 @@ class Tracker:
                     and self._shop_phase(self.parser.game) and e.tag("CONTROLLER") != str(self.parser.game.local_player_id):
                 self._frozen.remove(e.card_id)
                 self._kept.add(e.id)
+            if zone == "HAND" and e.id not in self._minions and not self._shop_phase(self.parser.game) \
+                    and e.tag("CONTROLLER") == str(self.parser.game.local_player_id):
+                self._came.add(e.id)
             self._minions[e.id] = e
         elif self._minions.pop(e.id, None) is None:
             return

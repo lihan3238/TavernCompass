@@ -69,14 +69,17 @@ class Net(nn.Module):
         # (Dark Gifts). Zero at first: a network trained without them plays as before.
         self.goal, self.goal_card = nn.Linear(L["GOAL_G"], d), nn.Linear(d, d, bias=False)
         self.gift = nn.Linear(d, d, bias=False)
+        self.more = nn.Linear(d, d, bias=False)  # what else is attached to it on the board
         self.worth, self.copies = nn.Parameter(torch.zeros(d)), nn.Parameter(torch.zeros(d))
-        for p in (self.goal.weight, self.goal.bias, self.goal_card.weight, self.gift.weight):
+        for p in (self.goal.weight, self.goal.bias, self.goal_card.weight, self.gift.weight, self.more.weight):
             nn.init.zeros_(p)
         # What has grown (sim/src/grown.rs): the numbers on each own card now and how far they are from the printed
-        # ones, those the game keeps for the player, and how many turns ago each opponent's board was seen. Zero at first too.
+        # ones, those the game keeps for the player, how many turns ago each opponent's board was seen, and how it
+        # fares. Zero at first too.
         self.grown, self.tally = nn.Linear(L["GROWN_F"], d, bias=False), nn.Linear(L["TALLY_F"], d, bias=False)
         self.seen = nn.Parameter(torch.zeros(d))
-        nn.init.zeros_(self.grown.weight), nn.init.zeros_(self.tally.weight)
+        self.theirs = nn.Linear(L["THEIRS_F"], d, bias=False)
+        nn.init.zeros_(self.grown.weight), nn.init.zeros_(self.tally.weight), nn.init.zeros_(self.theirs.weight)
         # A critic's: the boards the opponents are going to have (ai/arena privy). What the policy learns is measured
         # against a network of its own that knows them (tcai.ppo); the one that plays never sees them.
         self.knows, self.known = (L["NET_FLOATS"], nn.Linear(L["PRIVY_F"], d, bias=False)) if knows else (None, None)
@@ -100,13 +103,13 @@ class Net(nn.Module):
         for name, n in (("glob", g_in), ("board", 7 * L["MINION_F"]), ("hand", 10 * L["ITEM_F"]),
                         ("shop", 8 * L["ITEM_F"]), ("choice", 16 * L["ITEM_F"]), ("opp", 7 * L["OPP_F"]),
                         ("opp_board", 49 * L["MINION_F"]), ("worth", 7 + 10 + 8 + 16), ("copies", 7 + 10 + 8 + 16), ("goal", L["GOAL_G"]),
-                        ("grown", (7 + 10 + 8 + 16) * L["GROWN_F"]), ("tally", L["TALLY_F"]), ("seen", 7)):
+                        ("grown", (7 + 10 + 8 + 16) * L["GROWN_F"]), ("tally", L["TALLY_F"]), ("seen", 7), ("theirs", 7 * L["THEIRS_F"])):
             self.fs[name] = (f, f + n)
             f += n
         self.cs = {}
         for name, n in (("player", 1 + L["N_POWERS"] + 2), ("owned", 3 * L["N_QUESTS"] + L["N_SECRETS"]),
                         ("board", 7), ("hand", 10), ("shop", 8), ("choice", 16), ("trinkets", 8), ("opp", 7),
-                        ("opp_board", 49), ("goal", L["GOAL_C"]), ("gift", (7 + 10 + 8 + 16) * L["N_GIFT"])):
+                        ("opp_board", 49), ("goal", L["GOAL_C"]), ("gift", (7 + 10 + 8 + 16) * L["N_GIFT"]), ("more", 7 * L["N_MORE"])):
             self.cs[name] = (c, c + n)
             c += n
 
@@ -135,12 +138,15 @@ class Net(nn.Module):
         ob = self.opp_board(seg("opp_board").view(B, 7, 7, -1)) + emb(cid("opp_board")).view(B, 7, 7, -1)
         ob_present = (cid("opp_board").view(B, 7, 7) > 0).unsqueeze(-1)
         opp = self.opp(seg("opp").view(B, 7, -1)) + emb(cid("opp")) + (ob * ob_present).sum(2) / 7 + seg("seen").unsqueeze(-1) * self.seen
+        opp = opp + self.theirs(seg("theirs").view(B, 7, -1))
         if self.known is not None:
             opp = opp + self.known(floats[:, self.knows:].view(B, 7, -1))
         own = torch.cat([board, hand, shop, choice], 1) + seg("worth").unsqueeze(-1) * self.worth + seg("copies").unsqueeze(-1) * self.copies
         own = own + self.grown(seg("grown").view(B, own.shape[1], -1))
         on = cid("gift").view(B, own.shape[1], -1)
         own = own + self.gift((emb(on) * (on > 0).unsqueeze(-1)).sum(2))
+        on = cid("more").view(B, 7, -1)
+        own = torch.cat([own[:, :7] + self.more((emb(on) * (on > 0).unsqueeze(-1)).sum(2)), own[:, 7:]], 1)
         h = torch.cat([player[:, None], owned[:, None], own, opp], 1) + self.slot
         keep = self.present(cards)
         if tokens < N_TOKENS:

@@ -61,6 +61,7 @@ class Opponent:
     health: int | None = None  # HEALTH + ARMOR - DAMAGE of the seat's leaderboard hero
     armor: int = 0  # part of `health`; the game shows it apart
     triples: int = 0
+    before: int | None = None  # `health` as the last combat began
     dead_turn: int | None = None  # turn at which health first reached 0
     tier_turns: dict = field(default_factory=dict)  # tavern tier -> turn the seat reached it
     triples_by_tier: dict = field(default_factory=dict)  # tavern tier -> triples made at it (HDT's split)

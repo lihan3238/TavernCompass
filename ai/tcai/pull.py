@@ -30,7 +30,7 @@ def main():
     names = set()
     for item in map(it.unpack, store.packed(("trace",))):
         lobby, name = item["b"]["lobby"], f"{item['b']['lobby']}-{item['h']['author'][:16]}.json"
-        games.put(out / name, lobby, item["b"]["trace"])
+        games.put(out / name, lobby, games.restated(item["b"]["trace"]))
         names.add(name)
     for p in out.glob("*.json"):
         if p.name not in names and not p.name.endswith("-log.json"):

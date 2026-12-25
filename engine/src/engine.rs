@@ -3386,6 +3386,7 @@ impl<'g> Ctx<'g> {
         };
         let name = &db().get(item.card()).name;
         self.g.log(|| format!("p{p} gets {name}"));
+        self.g.players[p].stats.combat_cards += self.combat as i32;
         self.g.players[p].hand.push(HandCard {
             hid,
             item,
@@ -3784,6 +3785,7 @@ impl<'g> Ctx<'g> {
                 }
             }
             let golden = self.merge_golden(side, card, &parts);
+            self.g.players[p].stats.triples += 1;
             // Effects scheduled against a merged part (Incubation's doubling) follow the
             // golden minion.
             for s in self.g.players[p].scheduled.iter_mut() {

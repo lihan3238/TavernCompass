@@ -19,7 +19,7 @@
 
 <sub>示意图：深色的是浮窗，彩色框是游戏自己的界面区域，浮窗只占游戏画面两边的空白竖条和顶部正中。图由 `tools/preview.py` 用测试对局生成，不是真实截图；左上的“建议”来自还在训练的网络，发布的程序还没带网络。</sub>
 
-> An open-source Hearthstone Battlegrounds overlay for Windows, built for the Chinese (NetEase) client: lethal warnings, combat simulation, opponents' boards, comp guides, and a move advisor in training (a network that plays itself and players' real boards in a full rules engine; players' opt-in decision traces). It reads the game's own log, and from memory, read-only, just the lobby's tribes and the rating: no writing, no injection. Guides and anonymous results are signed items that every overlay keeps and checks itself; community sites such as [bg.lihan3238.com](https://bg.lihan3238.com) only relay them, so nothing depends on a central server. UI and docs are in Chinese.
+> An open-source Hearthstone Battlegrounds overlay for Windows, built for the Chinese (NetEase) client: lethal warnings, combat simulation, opponents' boards, comp guides, and a move advisor in training (a network that plays itself and players' real boards in a full rules engine; players' opt-in decision traces). It reads the game's own log, and from memory, read-only, just the lobby's tribes: no writing, no injection. Guides and anonymous results are signed items that every overlay keeps and checks itself; community sites such as [bg.lihan3238.com](https://bg.lihan3238.com) only relay them, so nothing depends on a central server. UI and docs are in Chinese.
 
 ## 为什么用它
 

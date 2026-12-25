@@ -97,6 +97,24 @@ def read(path: Path) -> list[tuple[str, dict]]:
     return [(x["lobby"], x["trace"])]
 
 
+def restated(t: dict) -> dict:
+    """A trace as today's format writes it. What the nodes keep is signed by its author and stays as it was sent:
+    before 18, `power_games` was the first power's number alone and the Fodders to come had a place of their own."""
+    if t["v"] >= 18:
+        return t
+    was, now, out = {}, {}, []
+    for d in t["decisions"]:
+        was = trace.patch(was, d["s"])
+        new = {k: v for k, v in was.items() if k != "fodder"}
+        if "power_games" in was:
+            new["power_games"] = [was["power_games"]]
+        if was.get("fodder"):
+            new["me"] = {**was["me"], "player": {**was["me"].get("player", {}), "FODDER": was["fodder"]}}
+        out.append({**d, "s": trace.delta(now, new)})
+        now = new
+    return {**t, "decisions": out}
+
+
 def logs(folder: Path = DATA / "games") -> list[Path]:
     """The kept logs."""
     return sorted(p for p in folder.rglob("*") if p.name.endswith(LOG))

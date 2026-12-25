@@ -45,7 +45,7 @@ from .run import begin, print_to
 
 EVAL_SEED = 31
 TIER_TURNS = [8, 10]  # the tavern tiers a log line reports
-ADDED = ("goal", "worth", "copies", "gift", "grown", "tally", "seen")  # the inputs sim/src/comp.rs observe adds
+ADDED = ("goal", "worth", "copies", "gift", "more", "grown", "tally", "seen", "theirs")  # the inputs sim/src/comp.rs observe adds
 
 
 class Batch:

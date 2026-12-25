@@ -941,6 +941,7 @@ impl Game {
     pub fn combat_round(&mut self) {
         // Records (and replay frames) describe only the most recent round.
         self.last_combats.clear();
+        self.players.iter_mut().for_each(|p| p.stats.combat_cards = 0);
         let alive: Vec<PlayerId> = (0..self.players.len())
             .filter(|p| self.players[*p].alive)
             .collect();

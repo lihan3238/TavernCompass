@@ -37,4 +37,6 @@ def hero_offer(offer: Offer, ext: dict, guided: dict | None = None) -> Panel:
         comps = (guided or {}).get(base_hero_id(card))
         if comps and card not in offer.locked:
             footer.insert(0, Cell(f"{names[card]}  适合 {'、'.join(comps[:3])}", "gold"))
+    if not ext:
+        footer.append(Cell("社区战绩还太少，分不出英雄强弱", "dim"))
     return Panel("heroes", "英雄选择", header=header, rows=cells, footer=footer, compact=True)
