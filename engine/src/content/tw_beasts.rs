@@ -54,10 +54,10 @@ fn arm_boar(c: &mut Ctx, side: Side) {
 
 /// Timewarped Nest Swarmer: your Beetles have +2/+2 (+4/+4) this game; summon 1 (2) Beetles.
 fn nest_swarmer(c: &mut Ctx, me: Me) {
-    let v = 2 * me.g();
+    let (a, h) = (me.num(0) * me.g(), me.num(1) * me.g());
     c.bump_player_stat(me.side, |st| {
-        st.beetle_atk = st.beetle_atk.saturating_add(v);
-        st.beetle_hp = st.beetle_hp.saturating_add(v);
+        st.beetle_atk = st.beetle_atk.saturating_add(a);
+        st.beetle_hp = st.beetle_hp.saturating_add(h);
     });
     summon_n(c, me, BEETLE, me.g() as usize, false);
 }
@@ -69,7 +69,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::DeathrattleTriggered { side, .. } if *side == me.side) {
-                        c.buff_perm(me.side, me.eid, 5 * me.g(), 4 * me.g());
+                        c.buff_perm(me.side, me.eid, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 listens: ev::DEATHRATTLE,
@@ -312,7 +312,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         && *side == me.side
                         && races.intersects(Races::BEAST)
                     {
-                        c.buff_perm(me.side, me.eid, 3 * me.g(), 4 * me.g());
+                        c.buff_perm(me.side, me.eid, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 listens: ev::DIED,
@@ -327,7 +327,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 deathrattle: Some(|c, me| {
                     let tier = c.tier(me.side);
                     for _ in 0..me.g() {
-                        if let Some(s) = c.random_spell(|d| d.cost >= 2 && d.tier <= tier) {
+                        if let Some(s) = c.random_spell(|d| d.cost >= me.num(0) && d.tier <= tier) {
                             c.give_card(me.side, s);
                         }
                     }
@@ -369,7 +369,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         .player_ref(sh.side)
                         .map_or((0, 0), |p| (p.stats.beetle_atk, p.stats.beetle_hp));
                     let beetle = db().get(cid(BEETLE));
-                    vec![2 * sh.g(), 2 * sh.g(), beetle.atk + a, beetle.hp + h]
+                    vec![sh.num(0) * sh.g(), sh.num(1) * sh.g(), beetle.atk + a, beetle.hp + h]
                 }),
                 ..E
             },
@@ -389,7 +389,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         let k = me
                             .g()
                             .saturating_add(c.minion(me.eid).map_or(0, |m| m.counter));
-                        c.buff(*eid, k.saturating_mul(4), k.saturating_mul(4));
+                        c.buff(*eid, k.saturating_mul(me.num(0)), k.saturating_mul(me.num(1)));
                     }
                     Event::SpellCast { side, .. } if *side == me.side => {
                         c.counter_perm(me.side, me.eid, me.g());
@@ -400,7 +400,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "After you summon a Beast, give it +4/+3. Improves after you cast a spell."
                 shown: Some(|_, sh| {
                     let k = sh.g().saturating_add(sh.counter());
-                    vec![k.saturating_mul(4), k.saturating_mul(4)]
+                    vec![k.saturating_mul(sh.num(0)), k.saturating_mul(sh.num(1))]
                 }),
                 flags: flag::IMPROVES,
                 ..E

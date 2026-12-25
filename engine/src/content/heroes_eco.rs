@@ -99,7 +99,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if let Event::Killed { side, killer, .. } = e
                         && *side == me.side
                     {
-                        c.buff_perm(me.side, *killer, 1, 0);
+                        c.buff_perm(me.side, *killer, me.num(0), 0);
                     }
                 }),
                 listens: ev::KILLED,
@@ -117,20 +117,20 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         p.stats.tavern_atk = p.stats.tavern_atk.saturating_add(1);
                         p.stats.tavern_hp = p.stats.tavern_hp.saturating_add(1);
                     }
-                    c.buff_tavern(me.side, 1, 1, Races::NONE);
+                    c.buff_tavern(me.side, me.num(0), me.num(1), Races::NONE);
                 }),
                 on_event: Some(|c, me, e| {
                     if let Event::Bought { side, card, .. } = e
                         && *side == me.side
                         && db().get(*card).is_minion()
-                        && tick(c, me, 1, 3) > 0
+                        && tick(c, me, 1, me.num(2)) > 0
                     {
                         note_owned_bonus(c, me.side, me.card);
                         if let Some(p) = c.player(me.side) {
                             p.stats.tavern_atk = p.stats.tavern_atk.saturating_add(1);
                             p.stats.tavern_hp = p.stats.tavern_hp.saturating_add(1);
                         }
-                        c.buff_tavern(me.side, 1, 1, Races::NONE);
+                        c.buff_tavern(me.side, me.num(0), me.num(1), Races::NONE);
                         // The level is only kept for the card text (`shown`).
                         if let Some(h) = c.power_mut(me.side, me.card) {
                             h.level = h.level.saturating_add(1);
@@ -152,14 +152,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if let Event::Bought { side, card, .. } = e
                         && *side == me.side
                     {
-                        for _ in 0..tick(c, me, db().get(*card).tier as i32, 20) {
+                        for _ in 0..tick(c, me, db().get(*card).tier as i32, me.num(0)) {
                             give_triple_reward(c, me.side);
                         }
                     }
                 }),
                 listens: ev::BOUGHT,
                 // "After you buy 20 Tiers' worth of cards, get a Triple Reward. (20 left!)"
-                shown: Some(|c, sh| vec![20, shown_left(c, sh, 20)]),
+                shown: Some(|c, sh| vec![sh.num(0), shown_left(c, sh, sh.num(1))]),
                 ..E
             }),
         ),
@@ -187,7 +187,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     h.memory.push(db().normal_of(*card));
-                    if h.memory.len() < 3 {
+                    if h.memory.len() < (me.num(0) as usize) {
                         return;
                     }
                     let got = std::mem::take(&mut h.memory);
@@ -204,7 +204,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         .player_ref(sh.side)
                         .and_then(|p| p.power_of(sh.card))
                         .map_or(0, |h| h.memory.len() as i32);
-                    vec![3, (3 - n).max(0)]
+                    vec![sh.num(0), (sh.num(1) - n).max(0)]
                 }),
                 ..E
             }),
@@ -215,7 +215,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             passive(Script {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::Died { side, .. } if *side == me.side)
-                        && tick(c, me, 1, 9) > 0
+                        && tick(c, me, 1, me.num(0)) > 0
                     {
                         let tier = c.tier(me.side);
                         if let Some(m) =
@@ -253,13 +253,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG33_HERO_001p_ALT",
             passive(Script {
                 on_event: Some(|c, me, e| {
-                    if matches!(e, Event::Attacks { .. }) && mine(me, e) && tick(c, me, 1, 15) > 0 {
+                    if matches!(e, Event::Attacks { .. }) && mine(me, e) && tick(c, me, 1, me.num(0)) > 0 {
                         give_triple_reward(c, me.side);
                     }
                 }),
                 listens: ev::ATTACKS,
                 // "After 15 friendly minions attack, get a Triple Reward. (15 left!)"
-                shown: Some(|c, sh| vec![15, shown_left(c, sh, 15)]),
+                shown: Some(|c, sh| vec![sh.num(0), shown_left(c, sh, sh.num(1))]),
                 ..E
             }),
         ),
@@ -277,7 +277,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 }),
                 listens: ev::BOUGHT,
                 // "Every third Tavern spell you buy costs (0). (2 left!)"
-                shown: Some(|c, sh| vec![0, 2 - c.power_counter(sh.side, sh.card).rem_euclid(3)]),
+                shown: Some(|c, sh| vec![0, sh.num(1) - c.power_counter(sh.side, sh.card).rem_euclid(3)]),
                 ..E
             }),
         ),
@@ -286,7 +286,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG31_HERO_006p",
             active(TargetSpec::None, |c, me, _| {
                 if let Some(p) = c.player(me.side) {
-                    p.stats.spell_discount_next += 1;
+                    p.stats.spell_discount_next += me.num(0);
                 }
             }),
         ),
@@ -295,7 +295,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "TB_BaconShop_HP_087",
             passive(Script {
                 on_event: Some(|c, me, e| {
-                    if matches!(e, Event::Bought { .. }) && mine(me, e) && tick(c, me, 1, 12) > 0 {
+                    if matches!(e, Event::Bought { .. }) && mine(me, e) && tick(c, me, 1, me.num(0)) > 0 {
                         let slot = c
                             .player_ref(me.side)
                             .and_then(|p| p.powers.iter().position(|h| h.card == me.card))
@@ -305,7 +305,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 }),
                 listens: ev::BOUGHT,
                 // "After you buy 12 cards, get Sulfuras. (12 left!)"
-                shown: Some(|c, sh| vec![12, shown_left(c, sh, 12)]),
+                shown: Some(|c, sh| vec![sh.num(0), shown_left(c, sh, sh.num(1))]),
                 ..E
             }),
         ),
@@ -316,12 +316,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 end_of_turn: Some(|c, me| {
                     let (l, r) = (c.leftmost(me.side), c.rightmost(me.side));
                     if let Some(l) = l {
-                        c.buff(l, 8, 8);
+                        c.buff(l, me.num(0), me.num(1));
                     }
                     if let Some(r) = r
                         && Some(r) != l
                     {
-                        c.buff(r, 8, 8);
+                        c.buff(r, me.num(0), me.num(1));
                     }
                 }),
                 ..E
@@ -338,14 +338,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         .and_then(|p| p.power_of(me.card))
                         .map_or(0, |h| h.uses_game as i32);
                     for (t, _) in one_minion_per_type(c, me.side, |_| true) {
-                        c.buff(t, k, k);
+                        c.buff(t, me.num(0) * k, me.num(1) * k);
                     }
                 }),
                 on_event: Some(|c, me, e| {
                     if let Event::GoldSpent { side, amount } = e
                         && *side == me.side
                     {
-                        let n = tick(c, me, *amount, 10);
+                        let n = tick(c, me, *amount, me.num(2));
                         if let Some(h) = c.power_mut(me.side, me.card) {
                             h.uses_game += n as u32; // improvements
                         }
@@ -359,7 +359,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         .player_ref(sh.side)
                         .and_then(|p| p.power_of(sh.card))
                         .map_or(0, |h| h.uses_game as i32);
-                    vec![k, k, 10]
+                    vec![sh.num(0) * k, sh.num(1) * k, sh.num(2)]
                 }),
                 ..E
             }),
@@ -371,7 +371,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "TB_BaconShop_HP_038",
             passive(Script {
                 start_of_turn: Some(|c, me| {
-                    for _ in 0..2 {
+                    for _ in 0..me.num(0) {
                         give_banana(c, me.side);
                     }
                     let Some(p) = c.owner[me.side] else { return };
@@ -388,7 +388,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "TB_BaconShop_HP_038t",
             Script {
-                spell: Some(|c, me, t| spell_buff(c, me, t, 1, 1)),
+                spell: Some(|c, me, t| spell_buff(c, me, t, me.num(0), me.num(1))),
                 spell_target: TargetSpec::FriendlyRace(Races::BEAST),
                 ..E
             },
@@ -401,10 +401,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if let Event::Played { side, played, .. } = e
                         && *side == me.side
                         && played.races.intersects(Races::ELEMENTAL)
-                        && tick(c, me, 1, 3) > 0
+                        && tick(c, me, 1, me.num(0)) > 0
                         && let Some(p) = c.player(me.side)
                     {
-                        p.upgrade_cost = (p.upgrade_cost - 3).max(0);
+                        p.upgrade_cost = (p.upgrade_cost - me.num(1)).max(0);
                     }
                 }),
                 listens: ev::PLAYED,
@@ -421,12 +421,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     };
                     match e {
-                        Event::Attacks { side, .. } if *side == me.side && h.counter < 14 => {
+                        Event::Attacks { side, .. } if *side == me.side && h.counter < me.num(0) => {
                             h.counter += 1
                         }
                         Event::Bought { side, card, .. }
                             if *side == me.side
-                                && h.counter >= 14
+                                && h.counter >= me.num(0)
                                 && db().get(*card).is_minion() =>
                         {
                             h.uses_turn = 1
@@ -437,7 +437,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 listens: ev::ATTACKS | ev::BOUGHT,
                 // "After 14 friendly minions attack, the first minion you buy each turn is
                 // free. (14 left!)"
-                shown: Some(|c, sh| vec![14, shown_left(c, sh, 14)]),
+                shown: Some(|c, sh| vec![sh.num(0), shown_left(c, sh, sh.num(1))]),
                 ..E
             }),
         ),
@@ -460,9 +460,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "TB_BaconShop_HP_076",
             Script {
                 // "Gain 2 Gold. Increases by 1 each turn. (Once per game.)"
-                shown: Some(|c, _| vec![1 + c.g.turn.max(1) as i32, 1]),
+                shown: Some(|c, sh| vec![sh.num(0) + sh.num(1) * (c.g.turn.max(1) as i32 - 1), sh.num(1)]),
                 ..active(TargetSpec::None, |c, me, _| {
-                    let n = 1 + c.g.turn as i32;
+                    let n = me.num(0) + me.num(1) * (c.g.turn as i32 - 1);
                     c.gain_gold(me.side, n);
                 })
             },
@@ -474,16 +474,16 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_attach: Some(|c, me| {
                     note_owned_bonus(c, me.side, me.card);
                     if let Some(p) = c.player(me.side) {
-                        p.stats.spell_atk = p.stats.spell_atk.saturating_add(1);
-                        p.stats.spell_hp = p.stats.spell_hp.saturating_add(1);
+                        p.stats.spell_atk = p.stats.spell_atk.saturating_add(me.num(0));
+                        p.stats.spell_hp = p.stats.spell_hp.saturating_add(me.num(1));
                     }
                 }),
                 start_of_turn: Some(|c, me| {
-                    if c.g.turn > 1 && tick(c, me, 1, 3) > 0 {
+                    if c.g.turn > 1 && tick(c, me, 1, me.num(2)) > 0 {
                         note_owned_bonus(c, me.side, me.card);
                         if let Some(p) = c.player(me.side) {
-                            p.stats.spell_atk = p.stats.spell_atk.saturating_add(1);
-                            p.stats.spell_hp = p.stats.spell_hp.saturating_add(1);
+                            p.stats.spell_atk = p.stats.spell_atk.saturating_add(me.num(0));
+                            p.stats.spell_hp = p.stats.spell_hp.saturating_add(me.num(1));
                             // The level is only kept for the card text (`shown`).
                             if let Some(h) = p.power_of_mut(me.card) {
                                 h.level = h.level.saturating_add(1);
@@ -513,13 +513,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                     for _ in 0..c.g.turn {
                         if let Some(t) = c.random_friendly(me.side, |_| true) {
-                            c.buff(t, 1, 1);
+                            c.buff(t, me.num(0), me.num(1));
                         }
                     }
                 }),
                 // "At end of turn, give a friendly minion +1/+1. Repeat 0 times. (Improves each
                 // turn!)": one buff per turn so far, the first is not a repeat.
-                shown: Some(|c, _| vec![1, 1, c.g.turn.max(1) as i32 - 1]),
+                shown: Some(|c, sh| vec![sh.num(0), sh.num(1), c.g.turn.max(1) as i32 - 1]),
                 ..E
             },
         ),
@@ -532,7 +532,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         && *side == me.side
                         && c.combat
                     {
-                        c.buff(*eid, 1, 2);
+                        c.buff(*eid, me.num(0), me.num(1));
                         c.give_kw(*eid, Kw::TAUNT);
                     }
                 }),
@@ -545,7 +545,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "TB_BaconShop_HP_056",
             passive(Script {
                 on_event: Some(|c, me, e| {
-                    if matches!(e, Event::Sold { .. }) && mine(me, e) && tick(c, me, 1, 5) > 0 {
+                    if matches!(e, Event::Sold { .. }) && mine(me, e) && tick(c, me, 1, me.num(0)) > 0 {
                         let tier = c.tier(me.side);
                         if let Some(m) =
                             c.random_minion(|d| d.races.intersects(Races::MURLOC) && d.tier <= tier)
@@ -556,7 +556,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 }),
                 listens: ev::SOLD,
                 // "After you sell 5 minions, get a random Murloc. (5 left!)"
-                shown: Some(|c, sh| vec![5, shown_left(c, sh, 5)]),
+                shown: Some(|c, sh| vec![sh.num(0), shown_left(c, sh, sh.num(1))]),
                 ..E
             }),
         ),
@@ -567,7 +567,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 if let Some(item) = c.take_card_from_shop(me.side, t) {
                     c.add_to_hand(me.side, item);
                 }
-                c.hero_damage(me.side, 2);
+                c.hero_damage(me.side, me.num(0));
             }),
         ),
         // Pyramad: steal a random minion from the Tavern; double its Health.
@@ -601,7 +601,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     h.counter += 1;
-                    if h.counter >= 4 {
+                    if h.counter >= me.num(0) {
                         h.uses_game = 1;
                         c.give_card(me.side, cid("BG_LOE_077"));
                     }
@@ -616,9 +616,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "TB_BaconShop_HP_074",
             Script {
                 // "Dig for a Golden minion! (4 Digs left.)"
-                shown: Some(|c, sh| vec![shown_left(c, sh, 4)]),
+                shown: Some(|c, sh| vec![shown_left(c, sh, sh.num(0))]),
                 ..active(TargetSpec::None, |c, me, _| {
-                    if tick(c, me, 1, 4) > 0 {
+                    if tick(c, me, 1, me.num(0)) > 0 {
                         let tier = c.tier(me.side);
                         if let Some(m) = c.random_minion(|d| d.tier <= tier && d.golden.is_some()) {
                             let mut g = c.new_minion(me.side, db().golden_of(m));

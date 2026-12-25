@@ -1,17 +1,5 @@
-//! 37.2.0 新卡脚本：9 张新入池法术 + 5 张 Timewarp Power 法术。
-//!
-//! 数据真值：`data/p2_372/cards_372.json`。数字一律从 `CardDef::script_data` 读，
-//! 不硬编码卡面数值；金色由 `me.g()` 处理（这些 37.2 新法术没有独立金色 id）。
-//!
-//! 依赖尚未落地的系统、这里只做/暂不做部分：
-//! - BG37_311 Dragonstorm：作为 enchant 挂到每条龙上（复用 spells.rs / darkmoon.rs 的
-//!   `attached.push(me.card)` 模式），端回合钩子在本卡脚本里。
-//! - BG37_320 Goldrinn's Blessing：SYS-RACEBONUS 已落地，用 `Ctx::bump_race_bonus`。
-//!
-//! 注册：`content/mod.rs` 已调用 `upg372_spells::scripts()`；正常/金色 id 由脚本表按
-//! 普通 id 自动解析（见 `script.rs` 的 `normal_of` 约定）。
+//! 37.2: the Tavern spells and the Timewarped Power spells that came with it.
 
-#![allow(unused_imports)]
 
 use super::*;
 
@@ -28,15 +16,6 @@ fn tsp(spec: TargetSpec, f: crate::script::FxT) -> Script {
         spell_target: spec,
         ..E
     }
-}
-
-/// `TAG_SCRIPT_DATA_NUM_i`（1-based），缺失按 0。
-fn sdn(card: CardId, i: usize) -> i32 {
-    db().get(card)
-        .script_data
-        .get(i - 1)
-        .copied()
-        .unwrap_or(0)
 }
 
 /// "Cast `n` random Tavern spells (targeting `source` if possible)"。
@@ -83,6 +62,11 @@ fn power_of() -> Script {
     }
 }
 
+/// What a spell that gives +a/+h prints: the card's numbers and the Tavern-spell extra.
+fn printed(c: &Ctx, sh: &crate::script::Shown) -> Vec<i32> {
+    shown_spell_stats(c, sh, sh.own(0), sh.own(1))
+}
+
 pub fn scripts() -> Vec<(&'static str, Script)> {
     vec![
         // Command the Elements: get all 4 Elemental Invocations.
@@ -102,58 +86,71 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 spell: Some(|c, me, _| {
                     let dragons = c.friendly_where(me.side, |m| m.is(Races::DRAGON));
                     for e in dragons {
-                        super::give_gain(c, me, e, sdn(me.card, 1), sdn(me.card, 2));
+                        super::give_gain(c, me, e, me.own(0), me.own(1));
                     }
                 }),
-                end_of_turn: Some(|c, me| super::gain(c, me, sdn(me.card, 1), sdn(me.card, 2))),
+                end_of_turn: Some(|c, me| super::gain(c, me, me.own(0), me.own(1))),
+                shown: Some(printed),
                 ..E
             },
         ),
         // Invocation of Water: +6/+6; if Elemental, Divine Shield until next turn.
         (
             "BG37_890",
-            tsp(TargetSpec::FriendlyOrTavern, |c, me, t| {
-                spell_buff(c, me, t, sdn(me.card, 1), sdn(me.card, 2));
+            Script {
+                shown: Some(printed),
+                ..tsp(TargetSpec::FriendlyOrTavern, |c, me, t| {
+                spell_buff(c, me, t, me.own(0), me.own(1));
                 if c.find_any(t).is_some_and(|m| m.is(Races::ELEMENTAL)) {
                     c.give_kw_temp(t, Kw::DIVINE_SHIELD);
                 }
-            }),
+            })
+            },
         ),
         // Invocation of Earth: +3/+3; if Elemental, Taunt until next turn.
         (
             "BG37_891",
-            tsp(TargetSpec::FriendlyOrTavern, |c, me, t| {
-                spell_buff(c, me, t, sdn(me.card, 1), sdn(me.card, 2));
+            Script {
+                shown: Some(printed),
+                ..tsp(TargetSpec::FriendlyOrTavern, |c, me, t| {
+                spell_buff(c, me, t, me.own(0), me.own(1));
                 if c.find_any(t).is_some_and(|m| m.is(Races::ELEMENTAL)) {
                     c.give_kw_temp(t, Kw::TAUNT);
                 }
-            }),
+            })
+            },
         ),
         // Invocation of Fire: +4/+4; if Elemental, Reborn until next turn.
         (
             "BG37_892",
-            tsp(TargetSpec::FriendlyOrTavern, |c, me, t| {
-                spell_buff(c, me, t, sdn(me.card, 1), sdn(me.card, 2));
+            Script {
+                shown: Some(printed),
+                ..tsp(TargetSpec::FriendlyOrTavern, |c, me, t| {
+                spell_buff(c, me, t, me.own(0), me.own(1));
                 if c.find_any(t).is_some_and(|m| m.is(Races::ELEMENTAL)) {
                     c.give_kw_temp(t, Kw::REBORN);
                 }
-            }),
+            })
+            },
         ),
         // Invocation of Air: +5/+5; if Elemental, Windfury until next turn.
         (
             "BG37_893",
-            tsp(TargetSpec::FriendlyOrTavern, |c, me, t| {
-                spell_buff(c, me, t, sdn(me.card, 1), sdn(me.card, 2));
+            Script {
+                shown: Some(printed),
+                ..tsp(TargetSpec::FriendlyOrTavern, |c, me, t| {
+                spell_buff(c, me, t, me.own(0), me.own(1));
                 if c.find_any(t).is_some_and(|m| m.is(Races::ELEMENTAL)) {
                     c.give_kw_temp(t, Kw::WINDFURY);
                 }
-            }),
+            })
+            },
         ),
         // Tumultuous Growth: choose a minion; cast 2 random Tavern spells (targeting it if possible).
         (
             "BG37_901",
             tsp(TargetSpec::FriendlyOrTavern, |c, me, t| {
-                let n = sdn(me.card, 1);
+                let n = me.own(0);
                 cast_random_tavern_spells(c, me.side, t, n);
             }),
         ),
@@ -180,15 +177,18 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         // SYS-RACEBONUS: PlayerStats::race_bonus applies to current/future Beasts.
         (
             "BG37_320",
-            sp(|c, me, _| {
-                let (a, h) = c.spell_extra(me.side);
+            Script {
+                shown: Some(printed),
+                ..sp(|c, me, _| {
+                let (a, h) = c.spell_stats_extra(me);
                 c.bump_race_bonus(
                     me.side,
                     Races::BEAST,
-                    sdn(me.card, 1) + a,
-                    sdn(me.card, 2) + h,
+                    me.own(0) + a,
+                    me.own(1) + h,
                 );
-            }),
+            })
+            },
         ),
         // Timewarp "Power of X" spells: make the named Hero Power your second Hero Power.
         ("BG37_HeroPowerSpell_000", power_of()),
@@ -197,6 +197,4 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ("BG37_HeroPowerSpell_004", power_of()),
         ("BG37_HeroPowerSpell_005", power_of()),
     ]
-    // BG37_320 Goldrinn's Blessing: BLOCKED（需要 PlayerStats 的野兽全局 +a/+h 字段；
-    // 现有 `atk_aura` 只是单场战斗的 SideState，不是“本局对战、无论在哪”）。
 }

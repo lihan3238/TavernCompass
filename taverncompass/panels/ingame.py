@@ -6,7 +6,7 @@ from .. import cards, ratings
 from ..events import KEYWORD_ZH, RACE_ZH, BgGame
 from ..guides import Comp, Match
 from ..pool import refresh_any
-from .base import (SEP, TEXT_CHARS, Cell, Panel, ago_text, board_summary, card_rows, hp_text, pct, race_tabs, text_rows,
+from .base import (SEP, TEXT_CHARS, Cell, Panel, ago_text, board_summary, card_rows, hp_text, pct, text_rows,
                    text_width, watched)
 
 
@@ -397,9 +397,6 @@ def left_block(game: BgGame, odds=None, in_fight=False, comp=None, advice=None) 
     it is on (`advice`, see advice_rows).
     in_fight: the client animates a combat; `game` is then the state when it began."""
     about = []
-    if game.wrong_clicks:
-        wrong = "、".join(RACE_ZH.get(r, r) for r in sorted(game.wrong_clicks))
-        about.append([Cell("种族", "dim"), Cell(f"没有{wrong}", "bad")])
     if game.deity_dbf and "ABERRATION" in game.lobby_races and cards.name_of_dbf(game.deity_dbf):
         about.append([Cell("神明", "dim"), Cell(cards.name_of_dbf(game.deity_dbf))])
     if game.anomaly_dbf and cards.name_of_dbf(game.anomaly_dbf):
@@ -414,8 +411,7 @@ def left_block(game: BgGame, odds=None, in_fight=False, comp=None, advice=None) 
     for section in (advice_, [] if in_fight else timewarp_rows(game, comp), about, fight):
         if section:
             rows += ([[]] if rows else []) + section  # [] draws a small gap
-    return Panel("ingame", watched(game.hero_name or "酒馆战棋", game), rows=rows, tabs=race_tabs(game), tabs_per_row=5,
-                 compact=True)
+    return Panel("ingame", watched(game.hero_name or "酒馆战棋", game), rows=rows, compact=True)
 
 
 def banner(game: BgGame, in_fight=False, fight_odds=None, fight_pending=False, odds=None, strip=True) -> Panel | None:

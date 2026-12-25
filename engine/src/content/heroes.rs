@@ -10,11 +10,6 @@ use super::*;
 fn extra_timewarp(major: bool) -> Script {
     Script {
         on_attach: Some(if major { tw_arm::<8> } else { tw_arm::<5> }),
-        start_of_turn: Some(if major {
-            tw_visit::<true>
-        } else {
-            tw_visit::<false>
-        }),
         shown: Some(if major { tw_shown::<8> } else { tw_shown::<5> }),
         flags: flag::PASSIVE,
         hero_power_uses: 0,
@@ -33,13 +28,13 @@ fn tw_arm<const TURN: u32>(c: &mut Ctx, me: Me) {
     }
 }
 
-fn tw_visit<const MAJOR: bool>(c: &mut Ctx, me: Me) {
-    let turn = c.g.turn as i32;
-    if c.power_mut(me.side, me.card)
-        .is_some_and(|h| h.counter == turn)
-    {
-        timewarp::open(c, me.side, MAJOR);
-    }
+/// Whether one of the player's Hero Powers visits the Timewarp this turn: the Major one or not.
+pub fn own_visit(pl: &crate::state::Player, turn: u32) -> Option<bool> {
+    let due = |id: CardId| pl.powers.iter().any(|h| h.card == id && h.counter == turn as i32);
+    let (major, minor) = (crate::cardid!("BG34_HERO_000p"), crate::cardid!("BG34_HERO_004p"));
+    // Eternus skips the first turn for it.
+    let first = turn == 1 && pl.powers.iter().any(|h| h.card == crate::cardid!("BG37_HERO_301p"));
+    (first || due(major)).then_some(true).or(due(minor).then_some(false))
 }
 
 /// `Script::shown` helper: what is left of a goal of `n` counted in the Hero Power's
@@ -61,7 +56,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             passive(Script {
                 on_attach: Some(|c, me| {
                     if let Some(p) = c.player(me.side) {
-                        p.health += 30;
+                        p.health += me.num(0);
                     }
                 }),
                 ..E
@@ -96,10 +91,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "TB_BaconShop_HP_061",
             passive(Script {
-                start_of_combat: Some(|c, _me| {
+                start_of_combat: Some(|c, me| {
                     for s in 0..2 {
                         for e in c.friendly(s) {
-                            c.buff_perm(s, e, 2, 0);
+                            c.buff_perm(s, e, me.num(0), 0);
                         }
                     }
                 }),
@@ -160,7 +155,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "TB_BaconShop_HP_082",
             passive(Script {
-                on_event: Some(|c, me, _e| c.gain_gold(me.side, 2)),
+                on_event: Some(|c, me, _e| c.gain_gold(me.side, me.num(0))),
                 listens: ev::UPGRADED,
                 ..E
             }),
@@ -169,7 +164,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG20_HERO_103p",
             Script {
-                hero_power: Some(|c, me, _| give_n(c, me.side, BLOOD_GEM, 2)),
+                hero_power: Some(|c, me, _| give_n(c, me.side, BLOOD_GEM, me.num(0) as usize)),
                 hero_power_uses: 2,
                 ..E
             },
@@ -177,7 +172,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         // Forest Lord Cenarius: increase your maximum Gold by 1.
         (
             "BG32_HERO_001p",
-            active(TargetSpec::None, |c, me, _| c.add_max_gold(me.side, 1)),
+            active(TargetSpec::None, |c, me, _| c.add_max_gold(me.side, me.num(0))),
         ),
         // Doctor Holli'dae: get a random Tavern spell.
         (
@@ -205,7 +200,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "TB_BaconShop_HP_008",
             passive(Script {
-                on_event: Some(|c, me, _e| c.gold_next_turn(me.side, 1)),
+                on_event: Some(|c, me, _e| c.gold_next_turn(me.side, me.num(0))),
                 listens: ev::SOLD,
                 ..E
             }),
@@ -225,12 +220,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 hero_power: Some(|c, me, t| {
                     // Each improvement adds the base +2/+2 again ("improve").
-                    let k = 2
-                        * (1 + c
-                            .power_mut(me.side, me.card)
-                            .map(|h| h.counter / 4)
-                            .unwrap_or(0));
-                    c.buff(t, k, k);
+                    let k = 1 + c
+                        .power_mut(me.side, me.card)
+                        .map(|h| h.counter / me.num(2))
+                        .unwrap_or(0);
+                    c.buff(t, me.num(0) * k, me.num(1) * k);
                 }),
                 hero_power_target: TargetSpec::Friendly,
                 on_event: Some(|c, me, _e| {
@@ -242,8 +236,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "Give a minion +2/+2. Improves after you buy 4 cards. (4 left!)"
                 shown: Some(|c, sh| {
                     let n = c.power_counter(sh.side, sh.card);
-                    let k = 2 * (1 + n / 4);
-                    vec![k, k, 4, 4 - n % 4]
+                    let k = 1 + n / sh.num(2);
+                    vec![sh.num(0) * k, sh.num(1) * k, sh.num(2), sh.num(3) - n % sh.num(3)]
                 }),
                 ..E
             },
@@ -260,10 +254,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG30_HERO_304p",
             passive(Script {
                 start_of_turn: Some(|c, me| {
-                    trinket_turn(c, me, 5, crate::cards::CardKind::TrinketLesser)
+                    trinket_turn(c, me, me.num(0) as u32, crate::cards::CardKind::TrinketLesser)
                 }),
                 // "On Turn 5, choose a Lesser Trinket to buy. (4 turns left!)"
-                shown: Some(|c, _| vec![5, shown_turns_left(c, 5)]),
+                shown: Some(|c, sh| vec![sh.num(0), shown_turns_left(c, sh.num(0) as u32)]),
                 ..E
             }),
         ),
@@ -272,7 +266,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG32_HERO_002p",
             passive(Script {
                 start_of_turn: Some(|c, me| {
-                    trinket_turn(c, me, 8, crate::cards::CardKind::TrinketGreater)
+                    trinket_turn(c, me, me.num(0) as u32, crate::cards::CardKind::TrinketGreater)
                 }),
                 // "On Turn 8, choose a Greater Trinket to buy. (7 turns left!)"
                 shown: Some(|c, _| vec![8, shown_turns_left(c, 8)]),
@@ -346,7 +340,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // +1/+1 after you sell a minion!)"
                 shown: Some(|c, sh| {
                     let k = c.power_counter(sh.side, sh.card);
-                    vec![2 + k, 2 + k, 1, 1]
+                    vec![sh.num(0) + k, sh.num(1) + k, sh.num(2), sh.num(3)]
                 }),
                 ..E
             }),
@@ -382,9 +376,9 @@ fn illidan(c: &mut Ctx, me: Me) {
     let (Some(l), Some(r)) = (c.leftmost(me.side), c.rightmost(me.side)) else {
         return;
     };
-    c.buff(l, 2, 1);
+    c.buff(l, me.num(0), me.num(1));
     if r != l {
-        c.buff(r, 2, 1);
+        c.buff(r, me.num(0), me.num(1));
     }
     crate::combat::attack_now(c, me.side, l);
     if r != l && c.on_board(r) {
@@ -403,7 +397,7 @@ fn kaelthas(c: &mut Ctx, me: Me, e: &Event) {
         return;
     };
     h.counter += 1;
-    if h.counter >= 3 {
+    if h.counter >= me.num(0) {
         h.counter = 0;
         c.give_card(me.side, cid(TAVERN_COIN));
     }
@@ -413,7 +407,7 @@ fn hoggarr(c: &mut Ctx, me: Me, e: &Event) {
     if let Event::Bought { card, .. } = e
         && db().get(*card).races.intersects(Races::PIRATE)
     {
-        c.gain_gold(me.side, 1);
+        c.gain_gold(me.side, me.num(0));
     }
 }
 
@@ -426,7 +420,7 @@ fn trinket_turn(c: &mut Ctx, me: Me, turn: u32, kind: crate::cards::CardKind) {
 }
 
 fn yogg(c: &mut Ctx, me: Me) {
-    if c.g.turn < 3 {
+    if c.g.turn < (me.num(0) as u32) {
         return;
     }
     let tier = c.tier(me.side);
@@ -449,7 +443,7 @@ fn yogg(c: &mut Ctx, me: Me) {
 }
 
 fn copy_highest(c: &mut Ctx, me: Me, by_health: bool) {
-    if c.g.turn >= 7 {
+    if c.g.turn as i32 >= me.num(0) {
         c.when_space(me.side, crate::engine::SpaceReq::CopyHighest { by_health });
     }
 }

@@ -19,10 +19,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 choose_one: true,
                 battlecry: Some(|c, me, _| {
                     if me.opt_a() {
-                        spell_stats(c, me.side, 2 * me.g(), 0);
+                        spell_stats(c, me.side, me.num(0) * me.g(), 0);
                     }
                     if me.opt_b() {
-                        spell_stats(c, me.side, 0, 2 * me.g());
+                        spell_stats(c, me.side, 0, me.num(1) * me.g());
                     }
                 }),
                 ..E
@@ -32,7 +32,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_354",
             Script {
-                activate: Some((2, TargetSpec::None, |c, me, _| {
+                activate: Some((TargetSpec::None, |c, me, _| {
                     let Some(p) = c.owner[me.side] else { return };
                     for _ in 0..me.g() {
                         if c.g.players[p].hand.len() >= c.g.cfg.hand_size {
@@ -56,7 +56,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG27_000",
             Script {
-                battlecry: Some(|c, me, _| give_n(c, me.side, "BG28_503", 2 * me.g() as usize)),
+                battlecry: Some(|c, me, _| give_n(c, me.side, "BG28_503", (me.num(0) as usize) * me.g() as usize)),
                 ..E
             },
         ),
@@ -82,8 +82,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_346",
             Script {
-                activate: Some((1, TargetSpec::None, |c, me, _| {
-                    give_n(c, me.side, "BG28_897", 2 * me.g() as usize)
+                activate: Some((TargetSpec::None, |c, me, _| {
+                    give_n(c, me.side, "BG28_897", (me.num(1) as usize) * me.g() as usize)
                 })),
                 ..E
             },

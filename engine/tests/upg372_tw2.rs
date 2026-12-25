@@ -17,6 +17,7 @@ fn game(seed: u64) -> Game {
             g.apply(p, Action::Choose(0)).unwrap();
         }
     }
+    (0..g.players.len()).for_each(|p| g.leave_visit(p)); // Eternus's
     for p in 0..g.players.len() {
         let pl = &mut g.players[p];
         pl.hero = Some(cid("TB_BaconShop_HERO_34"));
@@ -423,59 +424,6 @@ fn stoneshell_copies_friendly_rallies_at_start_of_combat() {
 }
 
 #[test]
-fn timewarped_seer_arms_two_spell_discounts_per_turn() {
-    let mut g = game(38139);
-    let e = board(&mut g, &["BG34_Giant_008"])[0];
-    let s = script(cid("BG34_Giant_008")).unwrap();
-    let m = me("BG34_Giant_008", e, false);
-    g.with_recruit(0, |c| (s.start_of_turn.unwrap())(c, m));
-    assert_eq!(g.players[0].stats.spell_discount_uses, 2);
-    assert_eq!(g.players[0].stats.spell_discount_amount, 2);
-    g.with_recruit(0, |c| {
-        let sh = hsbg_engine::script::Shown {
-            side: 0,
-            card: cid("BG34_Giant_008"),
-            golden: false,
-            minion: None,
-            data: 0,
-        };
-        assert_eq!((s.shown.unwrap())(c, &sh), vec![2, 2]);
-    });
-    // After one Tavern spell is bought, one use is consumed -> "1 left".
-    g.players[0].stats.spell_discount_uses = 1;
-    g.with_recruit(0, |c| {
-        let sh = hsbg_engine::script::Shown {
-            side: 0,
-            card: cid("BG34_Giant_008"),
-            golden: false,
-            minion: None,
-            data: 0,
-        };
-        assert_eq!((s.shown.unwrap())(c, &sh), vec![2, 1]);
-    });
-
-    // Golden: 4 uses, still (2) less.
-    let golden = db().golden_of(cid("BG34_Giant_008"));
-    let mut gm = g.with_recruit(0, |c| c.new_minion(0, golden));
-    assert!(gm.golden);
-    gm.set_stats(7, 10);
-    let ge = gm.eid;
-    g.players[0].board.push(gm);
-    let gm_me = Me {
-        side: 0,
-        eid: ge,
-        card: golden,
-        golden: true,
-        opt: 0,
-        pos: 0,
-        data: 0,
-    };
-    g.with_recruit(0, |c| (s.start_of_turn.unwrap())(c, gm_me));
-    assert_eq!(g.players[0].stats.spell_discount_uses, 4);
-    assert_eq!(g.players[0].stats.spell_discount_amount, 2);
-}
-
-#[test]
 fn adjacent_buff_repeats_for_golden_minions() {
     let mut g = game(38119);
     let e = board(&mut g, &["BG34_Giant_021", "BGS_115t", "BGS_115t"]);
@@ -591,7 +539,7 @@ fn avenge_three_gives_spellcraft_and_tavern_spell() {
     let e = board(&mut g, &["BG34_Giant_211"])[0];
     let s = script(cid("BG34_Giant_211")).unwrap();
     let me = me("BG34_Giant_211", e, false);
-    g.with_recruit(0, |c| (s.avenge.unwrap().2)(c, me));
+    g.with_recruit(0, |c| (s.avenge.unwrap())(c, me));
     assert_eq!(g.players[0].hand.len(), 2);
 }
 
@@ -615,9 +563,13 @@ fn deathrattle_gives_gems_to_two_quilboar() {
     let before: Vec<(i32, i32)> = e[1..].iter().map(|x| stats(&g, *x)).collect();
     let s = script(cid("BG34_Giant_104")).unwrap();
     let me = me("BG34_Giant_104", e[0], false);
-    g.with_recruit(0, |c| (s.deathrattle.unwrap())(c, me));
+    g.with_recruit(0, |c| {
+        c.play_gem_sized(0, e[0], 3, 2, false);
+        c.play_gem_sized(0, e[0], 1, 1, false);
+        (s.deathrattle.unwrap())(c, me)
+    });
     for (i, x) in e[1..].iter().enumerate() {
-        assert_eq!(stats(&g, *x), (before[i].0 + 1, before[i].1 + 1));
+        assert_eq!(stats(&g, *x), (before[i].0 + 4, before[i].1 + 3), "the Gems it had, not new ones");
     }
 }
 
@@ -715,28 +667,17 @@ fn gaining_stats_passes_them_to_two_left_hand_minions() {
 fn spellcraft_from_hand_is_recopied_on_this_twice_per_turn() {
     let mut g = game(38133);
     let e = board(&mut g, &["BG34_Giant_678", "AV_113t3t2"]);
-    let (this, other) = (e[0], e[1]);
-    let s = script(cid("BG34_Giant_678")).unwrap();
-    let me = me("BG34_Giant_678", this, false);
-    let before = stats(&g, this);
-    g.with_recruit(0, |c| {
-        for _ in 0..3 {
-            (s.on_event.unwrap())(
-                c,
-                me,
-                &Event::SpellCast {
-                    side: 0,
-                    card: cid("BG23_000t"), // Spellcraft: +2 Attack until next turn
-                    target: other,
-                    tavern: false,
-                    data: 0,
-                    opt: 0,
-                },
-            );
-        }
-    });
-    // Only two copies this turn, each +2 Attack until next turn.
-    assert_eq!(stats(&g, this).0, before.0 + 4);
+    let before = stats(&g, e[0]);
+    for _ in 0..3 {
+        // Spellcraft: +2 Attack until next turn
+        g.with_recruit(0, |c| c.give_card(0, cid("BG23_000t")));
+        g.apply(0, Action::Play { hand: 0, pos: 0 }).unwrap();
+        g.apply(0, Action::Choose(1)).unwrap();
+    }
+    // Only two copies this turn, each +2 Attack for good.
+    assert_eq!(stats(&g, e[0]).0, before.0 + 4);
+    let m = g.players[0].board.iter().find(|m| m.eid == e[0]).unwrap();
+    assert_eq!(m.temp_atk, 0);
 }
 
 #[test]
@@ -807,18 +748,15 @@ fn summoner_spell_transforms_tavern_keeping_tiers() {
 fn refresh_and_spellcraft_counters_have_shown_left() {
     let mut g = game(38138);
     let s322 = script(cid("BG34_Giant_322")).unwrap();
+    let e = board(&mut g, &["BG34_Giant_322"])[0];
     g.with_recruit(0, |c| {
-        let sh = hsbg_engine::script::Shown {
-            side: 0,
-            card: cid("BG34_Giant_322"),
-            golden: false,
-            minion: None,
-            data: 0,
-        };
-        c.tick_counter(0, cid("BG34_Giant_322"), 3);
-        assert_eq!((s322.shown.unwrap())(c, &sh), vec![3, 2]);
-        c.tick_counter(0, cid("BG34_Giant_322"), 3);
-        assert_eq!((s322.shown.unwrap())(c, &sh), vec![3, 1]);
+        for left in [2, 1, 3] {
+            c.count_on(e, 3);
+            let m = c.minion(e).cloned();
+            let card = cid("BG34_Giant_322");
+            let sh = hsbg_engine::script::Shown { side: 0, card, golden: false, minion: m.as_ref(), data: 0 };
+            assert_eq!((s322.shown.unwrap())(c, &sh), vec![3, left]);
+        }
     });
 }
 

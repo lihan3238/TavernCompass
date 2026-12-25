@@ -40,6 +40,7 @@ fn game(seed: u64) -> Game {
     for p in 0..2 {
         g.apply(p, Action::Choose(0)).unwrap();
     }
+    (0..g.players.len()).for_each(|p| g.leave_visit(p)); // Eternus's
     for p in 0..2 {
         let pl = &mut g.players[p];
         pl.board.clear();
@@ -396,7 +397,7 @@ fn stoneshell_applies_to_all_recasts_of_one_reward_and_counts_physical_rewards()
                     _ => None,
                 })
                 .collect();
-            assert_eq!(menus.len(), if physical == 0 { 2 } else { 1 });
+            assert_eq!(menus.len(), 1, "the recast waits for the first Discover");
             assert!(menus.iter().all(|xs| {
                 xs.iter()
                     .all(|x| x.as_minion().unwrap().golden == (physical == 0 || golden))
@@ -796,7 +797,6 @@ fn creation_play_asks_for_the_component_target_and_finishes_after_the_choice() {
     g.apply(0, Action::Choose(1)).unwrap();
     assert_eq!(g.players[0].board[0].atk, before.0);
     assert_eq!(g.players[0].board[1].atk, before.1 + 1);
-    assert_eq!(g.players[0].stats.cards_played_turn, 1);
     assert_eq!(g.players[0].stats.battlecries_triggered, 1);
     assert!(g.players[0].pending.is_empty());
 }
@@ -808,7 +808,6 @@ fn creation_component_with_no_legal_target_does_not_block_the_play() {
     g.apply(0, Action::Play { hand: 0, pos: 0 }).unwrap();
     assert!(g.players[0].pending.is_empty());
     assert!(!g.players[0].board[0].has(Kw::REBORN));
-    assert_eq!(g.players[0].stats.cards_played_turn, 1);
     assert_eq!(g.players[0].stats.battlecries_triggered, 1);
 }
 
@@ -841,7 +840,6 @@ fn composite_sources_choose_separately_and_share_one_play_multiplier() {
     g.apply(0, Action::Choose(0)).unwrap();
     assert_eq!(g.players[0].board[0].atk, before.0 + 4);
     assert_eq!(g.players[0].stats.battlecries_triggered, 8);
-    assert_eq!(g.players[0].stats.cards_played_turn, 1);
     assert!(g.players[0].pending.is_empty());
     g.with_recruit(0, |c| {
         assert_eq!(c.turn_data(0, cid("BG32_MagicItem_416")), 1)
@@ -866,5 +864,4 @@ fn effect_triggered_creation_battlecry_keeps_automatic_targeting() {
         before + 1
     );
     assert!(g.players[0].pending.is_empty());
-    assert_eq!(g.players[0].stats.cards_played_turn, 0);
 }

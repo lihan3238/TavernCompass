@@ -521,19 +521,13 @@ impl ShopSlot {
 pub struct PlayerStats {
     /// You buffed a Tavern minion this game (trinket offer conditions).
     pub tavern_buffed: bool,
-    /// Ballers sold this game (Baller Portrait offer condition).
-    pub ballers_sold: i32,
     pub spells_cast: i32,
     pub tavern_spells_cast: i32,
     pub battlecries_triggered: i32,
     pub deathrattles_triggered: i32,
     pub elementals_played: i32,
-    pub cards_played: i32,
     pub cards_discarded: i32,
     pub golden_played: i32,
-    pub minions_bought: i32,
-    pub cards_bought: i32,
-    pub minions_sold: i32,
     pub gold_spent_total: i32,
     pub gold_spent_turn: i32,
     pub refreshes: i32,
@@ -554,7 +548,6 @@ pub struct PlayerStats {
     pub battlecries_turn: i32,
     /// Spellcraft spells cast this turn / this game.
     pub spellcraft_cast_turn: i32,
-    pub spellcraft_cast: i32,
     /// "Your Volumizers have +X this game (wherever they are)", incl. magnetized ones.
     pub volumizer_atk: i32,
     pub volumizer_hp: i32,
@@ -577,9 +570,6 @@ pub struct PlayerStats {
     pub automatons_summoned: i32,
     /// Growing Ooze improvement steps (each discarded Ooze makes future ones +2/+1 bigger).
     pub growing_ooze_bonus: i32,
-    /// "The next N Tavern spells cost (amount) less this turn" (BG34_Giant_008 Seer).
-    pub spell_discount_uses: i32,
-    pub spell_discount_amount: i32,
     /// "Minions in the Tavern from Tier N and below have +a/+h this game" (BG35_152):
     /// (max tier, +atk, +hp); applies only to Tavern instances.
     pub tavern_tier_max: u8,
@@ -610,18 +600,11 @@ pub struct PlayerStats {
     pub last_damage: i32,
     /// Combats won in a row (> 0) or lost in a row (< 0); a tie starts over at 0.
     pub streak: i32,
-    /// The last combat (diagnostics): the Deity awakened; the largest minion Y'Shaarj
-    /// summoned back (Attack + Health, 0 = none).
-    pub last_deity: bool,
-    pub last_returned_max: i32,
-    pub damage_taken_outside_combat: i32,
     pub spell_discount_next: i32,
     /// Spells cast this turn (reset at turn start).
     pub spells_cast_turn: i32,
     /// Tavern spells you cast this turn (Inductive Gyroblade).
     pub tavern_spells_cast_turn: i32,
-    /// Cards played this turn (reset at turn start).
-    pub cards_played_turn: i32,
     pub minions_played_turn: i32,
 }
 
@@ -781,6 +764,41 @@ pub enum Continuation {
         first: EntityId,
         data: i32,
     },
+}
+
+/// What follows from a card once the choice its effect opened is answered: the player picks first, then "after
+/// you cast" and "after you play" act and a repeated cast comes again (logged: the Dreadbane next to a
+/// Planar Telescope feeds after the pick; the second of Balinda's casts comes after the first one's Discover).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Waiting {
+    /// How many choices were open before: it goes on when no more than these are left.
+    pub open: usize,
+    pub then: Rest,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Rest {
+    /// Cast the spell again, `left` times.
+    Recast { cast: Cast, left: u32 },
+    AfterCast { cast: Cast, on_friendly: bool },
+    AfterPlay { eid: EntityId, played: crate::event::PlayInfo },
+    /// "After you play a card", for a spell.
+    AfterCard { card: CardId, hid: EntityId },
+    /// The turn's start goes on: these minions still act, left to right, then what is due and the hand (logged
+    /// 827e87: the Hero Power's Discover first, the Gold of an Accord-o-Tron on the board after the pick).
+    TurnStart { eids: Vec<EntityId> },
+}
+
+/// A spell being cast; `hand`: the card played from hand (its creator, its id), None when an effect casts it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Cast {
+    pub card: CardId,
+    pub data: i32,
+    pub target: EntityId,
+    pub opt: u8,
+    pub hand: Option<(EntityId, EntityId)>,
+    /// The player chose its target.
+    pub aimed: bool,
 }
 
 impl Continuation {
@@ -946,6 +964,19 @@ pub struct Player {
     pub cube_sources: Vec<CardId>,
     /// Targets of unresolved transforming Discovers, in pending-menu stack order.
     pub discover_targets: Vec<(CardId, EntityId)>,
+    /// What waits for an open choice to be answered, oldest first (`Game::go_on`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<Waiting>,
+    /// "After you spend N Gold" that came due, and how often: it acts when all of the action is done, the
+    /// choice it opened too (`Ctx::after_spending`). The client counts at once and logs what is due.
+    pub spend_due: Vec<(EntityId, CardId, i32)>,
+    /// Of the spell being cast from the hand (its id): the minions that count such spells, and whether it is
+    /// one of theirs. A recast waits for the choice of the cast before.
+    pub spell_uses: Vec<(EntityId, EntityId, bool)>,
+    /// In the Timewarped Tavern before the turn has started: Gold, prices, the Tavern and "at the start of your
+    /// turn" come once the visit is over (239 of 239 logged choices there: an empty Tavern, last turn's prices).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub turn_due: bool,
     /// The minions wearing hats of Asher the Haberdasher, one entry per +1/+1 hat: a hat
     /// passes to a friendly minion when its wearer is sold (`Ctx::pass_hats`).
     pub hats: Vec<EntityId>,
@@ -1076,6 +1107,10 @@ impl Player {
             counters: Vec::new(),
             cube_sources: Vec::new(),
             discover_targets: Vec::new(),
+            waiting: Vec::new(),
+            spend_due: Vec::new(),
+            spell_uses: Vec::new(),
+            turn_due: false,
             hats: Vec::new(),
             quests: Vec::new(),
             rewards: Vec::new(),
@@ -1122,6 +1157,11 @@ impl Player {
     }
 
     /// The primary (hero's own) Hero Power.
+    /// The Tavern's cards as the player sees them: none at the Timewarp before the turn, though frozen ones are
+    /// kept for it.
+    pub fn tavern(&self) -> &[ShopSlot] {
+        if self.turn_due { &[] } else { &self.shop }
+    }
     pub fn hero_power(&self) -> Option<CardId> {
         self.powers.first().map(|h| h.card)
     }
@@ -1197,16 +1237,6 @@ impl Player {
     #[inline]
     pub fn has_power_id(&self, hp: CardId) -> bool {
         self.powers.iter().any(|h| h.card == hp)
-    }
-    pub fn count_minions_on_board(&self, id: &str) -> (usize, usize) {
-        let mut n = 0;
-        let mut g = 0;
-        for m in &self.board {
-            if m.is_card(id) {
-                if m.golden { g += 1 } else { n += 1 }
-            }
-        }
-        (n, g)
     }
 }
 

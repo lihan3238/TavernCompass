@@ -13,14 +13,14 @@
 
 	// For people writing their own client; the formats are in docs/protocol.md.
 	const API: [string, string][] = [
-		['GET /api/v2/node', '站名、数据量、同步的社区站'],
-		['GET /api/v2/buckets', '按种类和日期（对局和轨迹再按编号最后一位）分组的条数和编号哈希（同步用）'],
-		['POST /api/v2/ids', '某几组里的条目编号'],
-		['POST /api/v2/items/get', '按编号取条目'],
-		['POST /api/v2/items', '提交签了名的条目'],
-		['POST /api/v2/announce', '介绍知道的社区站（社区站也报上自己的网址），核对后加入同步'],
-		['GET /api/v2/guides', '每篇攻略实战最好的版本，带全文'],
-		['GET /api/v2/stats/heroes', '英雄统计（hero_stats.json 的格式）'],
+		['GET /api/v3/node', '站名、数据量、同步的社区站'],
+		['GET /api/v3/buckets', '按种类和日期（对局和轨迹再按编号最后一位）分组的条数和编号哈希（同步用）'],
+		['POST /api/v3/ids', '某几组里的条目编号，可以只要上次以后新到的'],
+		['POST /api/v3/items/get', '按编号取条目（压缩好的二进制）'],
+		['POST /api/v3/items', '提交签了名的条目（压缩好的二进制）'],
+		['POST /api/v3/announce', '介绍知道的社区站（社区站也报上自己的网址），核对后加入同步'],
+		['GET /api/v3/guides', '每篇攻略实战最好的版本，带全文'],
+		['GET /api/v3/stats/heroes', '英雄统计（hero_stats.json 的格式）'],
 		['GET /api/v2/release/latest.json', '浮窗最新版本的镜像']
 	];
 </script>
@@ -128,11 +128,11 @@
 
 		<h2 class="section-title gap">自己开一个社区站</h2>
 		<p class="lead">
-			任何人都能开，一台小服务器就够。开起来以后自动和本站互相同步，第一次同步就会拿到本站的全部数据；写上自己的网址，别的社区站和浮窗也会自己找到它；不写的话，同时连着它和本站的浮窗也会把它介绍给本站。
+			任何人都能开，一台小服务器就够。开起来以后自动和本站互相同步，第一次同步就会拿到本站的全部数据；写上自己的网址，别的社区站和浮窗也会自己找到它；不写的话，同时连着它和本站的浮窗也会把它介绍给本站。以后的新版本它自己会换上。
 		</p>
 		<pre><code
 				>docker build -f node/Dockerfile -t compassnode .
-docker run -d -p 127.0.0.1:8000:8000 -v compassnode-data:/data \
+docker run -d --restart unless-stopped -p 127.0.0.1:8000:8000 -v compassnode-data:/data \
   -e COMPASSNODE_PEERS={origin} -e COMPASSNODE_URL=https://你的网址 compassnode</code
 			></pre>
 		<p class="faint">

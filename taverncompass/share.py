@@ -19,7 +19,6 @@ that answered is told of the other public ones, so the nodes a player lists come
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import random
@@ -29,16 +28,15 @@ import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import ratings
+from . import ratings, trace
 from .config import LOGS_DIR
+from .gamelog import lobby_id
 from .commons import items as it
 from .commons import sync
 from .commons.store import ItemStore, OverlayStore
 
 RECORD_VERSION = 1
-LOBBY_SALT = "taverncompass-lobby-v1:"  # same for everyone: records of one lobby share an id
 GUIDE_FILE = re.compile(r"^[0-9a-f]{12}$")  # community guides are saved as <comp id>.txt
-SETTLE = 900  # seconds after a game ends before it is signed without a rating (HDT was not running)
 ROUND_EVERY = 60
 PULL_EVERY = 1800  # seconds between pulls from the nodes, give or take JITTER of it
 JITTER = 0.25  # overlays restarted together (an update) drift apart instead of asking at the same moments
@@ -46,14 +44,6 @@ LISTED_EVERY = 6 * 3600  # the nodes in config.json are pulled at least this oft
 WHOLE_EVERY = 6 * 3600  # a pull lists every bucket this often; otherwise only yesterday's and today's
 BEHIND_DAYS = 1  # a node whose newest bucket is older than ours by more than this lags behind
 PULL_KINDS = ("game", "guide", "like", "retract")  # traces are for training (ai/), not pulled here
-
-
-def lobby_id(seed: str) -> str:
-    return hashlib.sha256((LOBBY_SALT + seed).encode()).hexdigest()[:16]
-
-
-def rating_band(rating: int | None) -> int | None:
-    return None if rating is None else rating // 1000 * 1000
 
 
 def game_record(row) -> dict:
@@ -70,7 +60,6 @@ def game_record(row) -> dict:
         "day": datetime.fromtimestamp(row["started_at"]).strftime("%Y-%m-%d"),
         "mode": "duos" if game_type.startswith("GT_BATTLEGROUNDS_DUO") else "solo",
         "lobby": lobby_id(row["seed"]),
-        "rating_band": rating_band(row["rating_before"]),
         "tribes": j("races", []),
         "anomaly": row["anomaly_dbf"],
         "hero": row["hero_card"],
@@ -110,6 +99,22 @@ def game_item(ident: it.Identity, row) -> dict:
     return it.make(ident.for_game(record["lobby"]), "game", record, day=record["day"])
 
 
+def unshared_traces(games, folder: Path, log=print):
+    """(kept log, [(lobby, day, decision trace)]) of the logs (gamelog.Keeper) not read with the present
+    trace format yet, one that has grown or that an update reads better included: what the network in
+    ai/ learns from."""
+    paths = [p for p in sorted(folder.glob("*.log.?z")) if games.traced(p) != trace.VERSION]
+    started = {lobby_id(r["seed"]): r["started_at"] for r in games.rows()} if paths else {}
+    for path in paths:
+        try:
+            found = trace.from_log(path)
+        except Exception as e:  # a log it cannot read: tried again with the next version
+            log(f"sync: no traces from {path.name}: {e!r}")
+            found = []
+        yield path, [(lobby, datetime.fromtimestamp(started.get(lobby, path.stat().st_mtime)).strftime("%Y-%m-%d"), t)
+                     for lobby, t in found]
+
+
 class Sync(threading.Thread):
     """Background thread: signs settled games (when uploading is on), pulls from and pushes to the
     nodes, and writes the community stats file and guide folder from the local commons."""
@@ -130,12 +135,16 @@ class Sync(threading.Thread):
         self._whole_at = 0.0  # when a pull last listed every bucket
         self._told: dict[str, str] = {}  # node in config.json -> day it was last told of the nodes we know
         self._said = None  # the last problem logged: each is logged once, not every round
-        self._items = -1  # items in the commons when the outputs were last written
+        self._have = None  # (items in the commons, own games) when the outputs were last written
+        self._own: list = []  # our own games as the statistics read them (ratings.rated_part)
 
     def run(self):
         from .store import Store
         games = Store(self.app_dir / "games.sqlite")  # own connections: sqlite3 objects stay in their thread
         commons = OverlayStore(self.app_dir / "commons.sqlite")
+        if commons.meta("signs") is None:  # the copy before this one may have held games not sent yet: signed again
+            games.unshare()
+            commons.meta("signs", lambda: "1")
         ident = it.Identity.load(self.app_dir / "identity.json")
         while True:
             try:
@@ -152,19 +161,17 @@ class Sync(threading.Thread):
 
     def round(self, games, commons: ItemStore, ident: it.Identity, now: float | None = None):
         now = time.time() if now is None else now
-        self.extract(games)
         signed = 0
         if self.enabled():
-            started = {lobby_id(r["seed"]): r["started_at"] for r in games.rows()}
-            for lobby, v, data in games.unshared_traces():
-                day = datetime.fromtimestamp(started.get(lobby, now)).strftime("%Y-%m-%d")
-                try:
-                    commons.add(it.make(ident.for_game(lobby), "trace", {"lobby": lobby, "trace": json.loads(data)}, day=day))
-                    signed += 1
-                except it.Rejected as e:
-                    self.log(f"sync: trace not shared: {e}")
-                games.set_trace_shared(lobby, v, now)
-            for row in games.unshared(now - SETTLE):
+            for path, found in unshared_traces(games, self.app_dir / LOGS_DIR, self.log):
+                for lobby, day, t in found:
+                    try:
+                        commons.add(it.make(ident.for_game(lobby), "trace", {"lobby": lobby, "trace": t}, day=day))
+                        signed += 1
+                    except it.Rejected as e:
+                        self.log(f"sync: trace not shared: {e}")
+                games.set_traced(path, trace.VERSION)
+            for row in games.unshared():
                 if row["placement"]:
                     try:
                         commons.add(game_item(ident, row))
@@ -178,37 +185,25 @@ class Sync(threading.Thread):
             commons.prune()  # what fell out of the window or the sample (OverlayStore)
             self._due = now + PULL_EVERY * self.rng.uniform(1 - JITTER, 1 + JITTER)
         n = commons.totals()["items"]
-        if n and n != self._items:  # an empty commons (no node answered yet) keeps the old files
-            self.write_outputs(commons)
-            self._items = n
+        have = (n, games.count())
+        if have != self._have:
+            self._have = have
+            self._own = [ratings.rated_part(game_record(r)) for r in games.rows() if r["placement"]]
+            if n:  # an empty commons (no node answered yet) keeps the old files
+                self.write_outputs(commons)
         if self.book is not None:
             self.book.refresh()
-            key = (n, games.count(), tuple(c.id for c in self.book.everything))
+            key = (have, tuple(c.id for c in self.book.everything))
             if key != self._rated:
-                self.write_ratings(games, commons)
+                self.write_ratings(commons)
                 self._rated = key
 
-    def extract(self, games) -> None:
-        """Turn each kept log (gamelog.Keeper) into decision traces, again when it has grown or
-        when an update brought a newer trace format: what the network in ai/ learns from."""
-        from . import trace
-        for path in sorted((self.app_dir / LOGS_DIR).glob("*.log.gz")):
-            size = path.stat().st_size
-            if games.traced(path.name) == (size, trace.VERSION):
-                continue
-            try:
-                found = trace.from_log(path)
-            except Exception as e:  # a log the extractor cannot read: try again with the next version
-                self.log(f"sync: no traces from {path.name}: {e!r}")
-                found = []
-            games.add_traces(path.name, size, trace.VERSION, found)
-
-    def write_ratings(self, games, commons: ItemStore) -> None:
+    def write_ratings(self, commons: ItemStore) -> None:
         """Rate every guide of the commons and every comp in the player's and the program's files,
         together, from the commons' games and our own (the same lobby from both counts once): the
         ratings and statuses for the guide panel (GuideBook.ratings_path). Then mirror the
         community guides that are not retired into the guide folder."""
-        records = commons.records() + [game_record(r) for r in games.rows() if r["placement"]]
+        records = commons.records() + self._own
         community = commons.guide_comps()
         comps = {c.id: c for c in community}
         for c in self.book.everything:
@@ -270,7 +265,7 @@ class Sync(threading.Thread):
         if answered and since is None:
             self._whole_at = now
         for peer in answered:
-            sync.learn_peers(commons, peer)  # its /api/v2/node also says whether it takes gzip bodies
+            sync.learn_peers(commons, peer)  # its /api/v3/node also says whether it takes gzip bodies
         today = date.fromtimestamp(now).isoformat()
         # Only with uploads on: a player who turned them off sends nothing, only pulls.
         for u, peer in mine.items() if self.enabled() else ():  # never a node picked at random: it would learn our address
@@ -282,15 +277,13 @@ class Sync(threading.Thread):
                     pass
         unsent = []
         for u in listed:
-            ids = commons.unpushed(u)
-            if not ids:
+            if not commons.unpushed(u):
                 continue
             peer = mine.get(u) or sync.Peer(u)
             try:
                 if u not in mine:
                     sync.learn_peers(commons, peer)
-                sync.push(peer, commons.get(ids))
-                commons.mark_pushed(u, ids)
+                sync.push(commons, peer)
             except Exception as e:
                 unsent.append(f"{u}: {type(e).__name__}")
         if not answered:
@@ -299,7 +292,7 @@ class Sync(threading.Thread):
             self.say("sync: could not send to " + "; ".join(unsent) if unsent else None)
 
     def write_outputs(self, commons: ItemStore) -> None:
-        stats = commons.stats_file()
+        stats = commons.stats_file(self._own)
         tmp = self.stats_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(stats, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, self.stats_path)

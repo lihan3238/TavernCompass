@@ -21,7 +21,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 choose_one: true,
                 battlecry: Some(|c, me, _| {
                     if me.opt_a() {
-                        give_n(c, me.side, BLOOD_GEM, 2 * me.g() as usize);
+                        give_n(c, me.side, BLOOD_GEM, (me.num(0) as usize) * me.g() as usize);
                     }
                     if me.opt_b() {
                         give_n(c, me.side, GEM_DAY, me.g() as usize);
@@ -71,7 +71,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if matches!(e, Event::Refreshed { side, .. } if *side == me.side)
                         && let Some(&t) = c.tavern_minions(me.side).last()
                     {
-                        gems_on(c, me.side, t, 2 * me.g());
+                        gems_on(c, me.side, t, me.num(0) * me.g());
                     }
                 }),
                 listens: ev::REFRESHED,
@@ -86,10 +86,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 choose_one: true,
                 battlecry: Some(|c, me, _| {
                     if me.opt_a() {
-                        gem_bonus(c, me.side, me.g(), me.g());
+                        gem_bonus(c, me.side, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                     if me.opt_b() {
-                        give_n(c, me.side, BLOOD_GEM, 4 * me.g() as usize);
+                        give_n(c, me.side, BLOOD_GEM, (me.num(2) as usize) * me.g() as usize);
                     }
                 }),
                 ..E
@@ -137,7 +137,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG33_883",
             Script {
                 rally: Some(|c, me, _| {
-                    for _ in 0..4 * me.g() {
+                    for _ in 0..me.num(0) * me.g() {
                         c.play_gem_perm(me.side, me.eid);
                     }
                 }),
@@ -148,7 +148,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG33_885",
             Script {
-                rally: Some(|c, me, _| gem_bonus(c, me.side, me.g(), me.g())),
+                rally: Some(|c, me, _| gem_bonus(c, me.side, me.num(0) * me.g(), me.num(1) * me.g())),
                 ..E
             },
         ),
@@ -156,8 +156,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG23_017",
             Script {
-                battlecry: Some(|c, me, _| gem_bonus(c, me.side, me.g(), me.g())),
-                deathrattle: Some(|c, me| gem_bonus(c, me.side, me.g(), me.g())),
+                battlecry: Some(|c, me, _| gem_bonus(c, me.side, me.num(0) * me.g(), me.num(1) * me.g())),
+                deathrattle: Some(|c, me| gem_bonus(c, me.side, me.num(0) * me.g(), me.num(1) * me.g())),
                 ..E
             },
         ),
@@ -167,7 +167,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG28_698",
             Script {
                 spell: Some(|c, me, t| {
-                    gems_on(c, me.side, t, 3);
+                    gems_on(c, me.side, t, me.num(0));
                     // Neighbours in the warband, or in the Tavern for a Tavern target.
                     let mut around = c.neighbors(t);
                     if c.locate(t).is_none()

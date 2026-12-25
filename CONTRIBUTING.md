@@ -12,21 +12,10 @@
 
 ## 代码
 
-项目的规则（只读、不注入、数据来源、隐私、代码约定、待做和不做的事）都在 [AGENTS.md](AGENTS.md)，动手前先读一遍；改日志解析再读 [docs/log-rules.md](docs/log-rules.md)。它同时也是给 AI 编程助手看的说明。
+动手前先读一遍 [AGENTS.md](AGENTS.md)：硬约束（只读、不注入、数据来源、隐私）、改哪里先读哪份文档、提交前跑哪些检查。它同时也是给 AI 编程助手看的说明。想加功能，先看 [docs/roadmap.md](docs/roadmap.md) 的待做和不做。
 
-提交前要通过这些检查：
-
-```sh
-python3 -m unittest discover -s tests -t .
-python3 -m pyflakes taverncompass tests node/compassnode node/nodetests tools/*.py tools/remote/*.py
-# 改了 node/ 或 taverncompass/share.py 时，再加上：
-uv venv node/.venv --python 3.12 && uv pip install --python node/.venv/bin/python -r node/requirements-dev.txt
-PYTHONPATH=. node/.venv/bin/python -m unittest discover -s node/nodetests -t node
-```
-
-测试在任何装有 Python 3.12 的系统上都能跑；浮窗界面本身只在 Windows 上运行。
-
-- 进仓库的日志，必须先用 `tools/make_fixture.py` 去掉身份信息。
+- 至少要过：`python3 -m unittest discover -s tests -t .`。在任何装有 Python 3.12 的系统上都能跑；浮窗界面本身只在 Windows 上运行。
 - 不需要开游戏也能看界面：`tools/preview.py 输出目录` 会把各个浮窗画成图片。
+- 进仓库的日志，必须先用 `tools/make_fixture.py` 去掉身份信息。
 
 提交即表示你同意按 AGPL-3.0 发布你的代码。

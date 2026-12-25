@@ -82,7 +82,7 @@ fn own(g: &Game, p: usize) -> Vec<(usize, Shown<'_>)> {
     };
     let mut out: Vec<(usize, Shown)> = pl.board.iter().take(N_BOARD).map(on_minion).enumerate().collect();
     out.extend(pl.hand.iter().take(N_HAND).enumerate().map(|(i, h)| (N_BOARD + i, of(&h.item))));
-    out.extend(pl.shop.iter().take(N_SHOP).enumerate().map(|(i, s)| (N_BOARD + N_HAND + i, of(&s.item))));
+    out.extend(pl.tavern().iter().take(N_SHOP).enumerate().map(|(i, s)| (N_BOARD + N_HAND + i, of(&s.item))));
     let at = N_BOARD + N_HAND + N_SHOP;
     match pl.pending.last() {
         Some(Pending::Discover { options, .. }) => out.extend(options.iter().take(N_CHOICE).enumerate().map(|(i, x)| (at + i, of(x)))),
@@ -107,7 +107,7 @@ fn tally(g: &Game, p: usize) -> Vec<i32> {
         st.tavern_tier_atk, st.tavern_tier_hp, st.tavern_elemental_atk, st.tavern_elemental_hp, pl.tavern_turn_health,
         st.spell_discount_next, pl.next_battlecry_discount, pl.fodder_queue.first().copied().unwrap_or(0) as i32,
         crate::side::REFRESH_GAINS.iter().map(|(id, n)| n * stacks(id)).sum(),
-        pl.scheduled.iter().filter(|s| db().get(s.script).id == crate::side::OVERCONFIDENCE).count() as i32,
+        pl.scheduled.iter().filter(|s| db().get(s.script).id == crate::side::NEXT_TURN[0]).count() as i32,
     ];
     v.extend(crate::side::LASTING.iter().map(|id| stacks(id)));
     v.push(pl.owed.len() as i32);

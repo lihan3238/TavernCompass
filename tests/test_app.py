@@ -3,14 +3,13 @@ import json
 import os
 from collections import Counter
 import tempfile
-import time
 import unittest
 from importlib import reload
 from pathlib import Path
 
 from taverncompass import events as ev
 from taverncompass.events import base_hero_id
-from taverncompass.panels import base, between, hero, ingame, lobby, tiers
+from taverncompass.panels import between, hero, ingame, lobby, tiers
 from taverncompass.store import Store
 
 from .helpers import fixture_bytes, replay
@@ -32,26 +31,22 @@ class StoreTest(unittest.TestCase):
         self.assertFalse(self.store.record(self.g1))  # the log is read again after a restart
         self.assertTrue(self.store.record(self.g2))
         self.store.db.execute("UPDATE games SET placement = 7 WHERE seed = '1474019145'")
+        self.store.set_shared("1474019145", 5.0)
         self.store.record(self.g1)  # a parser fix corrects rows still in the current log
-        heroes = {name: (n, avg, first) for name, n, avg, _top4, first, _d in self.store.per_hero()}
+        self.assertEqual([r["seed"] for r in self.store.unshared()], ["1503672337"])  # the first is not sent again
+        heroes = {name: (n, avg, first) for name, n, avg, _top4, first in self.store.per_hero()}
         self.assertEqual(heroes["玛维·影歌"][:2], (1, 8.0))
         self.assertEqual(heroes["厨师曲奇"][1:], (1.0, 1.0))
-
-    def test_rating_survives_a_reread(self):
-        self.store.record(self.g1)
-        self.store.set_rating("1474019145", 4569, 4500)
-        self.store.record(self.g1)  # the log read again: the rating HDT wrote stays
-        self.assertEqual(self.store.rating_of("1474019145"), (4569, 4500))
 
     def test_incomplete_games_are_not_recorded(self):
         self.g1.completed = False
         self.assertFalse(self.store.record(self.g1))
-        self.assertEqual(self.store.totals().placements, [])
+        self.assertEqual(self.store.placements(), [])
 
     def test_totals(self):
         self.store.record(self.g1)
         self.store.record(self.g2)
-        self.assertEqual(self.store.totals().placements, [8, 1])
+        self.assertEqual(self.store.placements(), [8, 1])
 
     def test_session_and_picks(self):
         self.store.record(self.g1)
@@ -62,11 +57,9 @@ class StoreTest(unittest.TestCase):
         session = self.store.session(now)
         self.assertEqual([(g["hero"], g["place"]) for g in session], [("厨师曲奇", 1), ("玛维·影歌", 8)])
         self.assertEqual(self.store.session(now + 3 * 3600), [])  # a break of more than 2 hours: a new session
-        self.store.set_rating("1474019145", 4569, 4500)
-        self.store.set_rating("1503672337", 4500, 4601)
         text = between.waiting(session=self.store.session(now)).text()
-        self.assertIn("本次 2 局  均 4.5 名  4569→4601  +32", text)
-        self.assertIn("厨师曲奇 第 1 名 +101 机械", text)
+        self.assertIn("本次 2 局  均 4.5 名", text)
+        self.assertIn("厨师曲奇 第 1 名 机械", text)
         self.assertNotIn("金", text)
         many = [dict(session[0], seed=str(i), place=i % 8 + 1) for i in range(10)]  # newest first
         rows = between.session_rows(many, None)
@@ -78,19 +71,14 @@ class StoreTest(unittest.TestCase):
         picks = {r[1]: r for r in self.store.per_pick()}
         self.assertEqual(len(picks), 5)
         self.assertEqual(picks["BG34_Giant_041"][:4], ("timewarp", "BG34_Giant_041", 1, 8.0))
-        self.assertEqual(self.store.ratings(), [4500, 4601])
-        self.assertEqual(base.sparkline([4500, 4601, 4550]), "▁█▄")
-        self.assertIn("分数 4601 ▁█", between.waiting(rating=4601, ratings=self.store.ratings()).text())
 
     def test_tribe_records(self):
         self.store.record(self.g1)
         self.store.record(self.g2)
-        self.store.set_rating("1503672337", 4500, 4601)
         races = self.store.race_spreads()
         self.assertEqual(races["BEAST"].places, [1, 0, 0, 0, 0, 0, 0, 1])
-        self.assertEqual((races["BEAST"].avg_place, races["BEAST"].top4, races["BEAST"].net, races["BEAST"].rated),
-                         (4.5, 0.5, 101, 1))
-        self.assertEqual((races["UNDEAD"].games, races["UNDEAD"].net), (1, None))
+        self.assertEqual((races["BEAST"].avg_place, races["BEAST"].top4), (4.5, 0.5))
+        self.assertEqual(races["UNDEAD"].games, 1)
         self.assertEqual(self.store.combo_spreads(), [])  # every set seen once
         self.assertEqual(self.store.combo_spreads(min_games=1)[0][1].avg_place, 1.0)
 
@@ -181,35 +169,10 @@ class ViewTest(unittest.TestCase):
         self.assertEqual(p.rows[3][0].style, "dim")
         self.assertEqual(hero.hero_offer(offer, {}).rows, [])  # no numbers: the game shows the names
 
-    def test_in_game_tribe_tabs_only_to_complete_them(self):
-        g = ev.BgGame(hero_name="玛维", turn=1, tier=1, placement=5)
-        g.races.update({"BEAST": 2, "DEMON": 1})
+    def test_in_game_block(self):
+        g = ev.BgGame(hero_name="玛维", turn=4, tier=1, placement=5)
         g.confirmed_races.add("DEMON")
-        tabs = {t.text: t for t in ingame.left_block(g).tabs}  # turn 1: the tribes to click in
-        self.assertEqual((tabs["恶魔"].style, tabs["恶魔"].action), ("gold", ""))  # a card proved it
-        self.assertEqual((tabs["野兽?"].style, tabs["野兽?"].action), ("", "race:BEAST"))
-        self.assertEqual(tabs["鱼人"].style, "dim")
-        self.assertNotIn("娜迦", tabs)  # only on dual-tribe minions: never one of the five
-        g.turn = 2
-        self.assertTrue(ingame.left_block(g).tabs)  # unknown ones left: tabs to turn 3
-        g.turn = 4
-        self.assertEqual(ingame.left_block(g).tabs, [])
         self.assertNotIn("种族", ingame.left_block(g).text())  # the game shows its five tribes
-        g.turn = 1
-        g.declared_races.update({"BEAST", "MURLOC", "PIRATE", "UNDEAD"})
-        tabs = {t.text: t.style for t in ingame.left_block(g).tabs}  # turn 1: shown to check the clicks
-        self.assertEqual((tabs["野兽"], tabs["恶魔"], tabs["畸变怪"]), ("gold", "gold", "dim"))
-        g.turn = 2
-        self.assertEqual(ingame.left_block(g).tabs, [])  # all five known: nothing to click
-        g.confirmed_races.add("MECHANICAL")  # a card proves a tribe not clicked: one click was wrong
-        self.assertEqual(g.lobby_races, ["BEAST", "DEMON", "MECHANICAL", "MURLOC", "PIRATE"])  # BEAST seen: kept
-        self.assertEqual(g.wrong_clicks, {"UNDEAD"})
-        tabs = {t.text: t for t in ingame.left_block(g).tabs}
-        self.assertEqual((tabs["亡灵"].style, tabs["亡灵"].action), ("bad", "race:UNDEAD"))  # click it away
-        self.assertIn("种族 没有亡灵", ingame.left_block(g).text())
-        g.confirmed_races.discard("MECHANICAL")
-        g.declared_races.clear()
-        g.turn = 4
         g.deity_dbf = 132510
         self.assertNotIn("神明", ingame.left_block(g).text())
         g.confirmed_races.add("ABERRATION")
@@ -327,18 +290,17 @@ class SessionTest(unittest.TestCase):
             stats_file.write_text(json.dumps({"heroes": {h: {"avg_place": 4.0} for h in offered}}), encoding="utf-8")
             s = Session(store, JsonFileStats(stats_file), trace_path=Path(d) / "t.jsonl")
             s.set_log_path("Hearthstone_2026_12_14_11_13_03")
-            kinds, hero_rows, redraws = [], [], 0
+            kinds, hero_rows, redraws, shown = [], [], 0, None
             for line in fixture_bytes().decode("utf-8").splitlines(keepends=True):
                 s.feed([line])  # one line per read: choice listings arrive in pieces
-                if s.dirty:
-                    redraws += 1
+                if s.panel is not shown:
+                    redraws, shown = redraws + 1, s.panel
                     if not kinds or kinds[-1] != s.panel.kind:
                         kinds.append(s.panel.kind)
                     if s.panel.kind == "heroes":
                         hero_rows.append(len(s.panel.rows))
-                    s.dirty = False
             s.caught_up()
-            self.assertEqual(store.totals().placements, [8, 1])
+            self.assertEqual(store.placements(), [8, 1])
             self.assertEqual(s.panel.kind, "end")
             self.assertEqual(s.lobby_panel.kind, "review")  # after a game the second window shows the turns
             self.assertEqual(len(s.lobby_panel.rows), 13)
@@ -346,7 +308,7 @@ class SessionTest(unittest.TestCase):
             self.assertIn("第 1 名", s.panel.text())
             self.assertEqual(kinds[:3], ["waiting", "heroes", "ingame"])
             self.assertEqual(kinds.count("heroes"), 2)
-            self.assertEqual(hero_rows, [1, 2, 3, 4, 4] * 2)  # +1: a tribe confirmed during the pick
+            self.assertEqual(hero_rows, [1, 2, 3, 4] * 2)
             self.assertLess(redraws, 400)  # only real changes are drawn (the shop and our board change often)
             store.close()
             s.trace.close()
@@ -394,7 +356,6 @@ class SessionTest(unittest.TestCase):
                 if races is None and len(s.tracker.game.lobby_races) == 5:
                     races = s.tracker.game.lobby_races
                     store.db.execute("UPDATE games SET comp = ?, races = ?", (races[0], json.dumps(races)))
-                    store.set_rating(self_seed(store), 4569, 4500)
             text = s.panel.text()
             self.assertEqual(s.panel.kind, "ingame")
             for history in ("你的流派", "同组种族", "你选过它的对局", "上一场"):
@@ -426,7 +387,7 @@ class SessionTest(unittest.TestCase):
             self.assertIn("离开观战", s.panel.text())
             s.feed(lines[mid:])
             s.close()
-            self.assertEqual(store.totals().placements, [8])  # only game 1, our own
+            self.assertEqual(store.placements(), [8])  # only game 1, our own
             s.feed([begin])
             s.set_log_path("Hearthstone_2026_12_14_12_00_00")  # the client restarted mid-spectate
             gametype = next(i for i in range(g2, len(lines)) if "GameType=" in lines[i])
@@ -457,34 +418,6 @@ class SessionTest(unittest.TestCase):
             self.assertNotIn("时空扭曲", s.panel.text())  # picked: gone
             store.close()
 
-    def test_tribes_clicked_in_at_hero_choice(self):
-        from taverncompass.session import Session
-        from taverncompass.stats import JsonFileStats
-        lines = fixture_bytes().decode("utf-8").splitlines(keepends=True)
-        offered = next(i for i, line in enumerate(lines) if "DebugPrintEntityChoices" in line and "Source=" in line)
-        with tempfile.TemporaryDirectory() as d:
-            store = Store(Path(d) / "g.sqlite")
-            s = Session(store, JsonFileStats(Path(d) / "none.json"))
-            s.set_log_path("Hearthstone_2026_12_14_11_13_03")
-            s.feed(lines[:offered + 8])
-            g = s.tracker.game
-            self.assertEqual(s.panel.kind, "heroes")
-            self.assertEqual(len(s.panel.tabs), 10)
-            self.assertIn("点选本局 5 个种族", s.panel.text())
-            missing = [r for r in ["BEAST", "DRAGON", "MECHANICAL", "QUILBOAR", "UNDEAD"] if r not in g.confirmed_races]
-            for r in missing:
-                s.action(f"race:{r}")
-            self.assertEqual(g.lobby_races, ["BEAST", "DRAGON", "MECHANICAL", "QUILBOAR", "UNDEAD"])
-            self.assertNotIn("点上面的种族", s.panel.text())
-            self.assertEqual(sum(t.style == "gold" for t in s.panel.tabs), 5)
-            s.action(f"race:{missing[0]}")  # a misclick is clicked away again
-            self.assertNotIn(missing[0], g.declared_races)
-            s.action(f"race:{missing[0]}")
-            confirmed = next(iter(g.confirmed_races))
-            s.action(f"race:{confirmed}")  # proved by a card: stays
-            self.assertIn(confirmed, g.lobby_races)
-            store.close()
-
 
 class ConfigFileTest(unittest.TestCase):
     def test_bom_and_broken_files(self):
@@ -513,79 +446,6 @@ class ConfigFileTest(unittest.TestCase):
             hs.write_text("[]", encoding="utf-8")
             self.assertEqual(stats.JsonFileStats(hs).hero_stats(["TB_BaconShop_HERO_62"]), {})
 
-
-
-HDT_XML = """<?xml version="1.0" encoding="utf-8"?>
-<BgsLastGames>
-<Game StartTime="2026-12-14T11:15:03.1234567+08:00" EndTime="2026-12-14T11:28:43.0000000+08:00" Hero="TB_BaconShop_HERO_62" Rating="4569" RatingAfter="4500" Placemenent="8" FriendlyGame="False" Duos="False" />
-<Game StartTime="2026-12-14T11:29:28.0000000+08:00" EndTime="2026-12-14T11:55:44.2576948+08:00" Hero="BG21_HERO_020" Rating="4500" RatingAfter="4601" Placemenent="1" FriendlyGame="False" Duos="False" />
-</BgsLastGames>
-"""
-
-
-class HdtRatingTest(unittest.TestCase):
-    def test_parse_and_match(self):
-        from taverncompass.hdt import HdtResults, parse_time
-        self.assertEqual(parse_time("2026-12-14T11:15:03.1234567+08:00"),
-                         parse_time("2026-12-14T03:15:03.123456Z"))
-        with tempfile.TemporaryDirectory() as d:
-            p = Path(d) / "BgsLastGames.xml"
-            p.write_text(HDT_XML, encoding="utf-8")
-            h = HdtResults(p)
-            self.assertTrue(h.refresh())
-            self.assertFalse(h.refresh())
-            self.assertEqual(h.latest_rating(), 4601)
-
-    def test_session_fills_rating_when_hdt_writes_it(self):
-        # the log is in China time (UTC+8); HDT's times carry their own offset
-        os.environ["TZ"] = "Asia/Shanghai"
-        time.tzset()
-        from taverncompass.session import Session
-        from taverncompass.hdt import HdtResults
-        from taverncompass.stats import JsonFileStats
-        with tempfile.TemporaryDirectory() as d:
-            xml = Path(d) / "BgsLastGames.xml"
-            store = Store(Path(d) / "g.sqlite")
-            s = Session(store, JsonFileStats(Path(d) / "none.json"), hdt=HdtResults(xml))
-            s.set_log_path("Hearthstone_2026_12_14_11_13_03")
-            s.feed(fixture_bytes().decode("utf-8").splitlines(keepends=True))
-            s.caught_up()
-            self.assertNotIn("分数", s.panel.text())  # HDT has not written the file yet
-            xml.write_text(HDT_XML, encoding="utf-8")
-            s.tick()
-            self.assertIn("4500 → 4601  +101", s.panel.text())
-            self.assertEqual(store.totals().rating_delta, 32)
-            self.assertEqual(store.rating_of("1474019145"), (4569, 4500))
-            store.close()
-
-    def test_rating_after_a_reconnect(self):
-        # HDT starts the game again when the client reconnects: its StartTime is the reconnect
-        os.environ["TZ"] = "Asia/Shanghai"
-        time.tzset()
-        from taverncompass.session import Session
-        from taverncompass.hdt import HdtResults
-        from taverncompass.stats import JsonFileStats
-        from .helpers import RECONNECT, RECONNECT_FOLDER
-        with tempfile.TemporaryDirectory() as d:
-            xml = Path(d) / "BgsLastGames.xml"
-            xml.write_text('<?xml version="1.0" encoding="utf-8"?><BgsLastGames><Game StartTime="2026-12-14T15:11:20.0616053+08:00"'
-                           ' EndTime="2026-12-14T15:18:04.0994661+08:00" Hero="BG21_HERO_010" Rating="4521" RatingAfter="4500"'
-                           ' Placemenent="7" FriendlyGame="False" Duos="False" /></BgsLastGames>', encoding="utf-8")
-            store = Store(Path(d) / "g.sqlite")
-            s = Session(store, JsonFileStats(Path(d) / "none.json"), hdt=HdtResults(xml))
-            s.set_log_path(RECONNECT_FOLDER)
-            s.feed(fixture_bytes(RECONNECT).decode("utf-8").splitlines(keepends=True))
-            s.caught_up()
-            s.tick()
-            self.assertEqual(store.totals().rating_delta, -21)
-            self.assertIn("4521 → 4500  -21", s.panel.text())
-            store.close()
-
-
-
-
-def self_seed(store) -> str:
-    return store.db.execute("SELECT seed FROM games").fetchone()[0]
 
 
 if __name__ == "__main__":

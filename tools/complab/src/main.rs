@@ -611,9 +611,9 @@ fn read_panel(file: &str) -> Panel {
     serde_json::from_str(&std::fs::read_to_string(file).expect("panel file")).expect("bad panel file")
 }
 
-/// The engine's default rules with the job's changes.
+/// The live game's rules with the job's changes.
 fn rules(over: &Value) -> RulesConfig {
-    let mut cfg = serde_json::to_value(RulesConfig::default()).expect("config");
+    let mut cfg = serde_json::to_value(RulesConfig::live()).expect("config");
     if let (Value::Object(base), Value::Object(over)) = (&mut cfg, over) {
         for (k, v) in over {
             base.insert(k.clone(), v.clone());

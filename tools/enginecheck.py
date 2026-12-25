@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Check engine/ against real games: run it after every change of a rule or of the card data.
 
-  python3 tools/enginecheck.py [TRACE.json | LOG(.gz) ...]     (default: what tcai.pull and the logs left in
-                                                               ~/.local/share/taverncompass)
+  python3 tools/enginecheck.py [TRACE.json | LOG(.gz) ...] [--rules VERSION]     (default: all of tcai.games)
+Each game is checked under the version of the rules it was played by; one of a version the engine does not
+know (tools/patch.py) or of an old trace format that lacks something is left out.
 Four things a unit test of one card cannot see:
   fights   how often the likeliest result was right, and how far the damage was off;
   growth   what a fight left on my warband for good (next turn's stats less this fight's), minion by
            minion, against the engine's fights of the same two boards;
-  actions  the stats each buy, play, power or activation added, against the engine's (an "end" of the
+  actions  the stats each buy, play, power or activation added, against the engine's: where chance has a part,
+           against the nearest of 256 outcomes, so what is off is what the engine cannot give (an "end" of the
            engine's has what the fight left for good too; a Discover's rest counts with its "choose");
   life     the hero's Health and Armor each of them cost or gave (cards paid with Health, rewinds).
 Then the fights and the cards that are furthest off. A gap is a lead, not a verdict: fights are random,
@@ -17,7 +19,6 @@ Needs sim/ and tools/complab built (cargo build --release).
 from __future__ import annotations
 
 import argparse
-import json
 import math
 import statistics
 import sys
@@ -26,23 +27,16 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
+sys.path[:0] = [str(ROOT), str(ROOT / "tools"), str(ROOT / "ai")]
 import complab  # noqa: E402
 from taverncompass import cards, trace  # noqa: E402
 from taverncompass.sim import Simulator  # noqa: E402
+from tcai import games  # noqa: E402
 
-HOME = Path.home() / ".local/share/taverncompass"
 RESULT = {"W": "win", "L": "loss", "T": "tie"}
 # Given as the next turn starts, not by the fight: Time Management, Winner's Bread, Friendly Bounty.
 LATER = {"BG31_881te3", "BG36_883e2", "BG31_886te"}
 DAWN = "BG37_HERO_301p"  # its cards unlock as a turn starts
-
-
-def games(path: Path) -> list[tuple[str, dict]]:
-    if path.name.endswith((".log", ".log.gz")):
-        return trace.from_log(path)
-    x = json.loads(path.read_text(encoding="utf-8"))
-    return [(x["lobby"], x["trace"])]
 
 
 def base(card: str) -> str:
@@ -59,57 +53,58 @@ def later(m: dict) -> list:
     return sorted(x for x in each if x[0] in LATER)
 
 
-def check(path: Path) -> dict[str, dict[str, list]]:
-    """lobby -> what its fights and actions came to."""
-    found = {}
-    sim = Simulator(ROOT / "sim/target/release/bgsim")
-    for lobby, t in games(path):
-        out = found[lobby] = {"fights": [], "growth": [], "actions": [], "life": []}
-        states, first = trace.states(t), {}
-        for s in states:
-            first.setdefault(s["turn"], s)
-        meet, asked = [], []
-        for c in t["combats"]:
-            if len(c.get("sides") or []) != 2:
-                continue
-            (mine, theirs), turn = c["sides"], c["t"]
-            if c.get("result") in RESULT:
-                r = sim.run(mine, theirs, 1000, 1, c.get("ghost"), turn)
-                lost = c.get("taken") if c["result"] == "L" else None
-                hits, cap = r.get("dmg_loss") or [], c.get("cap") or 10 ** 6
-                off = abs(lost - sum(min(d, cap) * n for d, n in enumerate(hits)) / sum(hits)) if lost and sum(hits) else None
-                out["fights"].append((r[RESULT[c["result"]]] / r["n"], off))
-            after = first.get(turn + 1)
-            same = after and [m["card"] for m in mine["minions"]] == [m["card"] for m in after["me"]["minions"]]
-            if same and DAWN not in mine["powers"]:
-                meet.append({"turn": turn, "side": mine, "opps": [theirs]})
-                asked.append((turn, mine["minions"], after["me"]["minions"]))
-        for (turn, a, b), r in zip(asked, complab.send({"meet": meet, "fights": 60, "threads": 1}) if meet else []):
-            rows = [(base(x["card"]), y["atk"] - x["atk"], y["hp"] - x["hp"], *g)
-                    for x, y, g in zip(a, b, r["gains"]) if later(x) == later(y)]
-            out["growth"].append((lobby, turn, rows))
-        items, meta, real = [], [], []
-        fought = {c["t"]: c["sides"][0]["minions"] for c in t["combats"] if c.get("sides")}
-        for k, (s, d) in enumerate(zip(states, t["decisions"])):
-            a, nxt = d["a"], states[k + 1] if k + 1 < len(states) else None
-            if a["k"] == "end":
-                then = fought.get(s["turn"])
-            else:
-                then = nxt["me"]["minions"] if nxt and nxt["turn"] == s["turn"] else None
-            if t["conceded"] or a["k"] == "move" or then is None:
-                continue
-            zone = {"play": s["hand"], "activate": s["me"]["minions"]}.get(a["k"], [])
-            card = zone[a["i"]].get("card") if a.get("i") is not None and a["i"] < len(zone) else a.get("card")
-            items.append({"state": s, "action": a, "size": len(then)})
-            meta.append((lobby, s["turn"], a["k"], base(card or ""), total(then) - total(s["me"]["minions"])))
-            real.append(life(nxt["me"]) - life(s["me"]) if a["k"] != "end" else None)
-        for m, hurt, i, r in zip(meta, real, items, sim.ask({"replay": items, "seed": 1, "audit": True}) if items else []):
-            if r["got"] is not None:
-                out["actions"].append((*m, r["got"] - r["was"]))
-                if hurt is not None:
-                    out["life"].append((*m[:4], hurt, r["life"] - life(i["state"]["me"])))
+def check(game: games.Game) -> dict[str, list]:
+    """What its fights and actions came to."""
+    lobby, rules, t, _ = game
+    out = {"fights": [], "growth": [], "actions": [], "life": []}
+    sim = Simulator(ROOT / "sim/target/release/bgsim", rules)
+    states, first = trace.states(t), {}
+    for s in states:
+        first.setdefault(s["turn"], s)
+    meet, asked = [], []
+    for c in t["combats"]:
+        if len(c.get("sides") or []) != 2:
+            continue
+        (mine, theirs), turn = c["sides"], c["t"]
+        if c.get("result") in RESULT:
+            r = sim.run(mine, theirs, 1000, 1, c.get("ghost"), turn)
+            lost = c.get("taken") if c["result"] == "L" else None
+            hits, cap = r.get("dmg_loss") or [], c.get("cap") or 10 ** 6
+            off = abs(lost - sum(min(d, cap) * n for d, n in enumerate(hits)) / sum(hits)) if lost and sum(hits) else None
+            out["fights"].append((r[RESULT[c["result"]]] / r["n"], off))
+        after = first.get(turn + 1)
+        same = after and [m["card"] for m in mine["minions"]] == [m["card"] for m in after["me"]["minions"]]
+        if same and DAWN not in mine["powers"]:
+            meet.append({"turn": turn, "side": mine, "opps": [theirs]})
+            asked.append((turn, mine["minions"], after["me"]["minions"]))
+    for (turn, a, b), r in zip(asked, complab.send({"meet": meet, "fights": 60, "threads": 1}, rules=rules) if meet else []):
+        rows = [(base(x["card"]), y["atk"] - x["atk"], y["hp"] - x["hp"], *g)
+                for x, y, g in zip(a, b, r["gains"]) if later(x) == later(y)]
+        out["growth"].append((lobby, turn, rows))
+    items, meta, real, void = [], [], [], trace.void(t)
+    fought = {c["t"]: c["sides"][0]["minions"] for c in t["combats"] if c.get("sides")}
+    for k, (s, d) in enumerate(zip(states, t["decisions"])):
+        a, nxt = d["a"], states[k + 1] if k + 1 < len(states) else None
+        if a["k"] == "end":
+            then = fought.get(s["turn"])
+        else:
+            then = nxt["me"]["minions"] if nxt and nxt["turn"] == s["turn"] else None
+        if t["conceded"] or a["k"] == "move" or then is None or k in void:
+            continue
+        zone = {"play": s["hand"], "activate": s["me"]["minions"]}.get(a["k"], [])
+        card = zone[a["i"]].get("card") if a.get("i") is not None and a["i"] < len(zone) else a.get("card")
+        items.append({"state": s, "action": a, "size": len(then)})
+        meta.append((lobby, s["turn"], a["k"], base(card or ""), total(then) - total(s["me"]["minions"])))
+        real.append(life(nxt["me"]) - life(s["me"]) if a["k"] != "end" else None)
+    for m, hurt, i, r in zip(meta, real, items, sim.ask({"replay": items, "seed": 1, "audit": True}) if items else []):
+        if r["got"]:
+            ends = [g[0] - r["was"] for g in r["got"]]
+            out["actions"].append((*m, min(ends, key=lambda x: abs(x - m[4])), statistics.mean(ends)))
+            if hurt is not None:
+                had = life(i["state"]["me"])
+                out["life"].append((*m[:4], hurt, min((g[1] - had for g in r["got"]), key=lambda x: abs(x - hurt))))
     sim.close()
-    return found
+    return out
 
 
 def life(me: dict) -> int:
@@ -127,12 +122,14 @@ def far(real: float, got: float, share: float = 0.15) -> bool:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("sources", nargs="*", type=Path)
+    ap.add_argument("--rules", help="only the games of this version")
+    ap.add_argument("--old", action="store_true", help="also games traced before today's format, which lack what is read since")
     ap.add_argument("--jobs", type=int, default=8)
     ap.add_argument("--show", type=int, default=12, help="how many of the worst to print")
     args = ap.parse_args()
-    sources = args.sources or sorted((HOME / "traces").glob("*.json")) + sorted((HOME / "games").rglob("*.log.gz"))
+    found = [g for g in games.load(args.sources or None, args.rules) if (g.whole if args.old else g.today)]
     with ProcessPoolExecutor(args.jobs) as pool:
-        parts = list({k: v for part in pool.map(check, sources) for k, v in part.items()}.values())  # each game once
+        parts = list(pool.map(check, found))
     fights, growth, actions, lives = ([r for p in parts for r in p[k]] for k in ("fights", "growth", "actions", "life"))
 
     p = [f[0] for f in fights]
@@ -151,15 +148,15 @@ def main() -> None:
     for (lobby, turn), rs in sorted(worst.items(), key=lambda x: size(x[1]))[:args.show]:
         print(f"  {lobby} turn {turn}: " + "  ".join(f"{name(r[0])} real {r[1]:+}/{r[2]:+} engine {r[3]:+}/{r[4]:+}" for r in rs[:4]))
 
-    real, got = sum(a[4] for a in actions), sum(a[5] for a in actions)
+    real, got = sum(a[4] for a in actions), sum(a[6] for a in actions)
     print(f"actions {len(actions)}: {1 - sum(far(a[4], a[5]) for a in actions) / max(len(actions), 1):.2%} as the engine has it; "
-          f"stats added: real {real}, engine {got:.0f}")
+          f"stats added: real {real}, engine {got:.0f} (the mean of its outcomes)")
     by = defaultdict(list)
     for a in actions:
         by[a[2], a[3]].append(a)
-    for (kind, card), v in sorted(by.items(), key=lambda x: -sum(abs(a[4] - a[5]) for a in x[1]))[:args.show]:
-        print(f"  {kind} {name(card) if card else ''}: {len(v)} times in {len({a[0] for a in v})} games, "
-              f"real {sum(a[4] for a in v)}, engine {sum(a[5] for a in v):.0f}")
+    for (kind, card), v in sorted(by.items(), key=lambda x: -sum(far(a[4], a[5]) for a in x[1]))[:args.show]:
+        print(f"  {kind} {name(card) if card else ''}: {sum(far(a[4], a[5]) for a in v)} of {len(v)} off in {len({a[0] for a in v})} games, "
+              f"real {sum(a[4] for a in v)}, engine {sum(a[6] for a in v):.0f}")
     turns = Counter(a[1] for a in actions if far(a[4], a[5]))
     print("  off by turn: " + "  ".join(f"{t}: {n}" for t, n in sorted(turns.items())))
 

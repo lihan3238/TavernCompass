@@ -69,7 +69,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_MidGameEffect_000t",
             Script {
-                on_attach: Some(|c, me| c.buff(me.eid, 10, 0)),
+                on_attach: Some(|c, me| c.buff(me.eid, me.num(0), 0)),
                 deathrattle: Some(|c, me| sacrifice(c, me, true)),
                 ..E
             },
@@ -78,7 +78,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_MidGameEffect_000t2",
             Script {
-                on_attach: Some(|c, me| c.buff(me.eid, 0, 10)),
+                on_attach: Some(|c, me| c.buff(me.eid, 0, me.num(0))),
                 deathrattle: Some(|c, me| sacrifice(c, me, false)),
                 ..E
             },
@@ -409,7 +409,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG36_MidGameEffect_000t28",
             Script {
                 shown: Some(|c, sh| {
-                    vec![3, 3, stats_of(c, sh).map_or(0, |s| s.battlecries_triggered)]
+                    vec![sh.num(0), sh.num(1), stats_of(c, sh).map_or(0, |s| s.battlecries_triggered)]
                 }),
                 ..E
             },
@@ -418,7 +418,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG36_MidGameEffect_000t28t",
             Script {
                 shown: Some(|c, sh| {
-                    vec![2, 2, stats_of(c, sh).map_or(0, |s| s.battlecries_triggered)]
+                    vec![sh.num(0), sh.num(1), stats_of(c, sh).map_or(0, |s| s.battlecries_triggered)]
                 }),
                 ..E
             },
@@ -428,8 +428,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 shown: Some(|c, sh| {
                     vec![
-                        2,
-                        2,
+                        sh.num(0),
+                        sh.num(1),
                         stats_of(c, sh).map_or(0, |s| s.deathrattles_triggered),
                     ]
                 }),
@@ -441,8 +441,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 shown: Some(|c, sh| {
                     vec![
-                        1,
-                        1,
+                        sh.num(0),
+                        sh.num(1),
                         stats_of(c, sh).map_or(0, |s| s.deathrattles_triggered),
                     ]
                 }),
@@ -453,7 +453,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG36_MidGameEffect_000t30",
             Script {
                 shown: Some(|c, sh| {
-                    vec![3, 3, stats_of(c, sh).map_or(0, |s| s.tavern_spells_cast)]
+                    vec![sh.num(0), sh.num(1), stats_of(c, sh).map_or(0, |s| s.tavern_spells_cast)]
                 }),
                 ..E
             },
@@ -462,7 +462,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG36_MidGameEffect_000t30t",
             Script {
                 shown: Some(|c, sh| {
-                    vec![2, 2, stats_of(c, sh).map_or(0, |s| s.tavern_spells_cast)]
+                    vec![sh.num(0), sh.num(1), stats_of(c, sh).map_or(0, |s| s.tavern_spells_cast)]
                 }),
                 ..E
             },
@@ -470,7 +470,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_MidGameEffect_000t88",
             Script {
-                shown: Some(|c, sh| vec![3, 2, stats_of(c, sh).map_or(0, |s| s.cards_discarded)]),
+                shown: Some(|c, sh| vec![sh.num(0), sh.num(1), stats_of(c, sh).map_or(0, |s| s.cards_discarded)]),
                 ..E
             },
         ),

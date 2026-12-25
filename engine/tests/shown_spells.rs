@@ -21,6 +21,7 @@ fn game(seed: u64) -> Game {
             g.apply(p, Action::Choose(0)).unwrap();
         }
     }
+    (0..g.players.len()).for_each(|p| g.leave_visit(p)); // Eternus's
     for p in 0..g.players.len() {
         let pl = &mut g.players[p];
         pl.hero = Some(cid("TB_BaconShop_HERO_34"));

@@ -23,7 +23,7 @@ while true; do
         # HDT's count starts over when HDT restarts: only a rise is a game
         (( ${cur[hdt_starts]:-0} > ${prev[hdt_starts]:-0} )) && echo "$(date +%T) GAME_START hdt=${cur[hdt_last_start]}"
         [[ "${cur[tr_heroes]}" != "${prev[tr_heroes]}" ]] && echo "$(date +%T) OVERLAY_HERO_OFFER"
-        [[ "${cur[hdt_end]}" != "${prev[hdt_end]}" ]] && echo "$(date +%T) GAME_END hdt hero=${cur[hdt_hero]} place=${cur[hdt_place]} rating=${cur[hdt_rating]} | overlay_place=${cur[tr_last_place]}"
+        [[ "${cur[hdt_end]}" != "${prev[hdt_end]}" ]] && echo "$(date +%T) GAME_END hdt hero=${cur[hdt_hero]} place=${cur[hdt_place]} | overlay_place=${cur[tr_last_place]}"
         [[ "${cur[tr_ends]}" != "${prev[tr_ends]}" && "${cur[hdt_end]}" == "${prev[hdt_end]}" ]] && echo "$(date +%T) OVERLAY_END place=${cur[tr_last_place]}"
         [[ "${cur[err_bytes]}" != "${prev[err_bytes]}" ]] && echo "$(date +%T) OVERLAY_ERROR error.log ${prev[err_bytes]}->${cur[err_bytes]} bytes"
         [[ "${cur[overlay]}" != "${prev[overlay]}" ]] && echo "$(date +%T) OVERLAY_PROC ${prev[overlay]}->${cur[overlay]}"

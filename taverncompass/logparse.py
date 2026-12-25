@@ -19,7 +19,7 @@ FULL_RE = re.compile(r"^FULL_ENTITY - (?:Creating ID=(\d+)|Updating (.+?)) CardI
 UPDATE_RE = re.compile(r"^(?:SHOW_ENTITY|CHANGE_ENTITY) - Updating Entity=(.+?) CardID=(\S*)")
 HIDE_RE = re.compile(r"^HIDE_ENTITY - Entity=(.+?) tag=(\S+) value=(\S+)")
 TAG_CHANGE_RE = re.compile(r"^TAG_CHANGE Entity=(.+?) tag=(\S+) value=(\S+)")
-BLOCK_RE = re.compile(r"^BLOCK_START BlockType=(\w+) Entity=(.+?) EffectCardId=")
+BLOCK_RE = re.compile(r"^BLOCK_START BlockType=(\w+) Entity=(.+?) EffectCardId=.*? Target=(.+?) SubOption=")
 GAME_ENTITY_RE = re.compile(r"^GameEntity EntityID=(\d+)")
 PLAYER_RE = re.compile(r"^Player EntityID=(\d+) PlayerID=(\d+) GameAccountId=\[hi=(\d+) lo=\d+\]")
 GAME_INFO_RE = re.compile(r"^(BuildNumber|GameType|FormatType|ScenarioID)=(\S+)")
@@ -41,6 +41,7 @@ class Entity:
 
     def tag(self, name, default=None):
         return self.tags.get(name, default)
+
 
 
 @dataclass
@@ -103,7 +104,7 @@ class PowerLog:
 
     on_game_created(game), on_game_info(game, key, value), on_entity(game, entity) after a
     FULL/SHOW/CHANGE_ENTITY block, on_tag(game, entity, tag, old, new), on_choices(game, choice)
-    once its option list is complete, on_chosen(game, choice), on_block(game, block_type, entity)
+    once its option list is complete, on_chosen(game, choice), on_block(game, block_type, entity, target id)
     at each BLOCK_START (e.g. PLAY for a card or button the player used), on_spectating(game, on)
     when the client starts or stops spectating someone else's games, on_screen(game, tag, value)
     when a PowerTaskList line shows the GameEntity's TURN or STEP: what the screen shows now,
@@ -295,7 +296,7 @@ class PowerLog:
         elif m := BLOCK_RE.match(body):
             eid = self._resolve(m.group(2))
             if eid is not None:
-                self._call("on_block", m.group(1), g.entity(eid))
+                self._call("on_block", m.group(1), g.entity(eid), self._resolve(m.group(3)))
 
     def _game_info(self, body: str):
         g = self.game

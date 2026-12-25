@@ -54,9 +54,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_511",
             Script {
-                activate: Some((
-                    1,
-                    TargetSpec::FriendlyRaceOther(Races::UNDEAD),
+                activate: Some((TargetSpec::FriendlyRaceOther(Races::UNDEAD),
                     |c, me, t| {
                         if t == 0 {
                             return;
@@ -64,7 +62,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         c.give_kw(t, Kw::REBORN);
                         c.destroy(t);
                         c.resolve_deaths();
-                        c.buff(me.eid, 4 * me.g(), 4 * me.g());
+                        c.buff(me.eid, me.num(1) * me.g(), me.num(2) * me.g());
                     },
                 )),
                 ..E
@@ -74,9 +72,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG32_324",
             Script {
-                avenge: Some((4, 4, |c, me| {
+                avenge: Some(|c, me| {
                     give_n(c, me.side, "BG28_604", me.g() as usize)
-                })),
+                }),
                 ..E
             },
         ),
@@ -95,16 +93,16 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                     c.destroy(t);
                     c.resolve_deaths();
-                    let (ea, eh) = c.spell_extra(me.side);
+                    let (ea, eh) = c.spell_stats_extra(me);
                     c.bump_player_stat(me.side, |s| {
-                        s.undead_atk = s.undead_atk.saturating_add(ea.saturating_add(8));
+                        s.undead_atk = s.undead_atk.saturating_add(ea.saturating_add(me.num(0)));
                         s.undead_hp = s.undead_hp.saturating_add(eh);
                     });
                 }),
                 spell_target: TargetSpec::FriendlyRace(Races::UNDEAD),
                 // "Destroy a friendly Undead. Your Undead have +8 Attack this game (wherever
                 // they are)."
-                shown: Some(|c, sh| vec![c.spell_extra(sh.side).0.saturating_add(8)]),
+                shown: Some(|c, sh| vec![c.spell_extra(sh.side).0.saturating_add(sh.num(0))]),
                 ..E
             },
         ),
@@ -114,7 +112,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_403",
             Script {
-                avenge: Some((5, 5, |c, me| {
+                avenge: Some(|c, me| {
                     let knight = cid(ETERNAL_KNIGHT);
                     let card = if me.golden {
                         db().golden_of(knight)
@@ -123,7 +121,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     };
                     let m = c.new_minion(me.side, card);
                     c.when_space(me.side, crate::engine::SpaceReq::AttackNow(m));
-                })),
+                }),
                 ..E
             },
         ),
@@ -132,7 +130,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_848",
             Script {
-                avenge: Some((3, 3, |c, me| {
+                avenge: Some(|c, me| {
                     let Some(p) = c.owner[me.side] else { return };
                     let start: Vec<CardId> = c.g.players[p].board.iter().map(|m| m.card).collect();
                     let Some(&card) = c.g.rng.pick(&start) else {
@@ -141,7 +139,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     for _ in 0..me.g() {
                         c.give_card(me.side, db().normal_of(card));
                     }
-                })),
+                }),
                 ..E
             },
         ),
@@ -153,7 +151,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::SpellCast { side, tavern: true, .. } if *side == me.side)
                     {
-                        undead_atk(c, me.side, 3 * me.g());
+                        undead_atk(c, me.side, me.num(0) * me.g());
                     }
                 }),
                 listens: ev::SPELL_CAST,

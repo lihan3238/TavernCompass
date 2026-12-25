@@ -15,12 +15,16 @@ use hsbg_engine::types::{Kw, Races};
 use hsbg_engine::script::TargetSpec;
 use hsbg_engine::{Game, RulesConfig};
 
+mod common;
+use common::end_turn_all;
+
 fn game(seed: u64) -> Game {
     let mut g = Game::new(seed, RulesConfig::default());
     for p in 0..8 {
         if matches!(g.players[p].pending.last(), Some(Pending::HeroSelect { .. })) {
             g.apply(p, Action::Choose(0)).unwrap();
         }
+        g.leave_visit(p); // Eternus's
         g.players[p].pending.clear();
         g.players[p].board.clear();
         g.players[p].hand.clear();
@@ -132,10 +136,10 @@ fn layout_v2_matches_the_python_contract() {
 #[test]
 fn mission_data_goals_are_exposed_and_fire_once() {
     // 37.2 data: BG37_001 "Buy 5 cards" (goal 5), BG37_400 "Fill your warband" (goal 1),
-    // BG37_314 "end your turn at 6+ Attack" (goal 6), BG37_324 40 damage; non-Missions are 0.
+    // BG37_314 "end your turn at 6+ Attack" (once), BG37_324 40 damage; non-Missions are 0.
     assert_eq!(game(1).with_recruit(0, |c| c.mission_goal(cid("BG37_001"))), 5);
     assert_eq!(game(1).with_recruit(0, |c| c.mission_goal(cid("BG37_400"))), 1);
-    assert_eq!(game(1).with_recruit(0, |c| c.mission_goal(cid("BG37_314"))), 6);
+    assert_eq!(game(1).with_recruit(0, |c| c.mission_goal(cid("BG37_314"))), 1);
     assert_eq!(game(1).with_recruit(0, |c| c.mission_goal(cid("BG37_324"))), 40);
     assert_eq!(game(1).with_recruit(0, |c| c.mission_goal(cid("BG25_001"))), 0);
 
@@ -310,13 +314,10 @@ fn temp_deathrattle_lasts_until_the_next_turn() {
         let m = c.minion(eid).unwrap();
         assert!(minion_has(m, Hook::Deathrattle), "the copied Deathrattle counts");
         assert_eq!(m.temp_dr_until, 2);
-        c.expire_temp_deathrattles(0, 1);
-        let m = c.minion(eid).unwrap();
-        assert!(minion_has(m, Hook::Deathrattle), "still there during the turn");
-        c.expire_temp_deathrattles(0, 2);
-        let m = c.minion(eid).unwrap();
-        assert!(!minion_has(m, Hook::Deathrattle), "expires at the next turn");
     });
+    end_turn_all(&mut g);
+    assert_eq!(g.turn, 2);
+    assert!(!minion_has(&g.players[0].board[0], Hook::Deathrattle), "expires at the next turn");
 }
 
 #[test]
@@ -591,25 +592,6 @@ fn concierge_and_future_fighter_static_price_rules() {
     g.with_recruit(0, |c| c.boards[0].push(ff));
     assert_eq!(g.slot_price(0, 0).unwrap().0, (before - 1).max(0));
     let _ = fe;
-}
-
-#[test]
-fn seer_arms_two_spell_discounts_and_consumes_one_per_buy() {
-    let mut g = game(60);
-    g.players[0].shop.clear();
-    g.with_recruit(0, |c| c.arm_spell_discount(0, 2, 2));
-    let spell = cid("BG28_810");
-    assert_eq!(g.spell_price(0, spell), (db().get(spell).cost - 2).max(0));
-    let m = g.with_recruit(0, |c| c.new_minion(0, cid("BG36_345")));
-    let meid = m.eid;
-    g.players[0].shop.push(ShopSlot::new(meid, Item::Minion(m)));
-    let sid = g.with_recruit(0, |c| c.g.alloc_eid());
-    g.players[0].shop.push(ShopSlot::new(sid, Item::spell(spell)));
-    g.players[0].gold = 10;
-    // index 1 is the spell; buy it: one of the two uses is consumed.
-    g.apply(0, Action::Buy(1)).unwrap();
-    assert_eq!(g.players[0].stats.spell_discount_uses, 1);
-    assert_eq!(g.spell_price(0, spell), (db().get(spell).cost - 2).max(0));
 }
 
 #[test]

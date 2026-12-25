@@ -24,6 +24,7 @@ fn game(seed: u64) -> Game {
     // choices the picked heroes may have opened (Finley...).
     for p in 0..8 {
         g.players[p].hero = Some(cid("TB_BaconShop_HERO_34"));
+        g.leave_visit(p); // Eternus's
         g.players[p].pending.clear();
         g.players[p].hand.clear(); // e.g. King Mukla's turn-1 Bananas
         // Undo other heroes' start-of-game effects (Rakanishu, Saurfang, quests...).
@@ -456,9 +457,6 @@ fn combat_reports_the_deity_and_what_yshaarj_brings_back() {
         (0, 0)
     );
     g.apply_combat_result(0, Some(1), out);
-    let st = &g.players[0].stats;
-    assert!(st.last_deity && st.last_returned_max == 61);
-    assert!(!g.players[1].stats.last_deity);
 }
 
 #[test]
@@ -1645,7 +1643,6 @@ fn spellcraft_spells_are_temporary_and_buffs_last_until_next_turn() {
     assert!(g.players[0].hand[0].temporary);
     cast_on(&mut g, 0, 0);
     assert_eq!(g.players[0].board[0].atk, 3);
-    assert_eq!(g.players[0].stats.spellcraft_cast, 1);
     end_turn_all(&mut g);
     // Next turn: the buff has expired and a new spell arrived.
     assert_eq!(g.players[0].board[0].atk, 1);
@@ -1728,7 +1725,6 @@ fn spitescale_sushi_roll_first_two_spellcrafts_cast_twice() {
         g.with_recruit(0, |c| c.give_temp_spell(0, cid("BG23_000t"), 0));
         cast_on(&mut g, 0, 0);
     }
-    assert_eq!(g.players[0].stats.spellcraft_cast, 5);
     assert_eq!(g.players[0].board[0].temp_atk, 10);
 }
 
@@ -2902,10 +2898,12 @@ fn galakrond_replaces_in_place() {
     let t = g.players[0].shop[1].sid;
     let tier = g.players[0].shop[1].item.as_minion().unwrap().tier;
     g.apply(0, Action::HeroPower(0)).unwrap();
+    let there = g.players[0].shop.len();
     choose_eid(&mut g, 0, t);
+    assert_eq!(g.players[0].shop[1].sid, t, "it is there until the pick (8 logged uses)");
     g.apply(0, Action::Choose(0)).unwrap();
     let m = g.players[0].shop[1].item.as_minion().unwrap();
-    assert_eq!(m.tier, tier + 1);
+    assert_eq!((m.tier, g.players[0].shop.len()), (tier + 1, there));
     assert!(g.players[0].hand.is_empty());
 }
 
@@ -3144,6 +3142,13 @@ fn starcraft_heroes() {
     let z = &g.players[0].board[0];
     assert_eq!(z.card, pick);
     assert!(z.atk >= 5, "stats kept");
+    // The next turn it can be one of the two others.
+    end_turn_all(&mut g);
+    let Some(Pending::Discover { source, options }) = g.players[0].pending.last().cloned() else {
+        panic!("morph choice")
+    };
+    assert_eq!((source, options.len()), (pick, 2));
+    assert!(options.iter().all(|o| o.card() != pick));
 }
 
 #[test]
@@ -5727,6 +5732,31 @@ fn putricide_builds_a_creation_from_two_pools() {
 }
 
 #[test]
+fn a_creations_second_card_acts_when_it_is_played() {
+    // Two logged Creations: Bone Baron with Grim Necromancer (its two Skeletons), Campfire Shadow
+    // with Possessive Banshee (+2/+7 to the Undead the player points at).
+    let mut g = game(798);
+    set_board(&mut g, 0, &["BG25_001", "BG25_010"]);
+    let hand = |g: &mut Game, base: &str, part: &str| {
+        g.with_recruit(0, |c| {
+            let m = hsbg_engine::content::creation(c, 0, cid(base), cid(part));
+            c.add_to_hand(0, Item::Minion(m));
+        });
+    };
+    hand(&mut g, "BG26_ICC_065", "BG26_ICC_026");
+    g.apply(0, Action::Play { hand: 0, pos: 0 }).unwrap();
+    let names: Vec<&str> = g.players[0].board.iter().map(|m| db().get(m.card).name.as_str()).collect();
+    assert_eq!(names, ["Putricide's Creation", "Skeleton", "Skeleton", "Risen Rider", "Handless Forsaken"]);
+    hand(&mut g, "BG33_113", "BG25_004");
+    let was = (g.players[0].board[4].atk, g.players[0].board[4].hp);
+    g.apply(0, Action::Play { hand: 0, pos: 5 }).unwrap();
+    let Some(Pending::Target { options, .. }) = g.players[0].pending.last() else { panic!("asks for an Undead") };
+    let i = options.iter().position(|t| *t == g.players[0].board[4].eid).unwrap();
+    g.apply(0, Action::Choose(i)).unwrap();
+    assert_eq!((g.players[0].board[4].atk, g.players[0].board[4].hp), (was.0 + 2, was.1 + 7));
+}
+
+#[test]
 fn combat_with_a_dead_minion_on_a_board_terminates() {
     // A board minion at 0 Health (an injected snapshot, a debug edit) dies at Start of
     // Combat; whatever is left must never make the attack loop spin (it stalls out).
@@ -6302,25 +6332,56 @@ fn discover_hero_power_skips_powers_whose_moment_has_passed() {
     assert!(!o.contains(&buttons) && o.contains(&george));
 }
 
+/// The Rat King's power is a card of its own for each type: another one of the lobby's every turn.
 #[test]
-fn rat_king_start_type_varies_per_game() {
-    let mut firsts = std::collections::HashSet::new();
-    for seed in 0..40 {
-        let g = game(400 + seed);
-        let now = g.rat_king_type().unwrap();
-        assert!(g.lobby_races.intersects(now));
-        let order: Vec<_> = (0..hsbg_engine::types::Races::COUNT)
-            .map(|i| hsbg_engine::types::Races(1 << i))
-            .filter(|r| g.lobby_races.intersects(*r))
-            .collect();
-        firsts.insert(order.iter().position(|r| *r == now).unwrap());
+fn rat_king_becomes_another_type_each_turn() {
+    let mut seen = std::collections::HashSet::new();
+    for seed in 0..12 {
+        let mut g = game(400 + seed);
+        g.set_hero_power(0, 0, cid("TB_BaconShop_HP_041"));
+        let mut last = Races::NONE;
+        for _ in 0..4 {
+            let card = g.players[0].powers[0].card;
+            let r = db().get(card).assoc;
+            assert!(r != last && g.lobby_races.intersects(r), "{}", db().get(card).id);
+            seen.insert(card);
+            last = r;
+            end_turn_all(&mut g);
+        }
     }
-    assert!(firsts.len() > 2, "{firsts:?}");
-    // Later turns go through the lobby's types in order.
-    let mut g = game(400);
-    let a = g.rat_king_type().unwrap();
-    end_turn_all(&mut g);
-    assert_ne!(g.rat_king_type().unwrap(), a);
+    assert!(seen.len() > 6, "{}", seen.len());
+}
+
+#[test]
+fn rat_king_discovers_the_type_of_the_form() {
+    let mut g = game(401);
+    g.set_hero_power(0, 0, cid("TB_BaconShop_HP_041"));
+    let r = db().get(g.players[0].powers[0].card).assoc;
+    g.players[0].tier = 6;
+    g.players[0].gold = 10;
+    g.hero_power(0, 0).unwrap();
+    assert_eq!(g.players[0].gold, 8);
+    let Some(Pending::Discover { options, .. }) = g.players[0].pending.last() else { panic!() };
+    assert_eq!(options.len(), 3);
+    assert!(options.iter().all(|o| db().get(o.card()).races.intersects(r)));
+}
+
+/// Pigeon Lord: a Refresh is free while the Tavern has no minion of the Rat King's type.
+#[test]
+fn pigeon_lord_goes_by_the_form_of_the_power() {
+    let mut g = game(402);
+    g.set_hero_power(0, 0, cid("TB_BaconShop_HP_041"));
+    let r = db().get(g.players[0].powers[0].card).assoc;
+    let of = |yes: bool| db().iter().find(|d| d.is_minion() && !d.races.is_none() && d.races.intersects(r) == yes).unwrap().cid;
+    let slot = |g: &mut Game, card| g.with_recruit(0, |c| { let m = c.new_minion(0, card); ShopSlot::new(m.eid, Item::Minion(m)) });
+    let (other, same) = (slot(&mut g, of(false)), slot(&mut g, of(true)));
+    g.players[0].shop = vec![other];
+    assert_eq!(g.refresh_price(0), 1, "no Pigeon Lord yet");
+    let lord = g.with_recruit(0, |c| c.new_minion(0, cid("TB_BaconShop_HERO_12_Buddy")));
+    g.players[0].board = vec![lord].into();
+    assert_eq!(g.refresh_price(0), 0);
+    g.players[0].shop.push(same);
+    assert_eq!(g.refresh_price(0), 1);
 }
 
 #[test]
@@ -6358,7 +6419,7 @@ fn silas_tickets_on_any_tavern_card() {
     g.set_hero_power(0, 0, cid("TB_BaconShop_HP_101"));
     g.cfg.silas_ticket_pct = 0;
     g.with_recruit(0, |c| c.refresh_shop(0));
-    assert!(g.players[0].powers[0].values.is_empty());
+    assert_eq!(g.players[0].powers[0].values.len(), 1, "one card always has a ticket");
     g.cfg.silas_ticket_pct = 100;
     g.with_recruit(0, |c| c.refresh_shop(0));
     let n = g.players[0].shop.len();
@@ -6726,8 +6787,8 @@ fn cards_kept_by_freeze_are_not_new_cards() {
     let mut g = game(912);
     g.set_hero_power(0, 0, cid("TB_BaconShop_HP_101"));
     g.players[0].trinkets.push(cid("BG30_MagicItem_555"));
-    g.cfg.silas_ticket_pct = 0;
     g.with_recruit(0, |c| c.refresh_shop(0));
+    g.players[0].powers[0].values.clear();
     g.cfg.silas_ticket_pct = 100;
     // Turns 2-5: before the first trinket offer.
     for round in 0..4 {
@@ -7995,7 +8056,7 @@ fn toki_adds_two_minions_and_tess_shows_only_the_warband() {
     let t = shop_tiers(&g);
     assert_eq!(t.iter().filter(|x| x.0).count(), plain + 2, "{t:?}");
     assert_eq!(t.iter().filter(|x| x.0 && x.1 == 3).count(), 2, "{t:?}");
-    // Tess: the last opponent's warband is the whole Refresh.
+    // Tess: the last opponent's warband, the usual cards in the places it leaves.
     let mut g = game(801);
     g.set_hero_power(0, 0, cid("TB_BaconShop_HP_077"));
     g.players[0].gold = 10;
@@ -8004,7 +8065,9 @@ fn toki_adds_two_minions_and_tess_shows_only_the_warband() {
     g.players[1].seen_board = g.players[1].board.clone();
     g.apply(0, Action::HeroPower(0)).unwrap();
     let cards: Vec<_> = g.players[0].shop.iter().map(|s| s.item.card()).collect();
-    assert_eq!(cards, vec![cid("BG36_345"), cid("BG19_010")]);
+    assert_eq!(cards[..2], [cid("BG36_345"), cid("BG19_010")]);
+    let more: Vec<_> = shop_tiers(&g)[2..].iter().map(|x| x.0).collect();
+    assert_eq!(more, [true, false], "a third minion and the spell");
 }
 
 #[test]
@@ -8660,16 +8723,15 @@ fn spells_and_tavern_spells_are_told_apart() {
     cast_on(&mut g, 0, 0);
     assert_eq!(stats(&g, 0), vec![(a + 2, h + 2)]);
     assert_eq!(counts(&g), (2, 0));
-    // And a Triple Reward the next turn: two Discovers.
+    // And a Triple Reward the next turn: two Discovers, the second once the first is answered.
     g.players[0].stats.spells_cast_turn = 0;
     g.with_recruit(0, |c| hsbg_engine::content::give_triple_reward(c, 0));
     g.apply(0, Action::Play { hand: 0, pos: 0 }).unwrap();
-    let discovers = g.players[0]
-        .pending
-        .iter()
-        .filter(|p| matches!(p, Pending::Discover { .. }))
-        .count();
-    assert_eq!(discovers, 2);
+    for _ in 0..2 {
+        assert!(matches!(g.players[0].pending.as_slice(), [Pending::Discover { .. }]));
+        g.apply(0, Action::Choose(0)).unwrap();
+    }
+    assert!(g.players[0].pending.is_empty());
 }
 
 #[test]
@@ -8871,7 +8933,6 @@ fn trinket_offers_of_the_client_runs_1019() {
     set_board(&mut g, 0, &["BG36_345"; 3]);
     assert!(g.trinket_eligible(0, anvil));
     // Baller Portrait: no "sold a Baller" condition.
-    assert_eq!(g.players[0].stats.ballers_sold, 0);
     assert!(g.trinket_eligible(0, cid("BG36_MagicItem_390")));
     // No menagerie trinket is guaranteed: three types, in no type.
     let without = (0..150).any(|seed| {
@@ -9694,33 +9755,22 @@ fn galewings_eastern_plaguelands_discovers_a_minion_that_is_kept() {
 }
 
 #[test]
-fn silas_tickets_thirty_percent_with_a_full_page_now_and_then() {
-    // Each new card has a ticket 30% of the time, and one Refresh in twenty tickets the whole page.
-    // With 4 cards a page: 0.05 + 0.95 * 0.3^4 = 5.8% full pages, 0.05 + 0.95 * 0.3 = 33.5% of the
-    // cards.
-    let (mut refreshes, mut full, mut cards, mut marked) = (0u32, 0u32, 0u32, 0u32);
+fn silas_every_refresh_brings_a_ticket_and_now_and_then_more() {
+    let (mut refreshes, mut cards, mut marked) = (0u32, 0u32, 0u32);
     for seed in 0..40 {
         let mut g = game(9900 + seed);
         g.set_hero_power(0, 0, cid("TB_BaconShop_HP_101"));
         for _ in 0..50 {
             g.with_recruit(0, |c| c.refresh_shop(0));
-            let tickets = &g.players[0].powers[0].values;
-            let n = g.players[0].shop.len() as u32;
-            let k = g.players[0]
-                .shop
-                .iter()
-                .filter(|s| tickets.contains(&(s.sid as i32)))
-                .count() as u32;
+            let k = g.players[0].powers[0].values.len() as u32;
+            assert!(k >= 1);
             refreshes += 1;
-            cards += n;
+            cards += g.players[0].shop.len() as u32;
             marked += k;
-            full += (n > 0 && k == n) as u32;
         }
     }
-    assert_eq!(refreshes, 2000);
-    assert!((80..=155).contains(&full), "full pages: {full}");
-    let share = marked as f64 / cards as f64;
-    assert!((0.31..=0.36).contains(&share), "tickets: {share}");
+    let share = (marked - refreshes) as f64 / (cards - refreshes) as f64;
+    assert!((0.06..=0.10).contains(&share), "tickets on the other cards: {share}");
 
     // A Freeze keeps what is there: the card with a ticket keeps it, the card without one
     // stays without, whatever the odds of the next Refresh.
@@ -13547,7 +13597,7 @@ fn a_lockbox_or_a_locked_card_is_never_discarded() {
     let run_activate = |g: &mut Game, target: u32| {
         g.with_recruit(0, |c| {
             let s = hsbg_engine::script::script(bandit).unwrap();
-            let (_, _, f) = s.activate.unwrap();
+            let (_, f) = s.activate.unwrap();
             let eid = c.boards[0][0].eid;
             let me = hsbg_engine::script::Me {
                 side: 0,
@@ -14182,4 +14232,147 @@ fn a_host_played_from_hand_fires_its_last_volumizer_once() {
         (0, 6),
         "no Volumizer, no bonus"
     );
+}
+
+/// Every "whenever / after you play" minion: playing it is not something it hears itself (a Timewarped
+/// Tour Group and a Timewarped Outpourer in real games).
+#[test]
+fn a_minion_does_not_hear_its_own_play() {
+    let mut g = game(3);
+    set_board(&mut g, 0, &["BGS_039"]);
+    g.with_recruit(0, |c| c.give_card(0, cid("BG37_Giant_902")));
+    g.apply(0, Action::Play { hand: 0, pos: 1 }).unwrap();
+    let printed = |id| db().get(cid(id)).atk;
+    let atk = |g: &Game| g.players[0].board.iter().map(|m| m.atk).collect::<Vec<_>>();
+    assert_eq!(atk(&g), [printed("BGS_039"), printed("BG37_Giant_902")]);
+    g.with_recruit(0, |c| c.give_card(0, cid("BGS_039")));
+    g.apply(0, Action::Play { hand: 0, pos: 0 }).unwrap();
+    assert_eq!(atk(&g)[2], printed("BG37_Giant_902") + 2, "but another card's");
+}
+
+/// A magnet is on the board before it merges: "whenever you summon an Undead" hears a Prosthetic Hand
+/// (4 of 4 in real games).
+#[test]
+fn a_magnet_is_summoned_before_it_merges() {
+    let mut g = game(3);
+    set_board(&mut g, 0, &["BG30_124", "BG25_011"]);
+    let was = (g.players[0].board[0].atk, g.players[0].board[1].atk);
+    g.with_recruit(0, |c| c.give_card(0, cid("BG_DEEP_015")));
+    let magnet = db().get(cid("BG_DEEP_015")).atk;
+    g.apply(0, Action::Magnetize { hand: 0, board: 1 }).unwrap();
+    assert_eq!(g.players[0].board.len(), 2);
+    assert_eq!((g.players[0].board[0].atk, g.players[0].board[1].atk), (was.0 + 3, was.1 + magnet));
+}
+
+/// Growing Oozes discarded together: each next one says one step more only when something acted on the
+/// last discard (eef1d5, f5e71f, 2b4a59, 8aa544, 16a9c9).
+#[test]
+fn oozes_discarded_together_lag_behind() {
+    let gain = |mates: &[&str]| {
+        let mut g = game(3);
+        set_board(&mut g, 0, &["BG37_052", "BG25_011"]);
+        let more: Vec<Minion> = mates.iter().map(|x| minion(&mut g, 0, x)).collect();
+        g.players[0].board.extend(more);
+        g.with_recruit(0, |c| (0..3).for_each(|_| _ = c.give_card(0, cid("BG36_305"))));
+        let was = g.players[0].board[1].max_hp;
+        g.apply(0, Action::Activate(0)).unwrap();
+        g.apply(0, Action::Choose(1)).unwrap();
+        assert!(g.players[0].hand.is_empty());
+        assert_eq!(g.players[0].stats.growing_ooze_bonus, 3);
+        g.players[0].board[1].max_hp - was
+    };
+    assert_eq!(gain(&[]), 1 + 1 + 2);
+    assert_eq!(gain(&["BGFYM_005"]), 1 + 2 + 3, "Harbinger Aph'lass acts on each discard");
+}
+
+/// What a Tavern spell in hand was given extra (Squirky) counts for the ones that give it for the whole
+/// game too.
+#[test]
+fn an_extra_on_the_card_counts_for_every_spell_that_gives_stats() {
+    let mut g = game(3);
+    set_board(&mut g, 0, &["BG36_308"]);
+    let hid = g.with_recruit(0, |c| c.give_card(0, cid("BG28_886"))).unwrap();
+    g.with_recruit(0, |c| c.boost_hand_spell(0, hid, 3, 3));
+    g.apply(0, Action::Play { hand: 0, pos: 0 }).unwrap();
+    assert_eq!((g.players[0].stats.tavern_atk, g.players[0].stats.tavern_hp), (5, 5));
+}
+
+/// Every effect that can be aimed does something to every kind of minion it can be aimed at. Two of
+/// each type wait on the board and in the Tavern; an effect that leaves them all as they were is one
+/// that looks for its target in the wrong place (Temple Keeper, Dauntless Adventurer, Scaretaker).
+#[test]
+fn an_aimed_effect_acts_wherever_it_can_be_aimed() {
+    use hsbg_engine::script::{TargetSpec, script};
+    // Nothing to do here: no end of turn effect, no Naga; it waits for stats to come.
+    const IDLE: [&str; 4] = ["BG31_301", "BG34_Giant_210_Gt", "BG34_Giant_210t", "BG36_MagicItem_417t"];
+    let seen = |g: &Game| {
+        let p = &g.players[0];
+        let mut v = serde_json::to_value((&p.board, &p.shop, &p.effects, &p.scheduled)).unwrap();
+        for m in v[0].as_array_mut().unwrap() {
+            m.as_object_mut().unwrap().remove("activations");
+        }
+        v
+    };
+    let mut idle = vec![];
+    for d in db().iter().filter(|d| !d.is_golden() && !IDLE.contains(&d.id.as_str())) {
+        let Some(s) = script(d.cid) else { continue };
+        let activate = s.activate.is_some_and(|a| a.0 != TargetSpec::None);
+        let aimed = activate
+            || s.battlecry.is_some() && s.battlecry_target != TargetSpec::None
+            || s.spell.is_some() && s.spell_target != TargetSpec::None;
+        if !aimed {
+            continue;
+        }
+        let mut g = game(7);
+        (g.turn, g.players[0].tier, g.players[0].gold) = (9, 5, 30);
+        set_board(&mut g, 0, &["BG25_011", "BGS_039", "BG36_308", "BG35_152"]);
+        g.with_recruit(0, |c| {
+            for x in ["BG25_011", "BG36_308", "BG35_152"] {
+                let m = c.new_minion(0, cid(x));
+                c.g.players[0].shop.push(ShopSlot::new(m.eid, Item::Minion(m)));
+            }
+        });
+        let shop: Vec<u32> = g.players[0].shop.iter().map(|s| s.sid).collect();
+        let act = if activate {
+            let m = minion(&mut g, 0, &d.id);
+            g.players[0].board.push(m);
+            Action::Activate(4)
+        } else {
+            g.with_recruit(0, |c| c.give_card(0, d.cid));
+            Action::Play { hand: g.players[0].hand.len() - 1, pos: 0 }
+        };
+        if g.apply(0, act).is_err() {
+            continue;
+        }
+        let Some(Pending::Target { options, .. }) = g.players[0].pending.last().cloned() else { continue };
+        let (was, hand) = (seen(&g), g.players[0].hand.len() - usize::from(!activate && d.kind.is_spell()));
+        for tavern in [false, true] {
+            let acted: Vec<bool> = (0..options.len())
+                .filter(|&i| shop.contains(&options[i]) == tavern)
+                .map(|i| {
+                    let mut h = g.clone();
+                    h.apply(0, Action::Choose(i)).unwrap();
+                    let p = &h.players[0];
+                    seen(&h) != was || p.hand.len() != hand || !p.pending.is_empty()
+                })
+                .collect();
+            if !acted.is_empty() && !acted.contains(&true) {
+                idle.push(format!("{} {} ({})", d.id, d.name, if tavern { "Tavern" } else { "board" }));
+            }
+        }
+    }
+    assert!(idle.is_empty(), "do nothing: {idle:#?}");
+}
+
+/// Effects that set each other off without end stop with the whole chain: a Timewarped Twirler casts for
+/// each Blood Gem on it, Bloodbound Earrings play one on each minion after 4 spells (examples/probe.rs).
+#[test]
+fn an_endless_chain_of_effects_ends() {
+    let mut g = game(3);
+    g.players[0].trinkets = vec![cid("BG32_MagicItem_808")];
+    set_board(&mut g, 0, &["BG34_Giant_105"; 6]);
+    let eid = g.players[0].board[0].eid;
+    g.with_recruit(0, |c| (0..4).for_each(|_| c.play_gem(0, eid)));
+    let casts = g.players[0].effects.iter().map(|x| x.stacks).max();
+    assert!((10..10_000).contains(&casts.unwrap()), "{casts:?}");
 }

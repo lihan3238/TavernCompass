@@ -19,7 +19,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_342",
             Script {
-                activate: Some((2, TargetSpec::None, |c, me, _| {
+                activate: Some((TargetSpec::None, |c, me, _| {
                     let tier = c.tier(me.side);
                     for _ in 0..me.g() {
                         c.discover_spell(me.side, me.card, 3, |d| d.tier <= tier);
@@ -65,7 +65,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         m.eid != me.eid
                             && m.is(Races::PIRATE)
                             && !m.golden
-                            && m.tier <= 4
+                            && m.tier <= (me.num(0) as u8)
                             && db().get(m.card).golden.is_some()
                     };
                     // The chosen target takes its place also when it is no longer eligible: Brann's
@@ -86,7 +86,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         }
                     }
                 }),
-                battlecry_target: TargetSpec::FriendlyEligiblePirate,
+                battlecry_target: TargetSpec::FriendlyGildable(Races::PIRATE, 4),
                 ..E
             },
         ),
@@ -97,7 +97,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 battlecry: Some(|c, me, _| {
                     for _ in 0..me.g() {
-                        if let Some(card) = c.random_minion(|d| d.tier == 4 && d.golden.is_some()) {
+                        if let Some(card) = c.random_minion(|d| d.tier == (me.num(0) as u8) && d.golden.is_some()) {
                             let mut m = c.new_minion(me.side, db().golden_of(card));
                             // "It doesn't give a Triple Reward" (a Golden minion made by
                             // an effect gives one unless its card says otherwise).
@@ -121,11 +121,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     let n = c.player_ref(me.side).map_or(0, |p| p.stats.golden_played);
-                    let k = 2 * me.g() * (1 + n);
+                    let k = me.g() * (1 + n);
                     for t in c.friendly_where(me.side, |m| {
                         m.is(Races::PIRATE) && m.eid != me.eid
                     }) {
-                        c.buff(t, k, k);
+                        c.buff(t, me.num(0) * k, me.num(1) * k);
                     }
                 }),
                 listens: ev::DISCOVERED,
@@ -133,8 +133,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // Golden minions you played this game!)"
                 shown: Some(|c, sh| {
                     let n = c.player_ref(sh.side).map_or(0, |p| p.stats.golden_played);
-                    let k = 2 * sh.g() * (1 + n);
-                    vec![k, k]
+                    let k = sh.g() * (1 + n);
+                    vec![sh.num(0) * k, sh.num(1) * k]
                 }),
                 ..E
             },

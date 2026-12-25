@@ -109,7 +109,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_176",
             Script {
-                avenge: Some((4, 4, |c, me| magnetize_and_copy(c, me, me.g()))),
+                avenge: Some(|c, me| magnetize_and_copy(c, me, me.g())),
                 ..E
             },
         ),
@@ -163,7 +163,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     };
                     m.counter += 1;
-                    if m.counter >= 3 {
+                    if m.counter >= me.num(0) {
                         m.counter = 0;
                         let vol = cid(VOLUMIZERS[c.g.rng.below(VOLUMIZERS.len())]);
                         let magnet = c.new_minion(me.side, vol);
@@ -176,7 +176,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 listens: ev::BOUGHT,
                 // "After you buy 3 cards, Magnetize a random Volumizer to this and get a copy
                 // of it. (3 left!)"
-                shown: Some(|_, sh| vec![3, (3 - sh.counter()).max(0)]),
+                shown: Some(|_, sh| vec![sh.num(0), (sh.num(1) - sh.counter()).max(0)]),
                 ..E
             },
         ),
@@ -197,8 +197,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_MagicItem_423t",
             Script {
-                on_attach: Some(|c, me| give_random_of(c, me.side, &VOLUMIZERS, 2)),
-                start_of_turn: Some(|c, me| give_random_of(c, me.side, &VOLUMIZERS, 2)),
+                on_attach: Some(|c, me| give_random_of(c, me.side, &VOLUMIZERS, me.num(0))),
+                start_of_turn: Some(|c, me| give_random_of(c, me.side, &VOLUMIZERS, me.num(0))),
                 ..E
             },
         ),

@@ -8,14 +8,11 @@
 //! 2. 两份副本设成同样的 `seed` / `rng` 后各自续局到终局，逐位相同；
 //! 3. 没重播种的原局不受影响：副本怎么续局，原局 `state_json` 逐字节不变；
 //! 4. 重播种副本的续局与原局不同（未重播种的副本复制了真实对局的 RNG 状态，会逐位复现原局）；
-//! 5. `seed` 不只是装饰：同样的 `rng`、不同的 `seed`，`rat_king_type()` 可以不同 ——
-//!    所以重播种必须两个字段一起改。
 
 use hsbg_engine::RulesConfig;
 use hsbg_engine::bot;
 use hsbg_engine::engine::{Game, Phase};
 use hsbg_engine::rng::Rng;
-use hsbg_engine::types::Races;
 
 /// 绑定层 `reseed` 的逐字实现。
 fn reseed(g: &mut Game, seed: u64) {
@@ -139,35 +136,4 @@ fn reseeding_a_copy_leaves_the_original_untouched() {
     assert!(bot::play_turn(&mut g, 0));
     assert_ne!(serde_json::to_string(&g).unwrap(), before);
     assert!(!g.is_over());
-}
-
-#[test]
-fn seed_field_decides_rat_king_apart_from_the_rng_stream() {
-    // `rat_king_type` 只读 `seed`，不读随机流：同一个 rng、不同的 seed 可以给出不同的类型。
-    let g = decision_point(520_003, 3);
-    assert!(
-        g.rat_king_type().is_some(),
-        "默认大厅有种族，鼠王类型应有定义"
-    );
-    let mut seen: Vec<(u64, Option<Races>)> = vec![];
-    for s in 0..64u64 {
-        let mut c = g.clone();
-        c.seed = s;
-        assert_eq!(c.rng, g.rng, "只改 seed：随机流一字不动");
-        let ty = c.rat_king_type();
-        if !seen.iter().any(|(_, t)| *t == ty) {
-            seen.push((s, ty));
-        }
-    }
-    assert!(
-        seen.len() >= 2,
-        "64 个 seed 只出现 {} 种鼠王类型，无法说明 seed 字段参与机制",
-        seen.len()
-    );
-    // 反过来：换掉随机流不改变它。
-    let (s, ty) = seen[0];
-    let mut c = g.clone();
-    c.seed = s;
-    c.rng = Rng::new(12345);
-    assert_eq!(c.rat_king_type(), ty);
 }

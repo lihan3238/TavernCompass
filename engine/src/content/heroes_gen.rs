@@ -30,32 +30,23 @@ fn tick(c: &mut Ctx, me: Me, n: i32, every: i32) -> i32 {
 }
 
 /// Silas Darkmoon: the Tavern cards carrying a Darkmoon Ticket are kept in the power's `values`
-/// (Tavern ids), not on the cards. After each Refresh every new card (spells too) gets one with
-/// `silas_ticket_pct` (30%), and one Refresh in twenty puts a ticket on every new card instead.
-/// Cards kept by a Freeze are not rolled again: the ones with a ticket keep it, the ones without
-/// stay without.
-const SILAS_FULL_PAGE_PCT: usize = 5;
-
+/// (Tavern ids), not on the cards. Each Refresh gives one of its new cards (spells too) a ticket, and
+/// each of the others one with `silas_ticket_pct`. A logged game (7f2eae, 2026-12-25): of 45 Taverns of
+/// 4-7 cards 28 had one ticket, 12 two, 4 three and 1 none; at 30% a card, a third would have had
+/// three or more. Cards kept by a Freeze are not rolled again: the ones with a ticket keep it, the
+/// ones without stay without.
 fn mark_tickets(c: &mut Ctx, me: Me) {
     let Some(p) = c.owner[me.side] else { return };
-    let shop: Vec<(i32, bool)> = c.g.players[p]
-        .shop
-        .iter()
-        .map(|s| (s.sid as i32, s.kept))
-        .collect();
+    let shop: Vec<(i32, bool)> = c.g.players[p].shop.iter().map(|s| (s.sid as i32, s.kept)).collect();
     let pct = c.g.cfg.silas_ticket_pct as usize;
     let Some(h) = c.power_mut(me.side, me.card) else {
         return;
     };
     h.values.retain(|x| shop.iter().any(|s| s.0 == *x));
     let old = h.values.clone();
-    let full = pct > 0 && c.g.rng.below(100) < SILAS_FULL_PAGE_PCT;
-    let mut new = vec![];
-    for (sid, kept) in shop {
-        if !kept && !old.contains(&sid) && (full || c.g.rng.below(100) < pct) {
-            new.push(sid);
-        }
-    }
+    let mut new: Vec<i32> = shop.into_iter().filter(|(sid, kept)| !kept && !old.contains(sid)).map(|s| s.0).collect();
+    let sure = c.g.rng.pick(&new).copied();
+    new.retain(|sid| Some(*sid) == sure || c.g.rng.below(100) < pct);
     if let Some(h) = c.power_mut(me.side, me.card) {
         h.values.extend(new);
     }
@@ -90,7 +81,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG26_HERO_104p",
             passive(Script {
                 end_of_turn: Some(|c, me| {
-                    if !c.turn_cycle(me.side, me.card, |c| tick(c, me, 1, 3) > 0) {
+                    if !c.turn_cycle(me.side, me.card, |c| tick(c, me, 1, me.num(0)) > 0) {
                         return;
                     }
                     // A plain copy reads even a locked original, and arrives unlocked.
@@ -114,7 +105,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 }),
                 // "At the end of every 3 turns, get a plain copy of the left- most card in your
                 // hand. (3 turns left!)"
-                shown: Some(|c, sh| vec![3, shown_left(c, sh, 3)]),
+                shown: Some(|c, sh| vec![sh.num(0), shown_left(c, sh, sh.num(1))]),
                 ..E
             }),
         ),
@@ -147,7 +138,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if amount <= 0 {
                         return;
                     }
-                    if tick(c, me, amount, 150) > 0 {
+                    if tick(c, me, amount, me.num(0)) > 0 {
                         let slot = c
                             .player_ref(me.side)
                             .and_then(|p| p.powers.iter().position(|h| h.card == me.card))
@@ -158,7 +149,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 listens: ev::DAMAGED | ev::HERO_DAMAGED,
                 // "After friendly minions deal 150 damage, open a portal to the Twisting
                 // Nether! (150 left!)"
-                shown: Some(|c, sh| vec![150, shown_left(c, sh, 150)]),
+                shown: Some(|c, sh| vec![sh.num(0), shown_left(c, sh, sh.num(1))]),
                 ..E
             }),
         ),
@@ -186,7 +177,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             passive(Script {
                 on_event: Some(|c, me, e| match e {
                     Event::Played { side, eid, .. } if *side == me.side => {
-                        c.buff(*eid, 1, 1);
+                        c.buff(*eid, me.num(0), me.num(1));
                         if let Some(h) = c.power_mut(me.side, me.card) {
                             h.values.push(*eid as i32);
                         }
@@ -199,7 +190,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         h.values.retain(|x| *x != *eid as i32);
                         for _ in 0..hats {
                             if let Some(t) = c.random_friendly(me.side, |_| true) {
-                                c.buff(t, 1, 1);
+                                c.buff(t, me.num(0), me.num(1));
                                 if let Some(h) = c.power_mut(me.side, me.card) {
                                     h.values.push(t as i32);
                                 }
@@ -223,7 +214,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         .player_ref(sh.side)
                         .and_then(|p| p.power_of(sh.card))
                         .map_or(0, |h| h.uses_game as i32);
-                    vec![(3 - used).max(0)]
+                    vec![(sh.num(0) - used).max(0)]
                 }),
                 ..active(TargetSpec::None, |c, me, _| {
                     let Some(p) = c.owner[me.side] else { return };
@@ -250,7 +241,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                             return;
                         };
                         h.values.remove(i);
-                        if tick(c, me, 1, 3) > 0 {
+                        if tick(c, me, 1, me.num(0)) > 0 {
                             // Three tickets give a Prize card of your Tier (its data), played
                             // when you want: it Discovers then.
                             let tier = i32::from(c.tier(me.side));
@@ -362,7 +353,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         .player_ref(sh.side)
                         .and_then(|p| p.power_of(sh.card))
                         .map_or(0, |h| h.memory.len() as i32);
-                    vec![3, (3 - n).max(0)]
+                    vec![sh.num(0), (sh.num(1) - n).max(0)]
                 }),
                 ..active(TargetSpec::AnyTyped, |c, me, t| {
                     // A friendly or Tavern minion goes into the pot; it must have a type.
@@ -378,7 +369,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     };
                     h.memory.push(db().normal_of(m.card));
-                    if h.memory.len() < 3 {
+                    if h.memory.len() < (me.num(0) as usize) {
                         return;
                     }
                     let pot = std::mem::take(&mut h.memory);
@@ -496,7 +487,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         st.is_some_and(|s| s.lost_last)
                     };
                     if right {
-                        give_n(c, me.side, TAVERN_COIN, 3);
+                        give_n(c, me.side, TAVERN_COIN, me.num(0) as usize);
                     }
                 }),
                 ..E
@@ -509,7 +500,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "TB_BaconShop_HP_080t",
             Script {
-                spell: Some(|c, me, _| c.gain_gold(me.side, 1)),
+                spell: Some(|c, me, _| c.gain_gold(me.side, me.num(0))),
                 ..E
             },
         ),
@@ -520,7 +511,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG22_HERO_201p",
             passive(Script {
                 on_attach: Some(|c, me| {
-                    for t in [2u8, 4, 6] {
+                    for t in [2, 1, 0].map(|k| me.num(k) as u8) {
                         c.discover_minion(me.side, me.card, 3, |d| d.tier == t);
                     }
                 }),

@@ -209,7 +209,7 @@ class ScreenClockTest(unittest.TestCase):
             s.caught_up()
             s.feed(lines[last:] + [self.ptl(26)])
             self.assertTrue(s.tracker.game.finished)
-            self.assertEqual(store.totals().placements, [8, 1])  # recorded at once
+            self.assertEqual(store.placements(), [8, 1])  # recorded at once
             self.assertNotEqual(s.panel.kind, "end")  # but the place is not shown before the fight is
             s.feed([self.ptl("FINAL_GAMEOVER", "STEP")])
             self.assertEqual(s.panel.kind, "end")
@@ -588,15 +588,163 @@ class BgsimTest(unittest.TestCase):
         cat = {"card": "BG26_800", "atk": 4, "hp": 1, "tier": 1}
         them = side([{"card": "BGS_004", "atk": 5, "hp": 20, "max_hp": 20, "tier": 1}])
         demon = {"card": "TB_BaconUps_309", "atk": 5, "hp": 5, "tier": 4}
-        state = {"turn": 10, "gold": 5, "tribes": ["DEMON", "BEAST"], "shop": [], "opponents": [], "hand": [], "fodder": 1}
+        state = {"turn": 10, "gold": 5, "tribes": ["DEMON", "BEAST"], "shop": [], "opponents": [], "hand": []}
         sim = Simulator(BGSIM)
         try:
             self.assertEqual(sim.run(side([cat]), them, 200, 1, False, 7)["win"], 0)
             self.assertEqual(sim.run(side([cat], BEAST_ATK=20, BEAST_HP=20), them, 200, 1, False, 7)["win"], 200)
             for bonus in (0, 26):
-                me = side([demon], TAVERN_ATK=bonus, TAVERN_HP=bonus)
+                me = side([demon], TAVERN_ATK=bonus, TAVERN_HP=bonus, FODDER=1)
                 r = sim.ask({"replay": [{"state": dict(state, me=me), "action": {"k": "refresh"}}], "seed": 1, "audit": True})[0]
-                self.assertEqual(r["got"] - r["was"], 2 * (2 + bonus))
+                self.assertEqual({g[0] - r["was"] for g in r["got"]}, {2 * (2 + bonus)})
+        finally:
+            sim.close()
+
+    def test_what_waits_for_a_choice(self):
+        """The rest of what opened a Discover follows the pick: a Primitive Painter's "after you play a card", and
+        the Bounty of a Sky Admiral Rogers, who logs [Gold left, Bounties due, 10, 0] meanwhile (2026-12-25)."""
+        from taverncompass.sim import Simulator
+        painter = {"card": "BG33_893", "atk": 3, "hp": 3, "tier": 3, "data": [1, 1, 0, 0]}
+        rogers = {"card": "BG33_823", "atk": 6, "hp": 10, "tier": 6, "data": [10, 1, 10, 0]}
+        options = [{"card": c, "atk": 1, "hp": 1, "tier": 1} for c in ("BGS_004", "BG21_015", "BG36_345")]
+
+        def picked(minion, by, how):
+            state = {"turn": 10, "gold": 5, "tribes": ["PIRATE", "ELEMENTAL"], "shop": [], "opponents": [], "hand": [],
+                     "me": {"hero": "TB_BaconShop_HERO_17", "tier": 6, "health": 30, "minions": [minion]},
+                     "choice": {"kind": "discover", "source": "BG28_521", "options": options, "by": by}}
+            return sim.ask({"replay": [{"state": state, "action": {"k": "choose", "i": 0}}], "seed": 1, **how})[0]
+        sim = Simulator(BGSIM)
+        try:
+            play, buy = {"k": "play", "card": "BG28_521"}, {"k": "buy", "card": "BGS_004"}
+            gain = {by["k"]: {g[0] - r["was"] for g in r["got"]} for by in (play, buy) for r in [picked(painter, by, {"audit": True})]}
+            self.assertEqual(gain["buy"], {0})
+            self.assertTrue(min(gain["play"]) > 0, gain)
+            for due in (0, 1):
+                r = picked(dict(rogers, data=[10, due, 10, 0]), buy, {"offers": 8})
+                self.assertEqual({(a["hand"][0], len(a["hand"])) for a in r["after"]}, {("BGS_004", 1 + due)})
+            # a Zerg asks at the start of the turn what to morph into: nothing comes to the hand
+            hydra = {"card": "BG31_HERO_811t4", "atk": 9, "hp": 9, "tier": 1}
+            state = {"turn": 3, "gold": 5, "tribes": ["PIRATE"], "shop": [], "opponents": [], "hand": [],
+                     "me": {"hero": "BG31_HERO_811", "tier": 1, "health": 30, "minions": [painter, hydra]},
+                     "choice": {"kind": "discover", "source": hydra["card"], "options": [dict(hydra, card="BG31_HERO_811t3")]}}
+            r = sim.ask({"replay": [{"state": state, "action": {"k": "choose", "i": 0}}], "seed": 1, "offers": 1})[0]
+            self.assertEqual([(a["hand"], a["board"]) for a in r["after"]], [([], ["BG33_893", "BG31_HERO_811t3"])])
+        finally:
+            sim.close()
+
+    def test_choices_still_to_come(self):
+        """A golden Battlecry, a card that "Discovers two", three minions: the state shows one choice, the engine knows
+        how many follow it, by how many the same card has asked before (34 picks looked like the last, 2026-12-25)."""
+        from taverncompass.sim import Simulator
+        options = [{"card": c, "atk": 1, "hp": 1, "tier": 1} for c in ("BGS_004", "BG21_015", "BG36_345")]
+        lookout = {"card": "BGS_020", "atk": 3, "hp": 2, "tier": 5}
+        golden = dict(lookout, card="TB_BaconUps_089")
+
+        def follows(nth):
+            state = {"turn": 10, "gold": 5, "tribes": ["MURLOC", "ELEMENTAL"], "shop": [], "opponents": [], "hand": [],
+                     "me": {"hero": "TB_BaconShop_HERO_17", "tier": 5, "health": 30, "minions": [golden, lookout]},
+                     "choice": {"kind": "discover", "source": golden["card"], "options": options, "nth": nth,
+                                "by": {"k": "play", "card": golden["card"], "i": 0}}}
+            r = sim.ask({"replay": [{"state": state, "action": {"k": "choose", "i": 0}}], "seed": 1, "offers": 4})[0]
+            return {bool(a["choice"]) for a in r["after"]}
+        sim = Simulator(BGSIM)
+        try:
+            self.assertEqual([follows(0), follows(1)], [{True}, {False}])
+        finally:
+            sim.close()
+
+    def test_a_trinket_or_a_quest_on_offer(self):
+        """Both are chosen from in the state, a trinket at the price the game shows, and the rest of the turn's start
+        waits for the pick: an Accord-o-Tron pays after it (logged 827e87 turn 8)."""
+        from taverncompass.sim import Simulator
+        accord = {"card": "BG26_147", "atk": 3, "hp": 3, "tier": 3, "data": [1, 0, 0, 0]}
+        trinkets = ["BG36_MagicItem_610", "BG35_MagicItem_931t", "BG32_MagicItem_926", "BG32_MagicItem_807"]
+        state = {"turn": 8, "gold": 10, "tribes": ["MECHANICAL", "MURLOC"], "shop": [], "opponents": [], "hand": [],
+                 "me": {"hero": "TB_BaconShop_HERO_17", "tier": 4, "health": 30, "minions": [accord]}}
+        quests = {"kind": "quest", "source": "BG24_QuestsPlayerEnch_t", "options": [{"card": "BG27_Quest_801"}, {"card": "BG24_Quest_313"}],
+                  "rewards": ["BG28_Reward_509", "BG28_Reward_510"]}
+        costs = {"kind": "trinket", "source": "BG32_HERO_002p", "options": [{"card": c} for c in trinkets], "costs": [4, 4, 0, 4]}
+
+        def picked(choice, i):
+            item = {"state": dict(state, choice=choice), "action": {"k": "choose", "i": i}}
+            r = sim.ask({"replay": [item], "seed": 1, "offers": 1})[0]
+            self.assertNotIn("drop", r)
+            return r["was"], r["after"][0]
+        sim = Simulator(BGSIM)
+        try:
+            was, after = picked(costs, 2)
+            self.assertEqual((was["gold"], was["choice"], after["gold"], after["hand"], after["choice"]),
+                             (10, ["trinket", trinkets], 11, ["BG27_513"], None))
+            self.assertEqual(picked(costs, 1)[1]["gold"], 10 - 4 + 1)
+            self.assertEqual(picked(dict(costs, by={"k": "power", "card": "BG32_HERO_002p"}), 1)[1]["gold"], 10 - 4)
+            # three Accord-o-Trons on one Mech are one enchantment with the sum of their Gold (read as one, 2 Gold short)
+            host = {"card": "BG31_177", "atk": 4, "hp": 10, "tier": 2, "ench": ["BG26_147e"], "ench_data": [3], "ench_data2": [9]}
+            state["me"]["minions"] = [host]
+            self.assertEqual(picked(costs, 1)[1]["gold"], 10 - 4 + 3)
+            state["me"]["minions"] = [accord]
+            after = picked(costs, 0)[1]  # that one asks for a minion itself: the Gold waits for this pick too
+            self.assertEqual((after["gold"], after["choice"][0]), (10 - 4, "discover"))
+            was, after = picked(quests, 1)
+            self.assertEqual((was["choice"], after["choice"]), (["quest", ["BG27_Quest_801", "BG24_Quest_313"]], None))
+        finally:
+            sim.close()
+
+    def test_what_chance_gives(self):
+        """The turn a Timewarped Wisdomball was played some Refreshes are helpful, here a card more than the Tavern
+        holds; a guess for a Tavern Coin is right half the time when we never saw the opponent's board."""
+        from taverncompass.sim import Simulator
+        state = {"turn": 8, "gold": 10, "tribes": ["MECHANICAL", "MURLOC", "BEAST", "DEMON", "DRAGON"], "shop": [], "opponents": [],
+                 "hand": [], "me": {"hero": "TB_BaconShop_HERO_17", "tier": 4, "health": 30, "minions": []}}
+        guess = {"kind": "discover", "source": "BG23_HERO_303p2", "by": {"k": "power", "card": "BG23_HERO_303p2"},
+                 "options": [{"card": c, "atk": 1, "hp": 1, "tier": 1} for c in ("BGS_004", "BG21_015")]}
+
+        def seen(action, **more):
+            r = sim.ask({"replay": [{"state": dict(state, **more), "action": action}], "seed": 1, "offers": 300})[0]
+            return r["after"]
+        sim = Simulator(BGSIM)
+        try:
+            me = state["me"]
+            for flag in ({}, {"BG37_Giant_887": 1}):
+                sizes = {len(a["shop"]) for a in seen({"k": "refresh"}, me=dict(me, player=flag))}
+                self.assertEqual(sizes, {6, 7} if flag else {6})
+            coins = sum(len(a["hand"]) for a in seen({"k": "choose", "i": 0}, me=dict(me, powers=["BG23_HERO_303p2"]), choice=guess))
+            self.assertTrue(100 < coins < 200, coins)
+        finally:
+            sim.close()
+
+    def test_choices_that_are_no_cards(self):
+        """A Hero Power, a flightpath, a hero to bet on: none can be held, all can be chosen (65 of them in 60 games
+        could not be read, so no advice came, 2026-12-25). A flightpath under way pays at its end."""
+        from taverncompass.sim import Simulator
+
+        def done(powers, source, options, action, data=None):
+            state = {"turn": 4, "gold": 5, "tribes": ["PIRATE"], "shop": [], "opponents": [{"hero": "TB_BaconShop_HERO_71", "seat": 2}],
+                     "hand": [], "me": {"hero": "TB_BaconShop_HERO_17", "tier": 2, "health": 30, "minions": [], "powers": powers,
+                                        "power_data": data or {}}}
+            if options:
+                state["choice"] = {"kind": "discover", "source": source, "options": [{"card": c} for c in options]}
+            r = sim.ask({"replay": [{"state": state, "action": action}], "seed": 1, "offers": 1})[0]
+            self.assertNotIn("drop", r, (source, r))
+            return r["after"][0]
+        sim = Simulator(BGSIM)
+        try:
+            pick = {"k": "choose", "i": 1}
+            for powers, source, options in (
+                    (["BG20_HERO_202p"], "BG20_HERO_202pt", ["BG34_HERO_001p", "BG28_HERO_801p"]),
+                    (["BG31_HERO_811p"], "EBG_Spell_037", ["BG28_HERO_800p", "BG34_HERO_002p"]),
+                    (["BG20_HERO_283p"], "BG20_HERO_283p", ["BG20_HERO_283p_t1", "BG20_HERO_283p_t2"]),
+                    (["BG22_HERO_001p"], "BG22_HERO_001p", ["BG22_HERO_001p_t2", "BG22_HERO_001p_t4"]),
+                    (["TB_BaconShop_HP_081"], "TB_BaconShop_HP_081", ["BG21_HERO_020", "TB_BaconShop_HERO_71_SKIN_G"])):
+                after = done(powers, source, options, pick)
+                self.assertEqual((after["hand"], after["choice"]), ([], None), source)
+            # reading a state adds nothing to a Tavern that "always has 7 cards"
+            shop = [{"card": c, "atk": 1, "hp": 1, "tier": 1} for c in ["BGS_004", "BG21_015", "BG36_345"] * 2] + [{"card": "BG28_810", "spell": True}]
+            state = {"turn": 6, "gold": 5, "tribes": ["PIRATE"], "opponents": [], "hand": [], "shop": shop,
+                     "me": {"hero": "TB_BaconShop_HERO_17", "tier": 4, "health": 30, "minions": [], "player": {"BG34_Treasure_917": 1}}}
+            r = sim.ask({"replay": [{"state": state, "action": {"k": "buy", "i": 2}}], "seed": 1, "offers": 1})[0]
+            was, after = ([c[0] for c in x["shop"]] for x in (r["was"], r["after"][0]))
+            self.assertEqual(was, [c["card"] for c in shop])
+            self.assertEqual((after[:6], len(after), r["after"][0]["hand"]), (was[:2] + was[3:], 7, ["BG36_345"]))
         finally:
             sim.close()
 

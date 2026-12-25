@@ -1,13 +1,5 @@
-//! 37.2.0 回归池与依赖卡脚本（`upg372_ret`）。
-//!
-//! 37.0.2 数据里存在、但引擎此前未实现（`implemented() == false`）的卡；它们在 37.2 重新进池，
-//! 或者被 37.2 新卡依赖（Echoing Roar / Sanctify / Ancestral Automaton / Recurring Nightmare 等）。
-//! 由 cards-ret 角色维护；注册入口在 `content/mod.rs::all_scripts`。
-//!
-//! 文本与数值以 37.2.0.258741 官方卡面为准（普通卡 base 数值 + 金色 `me.g()`）。
-//! 依赖 37.2 新系统的卡单独列出（见各段注释与 tests/upg372_ret.rs 的 blocked 说明）。
+//! 37.2: minions and spells of earlier seasons that came back, or that new cards cast.
 
-#![allow(unused_imports)]
 
 use super::*;
 
@@ -62,7 +54,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let n = distinct_type_count(c, me.side);
                     for _ in 0..n {
                         for _ in 0..me.g() {
-                            c.buff(me.eid, 5, 5);
+                            c.buff(me.eid, me.num(0), me.num(1));
                             give_random_bonus_keyword(c, me.eid);
                         }
                     }
@@ -103,7 +95,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let counter = c.minion(me.eid).map_or(0, |m| m.counter);
                     let k = me.g() + counter;
                     for e in c.friendly_where(me.side, |m| m.is(Races::DRAGON)) {
-                        c.buff(e, 2 * k, k);
+                        c.buff(e, me.num(0) * k, me.num(1) * k);
                     }
                     c.counter_perm(me.side, me.eid, me.g());
                 }),
@@ -111,7 +103,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "At the end of your turn, give your Dragons +2/+1 and improve this."
                 shown: Some(|_, sh| {
                     let k = sh.g() + sh.counter();
-                    vec![2 * k, k]
+                    vec![sh.num(0) * k, sh.num(1) * k]
                 }),
                 ..E
             },
@@ -130,7 +122,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         let Some(t) = c.random_friendly_other(me, |m| m.is(Races::PIRATE)) else {
                             return;
                         };
-                        c.buff(t, 2, 2);
+                        c.buff(t, me.num(0), me.num(1));
                     }
                 }),
                 listens: ev::CARD_ADDED,
@@ -161,7 +153,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 battlecry: Some(|c, me, _| {
                     if let Some(p) = c.player(me.side) {
-                        p.stats.gem_hp = p.stats.gem_hp.saturating_add(me.g());
+                        p.stats.gem_hp = p.stats.gem_hp.saturating_add(me.num(0) * me.g());
                     }
                 }),
                 ..E
@@ -175,7 +167,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 deathrattle: Some(|c, me| {
                     if let Some(p) = c.player(me.side) {
-                        p.stats.gem_atk = p.stats.gem_atk.saturating_add(me.g());
+                        p.stats.gem_atk = p.stats.gem_atk.saturating_add(me.num(0) * me.g());
                     }
                 }),
                 ..E
@@ -201,7 +193,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 deathrattle: Some(|c, me| {
                     let quils: Vec<EntityId> =
                         c.friendly_where(me.side, |m| m.is(Races::QUILBOAR));
-                    for _ in 0..3 * me.g() {
+                    for _ in 0..me.num(0) * me.g() {
                         for &t in &quils {
                             if c.on_board(t) {
                                 c.play_gem(me.side, t);
@@ -219,7 +211,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 end_of_turn: Some(|c, me| {
                     let tier = c.tier(me.side);
-                    for _ in 0..2 * me.g() {
+                    for _ in 0..me.num(0) * me.g() {
                         if let Some(s) =
                             c.random_spell(|d| d.tier <= tier && is_tavern_spell(d.cid))
                         {
@@ -276,7 +268,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     for t in c.friendly(me.side) {
-                        c.buff_perm(me.side, t, 3 * me.g(), 2 * me.g());
+                        c.buff_perm(me.side, t, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 listens: ev::SUMMON_EXCESS,
@@ -322,7 +314,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     for _ in 0..me.g() {
-                        c.cast_spell(me.side, cid("BG28_814"), 0, t, 0);
+                        c.you_cast_on(me.side, cid("BG28_814"), t);
                     }
                 }),
                 battlecry_target: TargetSpec::Friendly,
@@ -336,7 +328,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG31_301",
             Script {
-                activate: Some((1, TargetSpec::FriendlyOther, |c, me, t| {
+                activate: Some((TargetSpec::FriendlyOther, |c, me, t| {
                     let n = me.g() as u32 * c.end_of_turn_mult(me.side);
                     c.run_minion_hook(me.side, t, |s| s.end_of_turn, n, "end of turn");
                 })),
@@ -356,7 +348,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                             return;
                         }
                         if c.minion(*eid).is_some_and(|m| m.races.intersects(Races::UNDEAD)) {
-                            c.buff_perm(me.side, me.eid, 3 * me.g(), 3 * me.g());
+                            c.buff_perm(me.side, me.eid, me.num(0) * me.g(), me.num(1) * me.g());
                         }
                     }
                     Event::SummonExcess { side, card } => {
@@ -364,7 +356,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                             return;
                         }
                         if db().get(*card).races.intersects(Races::UNDEAD) {
-                            c.buff_perm(me.side, me.eid, 9 * me.g(), 9 * me.g());
+                            c.buff_perm(me.side, me.eid, me.num(2) * me.g(), me.num(3) * me.g());
                         }
                     }
                     _ => {}
@@ -394,7 +386,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG32_332",
             Script {
                 end_of_turn: Some(|c, me| {
-                    c.buff(me.eid, 2 * me.g(), 2 * me.g());
+                    c.buff(me.eid, me.num(0) * me.g(), me.num(1) * me.g());
                     for _ in 0..me.g() {
                         give_random_bonus_keyword(c, me.eid);
                     }
@@ -410,9 +402,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 start_of_combat: Some(|c, me| {
                     let counter = c.minion(me.eid).map_or(0, |m| m.counter);
-                    let k = 2 * (me.g() + counter);
+                    let k = me.g() + counter;
                     for e in c.friendly_where(me.side, |m| m.is(Races::DRAGON)) {
-                        c.buff(e, k, k);
+                        c.buff(e, me.num(0) * k, me.num(1) * k);
                     }
                 }),
                 on_event: Some(|c, me, e| {
@@ -426,8 +418,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "Start of Combat: Give your Dragons +2/+2. Improves permanently after you
                 // cast a Tavern spell."
                 shown: Some(|_, sh| {
-                    let k = 2 * (sh.g() + sh.counter());
-                    vec![k, k]
+                    let k = sh.g() + sh.counter();
+                    vec![sh.num(0) * k, sh.num(1) * k]
                 }),
                 ..E
             },
@@ -455,9 +447,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     // Golden: the damage comes twice too (a golden one's spell set a Tichondrius off
                     // twice in real games).
                     for _ in 0..me.g() {
-                        c.hero_damage(me.side, 1);
+                        c.hero_damage(me.side, me.num(0));
                         for d in c.friendly_where(me.side, |m| m.is(Races::DEMON)) {
-                            c.buff(d, 1, 1);
+                            c.buff(d, me.num(1), me.num(2));
                         }
                     }
                 }),
@@ -486,7 +478,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                     for _ in 0..me.g() {
                         for p in c.friendly_where(me.side, |m| m.is(Races::PIRATE)) {
-                            c.buff(p, 3, 2);
+                            c.buff(p, me.num(0), me.num(1));
                         }
                     }
                 }),
@@ -511,7 +503,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     {
                         return;
                     }
-                    gems_on_all(c, me.side, 3 * me.g(), 0);
+                    gems_on_all(c, me.side, me.num(0) * me.g(), 0);
                 }),
                 listens: ev::ATTACKS,
                 ..E
@@ -539,11 +531,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let Event::CardPlayed { side, card, .. } = e else {
                         return;
                     };
-                    if *side != me.side || db().get(*card).tier == 0 || db().get(*card).tier > 3 {
+                    if *side != me.side || db().get(*card).tier == 0 || db().get(*card).tier > (me.num(0) as u8) {
                         return;
                     }
                     for m in c.friendly_where(me.side, |m| m.is(Races::MURLOC)) {
-                        c.buff(m, 4 * me.g(), 4 * me.g());
+                        c.buff(m, me.num(1) * me.g(), me.num(2) * me.g());
                     }
                 }),
                 listens: ev::CARD_PLAYED,
@@ -560,7 +552,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     for t in c.friendly(me.side) {
-                        c.buff(t, 5 * me.g(), 5 * me.g());
+                        c.buff(t, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 listens: ev::MAGNETIZED,
@@ -596,7 +588,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG35_152",
             Script {
                 battlecry: Some(|c, me, _| {
-                    c.buff_tavern_tier(me.side, 3, 5 * me.g(), 5 * me.g());
+                    c.buff_tavern_tier(me.side, me.num(0) as u8, me.num(1) * me.g(), me.num(2) * me.g());
                 }),
                 ..E
             },
@@ -648,7 +640,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         .iter()
                         .filter(|d| d.races.intersects(Races::MECH))
                         .map(|d| db().normal_of(d.card))
-                        .take(2 * me.g() as usize)
+                        .take((me.num(0) as usize) * me.g() as usize)
                         .collect();
                     let mut pos = me.pos;
                     for card in cards {
@@ -678,7 +670,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     {
                         return;
                     }
-                    c.buff(me.eid, 2 * me.g(), 0);
+                    c.buff(me.eid, me.num(0) * me.g(), 0);
                     c.give_kw(me.eid, Kw::DIVINE_SHIELD);
                 }),
                 listens: ev::SUMMONED,
@@ -750,11 +742,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG28_814",
             Script {
-                spell: Some(|c, me, t| super::give_gain(c, me, t, 3, 3)),
+                spell: Some(|c, me, t| super::give_gain(c, me, t, me.num(0), me.num(1))),
                 spell_target: TargetSpec::Friendly,
-                end_of_turn: Some(|c, me| super::gain(c, me, 3, 3)),
+                end_of_turn: Some(|c, me| super::gain(c, me, me.num(0), me.num(1))),
                 // "Give a friendly minion \"At the end of your turn, gain +3/+3.\""
-                shown: Some(|_, sh| vec![3 * sh.g(), 3 * sh.g()]),
+                shown: Some(|c, sh| shown_spell_stats(c, sh, sh.num(0), sh.num(1))),
                 ..E
             },
         ),
@@ -765,13 +757,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 spell: Some(|c, me, _| {
                     for e in c.friendly_where(me.side, |m| m.has(Kw::DIVINE_SHIELD)) {
-                        c.spell_buff(me, e, 4, 2);
+                        c.spell_buff(me, e, me.num(0), me.num(1));
                     }
                 }),
                 // "Give your minions with Divine Shield +4/+2."
                 shown: Some(|c, sh| {
                     let (a, h) = c.spell_extra(sh.side);
-                    vec![4 + a, 2 + h]
+                    vec![sh.num(0) + a, sh.num(1) + h]
                 }),
                 ..E
             },
@@ -802,17 +794,17 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 spell: Some(|c, me, t| {
                     if c.find_any(t).is_some() {
-                        spell_buff(c, me, t, 2, 2);
+                        spell_buff(c, me, t, me.num(0), me.num(1));
                     }
                     for e in c.friendly_where(me.side, |m| m.is(Races::MURLOC)) {
-                        spell_buff(c, me, e, 2, 2);
+                        spell_buff(c, me, e, me.num(2), me.num(3));
                     }
                 }),
                 spell_target: TargetSpec::Friendly,
                 // "Give a minion +2/+2. Give your Murlocs +2/+2."
                 shown: Some(|c, sh| {
                     let (a, h) = c.spell_extra(sh.side);
-                    let (a, h) = (2 + a, 2 + h);
+                    let (a, h) = (sh.num(0) + a, sh.num(1) + h);
                     vec![a, h, a, h]
                 }),
                 ..E

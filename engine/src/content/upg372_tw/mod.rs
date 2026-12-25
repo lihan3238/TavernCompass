@@ -3,7 +3,6 @@
 //! 只放 `runs/upgrade_372/engine/card_map.json::timewarped.cards` 里本批的脚本；由
 //! Lead 统一注册。每张卡对应 `tests/upg372_tw.rs` 里的至少一条真实引擎路径用例。
 
-#![allow(unused_imports)]
 
 use super::*;
 
@@ -33,7 +32,7 @@ fn flat_tusk(c: &mut Ctx, me: Me) {
 
 /// Gem Smuggler: this plays 2 (golden 4) Blood Gems on all your other minions.
 fn gem_smuggler(c: &mut Ctx, me: Me) {
-    let n = 2 * me.g();
+    let n = me.num(1) * me.g();
     let others: Vec<EntityId> = c
         .friendly(me.side)
         .into_iter()
@@ -47,7 +46,7 @@ fn gem_smuggler(c: &mut Ctx, me: Me) {
 /// Bubblebot: neighbours get Divine Shield; neighbours that already have it take 2 (golden 3)
 /// extra hits.
 fn bubblebot(c: &mut Ctx, me: Me) {
-    let extra = if me.golden { 3 } else { 2 };
+    let extra = me.own(0) as u8;
     for n in c.neighbors(me.eid) {
         let shielded = c
             .minion(n)
@@ -64,7 +63,7 @@ fn bubblebot(c: &mut Ctx, me: Me) {
 }
 
 fn assistant(c: &mut Ctx, me: Me) {
-    c.add_fodder(me.side, me.g() as u8, 3);
+    c.add_fodder(me.side, me.g() as u8, me.num(0) as usize);
 }
 
 fn avalanche(c: &mut Ctx, me: Me, t: EntityId) {
@@ -129,7 +128,7 @@ fn endurer(c: &mut Ctx, me: Me, e: &Event) {
     if *side != me.side {
         return;
     }
-    let limit = 3 * me.g();
+    let limit = me.num(0) * me.g();
     if c.minion(me.eid).is_none_or(|m| m.counter >= limit) {
         return;
     }
@@ -144,7 +143,7 @@ fn voidpriest(c: &mut Ctx, me: Me, e: &Event) {
     if *side != me.side {
         return;
     }
-    let limit = 3 * me.g();
+    let limit = me.num(0) * me.g();
     if c.minion(me.eid).is_none_or(|m| m.counter >= limit) {
         return;
     }
@@ -154,21 +153,9 @@ fn voidpriest(c: &mut Ctx, me: Me, e: &Event) {
 
 fn replicator(c: &mut Ctx, me: Me) {
     let Some(p) = c.owner[me.side] else { return };
-    let n = 2 * me.g() as usize;
-    let hids: Vec<EntityId> = c.g.players[p]
-        .hand
-        .iter()
-        .rev()
-        .take(n)
-        .map(|h| h.hid)
-        .collect();
-    let mut discarded = 0;
-    for hid in hids {
-        if crate::recruit::discard_card(c, me.side, hid).is_some() {
-            discarded += 1;
-        }
-    }
-    if discarded > 0 {
+    // Golden: it summons a Golden one, for the same 2 cards.
+    let hids: Vec<EntityId> = c.g.players[p].hand.iter().rev().take(me.num(0) as usize).map(|h| h.hid).collect();
+    if crate::recruit::discard_together(c, me.side, &hids) > 0 {
         let card = if me.golden {
             cid("BG37_515_G")
         } else {
@@ -181,7 +168,7 @@ fn replicator(c: &mut Ctx, me: Me) {
 
 fn sergeant(c: &mut Ctx, me: Me) {
     let n = c.minion(me.eid).map_or(0, |m| m.counter);
-    let h = 3 * me.g() * (1 + n);
+    let h = me.num(0) * me.g() * (1 + n);
     let others: Vec<EntityId> = c
         .friendly(me.side)
         .into_iter()
@@ -215,7 +202,7 @@ fn sabercat(c: &mut Ctx, me: Me, e: &Event) {
         return;
     }
     if let Some(p) = c.player(me.side) {
-        p.stats.spell_atk = p.stats.spell_atk.saturating_add(2 * me.g());
+        p.stats.spell_atk = p.stats.spell_atk.saturating_add(me.num(0) * me.g());
     }
 }
 
@@ -227,29 +214,26 @@ fn tour_group(c: &mut Ctx, me: Me, e: &Event) {
         return;
     }
     let tier = db().get(*card).tier;
-    let k = 2 * me.g();
+    if tier == 0 {
+        return; // no Tier, no "its Tier or higher": a Blood Gem gave nothing (d87fff turn 9)
+    }
+    let (a, h) = (me.num(0) * me.g(), me.num(1) * me.g());
     let targets: Vec<EntityId> = c
         .friendly_where(me.side, |m| m.alive() && m.tier >= tier)
         .into_iter()
         .collect();
     for t in targets {
-        c.buff(t, k, k);
+        c.buff(t, a, h);
     }
 }
 
 fn kthir(c: &mut Ctx, me: Me) {
     let Some(p) = c.owner[me.side] else { return };
     let hids: Vec<EntityId> = c.g.players[p].hand.iter().map(|h| h.hid).collect();
-    let mut n = 0;
-    for hid in hids {
-        if crate::recruit::discard_card(c, me.side, hid).is_some() {
-            n += 1;
-        }
-    }
-    let k = 3 * me.g() * n;
+    let k = me.g() * crate::recruit::discard_together(c, me.side, &hids);
     let targets: Vec<EntityId> = c.friendly(me.side);
     for t in targets {
-        c.buff(t, k, k);
+        c.buff(t, me.num(1) * k, me.num(2) * k);
     }
 }
 
@@ -366,7 +350,7 @@ fn nightmare(c: &mut Ctx, me: Me) {
 
 fn phalanx(c: &mut Ctx, me: Me) {
     let n = c.minion(me.eid).map_or(0, |m| m.counter);
-    let k = 2 * me.g() * (1 + n);
+    let k = me.g() * (1 + n);
     let mut types = Vec::new();
     for m in c.boards[me.side].iter().filter(|m| m.alive()) {
         for t in [
@@ -395,7 +379,7 @@ fn phalanx(c: &mut Ctx, me: Me) {
             .next();
         if let Some(e) = pick {
             used.push(e);
-            c.buff_perm(me.side, e, k, k);
+            c.buff_perm(me.side, e, me.num(0) * k, me.num(1) * k);
         }
     }
 }
@@ -433,7 +417,7 @@ fn rot(c: &mut Ctx, me: Me, e: &Event) {
     if *side != me.side || *target != me.eid {
         return;
     }
-    if c.minion(me.eid).is_none_or(|m| m.counter >= 2) {
+    if c.minion(me.eid).is_none_or(|m| m.counter >= me.num(0)) {
         return;
     }
     c.counter_perm(me.side, me.eid, 1);
@@ -490,14 +474,14 @@ fn sr_scout(c: &mut Ctx, me: Me) {
 fn wallow(c: &mut Ctx, me: Me) {
     let race = c.most_common_race(me.side).unwrap_or(Races::NONE);
     let gifts = super::window_gifts(c);
-    let top = c.tier(me.side).max(4); // up to your Tier (27 real Discovers, none above it)
+    let top = c.tier(me.side).max(me.num(1) as u8); // up to your Tier (27 real Discovers, none above it)
     let cands: Vec<CardId> =
         c.g.universe
             .iter()
             .copied()
             .filter(|x| {
                 let d = db().get(*x);
-                d.is_minion() && (4..=top).contains(&d.tier) && d.races.intersects(race)
+                d.is_minion() && (me.num(1) as u8..=top).contains(&d.tier) && d.races.intersects(race)
             })
             .collect();
     for _ in 0..me.g() {
@@ -515,8 +499,8 @@ fn cutlassier(c: &mut Ctx, me: Me, e: &Event) {
     }
     if c.mission_advance(me.eid, 1) {
         if let Some(p) = c.player(me.side) {
-            p.stats.spell_atk = p.stats.spell_atk.saturating_add(5 * me.g());
-            p.stats.spell_hp = p.stats.spell_hp.saturating_add(5 * me.g());
+            p.stats.spell_atk = p.stats.spell_atk.saturating_add(me.num(1) * me.g());
+            p.stats.spell_hp = p.stats.spell_hp.saturating_add(me.num(2) * me.g());
         }
     }
 }
@@ -539,7 +523,7 @@ fn muscle(c: &mut Ctx, me: Me, e: &Event) {
 
 fn willbreaker(c: &mut Ctx, me: Me) {
     let tier = c.tier(me.side);
-    let n = 3 * me.g() as usize;
+    let n = (me.num(1) * me.g()) as usize;
     let cards: Vec<CardId> = (0..n)
         .filter_map(|_| c.random_spell(|d| d.tier <= tier))
         .collect();
@@ -579,8 +563,8 @@ fn tumor(c: &mut Ctx, me: Me, e: &Event) {
 
 
 fn duke_aura(st: &crate::state::PlayerStats, m: &Minion) -> (i32, i32) {
-    let k = 3 * if m.golden { 2 } else { 1 } * st.cards_discarded;
-    (k, k)
+    let per = |k| db().num(m.card, k) * st.cards_discarded;
+    (per(0), per(1))
 }
 
 fn looter(c: &mut Ctx, me: Me) {
@@ -589,10 +573,11 @@ fn looter(c: &mut Ctx, me: Me) {
     let bounties = ["BG33_811", "BG33_812", "BG33_813", "BG33_814", "BG33_815"];
     let mut picks = Vec::new();
     for slot in &c.g.players[p].shop {
+        // What was frozen is not offered anew.
         let Item::Minion(m) = &slot.item else {
             continue;
         };
-        if db().get(m.card).tier <= limit {
+        if !slot.frozen && db().get(m.card).tier <= limit {
             let i = c.g.rng.below(bounties.len());
             picks.push((slot.sid, bounties[i]));
         }
@@ -603,7 +588,7 @@ fn looter(c: &mut Ctx, me: Me) {
             if let Item::Minion(m) = std::mem::replace(&mut slot.item, Item::spell(cid(id))) {
                 c.g.pool.return_minion(&m);
             }
-            slot.price = Some(2);
+            slot.price = Some(me.num(0));
         }
     }
 }
@@ -633,6 +618,7 @@ fn traverser(c: &mut Ctx, me: Me) {
             break;
         };
         c.trigger_battlecry_of_card(me.side, cid(id));
+        give_n(c, me.side, id, 1);
     }
 }
 
@@ -643,9 +629,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_230",
             Script {
-                battlecry: Some(|c, me, _| lockbox_or_hasten(c, me.side, me.g())),
-                deathrattle: Some(|c, me| lockbox_or_hasten(c, me.side, me.g())),
-                rally: Some(|c, me, _| lockbox_or_hasten(c, me.side, me.g())),
+                battlecry: Some(|c, me, _| lockbox_or_hasten(c, me.side, me.num(0) * me.g())),
+                deathrattle: Some(|c, me| lockbox_or_hasten(c, me.side, me.num(0) * me.g())),
+                rally: Some(|c, me, _| lockbox_or_hasten(c, me.side, me.num(0) * me.g())),
                 ..E
             },
         ),
@@ -653,8 +639,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_301",
             Script {
-                activate: Some((0, TargetSpec::None, |c, me, _| {
-                    give_n(c, me.side, BANANA, 3 * me.g() as usize)
+                activate: Some((TargetSpec::None, |c, me, _| {
+                    give_n(c, me.side, BANANA, (me.num(1) as usize) * me.g() as usize)
                 })),
                 ..E
             },
@@ -689,7 +675,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_901",
             Script {
-                activate: Some((3, TargetSpec::FriendlyOther, |c, me, t| {
+                activate: Some((TargetSpec::FriendlyOther, |c, me, t| {
                     if t == 0 {
                         return;
                     }
@@ -711,12 +697,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 deathrattle: Some(|c, me| {
                     let n = c.player_ref(me.side).map_or(0, |p| p.stats.cards_discarded);
                     let k = me.g() * (1 + n);
-                    buff_deity(c, me.side, 3 * k, 3 * k);
+                    buff_deity(c, me.side, me.num(0) * k, me.num(1) * k);
                 }),
                 shown: Some(|c, sh| {
                     let n = c.player_ref(sh.side).map_or(0, |p| p.stats.cards_discarded);
                     let k = sh.g() * (1 + n);
-                    vec![3 * k, 3 * k]
+                    vec![sh.num(0) * k, sh.num(1) * k]
                 }),
                 ..E
             },
@@ -740,9 +726,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_810",
             Script {
-                on_event: Some(|c, me, e| gold_counter(c, me, e, 5, flat_tusk)),
+                on_event: Some(|c, me, e| gold_counter(c, me, e, me.num(0), flat_tusk)),
                 listens: ev::GOLD_SPENT,
-                shown: Some(|_, sh| vec![5, (5 - sh.counter()).max(0)]),
+                shown: Some(|_, sh| vec![sh.num(0), (sh.num(1) - sh.counter()).max(0)]),
                 ..E
             },
         ),
@@ -752,7 +738,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG37_Giant_812",
             Script {
                 battlecry: Some(|c, me, _| gem_smuggler(c, me)),
-                activate: Some((0, TargetSpec::None, |c, me, _| gem_smuggler(c, me))),
+                activate: Some((TargetSpec::None, |c, me, _| gem_smuggler(c, me))),
                 ..E
             },
         ),
@@ -761,7 +747,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_826",
             Script {
-                activate: Some((0, TargetSpec::None, |c, me, _| {
+                activate: Some((TargetSpec::None, |c, me, _| {
                     let picked = c
                         .random_friendly(me.side, |m| {
                             m.alive() && m.eid != me.eid && !db().get(m.card).pools.timewarp
@@ -779,14 +765,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_502",
             Script {
-                activate: Some((
-                    1,
-                    TargetSpec::FriendlyRaceOther(Races::DEMON),
+                activate: Some((TargetSpec::FriendlyRaceOther(Races::DEMON),
                     |c, me, t| {
                         if t == 0 {
                             return;
                         }
-                        c.buff(t, 0, 30 * me.g());
+                        c.buff(t, 0, me.num(1) * me.g());
                         c.give_kw(t, Kw::RESILIENT);
                     },
                 )),
@@ -808,7 +792,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_831",
             Script {
-                activate: Some((1, TargetSpec::None, |c, me, _| {
+                activate: Some((TargetSpec::None, |c, me, _| {
                     let f = if me.golden { 3 } else { 2 };
                     for t in c.tavern_minions(me.side) {
                         if let Some((a, h)) = c.find_any(t).map(|m| (m.atk, m.hp)) {
@@ -819,18 +803,19 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // Timewarped Slinger: Battlecry: make another Murloc Golden (golden: two other Murlocs).
+        // Timewarped Slinger: Battlecry: make another Murloc Golden (golden: two other Murlocs), the one you
+        // choose; again (four times with Brann) it does nothing more.
         (
             "BG37_Giant_801",
             Script {
-                battlecry: Some(|c, me, _| {
-                    for _ in 0..me.g() {
-                        let Some(t) = c.random_friendly_other(me, |m| {
-                            m.alive() && m.is(Races::MURLOC) && !m.golden
-                        }) else {
-                            break;
-                        };
-                        if let Some(m) = c.minion_mut(t) {
+                battlecry_target: TargetSpec::FriendlyGildable(Races::MURLOC, 7),
+                battlecry: Some(|c, me, t| {
+                    if let Some(m) = c.minion_mut(t).filter(|m| !m.golden) {
+                        make_golden(m);
+                    }
+                    for _ in i32::from(t != 0)..me.g() {
+                        let other = |m: &Minion| m.alive() && m.is(Races::MURLOC) && !m.golden;
+                        if let Some(m) = c.random_friendly_other(me, other).and_then(|t| c.minion_mut(t)) {
                             make_golden(m);
                         }
                     }
@@ -883,8 +868,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 rally: Some(|c, me, _| {
                     if let Some(p) = c.player(me.side) {
-                        p.stats.spell_atk = p.stats.spell_atk.saturating_add(me.g());
-                        p.stats.spell_hp = p.stats.spell_hp.saturating_add(me.g());
+                        p.stats.spell_atk = p.stats.spell_atk.saturating_add(me.num(0) * me.g());
+                        p.stats.spell_hp = p.stats.spell_hp.saturating_add(me.num(1) * me.g());
                     }
                 }),
                 ..E
@@ -903,7 +888,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_836",
             Script {
-                activate: Some((0, TargetSpec::FriendlyOther, avalanche)),
+                activate: Some((TargetSpec::FriendlyOther, avalanche)),
                 ..E
             },
         ),
@@ -912,7 +897,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_891",
             Script {
-                activate: Some((3, TargetSpec::None, |c, me, _| clan_trainer(c, me))),
+                activate: Some((TargetSpec::None, |c, me, _| clan_trainer(c, me))),
                 ..E
             },
         ),
@@ -921,8 +906,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_899",
             Script {
-                activate: Some((2, TargetSpec::None, |c, me, _| {
-                    timewarp_discover(c, me, false, 2, true)
+                activate: Some((TargetSpec::None, |c, me, _| {
+                    timewarp_discover(c, me, false, me.num(1), true)
                 })),
                 ..E
             },
@@ -932,8 +917,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_893",
             Script {
-                activate: Some((0, TargetSpec::None, |c, me, _| {
-                    timewarp_discover(c, me, true, 2, false)
+                activate: Some((TargetSpec::None, |c, me, _| {
+                    timewarp_discover(c, me, true, me.num(1), false)
                 })),
                 ..E
             },
@@ -942,9 +927,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_897",
             Script {
-                activate: Some((3, TargetSpec::None, |c, me, _| {
+                activate: Some((TargetSpec::None, |c, me, _| {
                     for _ in 0..me.g() {
-                        super::darkmoon::discover_prize(c, me.side, me.card, 3);
+                        super::darkmoon::discover_prize(c, me.side, me.card, me.num(1) as u8);
                     }
                 })),
                 ..E
@@ -963,7 +948,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         m.counter = 0;
                     }
                 }),
-                shown: Some(|_, sh| vec![(3 * sh.g() - sh.counter()).max(0)]),
+                shown: Some(|_, sh| vec![(sh.num(0) * sh.g() - sh.counter()).max(0)]),
                 ..E
             },
         ),
@@ -980,7 +965,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         m.counter = 0;
                     }
                 }),
-                shown: Some(|_, sh| vec![(3 * sh.g() - sh.counter()).max(0)]),
+                shown: Some(|_, sh| vec![(sh.num(0) * sh.g() - sh.counter()).max(0)]),
                 ..E
             },
         ),
@@ -1033,11 +1018,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // Timewarped K'Thir: Activate (0): discard all cards in your hand; give your minions
-        // +5/+5 (+10/+10) for each discarded.
+        // +3/+3 (+6/+6) for each discarded.
         (
             "BG37_Giant_526",
             Script {
-                activate: Some((0, TargetSpec::None, |c, me, _| kthir(c, me))),
+                activate: Some((TargetSpec::None, |c, me, _| kthir(c, me))),
                 ..E
             },
         ),
@@ -1046,7 +1031,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_401",
             Script {
-                activate: Some((3, TargetSpec::None, |c, me, _| {
+                activate: Some((TargetSpec::None, |c, me, _| {
                     let n = me.g() as u32 * c.end_of_turn_mult(me.side);
                     c.run_board_hook(me.side, |s| s.end_of_turn, n, "Engineer")
                 })),
@@ -1076,11 +1061,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_303",
             Script {
-                avenge: Some((3, 3, |c, me| {
+                avenge: Some(|c, me| {
                     for _ in 0..me.g() {
                         c.you_cast(me.side, cid("BG37_320"), 0, 0, 0);
                     }
-                })),
+                }),
                 ..E
             },
         ),
@@ -1088,9 +1073,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_533",
             Script {
-                activate: Some((2, TargetSpec::None, |c, me, _| {
+                activate: Some((TargetSpec::None, |c, me, _| {
                     for _ in 0..3 * me.g() {
-                        offer_matching(c, me, 3, false, |d| {
+                        offer_matching(c, me, me.num(1) as usize, false, |d| {
                             d.is_minion()
                                 && d.races.intersects(Races::MECH)
                                 && d.kw.has(Kw::MAGNETIC)
@@ -1104,9 +1089,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_232",
             Script {
-                activate: Some((2, TargetSpec::None, |c, me, _| {
+                activate: Some((TargetSpec::None, |c, me, _| {
                     for _ in 0..me.g() {
-                        offer_matching(c, me, 3, true, |d| d.is_minion() && d.tier == 4);
+                        offer_matching(c, me, 3, true, |d| d.is_minion() && d.tier == (me.num(1) as u8));
                     }
                 })),
                 ..E
@@ -1117,7 +1102,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_520",
             Script {
-                activate: Some((0, TargetSpec::Hand, |c, me, t| {
+                activate: Some((TargetSpec::Hand, |c, me, t| {
                     if crate::recruit::discard_card(c, me.side, t).is_none() {
                         return;
                     }
@@ -1138,13 +1123,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_306",
             Script {
-                activate: Some((0, TargetSpec::FriendlyOther, |c, me, t| {
+                activate: Some((TargetSpec::FriendlyOther, |c, me, t| {
                     if t == 0 {
                         return;
                     }
                     for _ in 0..me.g() {
                         c.you_cast(me.side, cid("BG28_814"), 0, me.eid, 0);
-                        c.you_cast(me.side, cid("BG28_814"), 0, t, 0);
+                        c.you_cast_on(me.side, cid("BG28_814"), t);
                     }
                 })),
                 ..E
@@ -1155,7 +1140,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_305",
             Script {
-                activate: Some((0, TargetSpec::Tavern, picky_eater)),
+                activate: Some((TargetSpec::Tavern, picky_eater)),
                 ..E
             },
         ),
@@ -1198,7 +1183,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     } = e
                         && *side == me.side
                     {
-                        c.add_fodder(me.side, (2 * me.g()) as u8, 1);
+                        c.add_fodder(me.side, (me.num(0) * me.g()) as u8, 1);
                     }
                 }),
                 listens: ev::SPELL_CAST,
@@ -1240,7 +1225,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_911",
             Script {
-                activate: Some((1, TargetSpec::FriendlyOther, amalgam)),
+                activate: Some((TargetSpec::FriendlyOther, amalgam)),
                 ..E
             },
         ),
@@ -1258,9 +1243,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                 }),
                 shown: Some(|_, sh| {
-                    let left = (2 - sh.counter()).max(0);
+                    let left = (sh.num(0) - sh.counter()).max(0);
                     if sh.golden {
-                        vec![2, left]
+                        vec![sh.num(0), left]
                     } else {
                         vec![left]
                     }
@@ -1299,7 +1284,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_892",
             Script {
-                activate: Some((3, TargetSpec::None, |c, me, _| wallow(c, me))),
+                activate: Some((TargetSpec::None, |c, me, _| wallow(c, me))),
                 ..E
             },
         ),
@@ -1311,11 +1296,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_event: Some(cutlassier),
                 listens: ev::CARD_ADDED,
                 shown: Some(|c, sh| {
-                    let sd = &db().get(sh.card).script_data;
-                    let goal = sd.first().copied().unwrap_or(15);
-                    let a = sd.get(2).copied().unwrap_or(5);
-                    let h = sd.get(3).copied().unwrap_or(5);
-                    vec![goal, a, h, shown_mission_left(c, sh, goal)]
+                    let goal = c.mission_goal(sh.card);
+                    vec![goal, sh.own(1), sh.own(2), shown_mission_left(c, sh, goal)]
                 }),
                 ..E
             },
@@ -1328,7 +1310,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_event: Some(muscle),
                 listens: ev::MAGNETIZED,
                 shown: Some(|c, sh| {
-                    vec![3, shown_mission_left(c, sh, 3)]
+                    vec![sh.num(0), shown_mission_left(c, sh, sh.num(1))]
                 }),
                 ..E
             },
@@ -1338,7 +1320,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_522",
             Script {
-                activate: Some((1, TargetSpec::None, |c, me, _| willbreaker(c, me))),
+                activate: Some((TargetSpec::None, |c, me, _| willbreaker(c, me))),
                 ..E
             },
         ),
@@ -1384,7 +1366,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_825",
             Script {
-                activate: Some((0, TargetSpec::FriendlyOther, graverobber)),
+                activate: Some((TargetSpec::FriendlyOther, graverobber)),
                 ..E
             },
         ),

@@ -486,7 +486,7 @@ impl Arena {
 }
 
 /// A seat that follows a real player buys nothing: when it ends its turn, its side becomes the
-/// player's latest board up to this turn (as `fight_real` puts a real board in a copy). That is
+/// player's latest board up to this turn. That is
 /// after its end of turn effects (real boards are taken at combat), unless its turn ending starts
 /// the combat. While the player's game went on, the seat has their health and armor too: it lives
 /// as long as they did, unless one fight here kills it. With the arena's own, the network seats'
@@ -1155,6 +1155,9 @@ fn layout(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     ] {
         d.set_item(k, v)?;
     }
+    // The version of the rules, and the live game's configuration in it (engine/data/cards.json).
+    d.set_item("RULES", &db().rules)?;
+    d.set_item("LIVE", &db().live)?;
     Ok(d)
 }
 

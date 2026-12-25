@@ -161,10 +161,11 @@ fn triple_keeps_each_attachment_state_instead_of_highest_stage() {
 }
 
 #[test]
-fn timewarp_purchase_pauses_board_even_when_it_automatically_closes_the_visit() {
+fn a_timewarp_purchase_is_no_buying_even_when_it_closes_the_visit() {
     for (price, another_card) in [(1, true), (2, false)] {
         let mut g = game(4200 + price as u64);
-        set_board(&mut g, 0, &["BG34_Giant_327", "BG34_Giant_327"]);
+        // Timewarped Overfiend: "After you buy a card".
+        set_board(&mut g, 0, &["BG34_PreMadeChamp_011"]);
         let before = stats(&g, 0);
         let card = g.with_recruit(0, |c| Item::Minion(c.new_minion(0, cid("BG21_015"))));
         let mut options = vec![(card, price)];

@@ -12,16 +12,17 @@ fn barrage_gem(c: &Ctx, side: Side) -> (i32, i32) {
         .map(|p| (p.stats.gem_atk, p.stats.gem_hp));
     let (ga, gh) = st.unwrap_or((0, 0));
     let (ea, eh) = c.spell_extra(side);
+    let own = |k| db().num(crate::cardid!("BG34_689"), k);
     (
-        ga.saturating_add(ea).saturating_add(2),
-        gh.saturating_add(eh).saturating_add(2),
+        ga.saturating_add(ea).saturating_add(own(0)),
+        gh.saturating_add(eh).saturating_add(own(1)),
     )
 }
 
 pub fn scripts() -> Vec<(&'static str, Script)> {
     vec![
-        ("BG27_Anomaly_574t2", sp(|c, me, _| c.gain_gold(me.side, 3))),
-        ("BG_TB_006", tsp(ANY, |c, me, t| spell_buff(c, me, t, 2, 2))),
+        ("BG27_Anomaly_574t2", sp(|c, me, _| c.gain_gold(me.side, me.num(0)))),
+        ("BG_TB_006", tsp(ANY, |c, me, t| spell_buff(c, me, t, me.num(0), me.num(1)))),
         // ------------------------------------------------------------------ economy
         // Easterly Winds: after the Tavern is Refreshed this game, a random minion +10/+10.
         (
@@ -29,8 +30,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 spell: Some(|c, me, _| c.add_player_effect(me.side, me.card, 1)),
                 // "After the Tavern is Refreshed this game, give a random minion in it +10/+10."
-                shown: Some(|c, sh| shown_spell_stats(c, sh, 10, 10)),
-                ..refresh_effect(|c, me, e| refresh_random_tavern_minion(c, me, e, 10, 10))
+                shown: Some(|c, sh| shown_spell_stats(c, sh, sh.num(0), sh.num(1))),
+                ..refresh_effect(|c, me, e| refresh_random_tavern_minion(c, me, e, me.num(0), me.num(1)))
             },
         ),
         // Blood Gem Barrage: after the Tavern is Refreshed this game, give its minions +2/+2 worth
@@ -55,15 +56,15 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 })
             },
         ),
-        ("BG28_810", sp(|c, me, _| c.gain_gold(me.side, 1))), // Tavern Coin
-        ("BG28_800", sp(|c, me, _| c.gold_next_turn(me.side, 2))), // Careful Investment
-        ("BG28_805", sp(|c, me, _| c.add_max_gold(me.side, 1))), // Strike Oil
-        ("BG33_815", sp(|c, me, _| c.gain_gold(me.side, 2))), // Wealthy Bounty
+        ("BG28_810", sp(|c, me, _| c.gain_gold(me.side, me.num(0)))), // Tavern Coin
+        ("BG28_800", sp(|c, me, _| c.gold_next_turn(me.side, me.num(0)))), // Careful Investment
+        ("BG28_805", sp(|c, me, _| c.add_max_gold(me.side, me.num(0)))), // Strike Oil
+        ("BG33_815", sp(|c, me, _| c.gain_gold(me.side, me.num(0)))), // Wealthy Bounty
         (
             "BG28_827", // Leaf Through the Pages
             sp(|c, me, _| {
                 if let Some(p) = c.player(me.side) {
-                    p.free_refreshes += 2;
+                    p.free_refreshes += me.num(0);
                 }
             }),
         ),
@@ -71,7 +72,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG28_500", // Armor Stash: "Set your Armor to 5" (also down from more).
             sp(|c, me, _| {
                 if let Some(p) = c.player(me.side) {
-                    p.armor = 5;
+                    p.armor = me.num(0);
                 }
             }),
         ),
@@ -87,17 +88,17 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG28_897", // Tavern Dish Banana
             Script {
-                shown: Some(|c, sh| shown_spell_stats(c, sh, 2, 2)),
-                ..tsp(ANY, |c, me, t| spell_buff(c, me, t, 2, 2))
+                shown: Some(|c, sh| shown_spell_stats(c, sh, sh.num(0), sh.num(1))),
+                ..tsp(ANY, |c, me, t| spell_buff(c, me, t, me.num(0), me.num(1)))
             },
         ),
         (
             "BG28_503", // Fortify
             Script {
                 // "Give a minion +3 Health and Taunt."
-                shown: Some(|c, sh| vec![c.spell_extra(sh.side).1.saturating_add(3)]),
+                shown: Some(|c, sh| vec![c.spell_extra(sh.side).1.saturating_add(sh.num(0))]),
                 ..tsp(ANY, |c, me, t| {
-                    spell_buff(c, me, t, 0, 3);
+                    spell_buff(c, me, t, 0, me.num(0));
                     c.give_kw(t, Kw::TAUNT);
                 })
             },
@@ -106,9 +107,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG28_825", // Defender's Rites
             Script {
                 // "Give a minion +7/+7 and Taunt."
-                shown: Some(|c, sh| shown_spell_stats(c, sh, 7, 7)),
+                shown: Some(|c, sh| shown_spell_stats(c, sh, sh.num(0), sh.num(1))),
                 ..tsp(ANY, |c, me, t| {
-                    spell_buff(c, me, t, 7, 7);
+                    spell_buff(c, me, t, me.num(0), me.num(1));
                     c.give_kw(t, Kw::TAUNT);
                 })
             },
@@ -118,10 +119,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 // "Set a minion's stats to 20/20." The numbers of a Tavern spell take the
                 // Tavern-spell bonus, a "set to" as well.
-                shown: Some(|c, sh| shown_spell_stats(c, sh, 20, 20)),
+                shown: Some(|c, sh| shown_spell_stats(c, sh, sh.num(0), sh.num(1))),
                 ..tsp(ANY, |c, me, t| {
-                    let (ea, eh) = c.spell_extra(me.side);
-                    c.set_stats(t, ea.saturating_add(20), eh.saturating_add(20))
+                    let (ea, eh) = c.spell_stats_extra(me);
+                    c.set_stats(t, ea.saturating_add(me.num(0)), eh.saturating_add(me.num(1)))
                 })
             },
         ),
@@ -129,8 +130,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG36_624", // Repair Job
             Script {
                 // "Give a minion +4/+8."
-                shown: Some(|c, sh| shown_spell_stats(c, sh, 4, 8)),
-                ..tsp(ANY, |c, me, t| spell_buff(c, me, t, 4, 8))
+                shown: Some(|c, sh| shown_spell_stats(c, sh, sh.num(0), sh.num(1))),
+                ..tsp(ANY, |c, me, t| spell_buff(c, me, t, me.num(0), me.num(1)))
             },
         ),
         (
@@ -138,16 +139,16 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 spell: Some(|c, me, t| {
                     if me.opt_a() {
-                        spell_buff(c, me, t, 3, 1);
+                        spell_buff(c, me, t, me.num(0), me.num(1));
                     }
                     if me.opt_b() {
-                        spell_buff(c, me, t, 1, 3);
+                        spell_buff(c, me, t, me.num(2), me.num(3));
                     }
                 }),
                 spell_target: ANY,
                 choose_one: true,
                 // "Choose One - Give a minion +3/+1; or +1/+3."
-                shown: Some(|c, sh| shown_spell_pairs(c, sh, &[(3, 1), (1, 3)])),
+                shown: Some(|c, sh| shown_spell_pairs(c, sh, &[(sh.num(0), sh.num(1)), (sh.num(2), sh.num(3))])),
                 ..E
             },
         ),
@@ -156,14 +157,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 spell: Some(winners_bread),
                 spell_target: TargetSpec::Friendly,
-                // The delayed part gets the Tavern-spell extra too.
-                scheduled: Some(|c, me, s| {
-                    let (ea, eh) = c.spell_extra(me.side);
-                    c.buff(me.eid, s.a.saturating_add(ea), s.b.saturating_add(eh))
-                }),
+                // The delayed part gets the Tavern-spell extra too, that of the cast (the mark on the minion
+                // says how much from then on, in 14 games).
+                scheduled: Some(|c, me, s| c.buff(me.eid, s.a, s.b)),
                 // "Give a minion +2/+3. If you win your next combat, give it another +4/+6 at
                 // the start of your next turn."
-                shown: Some(|c, sh| shown_spell_pairs(c, sh, &[(2, 3), (4, 6)])),
+                shown: Some(|c, sh| shown_spell_pairs(c, sh, &[(sh.num(0), sh.num(1)), (sh.num(2), sh.num(3))])),
                 ..E
             },
         ),
@@ -204,58 +203,58 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG28_168", // Shiny Ring
             Script {
                 // "Give your minions +1/+1."
-                shown: Some(|c, sh| shown_spell_stats(c, sh, 1, 1)),
-                ..sp(|c, me, _| all_friendly(c, me, 1, 1, 1))
+                shown: Some(|c, sh| shown_spell_stats(c, sh, sh.num(0), sh.num(1))),
+                ..sp(|c, me, _| all_friendly(c, me, me.num(0), me.num(1), 1))
             },
         ),
         (
             "BG28_169", // Azerite Empowerment
             Script {
                 // "Give your minions +2/+2 twice."
-                shown: Some(|c, sh| shown_spell_stats(c, sh, 2, 2)),
-                ..sp(|c, me, _| all_friendly(c, me, 2, 2, 2))
+                shown: Some(|c, sh| shown_spell_stats(c, sh, sh.num(0), sh.num(1))),
+                ..sp(|c, me, _| all_friendly(c, me, me.num(0), me.num(1), 2))
             },
         ),
         (
             "BG36_301t", // Sludge Corrosion
             Script {
                 // "Give your minions +1/+1. If you discard this, cast it twice."
-                shown: Some(|c, sh| shown_spell_stats(c, sh, 1, 1)),
-                ..sp(|c, me, _| all_friendly(c, me, 1, 1, 1))
+                shown: Some(|c, sh| shown_spell_stats(c, sh, sh.num(0), sh.num(1))),
+                ..sp(|c, me, _| all_friendly(c, me, me.num(0), me.num(1), 1))
             },
         ),
         (
             "BG33_812", // Hostile Bounty
             Script {
                 // "Give four friendly minions +4 Attack."
-                shown: Some(|c, sh| vec![c.spell_extra(sh.side).0.saturating_add(4)]),
-                ..sp(|c, me, _| random_friendly_n(c, me, 4, 4, 0))
+                shown: Some(|c, sh| vec![c.spell_extra(sh.side).0.saturating_add(sh.num(0))]),
+                ..sp(|c, me, _| random_friendly_n(c, me, 4, me.num(0), 0))
             },
         ),
         (
             "BG33_811", // Healthy Bounty
             Script {
                 // "Give four friendly minions +4 Health."
-                shown: Some(|c, sh| vec![c.spell_extra(sh.side).1.saturating_add(4)]),
-                ..sp(|c, me, _| random_friendly_n(c, me, 4, 0, 4))
+                shown: Some(|c, sh| vec![c.spell_extra(sh.side).1.saturating_add(sh.num(0))]),
+                ..sp(|c, me, _| random_friendly_n(c, me, 4, 0, me.num(0)))
             },
         ),
         (
             "BG35_951", // Might of Stormwind
             Script {
                 // "Give four random friendly minions +1/+2."
-                shown: Some(|c, sh| shown_spell_stats(c, sh, 1, 2)),
-                ..sp(|c, me, _| random_friendly_n(c, me, 4, 1, 2))
+                shown: Some(|c, sh| shown_spell_stats(c, sh, sh.num(0), sh.num(1))),
+                ..sp(|c, me, _| random_friendly_n(c, me, 4, me.num(0), me.num(1)))
             },
         ),
         (
             "BG33_813", // Selfish Bounty
             Script {
                 // "Give your left-most minion +6/+6."
-                shown: Some(|c, sh| shown_spell_stats(c, sh, 6, 6)),
+                shown: Some(|c, sh| shown_spell_stats(c, sh, sh.num(0), sh.num(1))),
                 ..sp(|c, me, _| {
                     if let Some(t) = c.leftmost(me.side) {
-                        spell_buff(c, me, t, 6, 6);
+                        spell_buff(c, me, t, me.num(0), me.num(1));
                     }
                 })
             },
@@ -264,13 +263,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG34_990", // Wave of Gold
             Script {
                 // "Give your minions +3/+3. Give Golden ones another +3/+3."
-                shown: Some(|c, sh| shown_spell_pairs(c, sh, &[(3, 3), (3, 3)])),
+                shown: Some(|c, sh| shown_spell_pairs(c, sh, &[(sh.num(0), sh.num(1)), (sh.num(2), sh.num(3))])),
                 ..sp(|c, me, _| {
                     for e in c.friendly(me.side) {
                         let golden = c.minion(e).is_some_and(|m| m.golden);
-                        spell_buff(c, me, e, 3, 3);
+                        spell_buff(c, me, e, me.num(0), me.num(1));
                         if golden {
-                            spell_buff(c, me, e, 3, 3);
+                            spell_buff(c, me, e, me.num(2), me.num(3));
                         }
                     }
                 })
@@ -281,7 +280,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 spell: Some(|c, me, _| {
                     if me.opt_a() {
-                        all_friendly(c, me, 2, 2, 1);
+                        all_friendly(c, me, me.num(0), me.num(1), 1);
                     }
                     if me.opt_b() {
                         schedule(
@@ -299,10 +298,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                 }),
                 choose_one: true,
-                scheduled: Some(|c, me, _| all_friendly(c, me, 2, 2, 2)),
+                scheduled: Some(|c, me, _| all_friendly(c, me, me.num(2), me.num(3), 2)),
                 // "Choose One - Give your minions +2/+2; or At the start of your next turn,
                 // give your minions +2/+2 twice."
-                shown: Some(|c, sh| shown_spell_pairs(c, sh, &[(2, 2), (2, 2)])),
+                shown: Some(|c, sh| shown_spell_pairs(c, sh, &[(sh.num(0), sh.num(1)), (sh.num(2), sh.num(3))])),
                 ..E
             },
         ),
@@ -311,31 +310,31 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 // "Give your Deity +7/+7. If you discard this, cast it twice." With the
                 // Tavern-spell bonus like every numbered Tavern spell.
-                shown: Some(|c, sh| shown_spell_stats(c, sh, 7, 7)),
+                shown: Some(|c, sh| shown_spell_stats(c, sh, sh.num(0), sh.num(1))),
                 ..sp(|c, me, _| {
-                    let (ea, eh) = c.spell_extra(me.side);
-                    buff_deity(c, me.side, ea.saturating_add(7), eh.saturating_add(7))
+                    let (ea, eh) = c.spell_stats_extra(me);
+                    buff_deity(c, me.side, ea.saturating_add(me.num(0)), eh.saturating_add(me.num(1)))
                 })
             },
         ),
-        ("BG36_303", sp(|c, me, _| c.gain_gold(me.side, 2))), // Corrupted Coin
+        ("BG36_303", sp(|c, me, _| c.gain_gold(me.side, me.num(0)))), // Corrupted Coin
         // ------------------------------------------------------------------ tavern
         (
             "BG28_886", // Staff of Enrichment (with the Tavern-spell extra)
             Script {
                 // "Give minions in the Tavern +2/+2 this game."
-                shown: Some(|c, sh| shown_spell_stats(c, sh, 2, 2)),
+                shown: Some(|c, sh| shown_spell_stats(c, sh, sh.num(0), sh.num(1))),
                 ..sp(|c, me, _| {
-                    let (ea, eh) = c.spell_extra(me.side);
+                    let (ea, eh) = c.spell_stats_extra(me);
                     if let Some(p) = c.player(me.side) {
                         p.stats.tavern_atk =
-                            p.stats.tavern_atk.saturating_add(ea.saturating_add(2));
-                        p.stats.tavern_hp = p.stats.tavern_hp.saturating_add(eh.saturating_add(2));
+                            p.stats.tavern_atk.saturating_add(ea.saturating_add(me.num(0)));
+                        p.stats.tavern_hp = p.stats.tavern_hp.saturating_add(eh.saturating_add(me.num(1)));
                     }
                     c.buff_tavern(
                         me.side,
-                        ea.saturating_add(2),
-                        eh.saturating_add(2),
+                        ea.saturating_add(me.num(0)),
+                        eh.saturating_add(me.num(1)),
                         Races::NONE,
                     );
                 })
@@ -345,13 +344,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG28_966",
             Script {
                 // "Give minions in the Tavern +1/+2."
-                shown: Some(|c, sh| shown_spell_stats(c, sh, 1, 2)),
+                shown: Some(|c, sh| shown_spell_stats(c, sh, sh.num(0), sh.num(1))),
                 ..sp(|c, me, _| {
-                    let (ea, eh) = c.spell_extra(me.side);
+                    let (ea, eh) = c.spell_stats_extra(me);
                     c.buff_tavern(
                         me.side,
-                        ea.saturating_add(1),
-                        eh.saturating_add(2),
+                        ea.saturating_add(me.num(0)),
+                        eh.saturating_add(me.num(1)),
                         Races::NONE,
                     )
                 })
@@ -363,14 +362,15 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG28_504", // Recruit a Trainee
             sp(|c, me, _| {
-                if let Some(card) = c.random_minion(|d| d.tier == 1) {
+                let tier = me.num(0) as u8;
+                if let Some(card) = c.random_minion(|d| d.tier == tier) {
                     c.give_card(me.side, card);
                 }
             }),
         ),
         (
             "BG33_101",
-            sp(|c, me, _| c.discover_minion(me.side, me.card, 3, |d| d.tier == 1)),
+            sp(|c, me, _| c.discover_minion(me.side, me.card, 3, |d| d.tier == (me.num(0) as u8))),
         ), // A New Sprout
         (
             // Silas's Prize: "Discover a minion from Tier 0." - the Tier it was given at, in its
@@ -400,6 +400,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         c.give_card(me.side, cid("BG27_Anomaly_574t2"));
                     } else {
                         c.offer_discover(me.side, me.card, options);
+                        super::buddies_b::golden_rewards(c, me.side);
                     }
                 })
             },
@@ -410,7 +411,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
 /// `Script::shown` of a Tavern spell whose text has several "+atk/+hp" pairs that all go
 /// through `Ctx::spell_buff` / `Ctx::spell_extra`: each pair with the Tavern-spell extra.
 pub fn shown_spell_pairs(c: &Ctx, sh: &crate::script::Shown, pairs: &[(i32, i32)]) -> Vec<i32> {
-    let (a, h) = c.spell_extra(sh.side);
+    let (a, h) = super::shown_spell_extra(c, sh);
     pairs
         .iter()
         .flat_map(|p| [p.0.saturating_add(a), p.1.saturating_add(h)])
@@ -468,9 +469,9 @@ fn overconfidence_payout(c: &mut Ctx, me: Me, _s: &Scheduled) {
         return;
     };
     let n = if p.stats.won_last {
-        3
+        me.num(0)
     } else if p.stats.tied_last {
-        1
+        me.num(1)
     } else {
         0
     };
@@ -478,7 +479,8 @@ fn overconfidence_payout(c: &mut Ctx, me: Me, _s: &Scheduled) {
 }
 
 fn winners_bread(c: &mut Ctx, me: Me, t: EntityId) {
-    spell_buff(c, me, t, 2, 3);
+    spell_buff(c, me, t, me.num(0), me.num(1));
+    let (ea, eh) = c.spell_stats_extra(me);
     schedule(
         c,
         me.side,
@@ -486,8 +488,8 @@ fn winners_bread(c: &mut Ctx, me: Me, t: EntityId) {
             turns_left: 1,
             script: me.card,
             target: t,
-            a: 4,
-            b: 6,
+            a: me.num(2).saturating_add(ea),
+            b: me.num(3).saturating_add(eh),
             if_won: true,
         },
     );

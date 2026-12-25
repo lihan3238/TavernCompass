@@ -16,13 +16,20 @@ WORKDIR /app
 COPY node/requirements.txt /app/node/requirements.txt
 RUN pip install --no-cache-dir -r /app/node/requirements.txt
 COPY taverncompass /app/taverncompass
+COPY node/run.py /app/node/run.py
 COPY node/compassnode /app/node/compassnode
 RUN rm -rf /app/node/compassnode/static
 COPY --from=web /build/compassnode/static /app/node/compassnode/static
-ENV PYTHONPATH=/app:/app/node COMPASSNODE_DB=/data/compassnode.sqlite
+# The version: when these files were put together. A release made later is newer, and the node changes to it by itself.
+RUN date -u +%Y%m%d.%H%M > /app/BUILD
+# For `python -m compassnode ...` in the container: the program run.py has running, else the image's.
+ENV PYTHONPATH=/data/programs/current/site:/data/programs/current:/data/programs/current/node:/app:/app/node \
+    COMPASSNODE_DB=/data/compassnode.sqlite
 RUN useradd --system --uid 10001 compassnode && mkdir /data && chown compassnode /data
 USER compassnode
 VOLUME /data
 EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=120s CMD ["python", "-c", \
+    "import urllib.request as u; u.build_opener(u.ProxyHandler({})).open('http://127.0.0.1:8000/healthz', timeout=4)"]
 # No access log: it would keep visitors' addresses.
-CMD ["uvicorn", "compassnode.app:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+CMD ["python", "/app/node/run.py", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

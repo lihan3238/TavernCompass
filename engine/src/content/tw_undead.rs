@@ -118,7 +118,6 @@ fn radio_star(c: &mut Ctx, me: Me) {
 fn embalmer(c: &mut Ctx, me: Me, e: &Event) {
     let (side, eid) = match e {
         Event::Summoned { side, eid } => (*side, *eid),
-        Event::Played { side, eid, .. } if c.magnet_play => (*side, *eid),
         _ => return,
     };
     if side != me.side || eid == me.eid {
@@ -171,8 +170,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 deathrattle: Some(|c, me| {
                     if let Some(p) = c.player(me.side) {
-                        p.stats.spell_atk = p.stats.spell_atk.saturating_add(2 * me.g());
-                        p.stats.spell_hp = p.stats.spell_hp.saturating_add(2 * me.g());
+                        p.stats.spell_atk = p.stats.spell_atk.saturating_add(me.num(0) * me.g());
+                        p.stats.spell_hp = p.stats.spell_hp.saturating_add(me.num(1) * me.g());
                     }
                 }),
                 ..E
@@ -185,7 +184,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::Damaged { eid, .. } if *eid == me.eid) {
-                        undead_atk(c, me.side, me.g());
+                        undead_atk(c, me.side, me.num(0) * me.g());
                     }
                 }),
                 listens: ev::DAMAGED,
@@ -196,7 +195,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_Giant_082",
             Script {
-                avenge: Some((4, 4, |c, me| c.add_max_gold(me.side, me.g()))),
+                avenge: Some(|c, me| c.add_max_gold(me.side, me.num(1) * me.g())),
                 ..E
             },
         ),
@@ -228,13 +227,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // Timewarped Embalmer: one minion (two) you summon each turn gains Reborn. The uses
         // are counted on the minion and reset at the start of the turn. A played minion is
-        // summoned too (engine convention for `Summoned`).
+        // summoned too, and so is one that Magnetizes (it brings the Reborn along).
         (
             "BG34_Giant_332",
             Script {
                 flags: flag::TURN_USES,
                 on_event: Some(embalmer),
-                listens: ev::SUMMONED | ev::PLAYED,
+                listens: ev::SUMMONED,
                 start_of_turn: Some(|c, me| {
                     if let Some(m) = c.minion_mut(me.eid) {
                         m.counter = 0;
@@ -282,7 +281,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::DeathrattleTriggered { side, .. } if *side == me.side) {
-                        buff_all_perm(c, me.side, 4 * me.g(), 3 * me.g());
+                        buff_all_perm(c, me.side, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 listens: ev::DEATHRATTLE,
@@ -299,7 +298,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let pos = dr_pos(c, me);
                     let fit = c.summon_card(me.side, pos, cid(SKELETON), n).len();
                     if fit < n {
-                        undead_atk(c, me.side, (n - fit) as i32);
+                        undead_atk(c, me.side, me.num(2) * (n - fit) as i32);
                     }
                 }),
                 ..E
@@ -314,7 +313,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if matches!(e, Event::Summoned { side, eid }
                         if *side == me.side && *eid != me.eid)
                     {
-                        buff_all_perm(c, me.side, 4 * me.g(), 0);
+                        buff_all_perm(c, me.side, me.num(0) * me.g(), 0);
                     }
                 }),
                 listens: ev::SUMMONED,
@@ -332,7 +331,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         && played.source != me.eid
                         && played.races.intersects(Races::UNDEAD)
                     {
-                        undead_atk(c, me.side, 5 * me.g());
+                        undead_atk(c, me.side, me.num(0) * me.g());
                     }
                 }),
                 listens: ev::PLAYED,

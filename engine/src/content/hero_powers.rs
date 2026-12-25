@@ -30,7 +30,7 @@ fn discount_each_turn(c: &mut Ctx, me: Me) {
     if c.g.turn > 1
         && let Some(h) = c.power_mut(me.side, me.card)
     {
-        h.cost_mod -= 1;
+        h.cost_mod -= me.num(0);
     }
 }
 
@@ -73,7 +73,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG35_HERO_001p",
             Script {
                 start_of_turn: Some(|c, me| {
-                    if c.g.turn == 4 {
+                    if c.g.turn == (me.num(0) as u32) {
                         let open = |c: &Ctx| c.player_ref(me.side).map_or(0, |p| p.pending.len());
                         let before = open(c);
                         let slot = slot_of(c, me.side, me.card);
@@ -87,7 +87,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                 }),
                 // "On Turn 4, Discover two Hero Powers to replace this. (3 turns left!)"
-                shown: Some(|c, _| vec![4, super::heroes::shown_turns_left(c, 4)]),
+                shown: Some(|c, sh| vec![sh.num(0), super::heroes::shown_turns_left(c, sh.num(0) as u32)]),
                 flags: flag::PASSIVE,
                 ..E
             },
@@ -117,7 +117,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_attach: Some(|c, me| {
                     c.offer_hero_powers(me.side, 3, 1, &[]);
-                    c.gain_gold(me.side, 3);
+                    c.gain_gold(me.side, me.num(0));
                 }),
                 ..E
             },
@@ -128,7 +128,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG28_HERO_400p",
             Script {
                 hero_power: Some(|c, me, _| {
-                    let roll = 1 + c.g.rng.below(6) as i32;
+                    let roll = 1 + c.g.rng.below(me.num(0) as usize) as i32;
                     c.gain_gold(me.side, roll);
                     let who = c.who(me.side);
                     c.g.log(|| format!("{who} rolls {roll}"));
@@ -157,7 +157,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         && db().get(*card).races.intersects(Races::PIRATE)
                         && let Some(h) = c.power_mut(me.side, me.card)
                     {
-                        h.cost_mod -= 1;
+                        h.cost_mod -= me.num(0);
                     }
                 }),
                 listens: ev::BOUGHT,
@@ -173,7 +173,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let tier = c.tier(me.side);
                     c.discover_minion(me.side, me.card, 3, |d| d.tier == tier);
                     if let Some(h) = c.power_mut(me.side, me.card) {
-                        h.cost_mod += 1;
+                        h.cost_mod += me.num(0);
                     }
                 }),
                 ..E

@@ -28,7 +28,7 @@ fn four() -> u64 {
 fn one(x: &Meet, fights: u64) -> Value {
     let (mut won, mut n) = (0.0, 0u32);
     let mut gains: Vec<Vec<(i32, i32)>> = vec![];
-    let mut blank = Game::new(1, RulesConfig::default());
+    let mut blank = Game::new(1, RulesConfig::live());
     wipe(&mut blank, 0);
     wipe(&mut blank, 1);
     blank.turn = x.turn;

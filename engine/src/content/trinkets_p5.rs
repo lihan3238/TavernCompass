@@ -25,7 +25,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG32_MagicItem_416",
             Script {
                 // "One Battlecry each turn triggers two extra times. (1 left!)"
-                shown: Some(|c, sh| vec![(1 - c.turn_data(sh.side, sh.card)).max(0)]),
+                shown: Some(|c, sh| vec![(sh.num(0) - c.turn_data(sh.side, sh.card)).max(0)]),
                 ..E
             },
         ),
@@ -128,7 +128,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_event: Some(|c, me, e| {
                     if let Event::Reborn { side, eid } = e
                         && *side == me.side
-                        && c.combat_data(me.side, me.card) < 3
+                        && c.combat_data(me.side, me.card) < me.num(0)
                         && let Some(card) = c.minion(*eid).map(|m| db().normal_of(m.card))
                     {
                         c.add_combat_data(me.side, me.card, 1);
@@ -189,7 +189,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG36_MagicItem_372",
             Script {
                 end_of_turn: Some(|c, me| {
-                    give_last_tavern_spell(c, me.side, 3);
+                    give_last_tavern_spell(c, me.side, me.num(0));
                 }),
                 ..E
             },

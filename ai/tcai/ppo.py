@@ -38,7 +38,7 @@ import torch.nn.functional as F
 
 import tcarena
 from .exam import KINDS, Exams, as_players, summary
-from .lobbies import LIVE_RULES, TACTICS, arenas, bend_of
+from .lobbies import HUMAN, LIVE_RULES, TACTICS, arenas, bend_of
 from .model import UTILITY, critic_of, expected_utility, net_of
 from .play import SPENT, Rows, Turns, compiled, finish, finite, player, tick, tokens_for
 from .run import begin, print_to
@@ -138,12 +138,15 @@ def main():
     ap.add_argument("run", help="the run's folder")
     ap.add_argument("--init", help="begin a new run from this checkpoint, or from this run, whose earlier networks come along")
     ap.add_argument("--ref", help="the checkpoint to play head to head (ref_place)")
-    ap.add_argument("--human", default=str(Path.home() / ".local/share/taverncompass/human"), help="tcai.human's output directory")
+    ap.add_argument("--human", default=str(HUMAN), help="tcai.human's output for one version of the rules")
     ap.add_argument("--guides", default="../guides", help="the guides the network's seats play by, as the overlay does")
     ap.add_argument("--text", default="runs/cardtext.npy")
     ap.add_argument("--games", type=int, default=72, help="lobbies of the network alone")
     ap.add_argument("--real-games", type=int, default=576, help="lobbies with the last --real-seats seats following real players")
     ap.add_argument("--real-seats", type=int, default=7)
+    ap.add_argument("--players", type=int, default=2000, help="how many players the real seats are drawn from, all made of the same boards: "
+                                                                "few of them can be learnt by heart")
+    ap.add_argument("--vary", type=float, default=0.15, help="and how much the stats of their boards vary, as a share")
     ap.add_argument("--giants", type=float, default=0.0, help="share of the real players that hold the strongest real boards from turn 8 on (lobbies.giant_players)")
     ap.add_argument("--league", type=float, default=0.25, help="share of --games with an earlier network on seats 4-7")
     ap.add_argument("--gifts", type=float, default=0.2, help="share of the network's seats given 1 or 2 tavern tiers for free "
@@ -223,7 +226,7 @@ def main():
     UTILITY.copy_(UTILITY * (1 - args.win) + args.win * torch.tensor([1.0] + [-1.0] * 7))  # expected_utility's too
     exams = Exams(args.human, args.guides)
     kinds = arenas(exams.train, bend_of(args.human), exams.book, args.games, args.real_games, args.groups, args.real_seats, args.giants, args.gifts,
-                   args.starts, args.starts_top, args.starts_turns, args.lam, args.seed + 1000 * it, args.threads)
+                   args.starts, args.starts_top, args.starts_turns, args.lam, args.seed + 1000 * it, args.threads, args.players, args.vary)
     for a in kinds["self"] + kinds["real"]:
         a.set_marks(TIER_TURNS)
         a.set_utility(UTILITY.tolist())

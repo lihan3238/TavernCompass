@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use hsbg_engine::actions::Action;
 use hsbg_engine::cards::{CardId, CardKind, db};
-use hsbg_engine::content::gain_data;
+use hsbg_engine::content::{creation, gain_data};
 use hsbg_engine::engine::{Place, apply_bonuses_at};
 use hsbg_engine::script::{Shown, flag, implemented, script};
 use hsbg_engine::state::{DeityState, HandCard, HeroPowerState, Item, Minion, PlayerEffect, PlayerStats, Scheduled, SummonDr};
@@ -26,6 +26,9 @@ pub struct MinionIn {
     pub kw: BTreeMap<String, i32>,
     #[serde(default)]
     pub data: Vec<i32>,
+    /// A Creation of Putricide: the client's numbers of its two cards, the base (which is also `card`) second.
+    #[serde(default)]
+    pub parts: Vec<i32>,
     #[serde(default)]
     pub ench: Vec<String>,
     #[serde(default)]
@@ -52,6 +55,9 @@ pub struct SideIn {
     pub powers: Vec<String>,
     #[serde(default)]
     pub power_data: BTreeMap<String, Vec<i32>>,
+    /// The cards a power remembers: Kurtrus's minions bought this turn, Cookie's pot.
+    #[serde(default)]
+    pub power_memory: BTreeMap<String, Vec<String>>,
     /// The side's Secrets in play (Akazamzarak's).
     #[serde(default)]
     pub secrets: Vec<String>,
@@ -75,6 +81,9 @@ pub struct SideIn {
     /// taking them does: their shop effects are already in the logged numbers.
     #[serde(default)]
     pub extras: Vec<String>,
+    /// The numbers its Rewards and trinkets show, by card id.
+    #[serde(default)]
+    pub extra_data: BTreeMap<String, Vec<i32>>,
     /// Minions in hand: some act from there at the start of combat (Flighty Scout), others are
     /// summoned from it (Expert Aviator, Diremuck Forager).
     #[serde(default)]
@@ -162,9 +171,14 @@ fn attachment(ench: &str) -> Option<CardId> {
 /// How many copies of Magnetic minion `card` one enchantment stands for: the game merges a second
 /// copy magnetized onto the same minion into the first's enchantment, whose numbers are then the
 /// stats of both (Auto Assembler 2/2: +2/+2, then +4/+4, and its Deathrattle twice). One unless
-/// both numbers are the same multiple of the card's stats.
+/// both numbers are the same multiple of the card's stats. Two cards' enchantments say what the text gives
+/// instead: an Accord-o-Tron's first number is its Gold (three on one Mech: [3, 9]; read as one, a turn started
+/// 2 Gold short, 2026-12-25), an Enchanted Sentinel's the extra stats of spells.
 fn stacked(card: CardId, n1: i32, n2: i32) -> usize {
     let d = db().get(card);
+    if ["BG26_147", "BG35_341"].contains(&d.id.as_str()) {
+        return (n1 / db().num(card, 0).max(1)).max(1) as usize;
+    }
     if d.kind != CardKind::Minion || d.atk <= 0 || d.hp <= 0 || n1 <= 0 || n1 % d.atk != 0 || n2 % d.hp != 0
         || n1 / d.atk != n2 / d.hp
     {
@@ -208,18 +222,48 @@ fn upgrades(ench: &str, total: i32) -> Vec<CardId> {
 fn chosen_power(id: &str) -> (&str, i32) {
     match id.strip_prefix("BG22_HERO_001p_t").and_then(|k| k.parse::<i32>().ok()) {
         Some(k) if (1..=4).contains(&k) => ("BG22_HERO_001p", k),
+        _ if id.starts_with(FLIGHT.1) => (FLIGHT.0, 0),
+        _ if id == "BG28_HERO_400p2" => ("BG28_HERO_400p", 0), // Snake Eyes, not ready yet
         _ => (id, 0),
     }
 }
 
-/// Hero powers whose shown numbers are state the engine keeps elsewhere: how to set it from the
-/// logged TAG_SCRIPT_DATA_NUM_1..4. Broodmother's first number is the size of its next Whelp,
-/// the engine's `level` one less.
-const POWER_DATA: [(&str, fn(&mut HeroPowerState, &[i32])); 1] = [("BG22_HERO_305p", |h, d| {
-    if let Some(&k) = d.first().filter(|k| **k >= 1) {
-        h.level = k - 1;
+/// Galewing's power, which the log shows as the flightpath under way with its turns left (the engine: its
+/// `memory` and its counter).
+pub const FLIGHT: (&str, &str) = ("BG20_HERO_283p", "BG20_HERO_283p_t");
+
+/// Hero Powers whose logged numbers (the first is what the power counts, game.POWER_COUNT) say something
+/// else than the count their text shows.
+type Read = fn(&mut hsbg_engine::engine::Ctx, CardId, &[i32]);
+const POWER_DATA: [(&str, Read); 9] = [
+    // Broodmother: how big her Whelps are.
+    ("BG22_HERO_305p", |c, card, d| with_power(c, card, |h| h.level = (d[0] - 1).max(0))),
+    // Saurfang, Rakanishu: [left of 3, what it gives now].
+    ("BG20_HERO_102p", improving),
+    ("TB_BaconShop_HP_085t", improving),
+    // Brann: Battlecry minions left of 4, no number before the first (2026-12-25).
+    ("TB_BaconShop_HP_048", |c, card, d| with_power(c, card, |h| h.counter = if d[0] > 0 { 4 - d[0] } else { 0 })),
+    // Kael'thas's minions bought and Silas's tickets, of 3.
+    ("TB_BaconShop_HP_066", |c, card, d| with_power(c, card, |h| h.counter = d[0].rem_euclid(3))),
+    ("TB_BaconShop_HP_101", |c, card, d| with_power(c, card, |h| h.counter = d[0].rem_euclid(3))),
+    // Kurtrus: [left of 3, times left this turn]; the minions bought come with `power_memory`.
+    ("BG20_HERO_280p5", |c, card, d| with_power(c, card, |h| h.uses_turn = (d.get(1) == Some(&0)) as u32)),
+    // Snake Eyes: the turns before it can be used again, on the power's other form.
+    ("BG28_HERO_400p", |c, card, d| with_power(c, card, |h| h.cooldown = d[0].clamp(0, 6) as u8)),
+    ("BG21_HERO_020p", |_, _, _| {}), // Cookie: its pot is `power_memory`
+];
+
+fn with_power(c: &mut hsbg_engine::engine::Ctx, card: CardId, f: impl FnOnce(&mut HeroPowerState)) {
+    if let Some(h) = c.power_mut(0, card) {
+        f(h);
     }
-})];
+}
+
+fn improving(c: &mut hsbg_engine::engine::Ctx, card: CardId, d: &[i32]) {
+    let gives = d.get(1).copied().unwrap_or(0).max(1);
+    with_power(c, card, |h| (h.counter, h.level) = ((3 - d[0]).clamp(0, 2), gives - 1));
+    c.set_card_data(0, card, gives);
+}
 
 /// Hero powers aimed at a friendly minion in the shop whose Start of Combat acts on it, with the
 /// enchantment that marks that minion in the log. The engine keeps the target's entity id in the
@@ -227,8 +271,18 @@ const POWER_DATA: [(&str, fn(&mut HeroPowerState, &[i32])); 1] = [("BG22_HERO_30
 const AIMED: [(&str, &str); 1] = [("BG25_HERO_103p", "BG25_HERO_103pe")];
 
 /// What lasts this game or waits for the next turn without a number of its own (game.PLAYER_EFFECTS).
-pub const LASTING: [&str; 3] = ["BG34_Treasure_609", "BG34_Treasure_900", "BG34_Treasure_917"];
-pub const OVERCONFIDENCE: &str = "BG28_884";
+pub const LASTING: [&str; 6] =
+    ["BG34_689", "BG34_Treasure_608", "BG34_Treasure_609", "BG34_Treasure_620", "BG34_Treasure_900", "BG34_Treasure_917"];
+/// What is due at the start of the next turn: Overconfidence, Time Management.
+pub const NEXT_TURN: [&str; 2] = ["BG28_884", "BG31_881"];
+/// Big Brann Play: Battlecries trigger that often more this turn.
+const BRANN: &str = "BGS_Treasures_030";
+/// A Timewarped Wisdomball was played this turn.
+const WISDOMBALL: &str = "BG37_Giant_887";
+/// Stone Age Slab: its Activate is on until the next minion is bought.
+const SLAB: &str = "BG34_950";
+/// The mark of a Winner's Bread on its minion, with what a won fight adds.
+const BREAD: (&str, &str) = ("BG36_883", "BG36_883e");
 /// "After the Tavern is Refreshed this game, give a random minion in it +n/+n": the cards that add to it.
 pub const REFRESH_GAINS: [(&str, i32); 2] = [("BG34_865", 10), ("BG34_856", 6)];
 
@@ -242,7 +296,8 @@ const HATS: (&str, &str) = ("TB_BaconShop_HP_042", "TB_BaconShop_HP_042e");
 /// that was the counter showing 0 left); then in order; then one whose numbers are all logged; then one
 /// that shows every nonzero logged number; then one that shows the logged number in each slot that the
 /// counter changes (Timewarped Painter shows its Tier 3 where the log has how often it improved: +16/+16
-/// a turn was read as +1/+1, 2026-12-24). "(3 times per turn.)" logs [left, 3]: there the first number alone
+/// a turn was read as +1/+1, 2026-12-24); then in the first of those alone (Timewarped Kil'jaeden logs what
+/// it gives and what it gave the turn before). "(3 times per turn.)" logs [left, 3]: there the first number alone
 /// says it (none left was read as 3 left, 2026-12-25). `set` puts the value tried where the card keeps it (its counter,
 /// or a Mission's progress). None: no value does, or the card shows nothing that changes.
 fn counter_for(g: &mut Game, p: usize, x: &Minion, data: &[i32], set: fn(&mut Minion, i32)) -> Option<i32> {
@@ -277,7 +332,9 @@ fn counter_for(g: &mut Game, p: usize, x: &Minion, data: &[i32], set: fn(&mut Mi
             if order && (turn_uses || all) {
                 return Some(k);
             }
-            let ways = [false, all && within(&v, data), order, within(&v, data), all, !moves.is_empty() && moves.iter().all(|&i| v.get(i) == data.get(i))];
+            // The full count comes first in the log: 7 Gold left of 7 is logged [7, 0, 4, 4], not none left.
+            let only = within(&v, data) && !moves.iter().any(|&i| v[i] == 0 && none[i] != 0 && data[0] == none[i]);
+            let ways = [all && only, order, only, all, !moves.is_empty() && moves.iter().all(|&i| v.get(i) == data.get(i)), moves.first().is_some_and(|&i| v.get(i) == data.get(i))];
             for (f, _) in first.iter_mut().zip(ways).filter(|(f, ok)| f.is_none() && *ok) {
                 *f = Some(k);
             }
@@ -305,7 +362,7 @@ fn counted(g: &mut Game, p: usize, card: CardId, golden: bool, data: &[i32]) {
     let normal = db().normal_of(card);
     let Some((_, count)) = COUNTED.iter().find(|(k, _)| db().find(k) == Some(normal)) else { return };
     // A golden card prints its own (Land Upheaver's are the normal ones).
-    let printed = db().get(card).script_data.iter().copied().max().unwrap_or(0) * if golden && card == normal { 2 } else { 1 };
+    let printed = db().get(card).nums.iter().copied().max().unwrap_or(0) * if golden && card == normal { 2 } else { 1 };
     let shows = data.iter().copied().max().unwrap_or(0);
     if printed > 0 && shows % printed == 0 {
         let n = count(&mut g.players[p].stats);
@@ -326,24 +383,80 @@ pub fn recheck(g: &mut Game, p: usize, ms: &[MinionIn], unmatched: &mut Vec<Stri
     });
 }
 
-/// Set the counter of player `p`'s power `card` so that it shows the logged numbers (`data`), each in
-/// its slot: Ozumat's Tentacle is 2/2 and grows with each minion sold (2026-12-23: every power but
-/// Broodmother's fought as if new). As it was when no counter shows them.
-fn power_counter(g: &mut Game, p: usize, card: CardId, data: &[i32]) {
+/// How far a Reward or a trinket got: its level or its count, whichever makes the first number it shows that
+/// changes with it the logged one.
+fn held_counter(g: &mut Game, p: usize, card: CardId, logged: i32) {
     let Some(f) = script(card).and_then(|s| s.shown) else { return };
-    let was = g.players[p].power_of_mut(card).map_or(0, |h| h.counter);
+    let set: [fn(&mut hsbg_engine::engine::Ctx, CardId, i32); 2] = [
+        |c, card, k| {
+            let levels = &mut c.g.players[c.owner[0].unwrap()].levels;
+            levels.retain(|x| x.0 != card);
+            levels.push((card, k));
+        },
+        |c, card, k| c.set_card_data(0, card, k),
+    ];
     g.with_recruit(p, |c| {
-        let mut fits = |k: i32| {
-            if let Some(h) = c.g.players[p].power_of_mut(card) {
-                h.counter = k;
+        for set in set {
+            let mut show = |k: i32| {
+                set(c, card, k);
+                f(c, &Shown { side: 0, card, golden: false, minion: None, data: 0 })
+            };
+            let (none, one) = (show(0), show(1));
+            if let Some(i) = (0..none.len().min(one.len())).find(|&i| none[i] != one[i])
+                && (0..=60).any(|k| show(k).get(i) == Some(&logged))
+            {
+                return;
             }
-            let v = f(c, &Shown { side: 0, card, golden: false, minion: None, data: 0 });
-            data.iter().enumerate().all(|(i, d)| *d == 0 || v.get(i) == Some(d))
-        };
-        if !std::iter::once(was).chain(0..=2000).any(&mut fits) {
-            fits(was);
+            set(c, card, 0);
         }
     });
+}
+
+/// Where a power keeps what its text counts: its counter, its uses this game, or the player's data of the card.
+const POWER_KEEPS: [fn(&mut hsbg_engine::engine::Ctx, CardId, i32); 3] = [
+    |c, card, k| with_power(c, card, |h| h.counter = k),
+    |c, card, k| with_power(c, card, |h| h.uses_game = k as u32),
+    |c, card, k| c.set_card_data(0, card, k),
+];
+
+/// Set what player `p`'s power `card` counts so that it shows the logged numbers (`data`): each in its slot
+/// (Ozumat's Tentacle is 2/2 and grows with each minion sold: 2026-12-23, every power but Broodmother's fought
+/// as if new), or the first one alone where the log has only what is left and the text its other numbers too
+/// ("After you buy 20 Tiers' worth of cards ... (17 left!)" logs [17]: 2026-12-25, 12 powers were read as if
+/// they had not begun). Left at 0 when nothing shows them.
+fn power_counter(g: &mut Game, p: usize, card: CardId, data: &[i32]) {
+    let Some(f) = script(card).and_then(|s| s.shown) else { return };
+    g.with_recruit(p, |c| {
+        for set in POWER_KEEPS {
+            let mut show = |k: i32| {
+                set(c, card, k);
+                f(c, &Shown { side: 0, card, golden: false, minion: None, data: 0 })
+            };
+            let (none, one) = (show(0), show(1));
+            if let Some(first) = (0..none.len().min(one.len())).find(|&i| none[i] != one[i]) {
+                let whole = |v: &[i32]| data.iter().enumerate().all(|(i, d)| *d == 0 || v.get(i) == Some(d));
+                if (0..=2000).any(|k| whole(&show(k))) || (0..=2000).any(|k| show(k).get(first) == data.first()) {
+                    return;
+                }
+            }
+            set(c, card, 0);
+        }
+    });
+}
+
+/// Whether the text of player `p`'s power says how often it was used this game (Zephrys, Putricide).
+pub fn shows_uses(g: &mut Game, p: usize, card: CardId) -> bool {
+    let Some(f) = script(card).and_then(|s| s.shown) else { return false };
+    let was = g.players[p].power_of_mut(card).map_or(0, |h| h.uses_game);
+    g.with_recruit(p, |c| {
+        let mut show = |k: i32| {
+            POWER_KEEPS[1](c, card, k);
+            f(c, &Shown { side: 0, card, golden: false, minion: None, data: 0 })
+        };
+        let differ = show(0) != show(1);
+        show(was as i32);
+        differ
+    })
 }
 
 /// Enchantments that are "At the end of your turn, gain +a/+h" with their sum so far as numbers, and
@@ -353,13 +466,28 @@ pub const GAINS: [(&str, &str); 2] = [("BG37_311e", "BG37_311"), ("BG28_814e", "
 /// The minion `m` describes, for player `p`'s `place` (Board also for one summoned in combat).
 pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, place: Place, unknown: &mut Vec<String>, unmatched: &mut Vec<String>) -> Option<Minion> {
     let card = find_whole(&m.card, unknown)?;
-    let mut x = g.with_recruit(p, |c| c.new_minion(0, card));
+    let part = |i: usize| m.parts.get(i).and_then(|&n| db().iter().find(|d| d.dbf as i32 == n)).map(|d| db().id(&d.id));
+    let mut x = g.with_recruit(p, |c| match (part(0), part(1)) {
+        (Some(second), Some(base)) => creation(c, 0, base, second),
+        _ => c.new_minion(0, card),
+    });
     x.activations = m.used;
     for (i, e) in m.ench.iter().enumerate() {
         if let Some(a) = attachment(e) {
             let n = (m.ench_data.get(i).copied().unwrap_or(0), m.ench_data2.get(i).copied().unwrap_or(0));
-            for _ in 0..stacked(a, n.0, n.1) {
+            let copies = if db().get(a).kind == CardKind::DarkGift {
+                // A gift can mark its minion with several enchantments ("...t64te" and "...t64te2"): it is there
+                // as often as one of them is.
+                let (seen, has) = (m.ench[..=i].iter().filter(|o| *o == e).count(), x.attached.iter().filter(|o| **o == a).count());
+                seen.saturating_sub(has)
+            } else {
+                stacked(a, n.0, n.1)
+            };
+            for _ in 0..copies {
                 x.attach(a, 0);
+            }
+            if db().get(a).id == "BG36_MidGameEffect_000t22" {
+                x.races = Races::ALL; // Amalgamation: the log's minion has its card's types only
             }
         }
         for a in upgrades(e, m.ench_data.get(i).copied().unwrap_or(0)) {
@@ -401,7 +529,9 @@ pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, place: Place, unknown:
         let left = |g: &mut Game, x: &mut Minion| {
             let goal = g.with_recruit(p, |c| c.mission_goal_of(x.card));
             x.mission_progress = (goal - m.data[0]).clamp(0, goal);
-            x.mission_done = m.data[0] <= 0;
+            // A Patron Gatherer says whether the warband is full now; the buff it wears, that it is done (it
+            // was logged [1, 2, 1, 0] again after the seventh minion was sold).
+            x.mission_done = if m.card.starts_with("BG37_400") { m.ench.iter().any(|e| e.starts_with("BG37_400e")) } else { m.data[0] <= 0 };
         };
         counted(g, p, card, m.golden || x.golden, &m.data);
         match counter_for(g, p, &x, &m.data, |m, k| m.counter = k) {
@@ -434,7 +564,10 @@ pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, place: Place, unknown:
         kw = Kw((kw.0 & !Kw::WINDFURY.0) | Kw::MEGA_WINDFURY.0);
     }
     x.kw = kw;
-    x.shield_hits = if kw.0 & Kw::DIVINE_SHIELD.0 != 0 { x.shield_hits.max(1) } else { 0 };
+    // The tag counts the hits a Divine Shield still takes (Toreth's Blessing: 3).
+    let hits = m.kw.get("DIVINE_SHIELD").map_or(0, |&n| n.clamp(0, 255) as u8);
+    x.shield_hits = if kw.0 & Kw::DIVINE_SHIELD.0 != 0 { x.shield_hits.max(hits).max(1) } else { 0 };
+    x.shield_max = x.shield_max.max(x.shield_hits);
     Some(x)
 }
 
@@ -452,10 +585,19 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
             if let Some(h) = g.players[p].power_of_mut(c).filter(|_| choice != 0) {
                 h.counter = choice;
             }
+            if let Some(path) = db().find(hp).filter(|_| hp.starts_with(FLIGHT.1))
+                && let Some(h) = g.players[p].power_of_mut(c)
+            {
+                h.memory = vec![path];
+                h.counter = s.power_data.get(hp).and_then(|d| d.first()).copied().unwrap_or(1);
+            }
+            if let Some(h) = g.players[p].power_of_mut(c).filter(|_| s.power_memory.contains_key(hp)) {
+                h.memory = s.power_memory[hp].iter().filter_map(|k| db().find(k)).map(|k| db().normal_of(k)).collect();
+            }
             let set = POWER_DATA.iter().find(|(k, _)| *k == id).map(|(_, f)| f);
-            if let (Some(f), Some(d), Some(h)) = (set, s.power_data.get(hp), g.players[p].power_of_mut(c)) {
-                f(h, d);
-            } else if let Some(d) = s.power_data.get(hp).filter(|_| choice == 0 && AIMED.iter().all(|(k, _)| *k != id)) {
+            if let (Some(f), Some(d)) = (set, s.power_data.get(hp).filter(|d| !d.is_empty())) {
+                g.with_recruit(p, |x| f(x, c, d));
+            } else if let Some(d) = s.power_data.get(hp).filter(|_| hp == id && AIMED.iter().all(|(k, _)| *k != id)) {
                 power_counter(g, p, c, d);
             }
         }
@@ -467,6 +609,9 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
                 CardKind::TrinketLesser | CardKind::TrinketGreater => g.players[p].trinkets.push(c),
                 CardKind::QuestReward => g.players[p].rewards.push(c),
                 _ => {}
+            }
+            if let Some(&d) = s.extra_data.get(x).and_then(|d| d.first()) {
+                held_counter(g, p, c, d);
             }
         }
     }
@@ -515,8 +660,15 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
     (st.baller_bonus, st.growing_ooze_bonus) = (tag("BALLERS"), tag("OOZES"));
     st.spell_discount_next = tag("SPELL_OFF");
     st.damage_taken_total = tag("1853");
+    st.minions_played_turn = tag("NUM_MINIONS_PLAYED_THIS_TURN");
+    st.spells_cast_turn = tag("430");
+    st.tavern_spells_cast_turn = tag("5088");
+    st.elementals_played_turn = tag("ELEMENTALS_TURN");
+    (st.beetle_atk, st.beetle_hp) = (tag("BEETLE_ATK"), tag("BEETLE_HP"));
+    (st.eternal_knight_deaths, st.knight_bonus) = (tag("KNIGHTS"), tag("KNIGHT_BONUS"));
     st.tavern_race = Races::NAMES
         .iter()
+        .chain(&["ALL"])
         .map(|r| (Races::from_name(r).0, tag(&format!("{r}_TAVERN_ATK")), tag(&format!("{r}_TAVERN_HP"))))
         .filter(|x| (x.1, x.2) != (0, 0))
         .collect();
@@ -531,6 +683,17 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
         pl.counters.push((db().id("BG20_HERO_102p"), n));
     }
     pl.next_battlecry_discount = tag("BATTLECRY_OFF");
+    pl.chronum_saved = tag("BACON_BLACK_MARKET_EXTRA_CHRONUM");
+    pl.fodder_queue = ["FODDER", "FODDER2", "FODDER3"].iter().map(|k| tag(k) as u8).collect();
+    while pl.fodder_queue.last() == Some(&0) {
+        pl.fodder_queue.pop();
+    }
+    if tag(BRANN) > 0 {
+        pl.turn_data.push((db().id(BRANN), tag(BRANN)));
+    }
+    if tag(WISDOMBALL) > 0 {
+        pl.counters.push((db().id(WISDOMBALL), g.turn as i32));
+    }
     if tag("TURN_TAVERN") > 0 {
         pl.turn_data.push((db().id("BG32_873"), tag("TURN_TAVERN")));
         pl.tavern_turn_health = tag("TURN_TAVERN");
@@ -548,8 +711,9 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
         lasts(big.0, n);
         lasts(small.0, (sum - n * big.1) / small.1);
     }
-    for _ in 0..tag(OVERCONFIDENCE) {
-        pl.scheduled.push(Scheduled { turns_left: 1, script: db().id(OVERCONFIDENCE), target: 0, a: 0, b: 0, if_won: false });
+    for card in NEXT_TURN {
+        let due = Scheduled { turns_left: 1, script: db().id(card), target: 0, a: 0, b: 0, if_won: false };
+        pl.scheduled.extend((0..tag(card)).map(|_| due.clone()));
     }
     let built: Vec<(&MinionIn, Minion)> = s
         .minions
@@ -565,14 +729,33 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
             }
         }
     }
-    // Dancin' Deryl's hats: the power keeps one entry per hat, the minion wearing it (the log marks
-    // each hat with an enchantment).
+    // Dancin' Deryl's hats: the power keeps one entry per hat, the minion wearing it (the log has one
+    // enchantment with their number).
     if let Some(h) = db().find(HATS.0).and_then(|c| g.players[p].power_of_mut(c)) {
         for (m, x) in &built {
-            h.values.extend(m.ench.iter().filter(|e| *e == HATS.1).map(|_| x.eid as i32));
+            let hats = m.ench.iter().zip(&m.ench_data).find(|(e, _)| *e == HATS.1).map_or(0, |(_, n)| *n);
+            h.values.extend((0..hats).map(|_| x.eid as i32));
+        }
+    }
+    for (m, x) in &built {
+        for (i, _) in m.ench.iter().enumerate().filter(|(_, e)| *e == BREAD.1) {
+            let n = |v: &[i32]| v.get(i).copied().unwrap_or(0);
+            let (a, b) = (n(&m.ench_data), n(&m.ench_data2));
+            g.players[p].scheduled.push(Scheduled { turns_left: 1, script: db().id(BREAD.0), target: x.eid, a, b, if_won: true });
         }
     }
     g.players[p].board = built.into_iter().map(|(_, x)| x).collect();
+    let slab = db().id(SLAB);
+    let on = g.players[p].board.iter_mut().filter(|m| db().normal_of(m.card) == slab).take(tag(SLAB) as usize);
+    on.for_each(|m| m.counter = 1);
+    // The log's extra stats of Tavern spells are the sum; the engine adds what the board and the trinkets give
+    // itself (9 of 10 logged games with an Enchanted Sentinel or a Lubber, 2026-12-25; in the tenth the tag
+    // stayed one behind a Sentinel that was attached by a Discover).
+    let st = &mut g.players[p].stats;
+    let sum = (std::mem::take(&mut st.spell_atk), std::mem::take(&mut st.spell_hp));
+    let auras = g.with_recruit(p, |c| c.spell_extra(0));
+    let st = &mut g.players[p].stats;
+    (st.spell_atk, st.spell_hp) = ((sum.0 - auras.0).max(0), (sum.1 - auras.1).max(0));
     recheck(g, p, &s.minions, unmatched);
     for m in s.hand.iter().take(10) {
         if let Some(x) = build_minion(g, p, m, Place::Hand, unknown, unmatched) {
@@ -636,6 +819,12 @@ mod tests {
         assert_eq!((g.players[0].board[0].counter, un.len()), (3, 0));
         let (g, _) = with("BG34_PreMadeChamp_200", &[3, 3, 0, 0]);
         assert_eq!(g.players[0].board[0].counter, 0);
+        // "(7 Gold left!)" logs [left, 0, what it gives]: all 7, not none.
+        for (left, spent) in [(7, 0), (4, 3), (1, 6)] {
+            assert_eq!(with("BG34_PreMadeChamp_013", &[left, 0, 4, 4]).0.players[0].board[0].counter, spent);
+        }
+        let (g, un) = with("BG34_Giant_313", &[44, 33, 0, 0]);
+        assert_eq!((g.players[0].board[0].counter, un.len()), (3, 0));
         // A golden Land Upheaver prints what the normal one does.
         let (g, un) = with("BG37_014_G", &[60, 40, 0, 0]);
         assert_eq!((g.players[0].stats.elementals_played, un.len()), (19, 0));
@@ -657,6 +846,48 @@ mod tests {
         assert_eq!((pl.stats.tavern_atk, pl.stats.tavern_hp), (2, 2));
         assert_eq!((pl.stats.damage_taken_total, pl.stats.tavern_race.as_slice()), (9, [(Races::DRAGON.0, 7, 11)].as_slice()));
         assert_eq!((pl.turn_data.as_slice(), pl.tavern_turn_health), ([(db().id("BG32_873"), 6)].as_slice(), 6));
+    }
+
+    /// What is still to come this turn and at the next Refreshes.
+    #[test]
+    fn what_is_due_is_read_from_the_player() {
+        let mut g = blank_game(1);
+        let s: SideIn = serde_json::from_value(json!({"tier": 5, "player": {"FODDER": 2, "FODDER2": 1, "BACON_BLACK_MARKET_EXTRA_CHRONUM": 1,
+            "ELEMENTALS_TURN": 3, "BEETLE_ATK": 2, "BEETLE_HP": 2, "KNIGHTS": 1, "BG34_950": 1, "BG34_Treasure_620": 1},
+            "minions": [{"card": "BG34_950", "atk": 30, "hp": 30, "tier": 7}, {"card": "BG34_950", "atk": 30, "hp": 30, "tier": 7}]})).unwrap();
+        set_side(&mut g, 0, &s, &mut vec![], &mut vec![]);
+        let pl = &g.players[0];
+        assert_eq!((pl.fodder_queue.as_slice(), pl.chronum_saved, pl.stats.elementals_played_turn), ([2, 1].as_slice(), 1, 3));
+        assert_eq!((pl.stats.beetle_atk, pl.stats.beetle_hp, pl.stats.eternal_knight_deaths, pl.effects.len()), (2, 2, 1, 1));
+        assert_eq!(pl.board.iter().map(|m| m.counter).collect::<Vec<_>>(), [1, 0], "one Slab waits for the next minion bought");
+    }
+
+    #[test]
+    fn what_a_minion_was_given_is_there_once_and_whole() {
+        let mut g = blank_game(1);
+        let s: SideIn = serde_json::from_value(json!({"tier": 5, "player": {"TAVERN_SPELL_ATTACK_INCREASE": 3, "TAVERN_SPELL_HEALTH_INCREASE": 2},
+            "minions": [
+            {"card": "BG25_354", "atk": 4, "hp": 9, "tier": 5, "ench": ["BG36_MidGameEffect_000t22e", "BG35_341e"], "ench_data": [0, 1], "ench_data2": [0, 1]},
+            {"card": "BG37_173", "atk": 4, "hp": 9, "tier": 6, "kw": {"DIVINE_SHIELD": 3},
+             "ench": ["BG36_MidGameEffect_000t15e", "BG36_MidGameEffect_000t64te", "BG36_MidGameEffect_000t64te2"]}]})).unwrap();
+        set_side(&mut g, 0, &s, &mut vec![], &mut vec![]);
+        let (a, b) = (&g.players[0].board[0], &g.players[0].board[1]);
+        assert!(a.races == Races::ALL, "Amalgamation");
+        assert_eq!((b.shield_hits, b.shield_max, b.attached.len()), (3, 3, 2), "Toreth's Blessing and one Dexterity");
+        // The Sentinel's +1/+1 is in the logged sum.
+        assert_eq!((g.players[0].stats.spell_atk, g.players[0].stats.spell_hp), (2, 1));
+        assert_eq!(g.with_recruit(0, |c| c.spell_extra(0)), (3, 2));
+    }
+
+    #[test]
+    fn a_creation_is_both_its_cards() {
+        // Handless Forsaken with Sunborne Val'kyr, as a log has it: the base's card, both cards' numbers.
+        let mut g = blank_game(1);
+        let s: SideIn = serde_json::from_value(json!({"tier": 5, "minions": [{"card": "BG25_010", "parts": [99161, 95265], "atk": 7, "hp": 5, "tier": 3}]})).unwrap();
+        set_side(&mut g, 0, &s, &mut vec![], &mut vec![]);
+        let m = &g.players[0].board[0];
+        let names: Vec<&str> = m.attached.iter().map(|&c| db().get(c).id.as_str()).collect();
+        assert_eq!((db().get(m.card).id.as_str(), names, m.atk, m.hp), ("BG25_HERO_100pt", vec!["BG25_010", "BG26_ICC_028"], 7, 5));
     }
 
     #[test]

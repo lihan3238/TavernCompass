@@ -87,12 +87,26 @@ const ZERG: [&str; 9] = [
 /// Marker on a Zerg minion that doesn't morph (Broken Horn): `counter` value.
 pub const NO_MORPH: i32 = -1;
 
+const STONESHELL: &str = "BG33_HERO_000_Buddy";
+
+/// A Triple Reward just opened its Discover: a Stoneshell Guardian that has not had its Triple Reward(s) this
+/// turn makes it one of Golden minions. A second cast of the same card is the same reward.
+pub fn golden_rewards(c: &mut Ctx, side: Side) {
+    for eid in c.friendly_where(side, |m| m.is_card_id(crate::cardid!(STONESHELL))) {
+        if c.use_physical_spell_allowance(eid)
+            && let Some(crate::state::Pending::Discover { options, .. }) = c.player(side).and_then(|p| p.pending.last_mut())
+        {
+            options.iter_mut().filter_map(|o| o.as_minion_mut()).for_each(make_golden);
+        }
+    }
+}
+
 pub fn scripts() -> Vec<(&'static str, Script)> {
     vec![
         (
             "BG32_MagicItem_205t",
             Script {
-                spell: Some(|c, me, _| c.gain_gold(me.side, 3)),
+                spell: Some(|c, me, _| c.gain_gold(me.side, me.num(0))),
                 ..E
             },
         ),
@@ -174,7 +188,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         6
                     };
                     for _ in 0..me.g() {
-                        c.discover_spell(me.side, me.card, 3, |d| d.cost >= 3 && d.tier <= top);
+                        c.discover_spell(me.side, me.card, 3, |d| d.cost >= me.num(0) && d.tier <= top);
                     }
                 }),
                 ..E
@@ -280,7 +294,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                             .into_iter()
                             .map(|i| {
                                 let mut m = c.new_minion(me.side, cid(ZERG[i]));
-                                m.set_base_stats(6, 6);
+                                m.set_base_stats(me.num(0), me.num(1));
                                 m.counter = NO_MORPH;
                                 Item::Minion(m)
                             })
@@ -302,42 +316,15 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // Stoneshell Guardian: the first (two) Triple Reward(s) you play each turn Discover from
-        // Golden minions (the Discover it opens is upgraded to Golden options).
-        (
-            "BG33_HERO_000_Buddy",
-            per_turn(Script {
-                on_event: Some(|c, me, e| {
-                    let Event::SpellCast { side, card, .. } = e else {
-                        return;
-                    };
-                    if *side != me.side
-                        || *card != cid(crate::recruit::TRIPLE_REWARD)
-                        || !c.use_physical_spell_allowance(me.eid)
-                    {
-                        return;
-                    }
-                    if let Some(p) = c.player(me.side)
-                        && let Some(crate::state::Pending::Discover { options, .. }) =
-                            p.pending.last_mut()
-                    {
-                        for o in options.iter_mut() {
-                            if let Item::Minion(m) = o {
-                                make_golden(m);
-                            }
-                        }
-                    }
-                }),
-                listens: ev::SPELL_CAST,
-                ..E
-            }),
-        ),
+        // Golden minions (`golden_rewards`).
+        (STONESHELL, per_turn(E)),
         // SI:7 Scout: after you buy a card, gain +2/+2 (+4/+4).
         (
             "TB_BaconShop_HERO_01_Buddy",
             Script {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::Bought { side, .. } if *side == me.side) {
-                        c.buff(me.eid, 2 * me.g(), 2 * me.g());
+                        c.buff(me.eid, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 listens: ev::BOUGHT,
@@ -443,7 +430,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "TB_BaconShop_HERO_14_Buddy",
             Script {
                 start_of_combat: Some(|c, me| {
-                    if distinct_type_count(c, me.side) < 4 {
+                    if distinct_type_count(c, me.side) < me.num(0) {
                         return;
                     }
                     let alive = c.boards[me.side].iter().filter(|m| m.alive());
@@ -465,7 +452,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                             return;
                         };
                         let Some(t) =
-                            c.random_friendly(me.side, |m| m.tier == 3 && m.eid != me.eid)
+                            c.random_friendly(me.side, |m| m.tier == (me.num(0) as u8) && m.eid != me.eid)
                         else {
                             return;
                         };
@@ -496,7 +483,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         let Some(&t) = c.g.rng.pick(&foes) else {
                             return;
                         };
-                        c.damage(me.eid, t, 4 * me.g());
+                        c.damage(me.eid, t, me.num(0) * me.g());
                     }
                 }),
                 ..E

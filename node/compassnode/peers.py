@@ -5,7 +5,7 @@ address when it knows it (COMPASSNODE_URL); overlays tell the nodes in their con
 (taverncompass.share). A node also tries the public nodes its peers list (peer exchange). Either
 way an address is checked before it is followed or listed: https, every address of its host public
 (so it is no way into a private network and nothing internal shows on the pages), not this node
-itself, and /api/v2/node answers as a node of this protocol within a few seconds and a few
+itself, and /api/v3/node answers as a node of this protocol within a few seconds and a few
 kilobytes. What such a node then serves is checked item by item like everything else (items.check).
 Nodes found this way count against MAX_PEERS and are forgotten after PEER_DAYS without an answer.
 """
@@ -21,7 +21,7 @@ from datetime import date
 from taverncompass.commons import sync
 from taverncompass.commons.store import ItemStore
 
-CHECK_TIMEOUT = 5  # seconds for the /api/v2/node answer of a node to be checked
+CHECK_TIMEOUT = 5  # seconds for the /api/v3/node answer of a node to be checked
 CHECK_LIMIT = 64 << 10  # bytes of that answer
 CHECKS_PER_HOUR = 30  # checks of new addresses, announced or listed by peers, all together
 LEARN_PER_PEER = 3  # new addresses checked from one list at a time (a peer's in a round, an announcement's)
@@ -61,13 +61,13 @@ class Finder:
         return sync.shareable(self.db)
 
     def probed(self, token: str) -> None:
-        """/api/v2/node was asked with this token: when it is one of this node's checks, the
+        """/api/v3/node was asked with this token: when it is one of this node's checks, the
         address checked is this node's own (a node need not know its address: COMPASSNODE_URL)."""
         if token in self._probes:
             self._probes[token] = True
 
     def admit(self, url: str, spend=None) -> tuple[str, dict | None]:
-        """Check an address and follow it: ("added", its /api/v2/node answer), or ("known", None)
+        """Check an address and follow it: ("added", its /api/v3/node answer), or ("known", None)
         when it already is. `spend`: takes one check from the sender's allowance, False when it is
         spent. Raises Refused, or Busy when no check is left."""
         url = sync.public_url(url)
@@ -140,7 +140,7 @@ class Finder:
     def announced(self, url: str | None, listed: list, spend) -> dict:
         """An announcement: the sender's own address (`url`: a node's that knows it) and the
         nodes it knows (`listed`). Once the sender's address passes the check, the nodes its
-        /api/v2/node lists join `listed`. `spend` as in admit. Returns what became of them."""
+        /api/v3/node lists join `listed`. `spend` as in admit. Returns what became of them."""
         out = {}
         if url is not None:
             try:

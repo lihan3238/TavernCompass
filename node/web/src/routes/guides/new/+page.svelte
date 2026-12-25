@@ -49,7 +49,7 @@
 			return;
 		}
 		timer = setTimeout(async () => {
-			const r = await post<Check>('/api/v2/check', body);
+			const r = await post<Check>('/api/v3/check', body);
 			if (r.ok) check = r.data;
 		}, 350);
 	});
@@ -106,7 +106,7 @@
 		e.preventDefault();
 		busy = true;
 		error = '';
-		const r = await post<{ id: string }>('/api/v2/web/guides', { author, text, license, agree });
+		const r = await post<{ id: string }>('/api/v3/web/guides', { author, text, license, agree });
 		busy = false;
 		if (r.status === 201) {
 			await refreshAll();

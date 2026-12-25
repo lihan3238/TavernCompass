@@ -182,6 +182,10 @@ fn describe(b: &Built, g: &Game, a: usize) -> Value {
             Some(Pending::Timewarp { options, .. }) if i == options.len() => json!({"kind": "leave"}),
             Some(Pending::Timewarp { options, .. }) => json!({"kind": "choose", "i": i, "card": options.get(i).map(|x| card(x.0.card()))}),
             Some(Pending::Discover { options, .. }) => json!({"kind": "choose", "i": i, "card": options.get(i).map(|x| card(x.card()))}),
+            Some(Pending::HeroPowerChoice { options, .. } | Pending::Trinket { options, .. }) => {
+                json!({"kind": "choose", "i": i, "card": options.get(i).map(|x| card(*x))})
+            }
+            Some(Pending::Quest { options, .. }) => json!({"kind": "choose", "i": i, "card": options.get(i).map(|x| card(x.0))}),
             _ => json!({"kind": "choose", "i": i}),
         },
         Some(Action::Play { hand, pos }) => {

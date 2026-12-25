@@ -18,7 +18,6 @@ game memory at the hero choice).
 """
 import argparse
 import copy
-import gzip
 import json
 import math
 import sys
@@ -31,11 +30,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from taverncompass import cards, pool  # noqa: E402
 from taverncompass import events as ev  # noqa: E402
 from taverncompass.game import REROLL, Tracker  # noqa: E402
+from taverncompass.gamelog import open_log  # noqa: E402
 
 
 def lines_of(path: Path) -> list[str]:
-    data = gzip.open(path).read() if path.suffix == ".gz" else path.read_bytes()
-    return data.decode("utf-8", "replace").splitlines(keepends=True)
+    with open_log(path) as f:
+        return f.readlines()
 
 
 def folder_of(path: Path) -> str:

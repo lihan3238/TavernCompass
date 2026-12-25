@@ -17,11 +17,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     if me.opt_a() {
-                        c.buff(t, me.g(), me.g());
+                        c.buff(t, me.num(0) * me.g(), me.num(1) * me.g());
                         c.give_kw(t, Kw::REBORN);
                     }
                     if me.opt_b() {
-                        c.buff(t, 4 * me.g(), 0);
+                        c.buff(t, me.num(2) * me.g(), 0);
                         c.give_kw(t, Kw::WINDFURY);
                     }
                 }),
@@ -52,13 +52,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                     let before = c.minion(me.eid).map(|m| m.counter).unwrap_or(0);
                     let after = c.counter_perm(me.side, me.eid, *amount);
-                    if before < 30 && after >= 30 {
+                    if before < me.num(0) && after >= me.num(0) {
                         give_n(c, me.side, "BG28_830", me.g() as usize);
                     }
                 }),
                 listens: ev::DAMAGED,
                 // "Once this deals 35 damage, get a Golden Touch. (35 left!)"
-                shown: Some(|_, sh| vec![30, (30 - sh.counter()).max(0)]),
+                shown: Some(|_, sh| vec![sh.num(0), (sh.num(1) - sh.counter()).max(0)]),
                 ..E
             },
         ),
@@ -122,14 +122,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     let k = c.minion(me.eid).map(|m| m.counter).unwrap_or(0);
-                    c.buff(*eid, 3 * (me.g() + k), 0);
+                    c.buff(*eid, me.num(0) * (me.g() + k), 0);
                     c.counter_perm(me.side, me.eid, me.g());
                 }),
                 listens: ev::SUMMONED,
                 flags: flag::IMPROVES,
                 // "Whenever you summon a Beast, give it +2 Attack and improve this
                 // permanently."
-                shown: Some(|_, sh| vec![3 * (sh.g().saturating_add(sh.counter()))]),
+                shown: Some(|_, sh| vec![sh.num(0) * (sh.g().saturating_add(sh.counter()))]),
                 ..E
             },
         ),
@@ -156,7 +156,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::AttackDone { side, .. } if *side == me.side) {
-                        let k = 4 * me.g();
+                        let k = me.num(0) * me.g();
                         c.bump_player_stat(me.side, |s| {
                             s.beetle_atk = s.beetle_atk.saturating_add(k);
                             s.beetle_hp = s.beetle_hp.saturating_add(k);
@@ -175,7 +175,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 flags: flag::NO_STAT_GAIN,
                 deathrattle: Some(|c, me| {
                     if me.data != 0 {
-                        c.buff(me.data as EntityId, 5 * me.g(), 5 * me.g());
+                        c.buff(me.data as EntityId, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 ..E
@@ -186,7 +186,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_201",
             Script {
-                activate: Some((2, TargetSpec::TavernAny, |c, me, t| {
+                activate: Some((TargetSpec::TavernAny, |c, me, t| {
                     if let Some(sid) = place_fishbait(c, me.side, me.golden, Some(t)) {
                         leftmost_beast_attacks(c, me.side, sid);
                     }
@@ -220,7 +220,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                 }),
                 on_sell: Some(|c, me| {
-                    let t = me.data.saturating_add(1).clamp(1, 6) as u8;
+                    let t = me.data.saturating_add(me.num(0)).clamp(1, 6) as u8;
                     for _ in 0..me.g() {
                         c.discover_minion(me.side, me.card, 3, |d| d.tier == t);
                     }
@@ -231,7 +231,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     g.counter = parts.iter().map(|m| m.counter).max().unwrap_or(0);
                 }),
                 // "When you sell this, Discover a Tier 1 minion. (Improves each turn!)"
-                shown: Some(|_, sh| vec![sh.counter().saturating_add(1).clamp(1, 6)]),
+                shown: Some(|_, sh| vec![sh.counter().saturating_add(sh.num(0)).clamp(1, 6)]),
                 ..E
             },
         ),

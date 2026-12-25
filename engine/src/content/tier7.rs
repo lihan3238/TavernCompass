@@ -13,7 +13,7 @@ fn tavern_this_game(c: &mut Ctx, side: Side, a: i32, h: i32) {
 
 fn tier6(c: &mut Ctx, me: Me) {
     for _ in 0..me.g() {
-        if let Some(m) = c.random_minion(|d| d.tier == 6) {
+        if let Some(m) = c.random_minion(|d| d.tier == (me.num(0) as u8)) {
             c.give_card(me.side, m);
         }
     }
@@ -31,7 +31,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let eligible = |m: &crate::state::Minion| {
                         m.eid != me.eid
                             && !m.golden
-                            && m.tier <= 6
+                            && m.tier <= (me.num(0) as u8)
                             && db().get(m.card).golden.is_some()
                     };
                     // The chosen target takes its place also when it is no longer eligible: Brann's
@@ -63,8 +63,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG27_016",
             Script {
-                battlecry: Some(|c, me, _| tavern_this_game(c, me.side, 12 * me.g(), 12 * me.g())),
-                deathrattle: Some(|c, me| tavern_this_game(c, me.side, 12 * me.g(), 12 * me.g())),
+                battlecry: Some(|c, me, _| tavern_this_game(c, me.side, me.num(0) * me.g(), me.num(1) * me.g())),
+                deathrattle: Some(|c, me| tavern_this_game(c, me.side, me.num(0) * me.g(), me.num(1) * me.g())),
                 ..E
             },
         ),
@@ -181,9 +181,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let targets = one_minion_per_type(c, me.side, |_| true);
                     for _ in 0..me.g() {
                         let n = c.minion(me.eid).map_or(0, |m| m.counter);
-                        let amount = n.saturating_add(1).saturating_mul(8);
+                        let times = n.saturating_add(1);
                         for &(t, _) in &targets {
-                            c.buff_perm(me.side, t, amount, amount);
+                            c.buff_perm(me.side, t, times.saturating_mul(me.num(0)), times.saturating_mul(me.num(1)));
                         }
                         if c.combat {
                             if let Some(m) = c.minion_mut(me.eid) {
@@ -196,8 +196,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 }),
                 flags: flag::IMPROVES,
                 shown: Some(|_, sh| {
-                    let amount = sh.counter().saturating_add(1).saturating_mul(8);
-                    vec![amount, amount]
+                    let times = sh.counter().saturating_add(1);
+                    vec![times.saturating_mul(sh.num(0)), times.saturating_mul(sh.num(1))]
                 }),
                 ..E
             },
@@ -218,7 +218,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     else {
                         return;
                     };
-                    if used >= 3 {
+                    if used >= me.num(0) {
                         return;
                     }
                     if let Some(m) = c.minion_mut(me.eid) {
@@ -240,7 +240,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_950",
             Script {
-                activate: Some((0, TargetSpec::None, |c, me, _| {
+                activate: Some((TargetSpec::None, |c, me, _| {
                     if let Some(m) = c.minion_mut(me.eid) {
                         m.counter = 1;
                     }
@@ -264,10 +264,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         m.counter = 0;
                     }
                     let mult = if me.golden { 3 } else { 2 };
-                    let extra = |v: i32| {
-                        30i32.saturating_add(v.saturating_add(30).saturating_mul(mult - 1))
+                    let extra = |v: i32, more: i32| {
+                        more.saturating_add(v.saturating_add(more).saturating_mul(mult - 1))
                     };
-                    c.buff(*eid, extra(a), extra(h));
+                    c.buff(*eid, extra(a, me.num(1)), extra(h, me.num(2)));
                 }),
                 listens: ev::BOUGHT,
                 start_of_turn: Some(|c, me| {
@@ -288,10 +288,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         let deity = c.cs[me.side].deity_eid;
                         for t in c.friendly(me.side) {
                             if t != deity {
-                                c.buff(t, 3 * me.g(), 3 * me.g());
+                                c.buff(t, me.num(0) * me.g(), me.num(1) * me.g());
                             }
                         }
-                        buff_deity(c, me.side, 3 * me.g(), 3 * me.g());
+                        buff_deity(c, me.side, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 listens: ev::SPELL_CAST,

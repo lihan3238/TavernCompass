@@ -595,7 +595,6 @@ fn timewarp_nalaa_end_of_turn_and_per_tavern_spell() {
         let before = stats(&g, 0);
         cast(&mut g, COIN);
         cast(&mut g, COIN); // 本回合 2 个酒馆法术
-        assert_eq!(g.players[0].board[0].counter, 2, "{card}: 2 tavern spells");
         end_of_turn(&mut g);
         let after = stats(&g, 0);
         let want = k * (1 + 2);

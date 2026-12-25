@@ -16,7 +16,7 @@ from taverncompass.commons import store as st
 from taverncompass.commons import sync
 from taverncompass.commons.store import ItemStore, OverlayStore
 from taverncompass.config import LOGS_DIR
-from taverncompass.share import LISTED_EVERY, SETTLE, WHOLE_EVERY, Sync, game_item
+from taverncompass.share import LISTED_EVERY, WHOLE_EVERY, Sync, game_item, unshared_traces
 from taverncompass.store import Store
 
 from .helpers import FIXTURE, replay
@@ -40,7 +40,7 @@ def guide_text(n: int) -> str:
 
 def record(lobby="0123456789abcdef", hero="TB_BaconShop_HERO_35", place=3, day=None):
     return {"v": 1, "build": "258741", "day": day or date.today().isoformat(), "mode": "solo", "lobby": lobby,
-            "rating_band": None, "hero": hero, "hero_options": [hero], "hero_locked": [], "place": place,
+            "hero": hero, "hero_options": [hero], "hero_locked": [], "place": place,
             "final_board": [["BG_GVG_085", 3, 4]]}
 
 
@@ -58,6 +58,18 @@ def ending_in(tail: str, kind: str, body: dict, day=None) -> dict:
         return it.make(it.Identity.new().for_game(body["lobby"]), kind, body, day=day)
     finally:
         it.mine = real
+
+
+def shorts(*items) -> list[str]:
+    return sorted(it.check(i).short for i in items)
+
+
+def held(store, kind: str) -> set[str]:
+    return {it.digits(r[0]) for r in store.db.execute("SELECT short FROM items WHERE kind = ?", (kind,))}
+
+
+def signers(store, kind: str) -> set[str]:
+    return {it.unpack(p)["h"]["author"] for p in store.packed((kind,))}
 
 
 def game(tail: str = "", day=None) -> dict:
@@ -186,8 +198,7 @@ class StoreTest(unittest.TestCase):
         made = [it.make(me, "guide", {"text": guide_text(i)}) for i in range(cap + 3)]
         got = s.add_many(made)
         self.assertEqual(got["new"] + got["refused"], cap + 3)
-        kept = sorted(r[0] for r in s.db.execute("SELECT id FROM items"))
-        self.assertEqual(kept, sorted(it.check(m).id for m in made)[:cap])
+        self.assertEqual(sorted(held(s, "guide")), shorts(*made)[:cap])
 
     def test_block_hide_and_prune(self):
         me, spammer = it.Identity.new(), it.Identity.new()
@@ -212,7 +223,7 @@ class StoreTest(unittest.TestCase):
         made = [game(t) for t in ("00", "10", "0", "a", "")]
         s.add_many(made)
         s.add(it.make(it.Identity.new(), "guide", {"text": GUIDE}))
-        ids = sorted(it.check(m).id for m in made)
+        ids = shorts(*made)
         self.assertEqual(sorted(s.buckets()), sorted({f"game/{today}/{i[-1]}" for i in ids} | {f"guide/{today}"}))
         self.assertEqual(s.bucket_ids(f"game/{today}"), ids)
         self.assertEqual(sorted(i for x in "0123456789abcdef" for i in s.bucket_ids(f"game/{today}/{x}")), ids)
@@ -229,6 +240,7 @@ class FakePeer(sync.Peer):
     def __init__(self, store: ItemStore, url="http://peer.test"):
         super().__init__(url)
         self.store, self.fetched, self.tamper, self.down, self.pulls = store, 0, False, False, 0
+        self.listed = 0  # ids sent
         self.told = []  # (url, peers) of each announcement
 
     def info(self, probe=None):
@@ -241,14 +253,17 @@ class FakePeer(sync.Peer):
         self.pulls += 1
         return {k: v for k, v in self.store.buckets().items() if k.split("/")[1] >= (since or "")}
 
-    def ids(self, keys):
-        return {k: self.store.bucket_ids(k) for k in keys}
+    def ids(self, after):
+        out = {k: self.store.bucket_ids(k, c) for k, c in after.items()}
+        self.listed += sum(map(len, out.values()))
+        return self.store.cursor(), out
 
     def get(self, ids):
         out = self.store.get(ids)
         self.fetched += len(out)
         if self.tamper:
-            out = [dict(i, b={**i["b"], "text": i["b"]["text"] + "要点：被改过\n"}) if "text" in i["b"] else i for i in out]
+            out = [it.pack(dict(i, b={"text": i["b"]["text"] + "要点：被改过\n"})) if "text" in i["b"] else p
+                   for p in out for i in [it.unpack(p)]]
         return out
 
     def push(self, items):
@@ -278,9 +293,34 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(sync.pull(self.dst, peer), {})  # unchanged buckets are skipped
         self.src.add(it.make(self.me, "guide", {"text": guide_text(7)}))
         self.assertEqual(sync.pull(self.dst, peer)["new"], 1)
-        self.assertEqual(peer.fetched, 5)
+        self.assertEqual((peer.fetched, peer.listed), (5, 5))  # of the grown bucket, only what is new was listed
         self.assertEqual(sync.learn_peers(self.dst, peer), ["https://other.test"])  # public https nodes only
-        self.assertEqual([(p["url"], p["auto"]) for p in self.dst.peers()], [("https://other.test", True)])
+        self.assertEqual([(p["url"], p["auto"]) for p in self.dst.peers()],
+                         [("http://peer.test", False), ("https://other.test", True)])
+
+    def test_a_peer_with_a_new_database_lists_all(self):
+        """A cursor is good for the file it came from: after a peer started over, everything is listed."""
+        peer = FakePeer(self.src)
+        sync.pull(self.dst, peer)
+        peer.store = ItemStore(Path(self.dir.name) / "again.sqlite")
+        peer.store.add_many(self.src.packed())
+        peer.store.add(it.make(self.me, "guide", {"text": guide_text(7)}))
+        peer.listed = 0
+        self.assertEqual(sync.pull(self.dst, peer), {"new": 1})
+        self.assertEqual(peer.listed, 4)  # the guides' bucket, all of it
+        peer.store.close()
+
+    def test_a_new_card_table_asks_again(self):
+        """What was invalid by the old card table (a hero it did not know) is listed again with a new one."""
+        with unittest.mock.patch.object(it, "_is_hero", lambda c: False):
+            self.assertEqual(sync.pull(self.dst, FakePeer(self.src)), {"new": 3, "invalid": 1})
+            self.assertEqual(sync.pull(self.dst, FakePeer(self.src)), {})
+        self.assertEqual(sync.pull(self.dst, FakePeer(self.src)), {})
+        self.dst.db.execute("UPDATE meta SET value = 'older' WHERE key = 'rules'")
+        self.dst.db.commit()
+        self.dst.close()
+        self.dst = ItemStore(self.dst.path)
+        self.assertEqual(sync.pull(self.dst, FakePeer(self.src)), {"new": 1})
 
     def test_stores_holding_different_games_converge(self):
         self.src.add_many([game() for _ in range(6)])
@@ -309,7 +349,7 @@ class SyncTest(unittest.TestCase):
         self.assertEqual((got["invalid"], self.dst.totals()["guides"]), (3, 0))
 
     def test_bundle_round_trip(self):
-        path = Path(self.dir.name) / "all.jsonl.gz"
+        path = Path(self.dir.name) / "all.items"
         self.assertEqual(sync.export_bundle(self.src, path), 4)
         self.assertEqual(sync.import_bundle(self.dst, path)["new"], 4)
         self.assertEqual(self.dst.buckets(), self.src.buckets())
@@ -341,10 +381,10 @@ class SampleTest(unittest.TestCase):
         self.dir.cleanup()
 
     def ids(self, *names) -> set:
-        return {it.check(self.games[n]).id for n in names}
+        return {it.check(self.games[n]).short for n in names}
 
     def held(self, store) -> set:
-        return {r[0] for r in store.db.execute("SELECT id FROM items WHERE kind = 'game'")}
+        return held(store, "game")
 
     def test_overlay_fetches_only_its_sample(self):
         peer = FakePeer(self.node)
@@ -365,7 +405,7 @@ class SampleTest(unittest.TestCase):
         self.assertEqual(held, self.ids("00", "00b", "00c", "00d"))
 
         other = OverlayStore(Path(self.dir.name) / "other.sqlite")  # the same games, another way round
-        self.node2.add_many(reversed(list(self.node.all_items())))
+        self.node2.add_many(reversed(list(self.node.packed())))
         sync.pull(other, FakePeer(self.node2, "http://two.test"))
         other.prune()
         self.assertEqual(self.held(other), held)
@@ -379,9 +419,10 @@ class SampleTest(unittest.TestCase):
         sync.pull(self.overlay, FakePeer(self.node))
         self.assertEqual(self.overlay.share(self.today), 2)
         self.assertEqual(self.overlay.prune(), 0)
-        self.overlay.mark_pushed("http://node.test", [it.check(m).id for m in mine])
+        self.assertEqual(sync.push(self.overlay, FakePeer(self.node2, "http://node.test")), {"new": 3})
+        self.assertEqual(self.overlay.unpushed("http://node.test"), [])
         self.assertEqual(self.overlay.prune(), 2)  # sent: one is out of the sample, one out of the window
-        self.assertEqual(self.held(self.overlay), self.ids("00", "00b", "10") | {it.check(mine[0]).id})
+        self.assertEqual(self.held(self.overlay), self.ids("00", "00b", "10") | {it.check(mine[0]).short})
 
 
     def test_ratings_read_a_smaller_share(self):
@@ -407,7 +448,7 @@ class OverlaySyncTest(unittest.TestCase):
             for e in events:
                 if isinstance(e, ev.GameEnded):
                     games.record(e.game)
-            row = games.unshared(time.time() + SETTLE + 10)[0]
+            row = games.unshared()[0]
             (d / LOGS_DIR).mkdir()
             shutil.copy(FIXTURE, d / LOGS_DIR / "kept.log.gz")  # a kept log: anonymized GameState lines
             node = ItemStore(d / "node.sqlite")
@@ -419,20 +460,19 @@ class OverlaySyncTest(unittest.TestCase):
             real = sync.Peer
             sync.Peer = lambda url, **kw: peer
             try:
-                s.round(games, commons, ident, now=time.time() + SETTLE + 10)
+                s.round(games, commons, ident, now=time.time())
             finally:
                 sync.Peer = real
             self.assertEqual(node.totals()["games"], 2)  # both fixture games reached the node
             self.assertEqual(commons.totals()["games"], 2)
-            self.assertEqual(games.unshared(time.time() + SETTLE + 10), [])
-            authors = {r[0] for r in node.db.execute("SELECT author FROM games")}
+            self.assertEqual(games.unshared(), [])
+            authors = signers(node, "game")
             self.assertEqual(len(authors), 2)  # one key per game
             self.assertNotIn(ident.public, authors)
             # each game's decision trace, signed with the same one-time key as its record
-            self.assertEqual({r[0] for r in node.db.execute("SELECT author FROM traces")}, authors)
-            self.assertEqual(games.unshared_traces(), [])
-            s.round(games, commons, ident, now=time.time() + SETTLE + 20)  # nothing new: nothing extracted again
-            self.assertEqual(commons.db.execute("SELECT COUNT(*) FROM traces").fetchone()[0], 2)
+            self.assertEqual(signers(node, "trace"), authors)
+            self.assertEqual(list(unshared_traces(games, d / LOGS_DIR)), [])  # the log is done with
+            self.assertEqual(held(commons, "trace"), set())  # only the trainer's: once sent, not kept here too
             self.assertEqual([p.name for p in (d / "社区").glob("*.txt")], [node.guides()[0]["id"] + ".txt"])
             self.assertIn("社区统计 2 局", (d / "community_stats.json").read_text(encoding="utf-8"))
             self.assertEqual(game_item(ident, row), game_item(ident, row))  # signing again gives the same item
@@ -529,7 +569,7 @@ class OverlayPeersTest(unittest.TestCase):
         for url in ("https://a.test", "https://b.test"):
             self.nodes[url].store.add(it.make(it.Identity.new(), "guide", {"text": guide_text(7)}, day=late))
         def got_late():
-            return self.commons.db.execute("SELECT COUNT(*) FROM guides WHERE day = ?", (late,)).fetchone()[0]
+            return self.commons.db.execute("SELECT COUNT(*) FROM items WHERE day = ?", (late,)).fetchone()[0]
         self.sync.exchange(self.commons, now + 1)
         self.assertEqual(got_late(), 0)  # not listed yet
         self.sync.exchange(self.commons, now + WHOLE_EVERY)

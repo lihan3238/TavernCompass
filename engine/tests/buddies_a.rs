@@ -13,6 +13,7 @@ fn game(seed: u64) -> Game {
     }
     for p in 0..8 {
         g.players[p].hero = Some(cid("TB_BaconShop_HERO_34"));
+        g.leave_visit(p); // Eternus's
         g.players[p].pending.clear();
         g.players[p].hand.clear();
         g.players[p].stats = Default::default();

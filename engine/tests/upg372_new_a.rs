@@ -93,8 +93,8 @@ fn shown_board(g: &mut Game, p: PlayerId, id: &str) -> Vec<i32> {
     })
 }
 
-fn avenge_of(id: &str) -> (u16, u16, hsbg_engine::script::Fx) {
-    script(cid(id)).unwrap().avenge.unwrap()
+fn avenge_of(id: &str) -> (i32, hsbg_engine::script::Fx) {
+    (db().avenge(cid(id)), script(cid(id)).unwrap().avenge.unwrap())
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -114,7 +114,7 @@ fn erupting_eyestalk_buffs_itself_and_deity_when_an_aberration_is_summoned() {
     let after = g.players[0].deity.clone().unwrap();
     assert_eq!((after.atk, after.hp), (deity.atk + 2, deity.hp + 1));
 
-    // 金色数值在金色卡的 script_data 里：+4/+2。
+    // 金色数值在金色卡的卡面里：+4/+2。
     let mut g = game(102);
     set_board(&mut g, 0, &["BG37_050_G"]);
     let deity = g.players[0].deity.clone().unwrap();
@@ -202,8 +202,8 @@ fn underrot_infestor_deathrattle_summons_tentacles_with_its_attack() {
 
 #[test]
 fn vindictive_preacher_avenge_gives_deity_stats() {
-    let (tn, tg, fx) = avenge_of("BG37_054");
-    assert_eq!((tn, tg), (3, 3));
+    let (n, fx) = avenge_of("BG37_054");
+    assert_eq!(n, 3);
     let mut g = game(109);
     set_board(&mut g, 0, &["BG37_054"]);
     let e = g.players[0].board[0].eid;
@@ -313,8 +313,8 @@ fn tainted_tormentor_buffs_summoned_aberrations_improved_by_discards() {
 
 #[test]
 fn merciless_warden_avenge_hits_the_highest_health_enemy_for_its_attack() {
-    let (tn, tg, fx) = avenge_of("BG37_510");
-    assert_eq!((tn, tg), (4, 4));
+    let (n, fx) = avenge_of("BG37_510");
+    assert_eq!(n, 4);
     let mut g = game(117);
     set_board(&mut g, 0, &["BG37_510"]);
     set_board(&mut g, 1, &["BG20_100", "BG23_004"]);
@@ -429,8 +429,8 @@ fn ucha_summons_a_monkey_improved_by_tavern_spells() {
 
 #[test]
 fn ribbiting_magician_avenge_gives_tavern_spell_bonus() {
-    let (tn, tg, fx) = avenge_of("BG37_323");
-    assert_eq!((tn, tg), (3, 3));
+    let (n, fx) = avenge_of("BG37_323");
+    assert_eq!(n, 3);
     let mut g = game(211);
     set_board(&mut g, 0, &["BG37_323"]);
     let e = g.players[0].board[0].eid;

@@ -55,10 +55,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if me.opt_a()
                         && let Some(p) = c.player(me.side)
                     {
-                        p.free_refreshes += 2 * me.g();
+                        p.free_refreshes += me.num(0) * me.g();
                     }
                     if me.opt_b() {
-                        give_n(c, me.side, BLOOD_GEM, 3 * me.g() as usize);
+                        give_n(c, me.side, BLOOD_GEM, (me.num(1) as usize) * me.g() as usize);
                     }
                 }),
                 ..E
@@ -118,11 +118,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     };
                     if *side != me.side
                         || *eid == me.eid
-                        || !db().get(*card).mech.has(Mech::CHOOSE_ONE)
+                        || !script(*card).is_some_and(|s| s.choose_one)
                     {
                         return;
                     }
-                    gems_on_all(c, me.side, 2 * me.g(), |m| m.is(Races::QUILBOAR));
+                    gems_on_all(c, me.side, me.num(0) * me.g(), |m| m.is(Races::QUILBOAR));
                 }),
                 listens: ev::CARD_PLAYED,
                 ..E
@@ -152,7 +152,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_370",
             Script {
-                activate: Some((2, TargetSpec::None, |c, me, _| {
+                activate: Some((TargetSpec::None, |c, me, _| {
                     // The Gems that don't fit are cast by the effect, not by you: the client counts
                     // none of them as your spells - no
                     // "after you cast", no spell count, no Hot-Air Surveyor ("played from your

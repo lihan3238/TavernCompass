@@ -15,7 +15,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         let hand = c.hand_minions(me.side);
                         if !hand.is_empty() {
                             let target = hand[c.g.rng.below(hand.len())].0;
-                            c.buff(target, 3 * me.g(), 3 * me.g());
+                            c.buff(target, me.num(0) * me.g(), me.num(1) * me.g());
                         }
                     }
                 }),
@@ -146,6 +146,6 @@ fn bream_counter(c: &mut Ctx, me: Me, e: &Event) {
         return;
     }
     if played.races.intersects(Races::MURLOC) {
-        c.buff(me.eid, 6 * me.g(), 6 * me.g());
+        c.buff(me.eid, me.num(0) * me.g(), me.num(1) * me.g());
     }
 }

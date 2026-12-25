@@ -899,6 +899,19 @@ fn graveyard_skulker_destroys_undead_for_gold() {
     assert_eq!(g.players[0].gold, gold + 4);
 }
 
+/// Scaretaker casts Unholy Ritual on the target chosen for it: Ossifier hears it (812d3c turn 7).
+#[test]
+fn ossifier_hears_the_spell_a_scaretaker_casts_on_it() {
+    let mut g = game(37110);
+    set_board(&mut g, 0, &["BG37_110", "BG37_871"]);
+    g.players[0].gold = 10;
+    let target = eid_at(&g, 0, 0);
+    g.apply(0, Action::Activate(1)).expect("activate");
+    choose_target(&mut g, 0, target);
+    assert_eq!(g.players[0].board.len(), 3);
+    assert_eq!(db().get(g.players[0].board[1].card).id, "BG_ICC_026t");
+}
+
 /// BG37_110 Ossifier：对本随从施法召唤 1/1 骷髅，每回合 3 次（金色两个骷髅）。
 #[test]
 fn ossifier_summons_skeletons_three_times_per_turn() {
@@ -1068,6 +1081,17 @@ fn patron_gatherer_mission_buffs_a_full_warband() {
     }
     assert_eq!(after[6], (2 + 2, 3 + 1), "本随从也吃到");
     assert!(g.players[0].board[6].mission_done);
+
+    // 酒馆里站满 7 个随从时它在酒馆里完成任务，酒馆的随从都得到加成（日志 f1b416 第 12 回合）；6 个不算。
+    for n in [6, 7] {
+        let mut g = game(5603);
+        let ms: Vec<_> = (0..n).map(|i| minion(&mut g, 0, if i == 3 { "BG37_400" } else { "BG20_100" })).collect();
+        g.players[0].shop = ms.into_iter().map(|m| ShopSlot::new(m.eid, Item::Minion(m))).collect();
+        g.with_recruit(0, |c| c.finish_refresh(0, false));
+        let got: Vec<_> = g.players[0].shop.iter().filter_map(|s| s.item.as_minion()).map(|m| (m.atk, m.max_hp, m.mission_done)).collect();
+        let plain = if n == 7 { (4, 2, false) } else { (2, 1, false) };
+        assert_eq!((got[0], got[3].2), (plain, n == 7), "{n}");
+    }
 
     // 金色：+4/+2。
     let mut g = game(5602);

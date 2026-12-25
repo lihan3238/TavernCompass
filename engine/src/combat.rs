@@ -145,13 +145,6 @@ impl Game {
             Some(c) => out.damage.min(c),
             None => out.damage,
         };
-        for (side, p) in [(0, Some(a)), (1, b)] {
-            if let Some(p) = p {
-                let st = &mut self.players[p].stats;
-                st.last_deity = out.stats[side].deity_wakes > 0;
-                st.last_returned_max = out.stats[side].returned_max as i32;
-            }
-        }
         let set_result = |p: &mut crate::state::Player, won: bool, lost: bool| {
             p.stats.won_last = won;
             p.stats.lost_last = lost;

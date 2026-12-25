@@ -300,7 +300,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG31_HERO_802p",
             Script {
                 on_attach: Some(|c, me| {
-                    let picks = c.g.rng.sample_indices(PROTOSS.len(), 2);
+                    let picks = c.g.rng.sample_indices(PROTOSS.len(), me.num(0) as usize);
                     let options = picks
                         .into_iter()
                         .map(|i| Item::Minion(c.new_minion(me.side, cid(PROTOSS[i]))))
@@ -318,7 +318,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     h.counter += 1;
-                    if h.counter >= 14 {
+                    if h.counter >= me.num(1) {
                         let got = std::mem::take(&mut h.memory);
                         for x in got {
                             c.give_card(me.side, x);
@@ -328,7 +328,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 listens: ev::BOUGHT,
                 // "At the start of the game, choose from 2 Protoss minions to get after you buy
                 // 14 cards. (14 left!)"
-                shown: Some(|c, sh| vec![2, 14, super::heroes::shown_left(c, sh, 14)]),
+                shown: Some(|c, sh| vec![sh.num(0), sh.num(1), super::heroes::shown_left(c, sh, sh.num(2))]),
                 flags: flag::PASSIVE,
                 ..E
             },
@@ -339,7 +339,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG31_HERO_802pt",
             Script {
                 rally: Some(|c, me, t| {
-                    let k = 2i32
+                    let k = me.num(0)
                         .saturating_mul(me.g())
                         .saturating_add(c.minion(me.eid).map_or(0, |m| m.counter));
                     for n in c.neighbors(t) {
@@ -356,7 +356,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 listens: ev::GOLD_SPENT,
                 // "Rally: Deal 2 damage to the target's neighbors. (Improves when you spend
                 // Gold!)"
-                shown: Some(|_, sh| vec![2i32.saturating_mul(sh.g()).saturating_add(sh.counter())]),
+                shown: Some(|_, sh| vec![sh.num(0).saturating_mul(sh.g()).saturating_add(sh.counter())]),
                 flags: flag::IMPROVES,
                 ..E
             },
@@ -365,8 +365,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG31_HERO_802pt1",
             Script {
-                avenge: Some((4, 4, |c, me| {
-                    let k = 7i32.saturating_mul(
+                avenge: Some(|c, me| {
+                    let k = me.num(1).saturating_mul(
                         me.g()
                             .saturating_add(c.minion(me.eid).map_or(0, |m| m.counter)),
                     );
@@ -375,11 +375,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let pos = c.pos_right_of(me.eid);
                     c.summon(me.side, pos, m);
                     c.counter_perm(me.side, me.eid, me.g());
-                })),
+                }),
                 // "Avenge (4): Summon a 7/7 Interceptor. Then improve this permanently."
                 shown: Some(|_, sh| {
-                    let k = 7i32.saturating_mul(sh.g().saturating_add(sh.counter()));
-                    vec![4, k, k]
+                    let k = sh.num(1).saturating_mul(sh.g().saturating_add(sh.counter()));
+                    vec![sh.num(0), k, k]
                 }),
                 flags: flag::IMPROVES,
                 ..E
@@ -411,9 +411,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if let Event::Attacks { side, attacker, .. } = e
                         && *side == me.side
                     {
-                        c.buff_perm(me.side, *attacker, 5 * me.g(), 0);
+                        c.buff_perm(me.side, *attacker, me.num(0) * me.g(), 0);
                         if *attacker != me.eid {
-                            c.buff_perm(me.side, me.eid, 5 * me.g(), 0);
+                            c.buff_perm(me.side, me.eid, me.num(0) * me.g(), 0);
                         }
                     }
                 }),
@@ -425,7 +425,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG31_HERO_802pt7",
             Script {
-                avenge: Some((4, 4, |c, me| {
+                avenge: Some(|c, me| {
                     // The other Protoss minions, not another Mothership.
                     let others: Vec<&str> = PROTOSS
                         .iter()
@@ -437,7 +437,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                             c.give_card(me.side, cid(p));
                         }
                     }
-                })),
+                }),
                 ..E
             },
         ),
@@ -542,7 +542,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if let Event::Killed { side, .. } = e
                         && *side == me.side
                     {
-                        c.buff_perm(me.side, me.eid, 3 * me.g(), 0);
+                        c.buff_perm(me.side, me.eid, me.num(0) * me.g(), 0);
                     }
                 }),
                 listens: ev::KILLED,
@@ -553,7 +553,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG31_HERO_811t7",
             Script {
-                avenge: Some((1, 1, |c, me| c.buff_perm(me.side, me.eid, me.g(), me.g()))),
+                avenge: Some(|c, me| c.buff_perm(me.side, me.eid, me.num(1) * me.g(), me.num(2) * me.g())),
                 ..E
             },
         ),
@@ -572,7 +572,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::CardPlayed { side, .. } if *side == me.side) {
                         for t in c.friendly(me.side) {
-                            c.buff(t, me.g(), me.g());
+                            c.buff(t, me.num(0) * me.g(), me.num(1) * me.g());
                         }
                     }
                 }),
@@ -617,49 +617,35 @@ fn next_pool(c: &mut Ctx, me: Me, next: &str) {
     c.set_hero_power(me.side, slot, cid(next));
 }
 
-/// Kerrigan's turn start: the unlock power gets cheaper; every Zerg on the board may morph
-/// (one choice per Zerg; `after_discover` morphs the eid on top of `values`).
+/// Kerrigan's turn start: the unlock power gets cheaper; from turn 2 on, every Zerg on the board may morph.
+/// The menu is the Zerg's own, and never has the form it is in (17 logged ones: 2 options while only the
+/// first Tier is unlocked). One option is of your current Zerg Tier (official 31.6 note).
 fn zerg_turn(c: &mut Ctx, me: Me) {
-    let later = c.g.turn > 1;
-    if let Some(h) = c.power_mut(me.side, me.card)
-        && later
-    {
+    if c.g.turn <= 1 {
+        return;
+    }
+    if let Some(h) = c.power_mut(me.side, me.card) {
         h.cost_mod -= 1;
     }
     let level = zerg_level(c, me.side).max(1);
-    let zergs: Vec<(EntityId, bool)> = c.boards[me.side]
-        .iter()
-        .filter(|m| is_zerg(m.card) && m.counter != -1)
-        .map(|m| (m.eid, m.golden))
-        .collect();
-    for (eid, golden) in zergs {
-        // 3 options: one from your current Zerg Tier (official 31.6 note), two others from
-        // everything unlocked (the count is an assumption).
-        let unlocked: Vec<&(&str, u8)> = ZERG.iter().filter(|z| z.1 <= level).collect();
-        let current: Vec<&(&str, u8)> = unlocked.iter().copied().filter(|z| z.1 == level).collect();
-        let mut picks: Vec<&(&str, u8)> = c.g.rng.pick(&current).copied().into_iter().collect();
-        let rest: Vec<&(&str, u8)> = unlocked
-            .iter()
-            .copied()
-            .filter(|z| !picks.iter().any(|p| p.0 == z.0))
-            .collect();
-        for i in c.g.rng.sample_indices(rest.len(), 3 - picks.len()) {
-            picks.push(rest[i]);
+    let zergs: Vec<(EntityId, CardId)> =
+        c.boards[me.side].iter().filter(|m| is_zerg(m.card) && m.counter != super::buddies_b::NO_MORPH).map(|m| (m.eid, m.card)).collect();
+    for (eid, form) in zergs {
+        let golden = db().normal_of(form) != form;
+        let mut others: Vec<(CardId, u8)> =
+            ZERG.iter().map(|z| (cid(z.0), z.1)).filter(|z| z.1 <= level && z.0 != db().normal_of(form)).collect();
+        c.g.rng.shuffle(&mut others);
+        if let Some(i) = others.iter().position(|z| z.1 == level) {
+            others.swap(0, i);
         }
-        let options: Vec<Item> = picks
+        let options = others
             .into_iter()
-            .map(|z| {
-                let card = if golden {
-                    db().golden_of(cid(z.0))
-                } else {
-                    cid(z.0)
-                };
-                Item::Minion(c.new_minion(me.side, card))
-            })
+            .take(3)
+            .map(|z| Item::Minion(c.new_minion(me.side, if golden { db().golden_of(z.0) } else { z.0 })))
             .collect();
-        if let Some(h) = c.power_mut(me.side, me.card) {
-            h.values.push(eid as i32);
+        if let Some(p) = c.player(me.side) {
+            p.discover_targets.push((form, eid));
         }
-        c.offer_discover(me.side, me.card, options);
+        c.offer_discover(me.side, form, options);
     }
 }

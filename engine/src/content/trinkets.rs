@@ -44,7 +44,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::Refreshed { side, .. } if *side == me.side) {
                         for t in c.tavern_minions(me.side) {
-                            c.buff_temp(t, 2, 2);
+                            c.buff_temp(t, me.num(0), me.num(1));
                         }
                     }
                 }),
@@ -85,7 +85,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG30_MagicItem_847",
             Script {
-                end_of_turn: Some(|c, me| c.add_max_gold(me.side, 1)),
+                end_of_turn: Some(|c, me| c.add_max_gold(me.side, me.num(0))),
                 ..E
             },
         ),
@@ -128,7 +128,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                             turns_left: 2,
                             script: me.card,
                             target: 0,
-                            a: 10,
+                            a: me.num(0),
                             b: 0,
                             if_won: false,
                         },
@@ -142,7 +142,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG30_MagicItem_998",
             Script {
-                on_attach: Some(|c, me| c.gain_gold(me.side, 3)),
+                on_attach: Some(|c, me| c.gain_gold(me.side, me.num(0))),
                 ..E
             },
         ),
@@ -151,7 +151,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG35_MagicItem_815",
             Script {
                 on_attach: Some(|c, me| {
-                    for t in 1..=3u8 {
+                    for t in [0, 1, 2].map(|k| me.num(k) as u8) {
                         for _ in 0..2 {
                             if let Some(card) = c.random_minion(|d| d.tier == t) {
                                 c.give_card(me.side, card);
@@ -168,7 +168,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_attach: Some(|c, me| {
                     for _ in 0..3 {
-                        if let Some(card) = c.random_minion(|d| d.tier == 4) {
+                        if let Some(card) = c.random_minion(|d| d.tier == (me.num(0) as u8)) {
                             c.give_card(me.side, card);
                         }
                     }
@@ -194,7 +194,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if let Event::Upgraded { side, tier: 6 } = e
                         && *side == me.side
                     {
-                        c.gain_gold(me.side, 14);
+                        c.gain_gold(me.side, me.num(1));
                     }
                 }),
                 listens: ev::UPGRADED,
@@ -253,7 +253,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG35_MagicItem_816t",
             Script {
                 on_attach: Some(|c, me| {
-                    c.gain_gold(me.side, 4);
+                    c.gain_gold(me.side, me.num(0));
                     let Some(p) = c.owner[me.side] else { return };
                     let cands: Vec<CardId> = c.board_home(me.side, |c| {
                         c.g.trinket_universe
@@ -280,10 +280,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_attach: Some(|c, me| {
                     for _ in 0..2 {
-                        let mut options = c.minion_options(me.side, 3, |d| d.tier == 6);
+                        let mut options = c.minion_options(me.side, 3, |d| d.tier == (me.num(0) as u8));
                         for o in options.iter_mut() {
                             if let Item::Minion(m) = o {
-                                m.set_base_stats(30, 30);
+                                m.set_base_stats(me.num(1), me.num(2));
                             }
                         }
                         c.offer_discover(me.side, me.card, options);
@@ -311,7 +311,7 @@ fn reinforced_shield(c: &mut Ctx, me: Me, e: &Event) {
     let Event::Summoned { side, eid } = e else {
         return;
     };
-    if *side != me.side || !c.combat || c.combat_data(me.side, me.card) >= 5 {
+    if *side != me.side || !c.combat || c.combat_data(me.side, me.card) >= me.num(0) {
         return;
     }
     // A minion that already has Divine Shield doesn't use a charge.

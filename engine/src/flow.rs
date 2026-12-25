@@ -9,7 +9,7 @@ use crate::engine::{Game, Phase};
 use crate::rng::Rng;
 use crate::script::{implemented, script};
 use crate::shared::Shared;
-use crate::state::{DeityState, Item, Minion, Pending, Player, Pool, Scouted};
+use crate::state::{DeityState, Item, Minion, Pending, Player, Pool, Rest, Scouted};
 use crate::types::{EntityId, Kw, PlayerId, Races};
 
 /// Lobby-level hero bans: a hero that is out of every lobby that has a minion type (the type is
@@ -343,14 +343,28 @@ impl Game {
         self.turn_alive = self.alive_count();
         self.decide_pairs();
         for p in 0..self.players.len() {
-            if self.players[p].alive {
+            if self.players[p].alive && !self.visit_first(p) {
                 self.start_turn_player(p);
                 self.flush_hand_queue(p);
             }
         }
     }
 
-    fn start_turn_player(&mut self, p: PlayerId) {
+    /// The Timewarped Tavern (off in 36.6.3): everyone visits on the two turns, Murozond and
+    /// Morchie on their own as well, before the turn starts.
+    fn visit_first(&mut self, p: PlayerId) -> bool {
+        let turn = self.turn;
+        let ours = crate::content::heroes::own_visit(&self.players[p], turn);
+        let everyone = self.cfg.timewarp_enabled && !self.cfg.experimental_mode;
+        let due = self.cfg.timewarp_turns.iter().position(|t| everyone && *t == turn).map(|i| i == 1);
+        let Some(major) = due.or(ours) else { return false };
+        self.players[p].ended_turn = false;
+        self.with_recruit(p, |ctx| crate::content::timewarp::open(ctx, 0, major));
+        self.players[p].turn_due = !self.players[p].pending.is_empty();
+        self.players[p].turn_due
+    }
+
+    pub(crate) fn start_turn_player(&mut self, p: PlayerId) {
         let cfg = &self.cfg;
         let turn = self.turn as i32;
         let base = (cfg.start_gold + cfg.gold_increment * (turn - 1)).min(cfg.gold_refill_cap);
@@ -376,7 +390,6 @@ impl Game {
         pl.stats.gold_spent_turn = 0;
         pl.stats.spells_cast_turn = 0;
         pl.stats.tavern_spells_cast_turn = 0;
-        pl.stats.cards_played_turn = 0;
         pl.stats.minions_played_turn = 0;
         pl.stats.spellcraft_cast_turn = 0;
         pl.stats.elementals_played_turn = 0;
@@ -406,6 +419,7 @@ impl Game {
         for h in pl.hand.iter_mut() {
             if let Item::Minion(m) = &mut h.item {
                 expire_temp(m, turn as u32);
+                m.activations = 0;
             }
             if !h.held {
                 h.locked = h.locked.saturating_sub(1);
@@ -460,7 +474,8 @@ impl Game {
         });
         // Turn start order: Gold and upgrade discount -> temporary effects expire -> Tavern ->
         // trinket offer -> trinkets, then Hero Powers -> minions left to right (each gives its
-        // Spellcraft spell as it comes up) -> scheduled -> hand -> triples.
+        // Spellcraft spell as it comes up) -> scheduled -> hand -> triples. Whatever asks for a choice
+        // holds up the ones after it.
         let pl = &self.players[p];
         let greater = if pl.greater_turn > 0 {
             pl.greater_turn
@@ -477,28 +492,16 @@ impl Game {
             self.players[p].greater_offered = true;
             self.offer_trinkets(p, CardKind::TrinketGreater);
         }
-        // The Timewarped Tavern system (off in 36.6.3): everyone visits on the two turns.
-        if self.cfg.timewarp_enabled && !self.cfg.experimental_mode {
-            let [minor, major] = self.cfg.timewarp_turns;
-            if turn == minor || turn == major {
-                self.with_recruit(p, |ctx| {
-                    crate::content::timewarp::open(ctx, 0, turn == major)
-                });
-            }
-        }
         self.with_recruit(p, |ctx| {
+            let open = ctx.choices_open(0);
             crate::content::release_ready_held(ctx, 0, 0);
             ctx.run_player_hook(0, |s| s.start_of_turn, "start of turn");
             crate::content::cube_turn_start(ctx, 0);
             crate::content::hero_start_of_turn(ctx, 0);
-            for eid in ctx.friendly(0) {
-                ctx.give_spellcraft(0, eid);
-                ctx.run_minion_hook(0, eid, |s| s.start_of_turn, 1, "start of turn");
+            let rest = Rest::TurnStart { eids: ctx.friendly(0) };
+            if !ctx.wait(0, open, rest.clone()) {
+                ctx.go_on(0, rest);
             }
-            crate::content::run_scheduled(ctx, 0);
-            crate::content::hand_start_of_turn(ctx, 0);
-            ctx.check_triples(0);
-            ctx.resolve_deaths();
         });
         if self.cfg.experimental_mode {
             self.with_recruit(p, |ctx| {
@@ -791,6 +794,8 @@ impl Game {
             guard += 1;
             if legal.is_empty() || guard > 256 {
                 self.players[p].pending.clear();
+                self.players[p].waiting.clear();
+                self.players[p].spend_due.clear();
                 break;
             }
             let i = legal[self.rng.below(legal.len())];
@@ -834,6 +839,9 @@ impl Game {
             return;
         }
         pl.pending.clear();
+        pl.waiting.clear();
+        pl.spend_due.clear();
+        pl.turn_due = false;
         pl.ended_turn = true;
         pl.chronum_balance = 0;
         pl.drop_temporary_cards();
@@ -1176,6 +1184,9 @@ impl Game {
                 }
             }
             pl.pending.clear();
+            pl.waiting.clear();
+            pl.spend_due.clear();
+            pl.turn_due = false;
             for (c, n) in returned {
                 self.pool.put(c, n);
             }
@@ -1196,6 +1207,7 @@ fn expire_temp(m: &mut Minion, turn: u32) {
         m.temp_dr.clear();
         m.temp_dr_until = 0;
     }
+    m.summon_dr.retain(|dr| dr.until == 0 || dr.until > turn);
     if m.temp_atk != 0 || m.temp_hp != 0 {
         m.atk = m.atk.saturating_sub(m.temp_atk).max(0);
         m.max_hp = m.max_hp.saturating_sub(m.temp_hp).max(1);

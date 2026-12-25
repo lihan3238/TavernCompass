@@ -77,7 +77,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG28_571",
             Script {
-                spell: Some(|c, me, _| c.gain_gold(me.side, 1)),
+                spell: Some(|c, me, _| c.gain_gold(me.side, me.num(0))),
                 flags: flag::HEALTH_COST,
                 ..E
             },
@@ -93,10 +93,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG28_520",
             Script {
                 // "Give a minion +1/+2 and Taunt. If it already has Taunt, remove it."
-                shown: Some(|c, sh| shown_spell_stats(c, sh, 1, 2)),
+                shown: Some(|c, sh| shown_spell_stats(c, sh, sh.num(0), sh.num(1))),
                 ..target_spell(ANY, |c, me, t| {
                     let taunt = c.find_any(t).is_some_and(|m| m.has(Kw::TAUNT));
-                    spell_buff(c, me, t, 1, 2);
+                    spell_buff(c, me, t, me.num(0), me.num(1));
                     if taunt {
                         if let Some(m) = c.find_any_mut(t) {
                             m.remove(Kw::TAUNT);
@@ -125,7 +125,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 }
             }),
         ),
-        ("BG28_521t", plain(|c, me, _| c.gain_gold(me.side, 1))),
+        ("BG28_521t", plain(|c, me, _| c.gain_gold(me.side, me.num(0)))),
         // Robust Evolution: transform a minion into a random minion of a higher Tier; it keeps
         // its stats.
         (
@@ -188,7 +188,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let (a, h) = c
                         .player_ref(sh.side)
                         .map_or((0, 0), |p| (p.stats.beetle_atk, p.stats.beetle_hp));
-                    vec![2 + a, 2 + h, 2]
+                    vec![sh.num(0) + a, sh.num(1) + h, sh.num(2)]
                 }),
                 ..E
             },
@@ -201,7 +201,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "Choose a minion. Give all minions that share a type with it +2/+2." The
                 // client offers only minions with a type (a typeless Balinda is never a
                 // target).
-                shown: Some(|c, sh| shown_spell_stats(c, sh, 2, 2)),
+                shown: Some(|c, sh| shown_spell_stats(c, sh, sh.num(0), sh.num(1))),
                 ..target_spell(TargetSpec::AnyTyped, |c, me, t| {
                     // Every type it has: aimed at an Amalgam, every minion with a type shares one
                     // with it (Gatekeeper Amalgam; it was narrowed to one random type like "its
@@ -226,7 +226,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         );
                     }
                     for x in all {
-                        spell_buff(c, me, x, 2, 2);
+                        spell_buff(c, me, x, me.num(0), me.num(1));
                     }
                 })
             },
@@ -272,35 +272,35 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 // "Choose a minion. Give minions of its type in the Tavern +3/+3 this game."
                 // Only minions with a type can be chosen (client targets, as Natural Blessing).
-                shown: Some(|c, sh| shown_spell_stats(c, sh, 3, 3)),
+                shown: Some(|c, sh| shown_spell_stats(c, sh, sh.num(0), sh.num(1))),
                 ..target_spell(TargetSpec::AnyTyped, |c, me, t| {
                     let r = races_of(c, t);
                     if r.is_none() {
                         return;
                     }
                     // With the Tavern-spell extra.
-                    let (ea, eh) = c.spell_extra(me.side);
+                    let (ea, eh) = c.spell_stats_extra(me);
                     if let Some(p) = c.player(me.side) {
                         p.stats
                             .tavern_race
-                            .push((r.0, ea.saturating_add(3), eh.saturating_add(3)));
+                            .push((r.0, ea.saturating_add(me.num(0)), eh.saturating_add(me.num(1))));
                     }
-                    c.buff_tavern(me.side, ea.saturating_add(3), eh.saturating_add(3), r);
+                    c.buff_tavern(me.side, ea.saturating_add(me.num(0)), eh.saturating_add(me.num(1)), r);
                 })
             },
         ),
         // Weapons Forge: get 3 Pointy Arrows.
         (
             "BG36_884",
-            plain(|c, me, _| give_n(c, me.side, "EBG_Spell_014", 3)),
+            plain(|c, me, _| give_n(c, me.side, "EBG_Spell_014", me.num(0) as usize)),
         ),
         // Pointy Arrow: give a minion +4 Attack.
         (
             "EBG_Spell_014",
             Script {
                 // "Give a minion +4 Attack."
-                shown: Some(|c, sh| vec![c.spell_extra(sh.side).0.saturating_add(4)]),
-                ..target_spell(ANY, |c, me, t| spell_buff(c, me, t, 4, 0))
+                shown: Some(|c, sh| vec![c.spell_extra(sh.side).0.saturating_add(sh.num(0))]),
+                ..target_spell(ANY, |c, me, t| spell_buff(c, me, t, me.num(0), 0))
             },
         ),
         // Upper Hand: Start of Combat: set a random enemy minion's Health to 1. One at a time: cast
@@ -317,8 +317,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 if let Some(&t) = c.g.rng.pick(&foes)
                     && let Some(m) = c.minion_mut(t)
                 {
-                    m.hp = 1;
-                    m.max_hp = 1;
+                    m.hp = me.num(0);
+                    m.max_hp = me.num(0);
                 }
             })),
         ),
@@ -347,18 +347,18 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 choose_one: true,
                 spell: Some(|c, me, t| {
                     if me.opt_a() && t != 0 {
-                        spell_buff(c, me, t, 6, 6);
-                        spell_buff(c, me, t, 6, 6);
+                        spell_buff(c, me, t, me.num(0), me.num(1));
+                        spell_buff(c, me, t, me.num(0), me.num(1));
                     }
                     if me.opt_b() {
                         for x in c.friendly(me.side) {
-                            spell_buff(c, me, x, 2, 2);
+                            spell_buff(c, me, x, me.num(2), me.num(3));
                         }
                     }
                 }),
                 spell_target: ANY,
                 // "Choose One - Give a minion +6/+6 twice; or Give your minions +2/+2."
-                shown: Some(|c, sh| super::spells::shown_spell_pairs(c, sh, &[(6, 6), (2, 2)])),
+                shown: Some(|c, sh| super::spells::shown_spell_pairs(c, sh, &[(sh.num(0), sh.num(1)), (sh.num(2), sh.num(3))])),
                 ..E
             },
         ),
@@ -438,12 +438,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG34_272",
             Script {
                 // "Give your minions +3/+3. Repeat for each different friendly minion type."
-                shown: Some(|c, sh| shown_spell_stats(c, sh, 3, 3)),
+                shown: Some(|c, sh| shown_spell_stats(c, sh, sh.num(0), sh.num(1))),
                 ..plain(|c, me, _| {
                     let n = 1 + distinct_type_count(c, me.side);
                     for _ in 0..n {
                         for x in c.friendly(me.side) {
-                            spell_buff(c, me, x, 3, 3);
+                            spell_buff(c, me, x, me.num(0), me.num(1));
                         }
                     }
                 })

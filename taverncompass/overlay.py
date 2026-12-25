@@ -462,12 +462,12 @@ class Overlay:
             return
         lab.after(220, lambda: self._blink(lab, chip, left - 1, token))
 
-    def _tabs(self, tabs, per_row: int, compact: bool = False):
-        shows = (tuple((c.text, c.style, c.action) for c in tabs or ()), per_row, compact)
+    def _tabs(self, tabs, compact: bool = False):
+        shows = (tuple((c.text, c.style, c.action) for c in tabs or ()), compact)
         if shows == self._tab_sig:
             return
         same_shape = self._tab_sig is not None and (len(self._tab_sig[0]), *self._tab_sig[1:]) == \
-            (len(shows[0]), per_row, compact)
+            (len(shows[0]), compact)
         self._tab_sig = shows
         if not same_shape:  # another set of tabs: made anew; the same set restyled in place
             for w in self.tabbar.winfo_children():
@@ -481,7 +481,7 @@ class Overlay:
                 lab = labels[i]
             else:
                 lab = tk.Label(self.tabbar, padx=6, pady=1)
-                lab.grid(row=i // per_row, column=i % per_row, sticky="we", padx=(0, 4), pady=(0, 4))
+                lab.grid(row=0, column=i, sticky="we", padx=(0, 4), pady=(0, 4))
                 self._bind(lab, cell.action)
             lab.configure(text=cell.text, bg=CHIP_BG.get(cell.style, CHIP_BG[""]), fg=COLORS.get(cell.style, COLORS[""]),
                           font=(self.small_bold if cell.style == "gold" else self.small) if compact
@@ -554,7 +554,7 @@ class Overlay:
         self._panel = panel
         self._now_seen = set()  # chips drawn this time; the ones not drawn last time blink
         self.header.configure(text=panel.title)
-        self._tabs(panel.tabs, panel.tabs_per_row, panel.compact)
+        self._tabs(panel.tabs, panel.compact)
         self._used = set()
         width = self._columns = max([len(panel.header)] + [len(r) for r in panel.rows] + [1])
         r = 0

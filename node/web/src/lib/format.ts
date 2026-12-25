@@ -1,4 +1,4 @@
-// Numbers as the pages print them: short, no hedging words (AGENTS.md, 界面原则).
+// Numbers as the pages print them: short, no hedging words (docs/overlay.md, 界面).
 
 export const pct = (x: number | null | undefined, digits = 0): string =>
 	x == null ? '—' : `${(x * 100).toFixed(digits)}%`;

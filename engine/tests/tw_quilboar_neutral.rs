@@ -415,9 +415,9 @@ fn lucky_egg_hatches_in_two_turns() {
     assert!(g.players[0].pending.is_empty());
     assert_eq!(g.players[0].board[0].counter, 1);
     end_turn_all(&mut g);
-    // Both Eggs offer three Golden Tier 7 minions.
-    assert_eq!(g.players[0].pending.len(), 2);
+    // Both Eggs offer three Golden Tier 7 minions, the second once the first has been picked.
     for (i, egg) in eggs.iter().enumerate() {
+        assert_eq!(g.players[0].pending.len(), 1);
         let Some(Pending::Discover { options, .. }) = g.players[0].pending.last() else {
             panic!("expected a choice")
         };

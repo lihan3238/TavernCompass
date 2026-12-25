@@ -327,7 +327,7 @@ class AbsentTribeTest(unittest.TestCase):
         self.assertIn("龙  1/2", text)
         self.assertIn("可能没有 ⑤骄傲的私掠者 |  ⑥空军上将罗杰斯", text)
         self.assertNotIn("缺 ⑤骄傲的私掠者", text)
-        g.declared_races.update(lobby[3:])  # the player clicked the other two in: now it is sure
+        g.confirmed_races.update(lobby[3:])  # read from the game's memory: now it is sure
         self.assertIn("本局没有 ⑤骄傲的私掠者", block(g, ms).text())
         self.assertEqual(marks(g, ms), [(0, 1, "核心")])  # for sale after all: worth buying
         everything = self.book.matches(lobby, [], limit=None)  # tribes not known: nothing ruled out

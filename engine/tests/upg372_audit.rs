@@ -5,7 +5,7 @@
 //!    缺失时退回 `BG37_*`/`BGFYM_*` 前缀口径）都必须有脚本（`script::implemented`，
 //!    纯数据卡以 `E` 注册也算），否则必须在显式 `KNOWN_GAPS` 白名单里且写明原因。
 //! 2) 带 `shown` 钩子的新卡：初始状态 shown 序列必须与卡面英文文本里的数字序列一致
-//!    （普通与金色分别比）；同时报告与中文文本/`script_data` 的不一致，供人工核查。
+//!    （普通与金色分别比）；同时报告与中文文本的不一致，供人工核查。
 //!
 //! 只做自动化能可靠判断的部分：不猜 `{0}` 占位语义（p2_372 数据文本是已展开的数字）。
 //!
@@ -306,9 +306,8 @@ fn new_card_shown_numbers_match_printed_text() {
             let printed = text_numbers(text);
             if shown != printed {
                 mismatches.push(format!(
-                    "{} shown={shown:?} text={printed:?} script_data={:?} | {}",
+                    "{} shown={shown:?} text={printed:?} | {}",
                     db().get(card).id,
-                    db().get(card).script_data,
                     text
                 ));
             }

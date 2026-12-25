@@ -21,7 +21,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 battlecry: Some(|c, me, _| {
                     let tier = c.tier(me.side);
                     for _ in 0..me.g() {
-                        if let Some(s) = c.random_spell(|d| d.cost == 2 && d.tier <= tier) {
+                        if let Some(s) = c.random_spell(|d| d.cost == me.num(0) && d.tier <= tier) {
                             c.give_card(me.side, s);
                         }
                     }
@@ -35,7 +35,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 battlecry: Some(|c, me, _| {
                     if let Some(p) = c.player(me.side) {
-                        p.stats.spell_hp = p.stats.spell_hp.saturating_add(me.g());
+                        p.stats.spell_hp = p.stats.spell_hp.saturating_add(me.num(0) * me.g());
                     }
                 }),
                 ..E
@@ -45,7 +45,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_636t",
             Script {
-                battlecry: Some(|c, me, _| other_dragons(c, me, 1, 3)),
+                battlecry: Some(|c, me, _| other_dragons(c, me, me.num(0), me.num(1))),
                 ..E
             },
         ),
@@ -53,7 +53,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_637t",
             Script {
-                battlecry: Some(|c, me, _| other_dragons(c, me, 3, 1)),
+                battlecry: Some(|c, me, _| other_dragons(c, me, me.num(0), me.num(1))),
                 ..E
             },
         ),
@@ -73,7 +73,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_240",
             Script {
-                activate: Some((2, TargetSpec::None, |c, me, _| chroma(c, me))),
+                activate: Some((TargetSpec::None, |c, me, _| chroma(c, me))),
                 ..E
             },
         ),
@@ -81,7 +81,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_632",
             Script {
-                avenge: Some((3, 3, chroma)),
+                avenge: Some(chroma),
                 ..E
             },
         ),
@@ -115,20 +115,20 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG35_MagicItem_840t",
             Script {
-                on_attach: Some(|c, me| give_random_of(c, me.side, &CHROMADRAKES, 2)),
+                on_attach: Some(|c, me| give_random_of(c, me.side, &CHROMADRAKES, me.num(0))),
                 on_event: Some(|c, me, e| {
                     if let Event::Played { side, played, .. } = e
                         && *side == me.side
                         && played.battlecry
-                        && c.tick_counter(me.side, me.card, 7)
+                        && c.tick_counter(me.side, me.card, me.num(1))
                     {
-                        give_random_of(c, me.side, &CHROMADRAKES, 2);
+                        give_random_of(c, me.side, &CHROMADRAKES, me.num(0));
                     }
                 }),
                 listens: ev::PLAYED,
                 // "Get 2 random Chromadrakes. After you play 7 Battlecry minions, repeat this.
                 // (7 left!)"
-                shown: Some(|c, sh| vec![2, 7, (7 - c.card_data(sh.side, sh.card)).max(0)]),
+                shown: Some(|c, sh| vec![sh.num(0), sh.num(1), (sh.num(2) - c.card_data(sh.side, sh.card)).max(0)]),
                 ..E
             },
         ),
@@ -145,14 +145,14 @@ pub fn scripts_p1() -> Vec<(&'static str, Script)> {
                 on_stats: Some(|c, me, _| {
                     if let Some(m) = c.minion_mut(me.eid)
                         && m.counter == 0
-                        && m.atk >= 6
+                        && m.atk >= me.num(0)
                     {
                         m.counter = 1;
                         c.give_kw(me.eid, Kw::DIVINE_SHIELD);
                     }
                 }),
                 on_create: Some(|m| {
-                    if m.atk >= 6 {
+                    if m.atk >= db().num(m.card, 0) {
                         m.counter = 1;
                         m.give(Kw::DIVINE_SHIELD);
                     }
@@ -173,7 +173,7 @@ pub fn scripts_p1() -> Vec<(&'static str, Script)> {
                         && *attacker != me.eid
                         && c.minion(*attacker).is_some_and(|m| m.is(Races::DRAGON))
                     {
-                        c.buff(*attacker, 3 * me.g(), me.g());
+                        c.buff(*attacker, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 listens: ev::ATTACKS,
@@ -186,7 +186,7 @@ pub fn scripts_p1() -> Vec<(&'static str, Script)> {
             Script {
                 rally: Some(|c, me, _| {
                     if let Some(p) = c.player(me.side) {
-                        p.stats.spell_hp = p.stats.spell_hp.saturating_add(me.g());
+                        p.stats.spell_hp = p.stats.spell_hp.saturating_add(me.num(0) * me.g());
                     }
                 }),
                 ..E
@@ -219,8 +219,8 @@ pub fn scripts_p1() -> Vec<(&'static str, Script)> {
             Script {
                 end_of_turn: Some(|c, me| {
                     if let Some(p) = c.player(me.side) {
-                        p.stats.spell_atk = p.stats.spell_atk.saturating_add(me.g());
-                        p.stats.spell_hp = p.stats.spell_hp.saturating_add(me.g());
+                        p.stats.spell_atk = p.stats.spell_atk.saturating_add(me.num(0) * me.g());
+                        p.stats.spell_hp = p.stats.spell_hp.saturating_add(me.num(1) * me.g());
                     }
                 }),
                 ..E
@@ -236,7 +236,7 @@ pub fn scripts_p1() -> Vec<(&'static str, Script)> {
                         .g()
                         .saturating_add(c.minion(me.eid).map_or(0, |m| m.counter));
                     for t in c.friendly(me.side) {
-                        c.buff(t, k.saturating_mul(4), k.saturating_mul(3));
+                        c.buff(t, k.saturating_mul(me.num(0)), k.saturating_mul(me.num(1)));
                     }
                 }),
                 on_event: Some(|c, me, e| {
@@ -250,7 +250,7 @@ pub fn scripts_p1() -> Vec<(&'static str, Script)> {
                 // friendly minion loses Divine Shield!)"
                 shown: Some(|_, sh| {
                     let k = sh.g().saturating_add(sh.counter());
-                    vec![k.saturating_mul(4), k.saturating_mul(3)]
+                    vec![k.saturating_mul(sh.num(0)), k.saturating_mul(sh.num(1))]
                 }),
                 ..E
             },
@@ -274,18 +274,18 @@ pub fn scripts_p1() -> Vec<(&'static str, Script)> {
             Script {
                 spell: Some(|c, me, _| {
                     for t in c.friendly(me.side) {
-                        spell_buff(c, me, t, 3, 2);
+                        spell_buff(c, me, t, me.num(0), me.num(1));
                     }
                     for t in c.friendly_where(me.side, |m| m.is(Races::DRAGON)) {
-                        spell_buff(c, me, t, 3, 2);
+                        spell_buff(c, me, t, me.num(0), me.num(1));
                     }
                     for t in c.friendly_where(me.side, |m| m.has(Kw::DIVINE_SHIELD)) {
-                        spell_buff(c, me, t, 3, 2);
+                        spell_buff(c, me, t, me.num(0), me.num(1));
                     }
                 }),
                 // "Give your minions +3/+2. Repeat for your Dragons. Repeat for your minions
                 // with Divine Shield."
-                shown: Some(|c, sh| shown_spell_stats(c, sh, 3, 2)),
+                shown: Some(|c, sh| shown_spell_stats(c, sh, sh.num(0), sh.num(1))),
                 ..E
             },
         ),

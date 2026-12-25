@@ -1,15 +1,5 @@
-//! 37.2.0 Timewarped 池脚本 D（`upg372_tw4`）：剩余 6 张 Timewarped 酒馆法术。
-//!
-//! 名单来源：`upg372_pool_guard` 的 `missing timewarp` 减去 `upg372_tw`（70 随从）、
-//! `upg372_tw2`（旧缺口）、`upg372_tw3`（23 张）后剩下的：
-//! `BG37_Giant_880/882/885/886/887/889`。数据真值：`data/p2_372/cards_372.json`
-//! （Timewarped 法术没有金色形态，`_G` 不存在）。
-//!
-//! `BG37_Giant_887` Wisdomball："Your Refreshes this turn will occasionally be helpful"
-//! 走 engine 的 helpful 系统入口 `content::helpful::arm_helpful_turn`（本回合按 50%/刷新
-//! 命中，官方未给概率，沿用 Wondrous 的 50% 口径）。
+//! 37.2: Timewarped spells (they have no golden form).
 
-#![allow(unused_imports)]
 
 use super::*;
 
@@ -21,14 +11,7 @@ use super::*;
 /// +1/回合口径（Timewarped Sr. Scout 的 Tier 也是 +1/回合），并在测试里锁定
 /// turn 1 = 2、turn 3 = 4。
 fn piggy_bank_gold(c: &Ctx, card: CardId) -> i32 {
-    let base = db()
-        .get(card)
-        .script_data
-        .first()
-        .copied()
-        .unwrap_or(0)
-        .max(0);
-    base.saturating_add(c.g.turn.max(1) as i32 - 1)
+    db().num(card, 0).saturating_add(c.g.turn.max(1) as i32 - 1)
 }
 
 fn piggy_bank(c: &mut Ctx, me: Me, _t: EntityId) {
@@ -65,7 +48,7 @@ fn telescope(c: &mut Ctx, me: Me, _t: EntityId) {
 /// "Discover two Tier 6 minions with Dark Gifts."（Fuel）
 fn fuel(c: &mut Ctx, me: Me, _t: EntityId) {
     for _ in 0..2 {
-        super::heroes_special::discover_with_gift(c, me.side, me.card, 6, 6);
+        super::heroes_special::discover_with_gift(c, me.side, me.card, me.num(0) as u8, me.num(0) as u8);
     }
 }
 

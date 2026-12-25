@@ -2,7 +2,7 @@
 """How games go when the advice is followed: for each kept real game, how often what the player did is
 what the network would do first (at up to 40 of its decisions from turn 3 on), and the place.
 
-  python3 tools/followed.py NETWORK.safetensors [LOG.log.gz ...]    (all kept games without logs)
+  python3 tools/followed.py NETWORK.safetensors [LOG ...]    (all the real games there are, without logs)
 
 The simulated games only say how the network does among the arena's opponents; this is what it is for.
 Needs sim/ built (cargo build --release). About a minute for 60 games."""
@@ -15,8 +15,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
-import enginecheck  # noqa: E402
+sys.path[:0] = [str(ROOT), str(ROOT / "ai")]
+from tcai import games as kept  # noqa: E402
 from taverncompass import trace  # noqa: E402
 from taverncompass.sim import Simulator  # noqa: E402
 
@@ -41,7 +41,7 @@ def agreement(sim: Simulator, net: str, t: dict) -> tuple[int, int]:
 
 def main() -> None:
     net, logs = str(Path(sys.argv[1]).resolve()), [Path(x) for x in sys.argv[2:]]
-    games = [(p, t) for p in logs or sorted((enginecheck.HOME / "games").rglob("*.log.gz")) for _, t in enginecheck.games(p) if t["place"]]
+    games = [(g.path, g.trace) for g in kept.load(logs or None) if g.trace["place"]]
     sims = [Simulator(ROOT / "sim/target/release/bgsim") for _ in range(WORKERS)]
     with ThreadPoolExecutor(WORKERS) as ex:
         parts = list(ex.map(lambda k: [(p, t["place"], *agreement(sims[k], net, t)) for p, t in games[k::WORKERS]], range(WORKERS)))

@@ -1,0 +1,4 @@
+# What cargo runs (tests, examples) uses the version of the rules the tests were written for: they hold its
+# numbers. HSBG_RULES= cargo run ... for the newest (engine/src/cards.rs `db`).
+[env]
+HSBG_RULES = "tested"

@@ -790,8 +790,8 @@ fn cage_gnawer_avenge_casts_goldrinns_blessing() {
     let mut g = game(261);
     set_board(&mut g, 0, &["BG37_Giant_303"]);
     let eid = g.players[0].board[0].eid;
-    let (n, _, f) = script(cid("BG37_Giant_303")).unwrap().avenge.unwrap();
-    assert_eq!(n, 3);
+    let f = script(cid("BG37_Giant_303")).unwrap().avenge.unwrap();
+    assert_eq!(db().avenge(cid("BG37_Giant_303")), 3);
     let before = g.players[0].stats.spells_cast;
     g.with_recruit(0, |c| f(c, me_for(c, 0, eid)));
     assert_eq!(g.players[0].stats.spells_cast, before + 1);
@@ -1304,6 +1304,38 @@ fn graverobber_gains_a_summon_deathrattle_until_next_turn() {
     assert_eq!((dr.atk, dr.hp), (target.atk, target.hp));
     assert_eq!(dr.kw, target.kw);
     assert!(dr.until > g.turn, "until next turn");
+    end_turn_all(&mut g);
+    assert!(g.players[0].board[0].summon_dr.is_empty(), "gone at the next turn");
+}
+
+#[test]
+fn seer_makes_two_tavern_spells_a_turn_cheaper_while_it_is_there() {
+    let mut g = game(298);
+    let spell = cid("BG28_810");
+    let full = db().get(spell).cost;
+    let cheap = (full - 2).max(0);
+    let sell_spells = |g: &mut Game| {
+        g.players[0].gold = 20;
+        g.players[0].hand.clear();
+        g.players[0].shop = (0..3).map(|_| ShopSlot::new(g.with_recruit(0, |c| c.g.alloc_eid()), Item::spell(spell))).collect();
+    };
+    for (id, uses) in [("BG34_Giant_008", 2), ("BG34_Giant_008_G", 4)] {
+        set_board(&mut g, 0, &[id]);
+        assert_eq!((g.players[0].board[0].counter, g.spell_price(0, spell)), (uses, cheap));
+    }
+    set_board(&mut g, 0, &["BG34_Giant_008"]);
+    sell_spells(&mut g);
+    for left in [1, 0] {
+        g.apply(0, Action::Buy(0)).unwrap();
+        assert_eq!(g.players[0].board[0].counter, left);
+    }
+    assert_eq!(g.spell_price(0, spell), full, "two a turn");
+    end_turn_all(&mut g);
+    assert_eq!(g.spell_price(0, spell), cheap, "two more on the next turn");
+    g.apply(0, Action::Sell(0)).unwrap();
+    assert_eq!(g.spell_price(0, spell), full, "gone with the minion");
+    end_turn_all(&mut g);
+    assert_eq!(g.spell_price(0, spell), full);
 }
 
 #[test]

@@ -20,7 +20,7 @@ import torch
 import torch.nn.functional as F
 
 import tcarena
-from .lobbies import arenas, bend_of, book_of, real_boards
+from .lobbies import HUMAN, arenas, bend_of, book_of, real_boards
 from .model import Net, net_of
 from .play import Rows, Turns, compiled, finite, player
 
@@ -29,7 +29,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
     ap.add_argument("--init", required=True)
-    ap.add_argument("--human", default=str(Path.home() / ".local/share/taverncompass/human"))
+    ap.add_argument("--human", default=str(HUMAN))
     ap.add_argument("--guides", default="../guides")
     ap.add_argument("--text", default="runs/cardtext.npy")
     ap.add_argument("--start", default="", help="weights of the new size to start from (else none)")

@@ -208,8 +208,9 @@ fn raptor_triggers_played_deathrattle_and_rally_minions() {
 }
 
 #[test]
-fn tidecaller_discovers_a_spell_and_a_murloc_teaches_it() {
-    // "Activate (2): Discover a Tavern spell and get a 1/1 Murloc to teach that spell."
+fn mycologist_gives_the_spell_and_a_murloc_that_knows_it() {
+    // "Activate (2): Discover a Tavern spell and get a 1/1 Murloc to teach that spell." Both come to the hand,
+    // the spell first, once it is picked (24 of 24 logged picks).
     for (card, n) in [("BG37_Giant_805", 1), ("BG37_Giant_805_G", 2)] {
         let mut g = game(37_407);
         g.players[0].gold = 20;
@@ -222,7 +223,11 @@ fn tidecaller_discovers_a_spell_and_a_murloc_teaches_it() {
                 matches!(g.players[0].pending.last(), Some(Pending::Discover { .. })),
                 "{card}: a Discover is open"
             );
+            let had = g.players[0].hand.len();
             g.apply(0, Action::Choose(0)).unwrap();
+            let new: Vec<_> = g.players[0].hand[had..].iter().map(|h| &h.item).collect();
+            assert!(!new[0].card().eq(&cid(APPRENTICE)));
+            assert_eq!(new[1].as_minion().map(|m| m.counter), Some(new[0].card().0 as i32 + 1), "{card}: taught it");
         }
         let murlocs: Vec<_> = g.players[0]
             .hand
@@ -233,12 +238,7 @@ fn tidecaller_discovers_a_spell_and_a_murloc_teaches_it() {
         assert_eq!(murlocs.len(), n, "{card}: 1/1 Murlocs");
         for m in murlocs {
             assert_eq!((m.atk, m.max_hp), (1, 1), "{card}: 1/1");
-            assert!(m.counter > 0, "{card}: taught a spell");
         }
-        assert!(
-            g.players[0].hand.iter().all(|h| h.item.as_minion().is_some()),
-            "{card}: the Discovered spell is consumed (never in hand)"
-        );
     }
 }
 

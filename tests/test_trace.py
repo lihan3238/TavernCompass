@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sys
 import unittest
@@ -48,25 +49,47 @@ class TraceTest(unittest.TestCase):
                                                                        for o in s["opponents"]])) for s in snaps]
             self.assertEqual(got, want)
 
+    def test_what_opened_a_choice(self):
+        """A choice says which action opened it, or that the turn's start did."""
+        for _, t in self.rec.traces:
+            for was, d, now in zip(trace.states(t), t["decisions"], trace.states(t)[1:]):
+                choice = now.get("choice")
+                if choice and choice["kind"] == "discover" and was["turn"] == now["turn"] and d["a"]["k"] in ("play", "sell"):
+                    self.assertEqual(choice["by"]["k"], d["a"]["k"])
+
+    def test_output_and_version(self):
+        """What the recorder makes of the fixtures, by version of the format: overlays make the traces of the logs they
+        keep anew only when `trace.VERSION` goes up. Changed on purpose: raise it and put the new digest."""
+        out = [trace.from_log(f) for f in sorted(TWO_GAMES.parent.glob("*.gz"))]
+        digest = hashlib.sha256(json.dumps(out, sort_keys=True).encode()).hexdigest()[:16]
+        self.assertEqual((trace.VERSION, digest), (18, "aa469d5c3ce90e66"))
+
+    def test_actions_the_game_refused(self):
+        """Nothing at all changed: the card was let go. A minion moved to where it was, or a turn ended, is none."""
+        ds = [{"s": s, "a": {"k": k}} for s, k in (({"gold": 3}, "play"), ({}, "move"), ({}, "end"), ({}, "buy"), ({"gold": 0}, "end"))]
+        self.assertEqual(trace.void({"decisions": ds}), {0})
+
     @unittest.skipUnless(BGSIM.exists(), "bgsim not built (cd sim && cargo build --release)")
     def test_replayed_in_the_engine(self):
         """Most decisions map to legal engine actions that end where the log does; the samples
         line up."""
         sys.path.insert(0, str(ROOT / "ai"))
         try:
-            from tcai import human
+            from tcai import games, human
         except ImportError:
             self.skipTest("numpy (ai/) not installed")
         sim = Simulator(BGSIM)
         try:
-            a, tally = human.build(TWO_GAMES, sim)
+            made = [human.build(games.Game(lobby, None, t, TWO_GAMES), sim) for lobby, t in self.rec.traces]
         finally:
             sim.close()
+        tally = sum((c for _, c in made), Counter())
         kept = tally["kept, checked"] + tally["kept, not checkable"]
         dropped = sum(n for k, n in tally.items() if k.startswith("drop: "))
         self.assertGreater(kept / (kept + dropped), 0.85, tally)
         self.assertGreater(tally["kept, checked"], kept / 2)
-        n = len(a["action"])
-        self.assertEqual([len(a[k]) for k in ("floats", "cards", "masks", "place", "turn", "damage", "game")], [n] * 7)
-        self.assertTrue(a["masks"][range(n), a["action"]].all())
-        self.assertEqual(sorted(set(a["place"].tolist())), [1, 8])
+        for a, _ in made:
+            n = len(a["action"])
+            self.assertEqual([len(a[k]) for k in ("floats", "cards", "masks", "turn", "damage")], [n] * 5)
+            self.assertTrue(a["masks"][range(n), a["action"]].all())
+        self.assertEqual([a["place"] for a, _ in made], [8, 1])

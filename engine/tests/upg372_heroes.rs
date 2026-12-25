@@ -17,6 +17,7 @@ fn game(seed: u64) -> Game {
             g.apply(p, Action::Choose(0)).unwrap();
         }
     }
+    (0..g.players.len()).for_each(|p| g.leave_visit(p)); // Eternus's
     for p in 0..g.players.len() {
         let pl = &mut g.players[p];
         pl.hero = Some(cid("TB_BaconShop_HERO_34"));
@@ -72,9 +73,9 @@ fn strategic_edge_discovers_a_tier_1_minion() {
 
 #[test]
 fn dawn_of_the_infinite_is_registered_by_sys() {
-    // 数据：技能存在且 45 Gold 参数在 script_data。
+    // 数据：技能存在，卡面写着 45 Gold。
     let d = db().get(cid("BG37_HERO_301p"));
-    assert_eq!(d.script_data, vec![45, 0, 45, 1, 0, 0]);
+    assert_eq!(d.nums, [45, 45]);
     // 技能由 upg372_sys 注册（本文件不重复注册）。
     assert!(script(cid("BG37_HERO_301p")).is_some());
 }

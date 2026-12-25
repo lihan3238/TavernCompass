@@ -24,8 +24,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_sell: Some(|c, me| {
                     if let Some(p) = c.player(me.side) {
-                        p.stats.spell_atk = p.stats.spell_atk.saturating_add(me.g());
-                        p.stats.spell_hp = p.stats.spell_hp.saturating_add(me.g());
+                        p.stats.spell_atk = p.stats.spell_atk.saturating_add(me.num(0) * me.g());
+                        p.stats.spell_hp = p.stats.spell_hp.saturating_add(me.num(1) * me.g());
                     }
                 }),
                 ..E
@@ -47,13 +47,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 spell: Some(|c, me, t| {
                     for _ in 0..1 + distinct_bonus_keywords(c, me.side) {
-                        spell_buff(c, me, t, 1, 1);
+                        spell_buff(c, me, t, me.num(0), me.num(1));
                     }
                 }),
                 spell_target: TargetSpec::Friendly,
                 // "Give a minion +1/+1. Repeat for each different Bonus Keyword in your
                 // warband."
-                shown: Some(|c, sh| shown_spell_stats(c, sh, 1, 1)),
+                shown: Some(|c, sh| shown_spell_stats(c, sh, sh.num(0), sh.num(1))),
                 ..E
             },
         ),
@@ -63,9 +63,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_700",
             Script {
-                activate: Some((1, TargetSpec::AnyRaceOther(Races::MURLOC), |c, me, t| {
+                activate: Some((TargetSpec::AnyRaceOther(Races::MURLOC), |c, me, t| {
                     if t != 0 {
-                        c.buff(t, 7 * me.g(), 7 * me.g());
+                        c.buff(t, me.num(1) * me.g(), me.num(2) * me.g());
                         give_random_bonus_keyword(c, t);
                     }
                 })),
@@ -86,7 +86,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         .and_then(|p| p.hand.iter().find(|h| h.item.as_minion().is_some()))
                         .map(|h| h.hid);
                     if let Some(h) = first {
-                        c.buff(h, 9 * me.g(), 9 * me.g());
+                        c.buff(h, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 listens: ev::SPELL_CAST,
@@ -102,13 +102,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let reps = 1 + distinct_bonus_keywords(c, me.side);
                     for _ in 0..reps {
                         for t in c.friendly_where(me.side, |m| m.eid != me.eid) {
-                            c.buff(t, 3 * me.g(), 2 * me.g());
+                            c.buff(t, me.num(0) * me.g(), me.num(1) * me.g());
                         }
                     }
                 }),
                 // "Battlecry: Give your other minions +3/+2. Repeat for each different
                 // Bonus Keyword in your warband."
-                shown: Some(|_, sh| vec![3 * sh.g(), 2 * sh.g()]),
+                shown: Some(|_, sh| vec![sh.num(0) * sh.g(), sh.num(1) * sh.g()]),
                 ..E
             },
         ),
@@ -138,9 +138,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if !c.find_any(t).is_some_and(|m| m.is(Races::MURLOC)) {
                         return;
                     }
-                    let k = 3 * me.g();
+                    let k = me.num(0) * me.g();
                     for m in c.friendly_where(me.side, |m| m.is(Races::MURLOC)) {
-                        c.buff(m, k, 4 * me.g());
+                        c.buff(m, k, me.num(1) * me.g());
                     }
                     let hand: Vec<EntityId> = c
                         .player_ref(me.side)
@@ -153,7 +153,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         })
                         .unwrap_or_default();
                     for h in hand {
-                        c.buff(h, k, 4 * me.g());
+                        c.buff(h, k, me.num(1) * me.g());
                     }
                 }),
                 listens: ev::SPELL_CAST,

@@ -1,7 +1,7 @@
-// Shapes of /api/v2/web/* (node/compassnode/views.py; docs/protocol.md, 网页).
+// Shapes of /api/v3/web/* (node/compassnode/views.py; docs/protocol.md, 网页).
 
 export type Card = [name: string, tier: number];
-export type Places = number[]; // games by final place 1..8
+export type Places = number[]; // games by final place 1..8 (a hero's: shares of a place not known)
 export type Interval = [number, number];
 
 export interface Tribe {
@@ -11,7 +11,6 @@ export interface Tribe {
 
 export interface Totals {
 	games: number;
-	players: number;
 	guides: number;
 	items: number;
 	peers: number;

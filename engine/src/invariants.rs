@@ -58,6 +58,7 @@ pub fn check(g: &Game) -> Vec<String> {
         if p.alive && p.health <= 0 {
             bad.push(format!("p{who}: alive with {} Health", p.health));
         }
+        let waiting = p.hand_queue.iter().filter_map(|x| x.as_minion());
         let hand = p.hand.iter().filter_map(|h| h.item.as_minion());
         let shop = p.shop.iter().filter_map(|s| s.item.as_minion());
         for (zone, m) in p
@@ -66,7 +67,14 @@ pub fn check(g: &Game) -> Vec<String> {
             .map(|m| ("board", m))
             .chain(hand.map(|m| ("hand", m)))
             .chain(shop.map(|m| ("tavern", m)))
+            .chain(waiting.map(|m| ("waiting", m)))
         {
+            // "Until next turn" is over when that turn starts (an eliminated player has none), which is after a
+            // visit to the Timewarp: a Graverobber still wore its enchantment there.
+            let over = |until: u32| p.alive && !p.turn_due && until != 0 && until <= g.turn;
+            if (!m.temp_dr.is_empty() && over(m.temp_dr_until)) || m.summon_dr.iter().any(|d| over(d.until)) {
+                bad.push(format!("p{who} {zone}: {} keeps a Deathrattle that has run out", m.name()));
+            }
             if !eids.insert(m.eid) {
                 bad.push(format!("p{who}: duplicate eid {} ({})", m.eid, m.name()));
             }

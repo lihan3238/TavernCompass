@@ -215,15 +215,7 @@ pub(super) fn hero_buddy(c: &Ctx, player: PlayerId) -> Option<CardId> {
 }
 
 pub(super) fn power_buddy(c: &Ctx, player: PlayerId) -> Option<CardId> {
-    let power = db().normal_of(c.g.players[player].powers.first()?.card);
-    // Legal transformations of the same power retain its Buddy association. A truly
-    // different power still uses its own Hero; the player's starting Hero is irrelevant.
-    let power = match db().get(power).id.as_str() {
-        "TB_BaconShop_HP_087t" => cid("TB_BaconShop_HP_087"),
-        "TB_BaconShop_HP_036t" => cid("TB_BaconShop_HP_036"),
-        "BG26_HERO_102p2" => cid("BG26_HERO_102p"),
-        _ => power,
-    };
+    let power = super::base_power(c.g.players[player].powers.first()?.card);
     db().iter()
         .find(|d| d.hero_power == Some(power) && d.buddy.is_some())?
         .buddy
@@ -235,39 +227,6 @@ pub(super) fn power_buddy(c: &Ctx, player: PlayerId) -> Option<CardId> {
 fn prize_tier(turn: u32) -> u8 {
     (turn / 4).clamp(1, 4) as u8
 }
-
-/// Tavern spells that give stats (hsdata 253216 tag 4254, pool spells).
-const STAT_SPELLS: [&str; 29] = [
-    "BG28_168",
-    "BG28_169",
-    "BG28_503",
-    "BG28_520",
-    "BG28_825",
-    "BG28_838",
-    "BG28_845",
-    "BG28_886",
-    "BG28_888",
-    "BG28_897",
-    "BG28_966",
-    "BG31_880",
-    "BG31_881",
-    "BG31_886",
-    "BG32_337",
-    "BG33_811",
-    "BG33_812",
-    "BG33_813",
-    "BG34_272",
-    "BG34_444",
-    "BG34_990",
-    "BG35_912",
-    "BG35_951",
-    "BG36_246",
-    "BG36_301t",
-    "BG36_371",
-    "BG36_624",
-    "BG36_883",
-    "EBG_Spell_032",
-];
 
 pub fn scripts() -> Vec<(&'static str, Script)> {
     vec![
@@ -319,7 +278,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 battlecry: Some(|c, me, _| {
                     if let Some(h) = c.power_mut(me.side, cid("TB_BaconShop_HP_047")) {
-                        h.cost_mod -= 2 * me.g();
+                        h.cost_mod -= me.num(0) * me.g();
                     }
                 }),
                 ..E
@@ -429,7 +388,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                                 && *eid != me.eid
                                 && c.minion(*eid).is_some_and(|m| m.is(Races::DRAGON)) =>
                         {
-                            1
+                            me.num(0)
                         }
                         // It just entered the warband: what the Tavern holds now was there
                         // before it and doesn't count later (e.g. when kept frozen).
@@ -597,7 +556,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 end_of_turn: Some(|c, me| {
                     if let Some(t) = c.random_friendly(me.side, |m| m.golden) {
-                        c.buff(t, 5 * me.g(), 5 * me.g());
+                        c.buff(t, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 ..E
@@ -738,7 +697,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let tier = c.tier(me.side);
                     for _ in 0..2 * me.g() {
                         let s = c.random_spell(|d| {
-                            d.tier <= tier && STAT_SPELLS.contains(&d.id.as_str())
+                            d.tier <= tier && crate::script::is_stat_spell(d.cid)
                         });
                         if let Some(s) = s {
                             c.give_card(me.side, s);
@@ -801,7 +760,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let k = me
                         .g()
                         .saturating_add(c.minion(me.eid).map_or(0, |m| m.counter))
-                        .saturating_mul(2);
+                        .saturating_mul(me.num(0));
                     // The Discovered minion itself: in hand, or waiting for hand space.
                     let in_hand = c
                         .player_ref(me.side)
@@ -878,7 +837,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let tier = c.tier(me.side);
                     if c.minion(*eid).is_some_and(|m| m.tier == tier) {
                         for t in c.friendly(me.side) {
-                            c.buff(t, me.g(), me.g());
+                            c.buff(t, me.num(0) * me.g(), me.num(1) * me.g());
                         }
                     }
                 }),
@@ -963,7 +922,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     for t in c.friendly(me.side) {
-                        c.buff_perm(me.side, t, me.g(), me.g());
+                        c.buff_perm(me.side, t, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 listens: ev::ATTACKS,

@@ -11,9 +11,8 @@ from . import cards, sim
 from . import events as ev
 from .events import base_hero_id
 from .game import Tracker
+from .gamelog import lobby_id
 from .guides import GuideBook, review
-from .hdt import HdtResults
-from .share import lobby_id
 from .panels import base, between, hero, ingame, lobby, tiers
 from .store import Store
 
@@ -21,13 +20,11 @@ from .store import Store
 class Session:
     """Everything except drawing: feeds log lines, records games, decides the panel."""
 
-    RATING_WAIT = 600  # seconds to wait for a game's rating (from memory, or written by HDT)
-
     SCREEN_WAIT = 90  # seconds a combat's view is held at most (the longest animation seen: 45 s)
 
     GUIDE_CHECK = 10.0  # seconds between looks at the guides folder (edited by hand, rarely)
 
-    def __init__(self, store: Store, stats, record=True, trace_path=None, problem=None, hdt: HdtResults | None = None,
+    def __init__(self, store: Store, stats, record=True, trace_path=None, problem=None,
                  guides: GuideBook | None = None, odds=None, memory=None, advisor=None, planner=None, keeper=None,
                  notice=()):
         self.tracker = Tracker()
@@ -56,11 +53,9 @@ class Session:
         self.store = store
         self.stats = stats
         self.record = record
-        self.hdt = hdt
         self.problem = problem
         self.notice = list(notice)  # one-time hints on the idle panel, gone when a game starts
         self.live = False  # False while catching up on the existing log at start
-        self._pending: dict[str, tuple] = {}  # seed -> (game, give-up time): rating not known yet
         self._shown_end = None  # the game whose end panel is showing
         # While the client animates a combat (GameState is 12-45 s ahead), the panels show the game
         # as it was when the combat started, with odds for that combat.
@@ -74,30 +69,22 @@ class Session:
         self._guide_list = False  # listing the comps that fit, to pick one (True: the closest, "all")
         self._adopted: tuple | None = None  # (game seed, Comp.key) of the guide chosen for the player
         self._game_shown: str | None = None  # seed of the past game whose final board is spelled out
-        if hdt is not None:
-            hdt.refresh()
+        # What the windows draw: another object once it changed, the same one until then.
         self.panel = self._waiting()
-        self.dirty = True
         self.lobby_panel: base.Panel | None = None  # the second window: every opponent
         self._seat_shown: int | None = None  # seat whose board the lobby spells out (None: next opponent)
-        self.lobby_dirty = False
         # The in-game panels besides the main one (the left strip): the guide (right strip) and the
         # banner at the top centre (combat odds while a combat is animated, a lethal warning in the
         # shop phase). None outside a game.
         self.guide_panel: base.Panel | None = None
-        self.guide_dirty = False
         self._guide_traced = None  # (comp line, lit cards) last written to the trace
         self.banner_panel: base.Panel | None = None
-        self.banner_dirty = False
         self.odds_strip = True  # the player wants the combat odds in the banner
         # Labels put on the game itself: ("shop", slot, slots, text) on a shop card the guide
         # needs, ("hero", option, options, text) on a hero a guide recommends.
         self.marks: list = []
-        self.marks_dirty = False
         self.hover_panel: base.Panel | None = None  # the board of the leaderboard portrait under the mouse
-        self.hover_dirty = False
         self.tiers_panel: base.Panel | None = None  # the third window: the shop pool by tier
-        self.tiers_dirty = False
         self._tier_shown: int | None = None  # tier picked with a click; None follows the tavern tier
         self.trace = open(trace_path, "a", encoding="utf-8") if trace_path else None
         self._catchup = {"started": time.monotonic(), "lines": 0}
@@ -130,7 +117,7 @@ class Session:
             self._handle(e)
 
     def tick(self) -> None:
-        """Periodic work outside the log: ratings that HDT writes after a game ends, edited guides."""
+        """Periodic work outside the log: edited guides, the workers' answers, the game's memory."""
         now = time.monotonic()
         if self.guides is not None and now - self._guides_checked > self.GUIDE_CHECK:
             self._guides_checked = now
@@ -171,25 +158,11 @@ class Session:
                 self.refresh()
         if self.memory is not None:
             self._read_memory()
-        if not self._pending:
-            return
-        if self.hdt is not None:
-            self.hdt.refresh()  # a stat() call unless the file changed
-        now = time.time()
-        for seed, (g, give_up) in list(self._pending.items()):
-            h = self.hdt.find([g.started_at, *g.reconnected_at], g.hero_card) if self.hdt is not None else None
-            if h is not None and h.rating is not None and h.rating_after is not None:
-                self.store.set_rating(seed, h.rating, h.rating_after)
-                del self._pending[seed]
-                if self._shown_end is g:
-                    self._show_end(g)
-            elif now > give_up:
-                del self._pending[seed]
 
     def _read_memory(self):
-        """What the game's memory adds to the log: the lobby's five tribes, and a finished game's
-        rating. A reading belongs to the game live when its GameState was first seen (a new one each
-        game and reconnect); tribes the cards rule out are not taken."""
+        """What the game's memory adds to the log: the lobby's five tribes. A reading belongs to the
+        game live when its GameState was first seen (a new one each game and reconnect); tribes the
+        cards rule out are not taken."""
         if self.memory.problem and not self._memory_problem:
             self._memory_problem = True  # once: the offsets of this Hearthstone build no longer fit
             print("reading game memory: " + self.memory.problem, file=sys.stderr)
@@ -210,19 +183,9 @@ class Session:
             self._trace({"event": "MemoryTribes", "seed": seed, "tribes": list(r.tribes)})
             self.refresh()
             self._update_tiers()
-        if r.rating is not None and seed in self._pending:
-            self.store.set_rating(seed, *r.rating)
-            self._trace({"event": "MemoryRating", "seed": seed, "rating": list(r.rating)})
-            g, _ = self._pending.pop(seed)
-            if self._shown_end is g:
-                self._show_end(g)
 
     def _waiting(self):
-        rating = self.hdt.latest_rating() if self.hdt else None
-        if rating is None and self.memory is not None:
-            rating = next(iter(self.store.ratings(1)), None)
-        return between.waiting(self.problem, rating,
-                               self.store.session(time.time()), self.store.ratings(20), self._game_shown, self.notice)
+        return between.waiting(self.problem, self.store.session(time.time()), self._game_shown, self.notice)
 
     def _matches(self, g):
         if self.guides is None:
@@ -247,7 +210,7 @@ class Session:
         else:
             return
         if p != self.panel:
-            self.panel, self.dirty = p, True
+            self.panel = p
             if self.live:
                 self._trace_panel(None, "Redraw")  # odds came in, a click, an edited guide
 
@@ -311,14 +274,14 @@ class Session:
 
     def _set_marks(self, marks: list):
         if marks != self.marks:
-            self.marks, self.marks_dirty = marks, True
+            self.marks = marks
 
     def _set_side(self, guide, banner):
         if guide != self.guide_panel:
-            self.guide_panel, self.guide_dirty = guide, True
+            self.guide_panel = guide
             self._trace_guide(guide)
         if banner != self.banner_panel:
-            self.banner_panel, self.banner_dirty = banner, True
+            self.banner_panel = banner
             g = self.tracker.game
             if self.live and banner is not None and g is not None:
                 self._trace({"event": "FightStrip" if banner.kind == "fight" else "Banner", "seed": g.game_seed,
@@ -386,7 +349,7 @@ class Session:
             return
         if self._chosen(g) is not None:
             return
-        key = (g.game_seed, g.turn, g.hero_card, tuple(sorted(g.confirmed_races | g.declared_races)))
+        key = (g.game_seed, g.turn, g.hero_card, tuple(sorted(g.confirmed_races)))
         if key == self._plan_key:
             return
         snap = self.tracker.recruit_snapshot()
@@ -437,30 +400,21 @@ class Session:
         self._set_lobby(lobby, None, name)
         self._update_tiers()
         if panel != self.panel:
-            self.panel, self.dirty = panel, True
+            self.panel = panel
             if self.live:
                 self._trace_panel(None, name)
 
     def _end_panel(self, g):
-        rating = self.store.rating_of(g.game_seed) if g.completed and not g.spectated else None
-        session = [] if g.spectated else self.store.session(time.time())
-        return between.game_end(g, rating, session, self._game_shown)
+        return between.game_end(g, [] if g.spectated else self.store.session(time.time()), self._game_shown)
 
     def _hero_panel(self, g):
         offer = g.hero_offer
         ids = [c for c, _ in offer.options]
         guided = self.guides.for_heroes({base_hero_id(c) for c in ids}) if self.guides is not None else {}
         self._set_marks([("hero", *m) for m in hero.hero_marks(offer, guided)])
-        p = hero.hero_offer(offer, self.stats.hero_stats(ids), base.races_text(g), guided,
-                            base.race_tabs(g, choosing=True))
+        p = hero.hero_offer(offer, self.stats.hero_stats(ids), guided)
         p.title = base.watched(p.title, g)
         return p
-
-    def _show_end(self, g):
-        self.panel = self._end_panel(g)
-        self.dirty = True
-        if self.live:
-            self._trace_panel(None)
 
     def away(self) -> bool:
         """The client plays another mode (not Battlegrounds): our windows stay hidden."""
@@ -531,7 +485,7 @@ class Session:
                 self._set_marks([])
         if p == self.panel:  # e.g. a choice picked: nothing on screen changes, so don't redraw
             return
-        self.panel, self.dirty = p, True
+        self.panel = p
         if self.live:
             self._trace_panel(e)
 
@@ -540,8 +494,6 @@ class Session:
             self.store.record(g)
             if self.keeper is not None:
                 self.keeper.keep(g.game_seed, lobby_id(g.game_seed))
-            if (self.hdt is not None or self.memory is not None) and self.store.rating_of(g.game_seed) == (None, None):
-                self._pending[g.game_seed] = (g, time.time() + self.RATING_WAIT)
 
     def action(self, name: str) -> None:
         """A click on a panel cell (Cell.action)."""
@@ -552,16 +504,6 @@ class Session:
             self._seat_shown = 0 if seat == current else seat
             if g is not None:
                 self._set_lobby(lobby.lobby(g, self._seat_shown) or (between.review(g) if g.finished else None), None)
-        elif name.startswith("race:"):  # a tribe clicked in (or out) from the hero choice screen
-            g = self.tracker.game
-            r = name[5:]
-            if g is None or g.finished or r in g.confirmed_races:
-                return
-            g.declared_races ^= {r}
-            if self._held is not None:
-                self._held.declared_races ^= {r}
-            self.refresh()
-            self._update_tiers()
         elif name == "guide:list":
             self._guide_list = not self._guide_list
             self.refresh()
@@ -595,7 +537,7 @@ class Session:
             and not g.duos else None  # duos draw teams
         p = lobby.seat_card(g, seat) if seat is not None else None
         if p != self.hover_panel:
-            self.hover_panel, self.hover_dirty = p, True
+            self.hover_panel = p
 
     def _update_tiers(self):
         g = self._shown_game()
@@ -603,12 +545,12 @@ class Session:
         if g is not None and g.hero_card and not g.finished and not g.interrupted:
             p = tiers.tier_table(g, self._tier_shown or g.tier)
         if p != self.tiers_panel:
-            self.tiers_panel, self.tiers_dirty = p, True
+            self.tiers_panel = p
 
     def _set_lobby(self, p, e, name: str = "Click"):
         if p == self.lobby_panel:
             return
-        self.lobby_panel, self.lobby_dirty = p, True
+        self.lobby_panel = p
         if self.live:
             g = e.game if e is not None else self.tracker.game
             self._trace({"event": type(e).__name__ if e is not None else name, "seed": g.game_seed if g else "",

@@ -230,7 +230,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         .player_ref(sh.side)
                         .and_then(|p| p.power_of(sh.card))
                         .map_or(0, |h| h.level);
-                    vec![4, k, k, 1, 1]
+                    vec![sh.num(0), k, k, sh.num(3), sh.num(4)]
                 }),
                 ..E
             }),

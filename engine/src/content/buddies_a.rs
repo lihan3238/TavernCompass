@@ -72,7 +72,7 @@ pub(super) fn copy_leftmost_deathrattles(c: &mut Ctx, me: Me) {
     let timewarped = cid("BG34_Giant_599");
     // Each minion's own, attached and gained Deathrattles.
     let has_dr = |x: &CardId| script(*x).is_some_and(|s| s.deathrattle.is_some());
-    let drs: Vec<CardId> = c.boards[me.side]
+    let picks: Vec<&Minion> = c.boards[me.side]
         .iter()
         .filter(|m| {
             m.alive()
@@ -85,6 +85,10 @@ pub(super) fn copy_leftmost_deathrattles(c: &mut Ctx, me: Me) {
                 || !m.gained_dr.is_empty()
         })
         .take(2)
+        .collect();
+    let summons: Vec<_> = picks.iter().flat_map(|m| m.summon_dr.iter().copied()).collect();
+    let drs: Vec<CardId> = picks
+        .iter()
         .flat_map(|m| {
             std::iter::once(m.card)
                 .chain(m.attached.iter().copied())
@@ -96,6 +100,7 @@ pub(super) fn copy_leftmost_deathrattles(c: &mut Ctx, me: Me) {
     if let Some(m) = c.minion_mut(me.eid) {
         for _ in 0..me.g() {
             m.gained_dr.extend(drs.iter().copied());
+            m.summon_dr.extend(summons.iter().copied());
         }
     }
 }
@@ -111,7 +116,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if let Event::Killed { side, .. } = e
                         && *side == me.side
                     {
-                        c.buff_perm(me.side, me.eid, 0, 3 * me.g());
+                        c.buff_perm(me.side, me.eid, 0, me.num(0) * me.g());
                     }
                 }),
                 listens: ev::KILLED,
@@ -276,7 +281,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::Bought { side, .. } if *side == me.side) {
-                        let k = 2 * me.g();
+                        let k = me.num(0) * me.g();
                         c.add_tavern_turn_bonus(me.side, k, k);
                     }
                 }),
@@ -397,7 +402,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 end_of_turn: Some(|c, me| {
                     if let Some(t) = c.leftmost(me.side) {
-                        c.buff(t, 10 * me.g(), 0);
+                        c.buff(t, me.num(0) * me.g(), 0);
                     }
                 }),
                 ..E
@@ -409,7 +414,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 end_of_turn: Some(|c, me| {
                     if let Some(t) = c.rightmost(me.side) {
-                        c.buff(t, 0, 10 * me.g());
+                        c.buff(t, 0, me.num(0) * me.g());
                     }
                 }),
                 ..E
@@ -427,7 +432,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         && played.source != me.eid
                         && played.races.intersects(Races::MECH)
                     {
-                        c.buff(me.eid, 3 * me.g(), 3 * me.g());
+                        c.buff(me.eid, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 listens: ev::PLAYED,
@@ -439,7 +444,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG22_HERO_201_Buddy",
             Script {
                 battlecry: Some(|c, me, _| {
-                    for t in [1u8, 3, 5] {
+                    for t in [0, 1, 2].map(|k| me.num(k) as u8) {
                         for _ in 0..me.g() {
                             if let Some(m) = c.random_minion(|d| d.tier == t) {
                                 c.give_card(me.side, m);
@@ -460,7 +465,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         && *eid != me.eid
                         && c.minion(*eid).is_some_and(|m| m.name().contains("Whelp"))
                     {
-                        c.buff_perm(me.side, me.eid, 2 * me.g(), 2 * me.g());
+                        c.buff_perm(me.side, me.eid, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 listens: ev::SUMMONED,
@@ -605,7 +610,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         BONUS_KWS.iter().filter(|k| m.kw.has(**k)).count() as i32
                     });
                     if n > 0 {
-                        c.buff(me.eid, 3 * me.g() * n, 3 * me.g() * n);
+                        c.buff(me.eid, me.num(0) * me.g() * n, me.num(1) * me.g() * n);
                     }
                 }),
                 listens: ev::BOUGHT,
@@ -749,7 +754,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 start_of_turn: Some(|c, me| {
                     for _ in 0..me.g() {
-                        let t = 1 + c.g.rng.below(6) as u8;
+                        let t = 1 + c.g.rng.below(me.num(0) as usize) as u8;
                         c.discover_spell(me.side, me.card, 3, |d| d.tier == t);
                     }
                 }),

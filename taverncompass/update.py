@@ -1,9 +1,9 @@
 """Silent updates from signed releases.
 
 A release has a manifest, latest.json: {"body": "<JSON text>", "sig": "<hex Ed25519 signature of
-the body>"}, the body {"version", "file", "size", "sha256", "python", "runtime", "full"}. Only a
+the body>"}, the body {"version", "file", "size", "sha256", "python", "runtime", "full", "node"}. Only a
 body signed by a key in RELEASE_KEYS counts, so a node or mirror serving releases can withhold one
-but not alter it. It names two zips, both checked against the size and SHA-256 it gives:
+but not alter it. It names three zips, all checked against the size and SHA-256 it gives:
 
 - "file", the update: the program folder's files (TOP) and BUILD, run by any Python of at least
   "python". The update holds nothing else, so overlays that run on a Python of their own take it too.
@@ -13,6 +13,8 @@ but not alter it. It names two zips, both checked against the size and SHA-256 i
   launcher makes from the runtime). The runtime changes rarely; on Windows, when the one named is
   not the one in use, this fetches the full download instead of the update and takes the runtime
   (and the program, when it is newer) from it.
+- "node" ({"file", "size", "sha256", "python"}), a community node's program, which nodes put in use themselves
+  (node/compassnode/release.py, node/run.py).
 
 This thread fetches the manifest and what it needs, checks it and every path in it, and unpacks
 the program into ROOT/.update/<version>/, writing the version into ROOT/.update/ready, and a runtime
@@ -106,11 +108,13 @@ def manifest_body(manifest: dict, keys=None) -> dict | None:
         if not any(ed25519.verify(bytes.fromhex(k), body.encode(), sig) for k in keys):
             return None
         rel = json.loads(body)
-        full, rid = rel.get("full"), rel.get("runtime")
+        full, rid, node = rel.get("full"), rel.get("runtime"), rel.get("node")
         ok = (isinstance(rel.get("version"), str) and version_key(rel["version"]) > (0,)
               and _file_ok(rel) and isinstance(rel.get("size"), int) and 0 < rel["size"] <= MAX_SIZE
               and (full is None or isinstance(full, dict) and _file_ok(full) and isinstance(full.get("size"), int)
                    and 0 < full["size"] <= MAX_FULL)
+              and (node is None or isinstance(node, dict) and _file_ok(node) and isinstance(node.get("size"), int)
+                   and 0 < node["size"] <= MAX_SIZE)
               and (rid is None or full is not None and isinstance(rid, str) and RUNTIME_ID.fullmatch(rid)))
         return rel if ok else None
     except (KeyError, TypeError, ValueError, AttributeError):

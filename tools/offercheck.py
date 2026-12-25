@@ -2,23 +2,29 @@
 """Check what engine/ offers and pays against real games: run it with tools/enginecheck.py after every
 change of a rule, a pool or what the log gives the simulator.
 
-  python3 tools/offercheck.py [TRACE.json | LOG(.gz) ...]     (default as enginecheck.py)
+  python3 tools/offercheck.py [TRACE.json | LOG(.gz) ...] [--rules VERSION]     (default as enginecheck.py)
 Each decision of the games is done again in the engine from the logged state, with several seeds:
   not done   the player did it and the engine does not allow it;
   prices     of the Tavern's cards before it;
   gold ...   the numbers after it: one no seed gives is off;
   stats      what the minions of a Refresh have over their print, for those the engine drew too;
+             what is off with the few seeds is done again with MANY (a random minion of the Tavern
+             gets +10/+10, a spell casts two random others);
   cards      how many are in hand, on board and in the Tavern after it, and the choice that opens;
   pools      cards that real Refreshes had and the engine's never, the reverse, and the rest's chi-squared;
   Discovers  options the engine never gives (beside the share a right model of so few seeds misses), and
              their mean Tier.
 A gap is a lead, not a verdict: the log's next state may come before or after what the action set off
 (a choice still open, the Timewarp's visit), so look at one before changing a rule.
+Looked at and left (2026-12-25): a play from the eleventh place of the hand (a Timewarp card comes to a full
+hand; the engine has ten), a Discover from the next opponent's board of now, which we do not see, and one
+Refresh of a468984d turn 13 whose +3/+3 came twice, with nothing in the log that says why.
 Needs sim/ built (cargo build --release).
 """
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import sys
 from collections import Counter, defaultdict
@@ -26,12 +32,14 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
-from enginecheck import HOME, base, games, name  # noqa: E402
+sys.path[:0] = [str(ROOT), str(ROOT / "tools"), str(ROOT / "ai")]
+from enginecheck import base, name  # noqa: E402
 from taverncompass import trace  # noqa: E402
 from taverncompass.sim import Simulator  # noqa: E402
+from tcai import games  # noqa: E402
 
 BATCH = 40
+MANY = 1500
 NUMBERS = {"gold": "Gold", "upgrade": "upgrade price", "free": "free Refreshes", "tier": "Tier"}
 
 
@@ -44,27 +52,43 @@ def view(s: dict) -> dict:
             "choice": [c["kind"], [base(x["card"]) for x in c["options"]]] if c else None}
 
 
-def check(path: Path, seeds: int) -> dict[str, list[dict]]:
-    """lobby -> its decisions: what was there, what came, what the engine makes of it."""
-    found = {}
-    sim = Simulator(ROOT / "sim/target/release/bgsim")
-    for lobby, t in games(path):
-        states, items, rows = trace.states(t), [], found.setdefault(lobby, [])
-        for s, after, d in zip(states, states[1:], t["decisions"]):
-            a, c = d["a"], s.get("choice")
-            if a["k"] in ("move", "end") or after["turn"] != s["turn"]:
-                continue
-            zone = {"play": s["hand"], "activate": s["me"]["minions"], "sell": s["me"]["minions"], "buy": s["shop"]}.get(a["k"], [])
-            card = zone[a["i"]].get("card") if a.get("i") is not None and a["i"] < len(zone) else a.get("card")
-            if a["k"] == "choose" and c:
-                card = "the Timewarp" if c["kind"] == "timewarp" else c.get("source")
-            items.append({"state": s, "action": a, "size": len(after["me"]["minions"])})
-            rows.append({"game": lobby[:8], "turn": s["turn"], "act": a["k"], "card": base(card or ""), "was": view(s), "real": view(after)})
-        for i in range(0, len(items), BATCH):
-            for row, r in zip(rows[i:i + BATCH], sim.ask({"replay": items[i:i + BATCH], "seed": 1, "offers": seeds})):
-                row["engine"] = r
+def check(game: games.Game, seeds: int) -> list[dict]:
+    """Its decisions: what was there, what came, what the engine makes of it."""
+    lobby, rules, t, _ = game
+    sim = Simulator(ROOT / "sim/target/release/bgsim", rules)
+    states, items, rows = trace.states(t), [], []
+    void = trace.void(t)
+    for k, (s, after, d) in enumerate(zip(states, states[1:], t["decisions"])):
+        a, c = d["a"], s.get("choice")
+        if a["k"] in ("move", "end") or k in void or after["turn"] != s["turn"]:
+            continue
+        zone = {"play": s["hand"], "activate": s["me"]["minions"], "sell": s["me"]["minions"], "buy": s["shop"]}.get(a["k"], [])
+        card = zone[a["i"]].get("card") if a.get("i") is not None and a["i"] < len(zone) else a.get("card")
+        if a["k"] == "choose" and c:
+            card = "the Timewarp" if c["kind"] == "timewarp" else c.get("source")
+        items.append({"state": s, "action": a, "size": len(after["me"]["minions"])})
+        rows.append({"game": lobby[:8], "turn": s["turn"], "act": a["k"], "last": t["decisions"][k + 1]["a"]["k"] == "end", "card": base(card or ""), "was": view(s), "real": view(after)})
+    for i in range(0, len(items), BATCH):
+        for row, r in zip(rows[i:i + BATCH], sim.ask({"replay": items[i:i + BATCH], "seed": 1, "offers": seeds})):
+            row["engine"] = r
+    # Chance can hide from a few seeds what it gave.
+    for row, item in zip(rows, items):
+        if "drop" not in row["engine"] and doubtful(row):
+            row["engine"] = sim.ask({"replay": [item], "seed": 1, "offers": MANY})[0]
     sim.close()
-    return found
+    return rows
+
+
+def doubtful(row: dict) -> bool:
+    return bool(any(number(k)(row) for k in NUMBERS) or any(count(z)(row) for z in ("hand", "board", "shop")) or choice(row)
+                or any(over(r) for r in stats([row], printed())))
+
+
+@functools.cache
+def printed() -> dict:
+    """Attack and Health of each minion's print."""
+    table_ = json.loads((ROOT / "engine/data/cards.json").read_text(encoding="utf-8"))["cards"]
+    return {c["id"]: (c["atk"], c["hp"]) for c in table_ if c["kind"] == "minion"}
 
 
 def table(title: str, rows: list[dict], off, show: int) -> None:
@@ -96,15 +120,20 @@ def number(key: str):
 
 def count(zone: str):
     def off(r):
-        if r["card"] == "the Timewarp" or r["act"] == "choose" and r["real"]["choice"]:
+        if r["card"] == "the Timewarp" or r["act"] == "choose" and r["real"]["choice"] or timed_out(r):
             return None
         real, e = len(r["real"][zone]) - len(r["was"][zone]), {len(a[zone]) - len(r["was"][zone]) for a in r["engine"]["after"]}
         return "" if real in e else f"real {real:+}, engine {'/'.join(f'{x:+}' for x in sorted(e)[:3])}"
     return off
 
 
+def timed_out(r: dict) -> bool:
+    """The turn ended on an open choice: the game picked, and the trace has no such decision."""
+    return r["last"] and not r["real"]["choice"] and all(a["choice"] for a in r["engine"]["after"])
+
+
 def choice(r: dict) -> str | None:
-    if r["card"] == "the Timewarp" or (r["real"]["choice"] or [""])[0] == "timewarp":
+    if timed_out(r) or r["card"] == "the Timewarp" or (r["real"]["choice"] or [""])[0] == "timewarp":
         return None
     shape = lambda c: f"{c[0]} of {len(c[1])}" if c else "none"  # noqa: E731
     real, e = shape(r["real"]["choice"]), {shape(a["choice"]) for a in r["engine"]["after"]}
@@ -182,14 +211,15 @@ def discovers(rows: list[dict], tier: dict, show: int) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("sources", nargs="*", type=Path)
+    ap.add_argument("--rules", help="only the games of this version")
+    ap.add_argument("--old", action="store_true", help="also games traced before today's format, which lack what is read since")
     ap.add_argument("--jobs", type=int, default=8)
     ap.add_argument("--seeds", type=int, default=24)
     ap.add_argument("--show", type=int, default=8, help="how many of the worst to print")
     args = ap.parse_args()
-    sources = args.sources or sorted((HOME / "traces").glob("*.json")) + sorted((HOME / "games").rglob("*.log.gz"))
+    found = [g for g in games.load(args.sources or None, args.rules) if (g.whole if args.old else g.today)]
     with ProcessPoolExecutor(args.jobs) as pool:
-        found = {k: v for part in pool.map(check, sources, [args.seeds] * len(sources)) for k, v in part.items()}  # each game once
-    rows = [r for v in found.values() for r in v]
+        rows = [r for part in pool.map(check, found, [args.seeds] * len(found)) for r in part]
     print(f"{len(rows)} decisions of {len(found)} games")
     table("not done", rows, lambda r: r["engine"].get("drop", ""), args.show)
     rows = [r for r in rows if "drop" not in r["engine"]]
@@ -202,7 +232,7 @@ def main() -> None:
         table(f"cards in {zone}", rows, count(zone), args.show)
     table("choices", rows, choice, args.show)
     table_ = json.loads((ROOT / "engine/data/cards.json").read_text(encoding="utf-8"))["cards"]
-    table("stats", stats(rows, {c["id"]: (c["atk"], c["hp"]) for c in table_ if c["kind"] == "minion"}), over, args.show)
+    table("stats", stats(rows, printed()), over, args.show)
     pools(rows, args.show)
     discovers(rows, {c["id"]: c["tier"] for c in table_}, args.show)
 

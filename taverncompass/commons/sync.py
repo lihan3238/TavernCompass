@@ -2,9 +2,9 @@
 
 Pulling compares buckets first (kind and day, games and traces also by the last hex digit of
 the id, with a hash of their ids), the way BitTorrent peers compare piece hashes: a bucket whose
-hash has not changed since the last visit is skipped, and of a changed one only the ids this store
-has neither kept nor refused are fetched (of an overlay's games, only its sample: OverlayStore).
-Every fetched item is checked again here (items.check), so a peer can withhold items but never
+hash has not changed since the last visit is skipped, of a changed one the peer lists what came to it
+since, and the items this store has neither kept nor refused are fetched (of an overlay's games, only
+its sample: OverlayStore). Items travel as the bytes both sides keep (items.pack). Every fetched item is checked again here (items.check), so a peer can withhold items but never
 forge or alter them. Pushing sends a store's own items to a node, which checks them the same way.
 
 Nodes found automatically (peer exchange, announcements) are reached only at https addresses
@@ -31,15 +31,15 @@ from pathlib import Path
 from . import items as it
 from .store import ItemStore, bucket_key, parse_key
 
-USER_AGENT = "TavernCompass/2"
-API = "/api/v2"
+USER_AGENT = "TavernCompass/3"
+API = "/api/v3"
 IDS_PER_CALL = 50  # bucket keys per ids request, about (a node takes 100)
 IDS_PER_BATCH = 100_000  # ids per ids request, as the listing counts them (a busy day's bucket still fits)
-ITEMS_PER_CALL = {"trace": 20}  # items per get request: traces are up to 1 MB each
-ITEMS_DEFAULT = 200
+ITEMS_PER_CALL = 200  # items per get request
 PUSH_PER_CALL = 50
-MAX_RESPONSE = 64 << 20  # bytes of one response, after decompression
+MAX_RESPONSE = 64 << 20  # bytes of one response, after decompression (a trace is about 8 KB, at most 1 MB)
 PEER_TIME = 900  # seconds all the calls to one peer may take together (one pull)
+PACKED = "application/x-taverncompass"  # items.joined
 MAX_PEERS = 64  # nodes a store follows or tries that it found itself (peer exchange, announcements)
 ANNOUNCE_PEERS = 100  # addresses in one announcement (a node takes no more)
 ALLOW_LOCAL = False  # tests: let found nodes be plain http on this machine or its network
@@ -65,13 +65,14 @@ class Peer:
             raise TimeoutError("peer took too long")
         if self.guarded:
             check_addresses(self.url)
-        data = json.dumps(body, separators=(",", ":")).encode() if body is not None else None
+        packed = isinstance(body, bytes)  # items, compressed as they are
+        data = body if packed or body is None else json.dumps(body, separators=(",", ":")).encode()
         req = urllib.request.Request(self.url + API + path, method="POST" if data is not None else "GET")
         req.add_header("User-Agent", USER_AGENT)
         req.add_header("Accept-Encoding", "gzip")
         if data is not None:
-            req.add_header("Content-Type", "application/json")
-            if self.gzip and len(data) > 1024:
+            req.add_header("Content-Type", PACKED if packed else "application/json")
+            if self.gzip and len(data) > 1024 and not packed:
                 data = gzip.compress(data, 6)
                 req.add_header("Content-Encoding", "gzip")
             req.data = data
@@ -80,24 +81,30 @@ class Peer:
             if "gzip" in r.headers.get("Accept-Encoding", ""):
                 self.gzip = True
             raw = _read(r, self.limit, self.until)
+            if r.headers.get("Content-Type") == PACKED:
+                return raw
         return json.loads(raw or b"null")
 
     def info(self, probe: str | None = None) -> dict:
-        """/api/v2/node; `probe`: a one-time token in the query (a node checking an address sees
+        """/api/v3/node; `probe`: a one-time token in the query (a node checking an address sees
         its own token come in when the address is its own; caches do not answer it)."""
         return self._call("/node" + (f"?probe={probe}" if probe else ""))
 
     def buckets(self, since: str | None = None) -> dict:
         return self._call("/buckets" + (f"?since={since}" if since else ""))["buckets"]
 
-    def ids(self, keys: list[str]) -> dict:
-        return self._call("/ids", {"buckets": keys})["buckets"]
+    def ids(self, after: dict[str, str]) -> tuple[str, dict[str, list[str]]]:
+        """(the peer's cursor now, {bucket key: ids that came to it after the cursor given with it})."""
+        r = self._call("/ids", {"buckets": after})
+        n = it.SHORT
+        return str(r["cursor"])[:40], {k: [v[i:i + n] for i in range(0, len(v), n)] for k, v in r["buckets"].items()
+                                  if isinstance(v, str)}
 
-    def get(self, ids: list[str]) -> list:
-        return self._call("/items/get", {"ids": ids})["items"]
+    def get(self, shorts: list[str]) -> list[bytes]:
+        return it.split(self._call("/items/get", {"ids": "".join(shorts)}))
 
-    def push(self, items: list) -> dict:
-        return self._call("/items", {"items": items})
+    def push(self, packed: list[bytes]) -> dict:
+        return self._call("/items", it.joined(packed))
 
     def announce(self, url: str | None, peers: list[str]) -> dict:
         return self._call("/announce", ({"url": url} if url else {}) | {"peers": peers})
@@ -179,7 +186,7 @@ def check_addresses(url: str) -> None:
 
 
 def compatible(info) -> bool:
-    """Whether /api/v2/node's answer is from a node that speaks this protocol."""
+    """Whether /api/v3/node's answer is from a node that speaks this protocol."""
     software = info.get("software") if isinstance(info, dict) else None
     return isinstance(software, str) and (software == USER_AGENT or software.startswith(USER_AGENT + "."))
 
@@ -200,6 +207,7 @@ def pull(store: ItemStore, peer: Peer, kinds=it.KINDS, since: str | None = None)
     """Copy into `store` what `peer` serves of `kinds` and the store has not decided on yet (in
     the buckets of `since` and later, when given)."""
     got = Counter()
+    store.add_peer(peer.url, auto=peer.guarded)
     listing = peer.buckets(since)
     if not isinstance(listing, dict):
         raise ValueError("bad bucket listing")
@@ -209,73 +217,80 @@ def pull(store: ItemStore, peer: Peer, kinds=it.KINDS, since: str | None = None)
         if p and isinstance(v, list) and len(v) == 2 and isinstance(v[0], int) and isinstance(v[1], str):
             remote[k] = (p, v[0], v[1])
     peer.newest = max((p[1] for p, _, _ in remote.values()), default=None)
+    ask = _Asker(store, peer)
     # A store that keeps a sample of a day (OverlayStore) sizes it from one part of the day: that part first
-    first = []
+    first = {}
     for k, ((kind, day, tail), _, h) in remote.items():
         ref = store.reference(kind)
-        if ref and ref != tail and ref.endswith(tail) and (store.seen_bucket(peer.url, k) or "").split("|")[0] != h:
-            first.append(bucket_key(kind, day, ref))
-    for i in range(0, len(first), IDS_PER_CALL):
-        got += _fetch(store, peer, first[i:i + IDS_PER_CALL])
-    done = set(first)
-    batch, asked, size = [], 0, 0
+        if ref and ref != tail and ref.endswith(tail):
+            seen, cursor = store.seen_bucket(peer.url, k)
+            if seen.partition("|")[0] != h:
+                first[bucket_key(kind, day, ref)] = cursor
+    for keys in _chunks(list(first), IDS_PER_CALL):
+        got += ask.fetch({k: first[k] for k in keys})
+    batch, after, size = [], {}, 0
     for k in sorted(remote):
         (kind, day, tail), n, h = remote[k]
         part = store.takes(kind, day, tail)
-        seen = h if part is None else h + "|" + ",".join(part)  # what was fetched of it, noted per peer
-        if store.seen_bucket(peer.url, k) == seen:
+        mark = h if part is None else h + "|" + ",".join(part)  # what is taken of it, noted per peer
+        seen, cursor = store.seen_bucket(peer.url, k)
+        if seen == mark:
             continue
-        want = [k] if part is None else [w for w in (bucket_key(kind, day, t) for t in part) if w not in done]
-        if not want or (part is None and store.settled_hash(k) == h):
-            store.mark_bucket(peer.url, k, seen)  # nothing to fetch
-            continue
-        batch.append((k, seen, want))
-        asked, size = asked + len(want), size + max(0, n)
-        if asked >= IDS_PER_CALL or size >= IDS_PER_BATCH:
-            got += _fetch_marking(store, peer, batch)
-            batch, asked, size = [], 0, 0
-    if batch:
-        got += _fetch_marking(store, peer, batch)
+        want = [k] if part is None else [w for w in (bucket_key(kind, day, t) for t in part) if w not in first]
+        if want and (part is not None or store.settled_hash(k) != h):
+            if mark.partition("|")[2] != seen.partition("|")[2]:
+                cursor = ""  # other parts of it than last time
+            after |= dict.fromkeys(want, cursor)
+            size += max(0, n)
+        batch.append((k, mark))
+        if len(after) >= IDS_PER_CALL or size >= IDS_PER_BATCH:
+            got += ask.fetch(after, batch)
+            batch, after, size = [], {}, 0
+    got += ask.fetch(after, batch)
     return got
 
 
-def _fetch_marking(store: ItemStore, peer: Peer, batch: list) -> Counter:
-    got = _fetch(store, peer, [w for _, _, want in batch for w in want])
-    for k, seen, _ in batch:
-        store.mark_bucket(peer.url, k, seen)
-    return got
+def _chunks(items: list, n: int):
+    return (items[i:i + n] for i in range(0, len(items), n))
 
 
-def _fetch(store: ItemStore, peer: Peer, keys: list[str]) -> Counter:
+class _Asker:
+    """Fetches what buckets hold from one peer during one pull."""
+
+    def __init__(self, store: ItemStore, peer: Peer):
+        self.store, self.peer = store, peer
+        self.cursor = None  # the peer's at the first answer of this pull: what comes later is listed next time
+
+    def fetch(self, after: dict[str, str], batch=()) -> Counter:
+        """The items that came to the buckets `after` names since the cursors it gives; then marks the
+        buckets of `batch` as fetched from."""
+        store, peer, got = self.store, self.peer, Counter()
+        if after or batch and self.cursor is None:
+            cursor, listed = peer.ids(after)
+            self.cursor = cursor if self.cursor is None else self.cursor
+            wanted = dict.fromkeys(x for k in after for x in listed.get(k, ()))
+            for chunk in _chunks(store.unknown(wanted), ITEMS_PER_CALL):
+                items = peer.get(chunk)
+                if len(items) < len(chunk) // 2:
+                    raise ValueError("the peer does not serve the items it lists")
+                got += store.add_many(items, origin=peer.url)
+        for k, mark in batch:
+            store.mark_bucket(peer.url, k, mark, self.cursor)
+        return got
+
+
+def push(store: ItemStore, peer: Peer) -> Counter:
+    """Send `peer` what was made here and it has not been sent yet."""
     got = Counter()
-    listed = peer.ids(keys)
-    if not isinstance(listed, dict):
-        raise ValueError("bad id listing")
-    wanted: dict[str, dict] = {}  # kind -> the unknown ids listed
-    for k in keys:
-        ids = listed.get(k)
-        wanted.setdefault(k.partition("/")[0], {}).update(dict.fromkeys(store.unknown(ids if isinstance(ids, list) else [])))
-    for kind, want in wanted.items():
-        want, step = list(want), ITEMS_PER_CALL.get(kind, ITEMS_DEFAULT)
-        for j in range(0, len(want), step):
-            chunk = want[j:j + step]
-            items = peer.get(chunk)
-            if not isinstance(items, list) or len(items) < len(chunk) // 2:
-                raise ValueError("the peer does not serve the items it lists")
-            got += store.add_many(items, origin=peer.url)
-    return got
-
-
-def push(peer: Peer, items: list) -> Counter:
-    got = Counter()
-    for i in range(0, len(items), PUSH_PER_CALL):
-        r = peer.push(items[i:i + PUSH_PER_CALL])
+    for chunk in _chunks(store.unpushed(peer.url), PUSH_PER_CALL):
+        r = peer.push([data for _, data in chunk])
+        store.mark_pushed(peer.url, chunk[-1][0])
         got.update({k: v for k, v in r.items() if k in ("new", "known", "refused", "invalid") and isinstance(v, int)})
     return got
 
 
 def learn_peers(store: ItemStore, peer: Peer, info: dict | None = None) -> list[str]:
-    """Peer exchange: remember the public nodes `peer` lists (`info`: its /api/v2/node answer,
+    """Peer exchange: remember the public nodes `peer` lists (`info`: its /api/v3/node answer,
     when already fetched), up to MAX_PEERS found this way. Returns the new ones."""
     try:
         info = peer.info() if info is None else info
@@ -295,7 +310,7 @@ def learn_peers(store: ItemStore, peer: Peer, info: dict | None = None) -> list[
 
 
 def shareable(store: ItemStore) -> list[str]:
-    """The nodes a store tells others of (a node's /api/v2/node, announcements): public https
+    """The nodes a store tells others of (a node's /api/v3/node, announcements): public https
     addresses that answered at the last try."""
     return [p["url"] for p in store.peers() if not p["error"] and p["ok"] and public_url(p["url"]) == p["url"]]
 
@@ -314,7 +329,6 @@ def sync_with(store: ItemStore, peer: Peer | str, kinds=it.KINDS, since: str | N
     """Pull from one node (a Peer, or the url of a node the owner chose) and note how it went
     (for the peers list)."""
     peer = Peer(peer) if isinstance(peer, str) else peer
-    store.add_peer(peer.url, auto=peer.guarded)
     try:
         got = pull(store, peer, kinds, since)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
@@ -326,30 +340,14 @@ def sync_with(store: ItemStore, peer: Peer | str, kinds=it.KINDS, since: str | N
 
 # --- bundles: items in a file, for any channel (a chat group, a USB stick) -----------------------
 def export_bundle(store: ItemStore, path: Path, kinds=it.KINDS) -> int:
-    """Write the store's items, one JSON per line, gzip-compressed when the name ends in .gz."""
-    path = Path(path)
-    opener = gzip.open if path.suffix == ".gz" else open
+    """Write the store's items as they are kept (items.joined)."""
     n = 0
-    with opener(path, "wt", encoding="utf-8") as f:
-        for item in store.all_items(kinds):
-            f.write(json.dumps(item, ensure_ascii=False, separators=(",", ":")) + "\n")
+    with open(path, "wb") as f:
+        for data in store.packed(kinds):
+            f.write(it.joined([data]))
             n += 1
     return n
 
 
 def import_bundle(store: ItemStore, path: Path) -> Counter:
-    path = Path(path)
-    with open(path, "rb") as f:
-        gz = f.read(2) == b"\x1f\x8b"
-    opener = gzip.open if gz else open
-    got = Counter()
-    with opener(path, "rt", encoding="utf-8-sig") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                got += store.add_many([json.loads(line)], origin="file:" + path.name)
-            except ValueError:
-                got["invalid"] += 1
-    return got
+    return store.add_many(it.split(Path(path).read_bytes()), origin="file")

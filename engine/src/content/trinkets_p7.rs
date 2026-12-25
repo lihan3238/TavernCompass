@@ -53,13 +53,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG30_MagicItem_437",
             Script {
                 // Not an Undead that already has Reborn.
-                avenge: Some((5, 5, |c, me| {
+                avenge: Some(|c, me| {
                     if let Some(t) =
                         c.random_friendly(me.side, |m| m.is(Races::UNDEAD) && !m.has(Kw::REBORN))
                     {
                         c.give_kw(t, Kw::REBORN);
                     }
-                })),
+                }),
                 ..E
             },
         ),
@@ -83,7 +83,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                     let mut v = c.friendly_where(me.side, |m| m.is(Races::ELEMENTAL));
                     c.g.rng.shuffle(&mut v);
-                    for e in v.into_iter().take(3) {
+                    for e in v.into_iter().take(me.num(0) as usize) {
                         if let Some(m) = c.minion_mut(e) {
                             m.attached.push(me.card);
                         }
@@ -150,7 +150,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if let Event::Attacks { side, attacker, .. } = e
                         && *side == me.side
                         && c.combat
-                        && c.combat_data(me.side, me.card) < 3
+                        && c.combat_data(me.side, me.card) < me.num(0)
                         && c.minion(*attacker).is_some_and(|m| m.is(Races::DRAGON))
                     {
                         c.add_combat_data(me.side, me.card, 1);
@@ -167,7 +167,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_attach: Some(|c, me| {
                     for e in c.friendly(me.side) {
-                        if let Some(x) = c.random_minion(|d| d.tier == 4) {
+                        if let Some(x) = c.random_minion(|d| d.tier == (me.num(0) as u8)) {
                             transform(c, me.side, e, x);
                         }
                     }
@@ -179,14 +179,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG32_MagicItem_860",
             Script {
-                avenge: Some((5, 5, |c, me| beetles(c, me.side, 1))),
+                avenge: Some(|c, me| beetles(c, me.side, 1)),
                 ..E
             },
         ),
         (
             "BG32_MagicItem_860t",
             Script {
-                avenge: Some((8, 8, |c, me| beetles(c, me.side, 2))),
+                avenge: Some(|c, me| beetles(c, me.side, 2)),
                 ..E
             },
         ),
@@ -208,7 +208,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if let Event::Magnetized { side, host, .. } = e
                         && *side == me.side
                     {
-                        let k = 2 * (1 + c.card_level(me.side, me.card));
+                        let k = me.num(0) * (1 + c.card_level(me.side, me.card));
                         c.buff(*host, k, k);
                         c.improve_card(me.side, me.card);
                     }
@@ -216,7 +216,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 listens: ev::MAGNETIZED,
                 // "Whenever you Magnetize a minion, give it +2/+2 and improve this."
                 shown: Some(|c, sh| {
-                    let k = 2 * (1 + c.card_level(sh.side, sh.card));
+                    let k = sh.num(0) * (1 + c.card_level(sh.side, sh.card));
                     vec![k, k]
                 }),
                 ..E
@@ -227,7 +227,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG35_MagicItem_711",
             Script {
                 start_of_combat: Some(|c, me| {
-                    kw_random(c, me.side, Races::PIRATE, 4, Kw::DIVINE_SHIELD)
+                    kw_random(c, me.side, Races::PIRATE, me.num(0) as usize, Kw::DIVINE_SHIELD)
                 }),
                 ..E
             },
@@ -254,7 +254,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::SpellCast { side, tavern: true, .. } if *side == me.side)
                     {
-                        buff_deity(c, me.side, 4, 4);
+                        buff_deity(c, me.side, me.num(0), me.num(1));
                     }
                 }),
                 listens: ev::SPELL_CAST,
@@ -267,7 +267,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::SpellCast { side, tavern: true, .. } if *side == me.side)
                     {
-                        buff_deity(c, me.side, 10, 10);
+                        buff_deity(c, me.side, me.num(0), me.num(1));
                     }
                 }),
                 listens: ev::SPELL_CAST,
@@ -302,20 +302,20 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_MagicItem_810",
             Script {
-                end_of_turn: Some(|c, me| gyroblade(c, me, 6)),
+                end_of_turn: Some(|c, me| gyroblade(c, me, me.num(0))),
                 // "At the end of your turn, get a 6/6 Magnetic Satellite. (Improved by each
                 // Tavern spell you've cast this turn!)"
-                shown: Some(|c, sh| shown_gyroblade(c, sh, 6)),
+                shown: Some(|c, sh| shown_gyroblade(c, sh, sh.num(0))),
                 ..E
             },
         ),
         (
             "BG36_MagicItem_810t",
             Script {
-                end_of_turn: Some(|c, me| gyroblade(c, me, 20)),
+                end_of_turn: Some(|c, me| gyroblade(c, me, me.num(0))),
                 // "At the end of your turn, get a 20/20 Magnetic Satellite. (Improved by each
                 // Tavern spell you've cast this turn!)"
-                shown: Some(|c, sh| shown_gyroblade(c, sh, 20)),
+                shown: Some(|c, sh| shown_gyroblade(c, sh, sh.num(0))),
                 ..E
             },
         ),
@@ -324,7 +324,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
 
 fn gold_pendant(c: &mut Ctx, me: Me) {
     let v = c.friendly_where(me.side, |m| {
-        !m.golden && m.tier <= 4 && db().get(m.card).golden.is_some()
+        !m.golden && m.tier <= (me.num(0) as u8) && db().get(m.card).golden.is_some()
     });
     if let Some(&e) = c.g.rng.pick(&v)
         && let Some(m) = c.minion_mut(e)

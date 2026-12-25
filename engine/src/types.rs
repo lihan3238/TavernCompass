@@ -156,9 +156,6 @@ impl Kw {
     pub fn union(self, k: Kw) -> Kw {
         Kw(self.0 | k.0)
     }
-    pub fn count_bonus(self) -> usize {
-        Kw::BONUS.iter().filter(|k| self.has(**k)).count()
-    }
 }
 
 impl std::fmt::Debug for Kw {

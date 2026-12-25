@@ -81,7 +81,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_event: Some(|c, me, e| {
                     if tavern_spell_cast(me, e) {
-                        undead_attack(c, me.side, 1);
+                        undead_attack(c, me.side, me.num(0));
                     }
                 }),
                 listens: ev::SPELL_CAST,
@@ -93,7 +93,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_event: Some(|c, me, e| {
                     if tavern_spell_cast(me, e) {
-                        undead_attack(c, me.side, 2);
+                        undead_attack(c, me.side, me.num(0));
                     }
                 }),
                 listens: ev::SPELL_CAST,
@@ -106,7 +106,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::CardPlayed { side, .. } if *side == me.side) {
-                        buff_random_of(c, me.side, Races::DRAGON, 1, 4, 4);
+                        buff_random_of(c, me.side, Races::DRAGON, 1, me.num(0), me.num(1));
                     }
                 }),
                 listens: ev::CARD_PLAYED,
@@ -122,7 +122,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if matches!(e, Event::Played { side, .. } if *side == me.side)
                         && let Some(h) = leftmost_in_hand(c, me.side)
                     {
-                        c.buff(h, 5, 5);
+                        c.buff(h, me.num(0), me.num(1));
                     }
                 }),
                 listens: ev::PLAYED,
@@ -136,7 +136,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if matches!(e, Event::Played { side, .. } if *side == me.side)
                         && let Some(h) = leftmost_in_hand(c, me.side)
                     {
-                        c.buff(h, 10, 10);
+                        c.buff(h, me.num(0), me.num(1));
                     }
                 }),
                 listens: ev::PLAYED,
@@ -150,7 +150,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::GoldSpent { side, amount } if *side == me.side && *amount > 0)
                     {
-                        buff_random_of(c, me.side, Races::PIRATE, 2, 3, 3);
+                        buff_random_of(c, me.side, Races::PIRATE, 2, me.num(0), me.num(1));
                     }
                 }),
                 listens: ev::GOLD_SPENT,
@@ -163,7 +163,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::GoldSpent { side, amount } if *side == me.side && *amount > 0)
                     {
-                        buff_random_of(c, me.side, Races::PIRATE, 2, 8, 8);
+                        buff_random_of(c, me.side, Races::PIRATE, 2, me.num(0), me.num(1));
                     }
                 }),
                 listens: ev::GOLD_SPENT,
@@ -225,7 +225,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         && *side == me.side
                         && c.minion(*attacker).is_some_and(|m| m.is(Races::BEAST))
                     {
-                        let k = 4i32
+                        let k = me.num(0)
                             .saturating_mul(1i32.saturating_add(c.card_level(me.side, me.card)));
                         c.buff(*attacker, k, 0);
                         c.improve_card(me.side, me.card);
@@ -235,7 +235,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "Whenever a friendly Beast attacks, give it +4 Attack and permanently improve
                 // this."
                 shown: Some(|c, sh| {
-                    vec![4i32.saturating_mul(1i32.saturating_add(c.card_level(sh.side, sh.card)))]
+                    vec![sh.num(0).saturating_mul(1i32.saturating_add(c.card_level(sh.side, sh.card)))]
                 }),
                 ..E
             },
@@ -245,7 +245,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG32_MagicItem_232",
             Script {
                 on_event: Some(|c, me, e| {
-                    gold_counter(c, me, e, 7, |c, me| {
+                    gold_counter(c, me, e, me.num(0), |c, me| {
                         let k = 1 + c.card_level(me.side, me.card);
                         for p in friendly_of(c, me.side, Races::PIRATE) {
                             c.buff(p, k, k);
@@ -258,7 +258,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // left!)"
                 shown: Some(|c, sh| {
                     let k = 1 + c.card_level(sh.side, sh.card);
-                    vec![7, k, k, shown_left(c, sh, 7)]
+                    vec![sh.num(0), k, k, shown_left(c, sh, sh.num(3))]
                 }),
                 ..E
             },
@@ -267,7 +267,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG32_MagicItem_270t",
             Script {
-                avenge: Some((4, 4, |c, me| spell_extra_this_game(c, me.side, 1, 1))),
+                avenge: Some(|c, me| spell_extra_this_game(c, me.side, me.num(1), me.num(2))),
                 ..E
             },
         ),
@@ -275,7 +275,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG32_MagicItem_276",
             Script {
-                end_of_turn: Some(|c, me| undead_attack(c, me.side, 2)),
+                end_of_turn: Some(|c, me| undead_attack(c, me.side, me.num(0))),
                 ..E
             },
         ),
@@ -287,7 +287,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_event: Some(|c, me, e| {
                     if tavern_spell_cast(me, e)
                         && c.cast_from_hand
-                        && c.tick_counter(me.side, me.card, 5)
+                        && c.tick_counter(me.side, me.card, me.num(2))
                     {
                         c.improve_card(me.side, me.card);
                     }
@@ -297,7 +297,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // hand, improve this. (5 left!)"
                 shown: Some(|c, sh| {
                     let k = 1 + c.card_level(sh.side, sh.card);
-                    vec![k, k, 5, shown_left(c, sh, 5)]
+                    vec![k, k, sh.num(2), shown_left(c, sh, sh.num(3))]
                 }),
                 ..E
             },
@@ -313,7 +313,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                     let targets = [leftmost_in_hand(c, me.side), c.leftmost(me.side)];
                     for t in targets.into_iter().flatten() {
-                        c.buff(t, 3, 3);
+                        c.buff(t, me.num(0), me.num(1));
                     }
                 }),
                 listens: ev::SPELL_CAST,
@@ -356,7 +356,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_event: Some(|c, me, e| {
                     if tavern_spell_cast(me, e) {
                         for p in friendly_of(c, me.side, Races::PIRATE) {
-                            c.buff(p, 4, 4);
+                            c.buff(p, me.num(0), me.num(1));
                         }
                     }
                 }),
@@ -374,7 +374,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         && c.find_any(*hid).is_some_and(|m| m.is(Races::PIRATE))
                         && let Some(l) = c.leftmost(me.side)
                     {
-                        c.buff(l, 20, 20);
+                        c.buff(l, me.num(0), me.num(1));
                     }
                 }),
                 listens: ev::CARD_ADDED,
@@ -390,7 +390,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         && *side == me.side
                         && c.minion(*eid).is_some_and(|m| m.is(Races::BEAST))
                     {
-                        c.buff(*eid, 7, 7);
+                        c.buff(*eid, me.num(0), me.num(1));
                     }
                 }),
                 listens: ev::SUMMONED,
@@ -450,7 +450,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::BattlecryTriggered { side, .. } if *side == me.side) {
                         for t in leftmost_and_rightmost(c, me.side) {
-                            c.buff(t, 5, 5);
+                            c.buff(t, me.num(0), me.num(1));
                         }
                     }
                 }),
@@ -463,20 +463,20 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_MagicItem_302",
             Script {
-                end_of_turn: Some(|c, me| gold_mallet(c, me, 1, 1)),
+                end_of_turn: Some(|c, me| gold_mallet(c, me, me.num(0), me.num(1))),
                 // "At the end of your turn, give your minions +1/+1. (Improved by Golden minions
                 // you've played this game!)"
-                shown: Some(|c, sh| shown_gold_mallet(c, sh, 1, 1)),
+                shown: Some(|c, sh| shown_gold_mallet(c, sh, sh.num(0), sh.num(1))),
                 ..E
             },
         ),
         (
             "BG36_MagicItem_302t",
             Script {
-                end_of_turn: Some(|c, me| gold_mallet(c, me, 4, 4)),
+                end_of_turn: Some(|c, me| gold_mallet(c, me, me.num(0), me.num(1))),
                 // "At the end of your turn, give your minions +4/+4. (Improved by Golden minions
                 // you've played this game!)"
-                shown: Some(|c, sh| shown_gold_mallet(c, sh, 4, 4)),
+                shown: Some(|c, sh| shown_gold_mallet(c, sh, sh.num(0), sh.num(1))),
                 ..E
             },
         ),
@@ -514,7 +514,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         .map(|m| m.races)
                         .collect();
                     let k = 1 + distinct_types_of(&races);
-                    vec![k, 2 * k]
+                    vec![k, sh.num(1) * k]
                 }),
                 ..E
             },
@@ -537,7 +537,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "Your minions have +2/+1. (Improved by each card you've discarded this game!)"
                 shown: Some(|c, sh| {
                     let k = shown_hammer(c, sh);
-                    vec![2 * k, k]
+                    vec![sh.num(0) * k, k]
                 }),
                 ..E
             },
@@ -547,13 +547,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_MagicItem_414",
             Script {
-                on_attach: Some(|c, me| c.set_card_data(me.side, me.card, 7)),
+                on_attach: Some(|c, me| c.set_card_data(me.side, me.card, me.num(0))),
                 start_of_turn: Some(|c, me| {
-                    let x = c.card_data(me.side, me.card).max(7);
+                    let x = c.card_data(me.side, me.card).max(me.num(0));
                     c.set_card_data(me.side, me.card, x.saturating_mul(2));
                 }),
                 end_of_turn: Some(|c, me| {
-                    let x = c.card_data(me.side, me.card).max(7);
+                    let x = c.card_data(me.side, me.card).max(me.num(0));
                     for e in c.friendly(me.side) {
                         c.buff(e, x, x);
                     }
@@ -561,7 +561,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "At the end of your turn, give your minions +7/+7. (Doubles at the start of each
                 // turn!)"
                 shown: Some(|c, sh| {
-                    let x = c.card_data(sh.side, sh.card).max(7);
+                    let x = c.card_data(sh.side, sh.card).max(sh.num(0));
                     vec![x, x]
                 }),
                 ..E
@@ -574,15 +574,15 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::Discarded { side, .. } if *side == me.side)
-                        && c.tick_counter(me.side, me.card, 3)
+                        && c.tick_counter(me.side, me.card, me.num(0))
                     {
-                        spell_extra_this_game(c, me.side, 1, 1);
+                        spell_extra_this_game(c, me.side, me.num(1), me.num(2));
                     }
                 }),
                 listens: ev::DISCARDED,
                 // "After you discard 3 cards, your Tavern spells give an extra +1/+1 this game. (3
                 // left!)"
-                shown: Some(|c, sh| vec![3, 1, 1, shown_left(c, sh, 3)]),
+                shown: Some(|c, sh| vec![sh.num(0), sh.num(1), sh.num(2), shown_left(c, sh, sh.num(3))]),
                 ..E
             },
         ),

@@ -39,7 +39,7 @@ for e in tracker.close():
 ref = {str(g["seed"]): g for g in json.load(open(oracle_path))}
 hdt = []
 for g in (ET.parse(hdt_path).getroot().findall("Game") if Path(hdt_path).exists() else []):  # no HDT there
-    rec = {k: g.get(k) for k in ("StartTime", "EndTime", "Hero", "Placemenent", "Rating", "RatingAfter")}
+    rec = {k: g.get(k) for k in ("StartTime", "EndTime", "Hero", "Placemenent")}
     board = []
     for m in g.iter("Minion"):
         tags = {t.get("Tag"): t.get("Value") for t in m.findall("Tags")}
@@ -96,7 +96,6 @@ for rec in games:
         if g.completed:
             check("placement vs HDT", g.placement, int(h["Placemenent"]))
             check("final board vs HDT", [f"{m.card_id}:{m.atk}/{m.health}" for m in g.final_board], h["board"])
-        print(f"  HDT rating {h['Rating']} -> {h['RatingAfter']}")
     elif g.completed:
         print("  (HDT has no record for this game yet)")
     # latency: when the overlay showed it vs when the log line was written

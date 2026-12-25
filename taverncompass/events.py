@@ -112,8 +112,7 @@ class BgGame:
     turn: int = 0
     tier: int = 1
     races: Counter = field(default_factory=Counter)  # CARDRACE of pool minions seen
-    confirmed_races: set = field(default_factory=set)  # from cards that need exactly one lobby tribe
-    declared_races: set = field(default_factory=set)  # clicked in by the player from the hero choice screen
+    confirmed_races: set = field(default_factory=set)  # from the game's memory, or cards that need exactly one lobby tribe
     offers: list = field(default_factory=list)
     placement: int | None = None
     finished: bool = False
@@ -127,7 +126,11 @@ class BgGame:
     opponents: dict = field(default_factory=dict)  # PLAYER_ID -> Opponent
     next_opponent: int | None = None  # PLAYER_ID of the next (during combat: current) opponent
     tier_turns: dict = field(default_factory=dict)  # tier -> turn reached
-    tavern_types: dict = field(default_factory=dict)  # enchantment -> (minion types, [Attack, Health]) of the Tavern's minions, this game
+    tavern_types: dict = field(default_factory=dict)  # minion type or "ALL" -> [Attack, Health] of the Tavern's minions of it, this game
+    bought: tuple = (0, [])  # turn, the minions bought in it (Kurtrus gives a copy of one)
+    pot: list = field(default_factory=list)  # what Cookie threw into the pot
+    wisdom: int = 0  # the turn a Timewarped Wisdomball was played: its Refreshes can be helpful
+    flown: str = ""  # Galewing's flightpath under way, or the last one
     owned: list = field(default_factory=list)  # names of our minions in play and hand, and Magnetic ones merged in
     golden: list = field(default_factory=list)  # those of them that are golden (tripled)
     merged: list = field(default_factory=list)  # the Magnetic ones of owned: merged into a minion, so back in the pool
@@ -177,13 +180,8 @@ class BgGame:
 
     @property
     def lobby_races(self) -> list[str]:
-        """The lobby's five tribes: confirmed ones, those the player clicked in, then the most
-        seen among pool minions. A card's proof beats a click: past five, the clicked tribes
-        least seen among pool minions are dropped (see `wrong_clicks`)."""
+        """The lobby's five tribes: the confirmed ones, then the most seen among pool minions."""
         out = set(self.confirmed_races)
-        for r in sorted(self.declared_races - out, key=lambda r: (-self.races[r], r)):
-            if len(out) < 5:
-                out.add(r)
         for r, _ in self.races.most_common():
             if len(out) >= 5:
                 break
@@ -192,13 +190,8 @@ class BgGame:
 
     @property
     def races_certain(self) -> bool:
-        """All five lobby tribes come from cards or the player's clicks, none from shop counts."""
-        return len(self.confirmed_races | (self.declared_races & set(self.lobby_races))) >= 5
-
-    @property
-    def wrong_clicks(self) -> set:
-        """Tribes the player clicked in that the cards rule out (the lobby has five)."""
-        return self.declared_races - set(self.lobby_races)
+        """All five are confirmed, none guessed from shop counts."""
+        return len(self.confirmed_races) >= 5
 
 
 @dataclass

@@ -136,7 +136,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         && played.source != me.eid
                         && played.races.intersects(Races::ELEMENTAL)
                     {
-                        tavern_this_game(c, me.side, 6 * me.g(), 6 * me.g());
+                        tavern_this_game(c, me.side, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 listens: ev::PLAYED,
@@ -157,7 +157,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     };
                     m.counter += 1;
-                    if m.counter < 5 {
+                    if m.counter < me.num(0) {
                         return;
                     }
                     m.counter = 0;
@@ -180,7 +180,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 listens: ev::REFRESHED,
                 // "After you Refresh 5 times, make the highest-Tier minion in the Tavern
                 // Golden. (5 left!)"
-                shown: Some(|_, sh| vec![5, (5 - sh.counter()).max(0)]),
+                shown: Some(|_, sh| vec![sh.num(0), (sh.num(1) - sh.counter()).max(0)]),
                 ..E
             },
         ),
@@ -252,12 +252,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         let Some(m) = c.minion_mut(me.eid) else {
                             return;
                         };
-                        if m.counter >= 3 {
+                        if m.counter >= me.num(1) {
                             return;
                         }
                         m.counter += 1;
                     }
-                    gem_bonus(c, me.side, me.g(), 0);
+                    gem_bonus(c, me.side, me.num(0) * me.g(), 0);
                 }),
                 listens: ev::DAMAGED,
                 ..E
@@ -271,7 +271,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 rally: Some(|c, me, _| {
                     for t in c.friendly(me.side) {
                         if t != me.eid {
-                            for _ in 0..2 * me.g() {
+                            for _ in 0..me.num(0) * me.g() {
                                 c.play_gem_perm(me.side, t);
                             }
                         }
@@ -281,36 +281,22 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // Timewarped Nalaa (37.2): at end of turn, give a friendly minion of each type +3/+3
-        // (+6/+6); improved by each Tavern spell you've cast this turn (the counter holds this
-        // turn's Tavern spells and is reset at the start of the turn).
+        // (+6/+6); improved by each Tavern spell you've cast this turn, before it came as well.
         (
             "BG34_Giant_205",
             Script {
                 end_of_turn: Some(|c, me| {
-                    let n = c.minion(me.eid).map_or(0, |m| m.counter);
-                    let k = 3 * me.g().saturating_mul(1 + n);
+                    let n = c.player_ref(me.side).map_or(0, |p| p.stats.tavern_spells_cast_turn);
+                    let k = me.g().saturating_mul(1 + n);
                     for (t, _) in one_minion_per_type(c, me.side, |_| true) {
-                        c.buff(t, k, k);
+                        c.buff(t, me.num(0) * k, me.num(1) * k);
                     }
                 }),
-                on_event: Some(|c, me, e| {
-                    if matches!(e, Event::SpellCast { side, tavern: true, .. } if *side == me.side)
-                        && let Some(m) = c.minion_mut(me.eid)
-                    {
-                        m.counter = m.counter.saturating_add(1);
-                    }
-                }),
-                start_of_turn: Some(|c, me| {
-                    if let Some(m) = c.minion_mut(me.eid) {
-                        m.counter = 0;
-                    }
-                }),
-                listens: ev::SPELL_CAST,
                 // "At end of turn, give a friendly minion of each type +3/+3. (Improved by each
                 // Tavern spell you've cast this turn!)"
                 shown: Some(|_, sh| {
-                    let k = 3 * sh.g().saturating_mul(1 + sh.counter());
-                    vec![k, k]
+                    let k = sh.g().saturating_mul(1 + sh.counter());
+                    vec![sh.num(0) * k, sh.num(1) * k]
                 }),
                 ..E
             },
@@ -320,10 +306,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_Giant_305",
             Script {
-                avenge: Some((5, 5, |c, me| {
+                avenge: Some(|c, me| {
                     give_n(c, me.side, BLOOD_GEM, me.g() as usize);
-                    gem_bonus(c, me.side, me.g(), me.g());
-                })),
+                    gem_bonus(c, me.side, me.num(1) * me.g(), me.num(2) * me.g());
+                }),
                 ..E
             },
         ),
@@ -332,7 +318,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_Giant_306",
             Script {
-                deathrattle: Some(|c, me| gem_bonus(c, me.side, 0, 3 * me.g())),
+                deathrattle: Some(|c, me| gem_bonus(c, me.side, 0, me.num(0) * me.g())),
                 ..E
             },
         ),
@@ -345,7 +331,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 deathrattle: Some(|c, me| {
                     let tier = c.tier(me.side);
                     let mut pos = me.pos;
-                    for _ in 0..4 * me.g() {
+                    for _ in 0..me.num(0) * me.g() {
                         let Some(card) = c
                             .random_minion(|d| d.races.intersects(Races::PIRATE) && d.tier <= tier)
                         else {
@@ -414,8 +400,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_Giant_604",
             Script {
-                activate: Some((1, TargetSpec::None, |c, me, _| {
-                    c.add_max_gold(me.side, me.g())
+                activate: Some((TargetSpec::None, |c, me, _| {
+                    c.add_max_gold(me.side, me.num(1) * me.g())
                 })),
                 ..E
             },
@@ -426,15 +412,15 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_Giant_605",
             Script {
-                avenge: Some((3, 3, |c, me| {
+                avenge: Some(|c, me| {
                     let own = db().normal_of(me.card);
-                    let cands = minor_timewarp(c, |d| d.cost == 1 && d.cid != own);
+                    let cands = minor_timewarp(c, |d| d.cost == me.num(1) && d.cid != own);
                     for _ in 0..me.g() {
                         if let Some(&card) = c.g.rng.pick(&cands) {
                             c.give_card(me.side, card);
                         }
                     }
-                })),
+                }),
                 ..E
             },
         ),
@@ -445,7 +431,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 deathrattle: Some(|c, me| {
                     for t in c.friendly_where(me.side, |m| m.is(Races::QUILBOAR)) {
-                        gems_on(c, me.side, t, 3 * me.g());
+                        gems_on(c, me.side, t, me.num(0) * me.g());
                     }
                 }),
                 ..E
@@ -458,7 +444,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::ShieldLost { side, .. } if *side == me.side) {
-                        gem_bonus(c, me.side, me.g(), 0);
+                        gem_bonus(c, me.side, me.num(0) * me.g(), 0);
                     }
                 }),
                 listens: ev::SHIELD_LOST,
@@ -472,7 +458,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_Giant_671",
             Script {
-                activate: Some((0, TargetSpec::None, |c, me, _| {
+                activate: Some((TargetSpec::None, |c, me, _| {
                     // A choice already open (Efficiency's second run): nothing more.
                     if c.minion(me.eid).is_none_or(|m| m.counter == WAIT) {
                         return;
@@ -483,7 +469,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     });
                     let cards =
                         c.g.rng
-                            .sample_indices(cands.len(), 2)
+                            .sample_indices(cands.len(), me.num(0) as usize)
                             .into_iter()
                             .map(|i| {
                                 if me.golden {
@@ -542,7 +528,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 }),
                 // "In two turns, choose from three Golden Tier 7 minions to transform into.
                 // (2 turns left!)" (0 while its choice is open).
-                shown: Some(|_, sh| vec![7, (2 - sh.counter()).max(0)]),
+                shown: Some(|_, sh| vec![sh.num(0), (sh.num(1) - sh.counter()).max(0)]),
                 ..E
             },
         ),
@@ -552,8 +538,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_PreMadeChamp_076",
             Script {
-                activate: Some((0, TargetSpec::None, |c, me, _| {
-                    for _ in 0..5 * me.g() {
+                activate: Some((TargetSpec::None, |c, me, _| {
+                    for _ in 0..me.num(1) * me.g() {
                         c.add_to_hand(
                             me.side,
                             Item::Spell {
@@ -572,12 +558,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_PreMadeChamp_078",
             Script {
-                activate: Some((0, TargetSpec::Hand, |c, me, t| {
+                activate: Some((TargetSpec::Hand, |c, me, t| {
                     if crate::recruit::discard_card(c, me.side, t).is_none() {
                         return;
                     }
                     for x in c.friendly(me.side) {
-                        gems_on(c, me.side, x, 3 * me.g());
+                        gems_on(c, me.side, x, me.num(1) * me.g());
                     }
                 })),
                 ..E
@@ -598,14 +584,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                 }),
                 on_sell: Some(|c, me| {
-                    for _ in 0..me.g().saturating_add(me.data.max(0)) {
+                    for _ in 0..(me.num(0) * me.g()).saturating_add(me.data.max(0)) {
                         if let Some(x) = c.random_minion(|d| d.pools.tier7) {
                             c.give_card(me.side, x);
                         }
                     }
                 }),
                 // "When you sell this, get 1 random minion from Tier 7. (Improves each turn!)"
-                shown: Some(|_, sh| vec![sh.g().saturating_add(sh.counter().max(0)), 7]),
+                shown: Some(|_, sh| vec![(sh.num(0) * sh.g()).saturating_add(sh.counter().max(0)), sh.num(1)]),
                 flags: flag::IMPROVES,
                 ..E
             },

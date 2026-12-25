@@ -1,4 +1,4 @@
-"""The JSON behind the node's pages (/api/v2/web/...): plain dicts built from the same ItemStore
+"""The JSON behind the node's pages (/api/v3/web/...): plain dicts built from the same ItemStore
 and ratings code the overlay uses. Only what a page shows goes out; keys are cut to their short
 form (items.short_key), as on every page.
 """
@@ -49,7 +49,6 @@ def site(db: Db, name: str) -> dict:
 
 def heroes(db: Db) -> dict:
     s = db.stats_file()
-    places = db.hero_places(s["builds"])
     rows = []
     for hero, h in s["heroes"].items():
         if not h["games"]:
@@ -57,9 +56,9 @@ def heroes(db: Db) -> dict:
         rows.append({"id": hero, "name": cards.name_of(hero) or hero, "games": h["games"], "avg_place": h["avg_place"],
                      "interval": insight.interval(h["avg_place"], h["games"]), "top4": h["top4"], "first": h["first"],
                      "pick_rate": h.get("pick_rate"), "offered": h.get("offered", 0),
-                     "places": places.get(hero, [0] * 8)})
+                     "places": h["places"]})
     rows.sort(key=lambda r: (r["avg_place"], -r["games"]))
-    return {"builds": s["builds"], "games": sum(r["games"] for r in rows), "heroes": rows}
+    return {"builds": s["builds"], "games": s["games"], "heroes": rows}
 
 
 def guides(db: Db, tribe_key: str = "", sort: str = "rank", q: str = "", all_versions: bool = False) -> dict:
@@ -140,13 +139,13 @@ def check(text: str, author: str, license: str) -> dict:
 
 
 def card_list(db: Db, tier: int = 0) -> dict:
-    rows, boards, builds = db.card_usage()
+    rows, boards = db.card_usage()
     places = db.card_places()
     races = cards.races_by_name()
     out = [{**r, "interval": insight.interval(r["avg_place"], r["boards"]), "places": places.get(r["name"], [0] * 8),
             "tribes": [tribe(t) for t in races.get(r["name"], ()) if t != "ALL"]}
            for r in rows if not tier or r["tier"] == tier]
-    return {"boards": boards, "builds": builds, "cards": out}
+    return {"boards": boards, "builds": db.stats_file()["builds"], "cards": out}
 
 
 def card_page(db: Db, name: str) -> dict:

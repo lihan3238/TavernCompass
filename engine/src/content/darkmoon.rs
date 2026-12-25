@@ -79,7 +79,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 // On the game's Turns 4, 8... (`period_turn`), also when gained later.
                 start_of_turn: Some(|c, me| {
-                    if c.period_turn(me.side, me.card, 4) {
+                    if c.period_turn(me.side, me.card, me.num(0)) {
                         let tier = prize_tier_for_turn(c.g.turn);
                         discover_prize(c, me.side, me.card, tier);
                     }
@@ -87,7 +87,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
 
                 flags: flag::PASSIVE,
                 // "Every 4 turns, Discover a Darkmoon Prize. (4 turns left!)"
-                shown: Some(|c, sh| vec![4, (4 - c.card_data(sh.side, sh.card)).max(0)]),
+                shown: Some(|c, sh| vec![sh.num(0), (sh.num(1) - c.card_data(sh.side, sh.card)).max(0)]),
                 ..E
             },
         ),
@@ -115,7 +115,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         (
             "BGS_Treasures_004",
-            sp(|c, me, _| c.discover_minion(me.side, me.card, 3, |d| d.tier == 1)),
+            sp(|c, me, _| c.discover_minion(me.side, me.card, 3, |d| d.tier == (me.num(0) as u8))),
         ),
         // Evolving Tavern: replace all cards in the Tavern (minions and spells) with ones of a Tier
         // higher (at most Tier 6).
@@ -172,7 +172,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                 }),
                 spell_target: TargetSpec::Friendly,
-                end_of_turn: Some(|c, me| c.buff(me.eid, 4, 4)),
+                end_of_turn: Some(|c, me| c.buff(me.eid, me.num(0), me.num(1))),
                 ..E
             },
         ),
@@ -216,7 +216,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     p.stats.tavern_atk = p.stats.tavern_atk.saturating_add(1);
                     p.stats.tavern_hp = p.stats.tavern_hp.saturating_add(1);
                 }
-                c.buff_tavern(me.side, 1, 1, Races::NONE);
+                c.buff_tavern(me.side, me.num(0), me.num(1), Races::NONE);
             }),
         ),
         // The Unlimited Coin: gain 1 Gold; at the end of this turn it returns to your hand (an
@@ -225,7 +225,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BGS_Treasures_014",
             Script {
                 spell: Some(|c, me, _| {
-                    c.gain_gold(me.side, 1);
+                    c.gain_gold(me.side, me.num(0));
                     c.add_player_effect(me.side, me.card, 1);
                 }),
                 end_of_turn: Some(|c, me| {
@@ -281,7 +281,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BGS_Treasures_020",
             sp(|c, me, _| {
                 let tier = c.tier(me.side) + 1;
-                if tier >= 7 {
+                if tier >= (me.num(0) as u8) {
                     c.discover_tier7(me.side, me.card, 3);
                 } else {
                     c.discover_minion(me.side, me.card, 3, |d| d.tier == tier);
@@ -308,7 +308,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        ("BGS_Treasures_025", sp(|c, me, _| c.gain_gold(me.side, 12))),
+        ("BGS_Treasures_025", sp(|c, me, _| c.gain_gold(me.side, me.num(0)))),
         (
             "BGS_Treasures_026",
             friendly_spell(|c, _, t| {
@@ -376,7 +376,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 spell: Some(|c, me, t| {
                     let Some((s, i)) = c.locate(t) else { return };
                     let mut m = c.boards[s].remove(i);
-                    m.add_stats(6, 6);
+                    m.add_stats(me.num(0), me.num(1));
                     c.add_to_hand(me.side, Item::Minion(m));
                 }),
                 spell_target: TargetSpec::FriendlyNonGoldenMaxTier(7),
@@ -417,13 +417,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         (
             "BGS_Treasures_040",
-            sp(|c, me, _| give_n(c, me.side, "BG28_897", 2)),
+            sp(|c, me, _| give_n(c, me.side, "BG28_897", me.num(0) as usize)),
         ),
         (
             "BGS_Treasures_100",
             sp(|c, me, _| {
                 let tier = c.tier(me.side);
-                if let Some(s) = c.random_spell(|d| d.cost >= 2 && d.tier <= tier) {
+                if let Some(s) = c.random_spell(|d| d.cost >= me.num(0) && d.tier <= tier) {
                     c.give_card(me.side, s);
                 }
             }),
@@ -454,7 +454,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             sp(|c, me, _| {
                 if let Some(p) = c.player(me.side) {
                     p.stats.spell_atk = p.stats.spell_atk.saturating_add(1);
-                    p.stats.spell_hp = p.stats.spell_hp.saturating_add(1);
+                    p.stats.spell_hp = p.stats.spell_hp.saturating_add(me.num(1));
                 }
             }),
         ),

@@ -18,10 +18,6 @@
 
 use super::*;
 
-/// Queen Azshara 主技能的总攻阈值：37.0.0 卡面 “…reaches 30 total Attack…”（数据字面量）。
-/// AT 数据 schema 没有 hsrl2 的 `script_data_num_2` / `evolution_card_id` 字段链，所以这里
-/// 按卡面字面量 + hsrl2 `AzsharaScript` 的数据链结论（30 / 进化到 `BG22_HERO_007p2`）实现。
-const AZSHARA_ATTACK_THRESHOLD: i32 = 30;
 /// “Naga Conquest”（37.0.0 `BG22_HERO_007p2`，cost 1）。
 const NAGA_CONQUEST: &str = "BG22_HERO_007p2";
 
@@ -59,7 +55,7 @@ fn warband_attack(c: &Ctx, side: Side) -> i32 {
 
 /// 达到 30 总攻 → 把该英雄技能槽替换成 Naga Conquest（一次性；旧技能移除后监听器失效）。
 fn azshara_check(c: &mut Ctx, me: Me) {
-    if warband_attack(c, me.side) < AZSHARA_ATTACK_THRESHOLD {
+    if warband_attack(c, me.side) < me.num(0) {
         return;
     }
     let Some(slot) = c

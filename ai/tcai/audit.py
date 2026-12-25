@@ -119,7 +119,7 @@ def held(comp, boards) -> int:
 def main():
     import tcarena
 
-    from .lobbies import real_boards
+    from .lobbies import HUMAN, real_boards
     from .model import net_of
     from .play import player
     ap = argparse.ArgumentParser()
@@ -131,7 +131,7 @@ def main():
     ap.add_argument("--games", type=int, default=512)
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--text", default=str(ROOT / "ai/runs/cardtext.npy"))
-    ap.add_argument("--human", default=str(Path.home() / ".local/share/taverncompass/human"))
+    ap.add_argument("--human", default=str(HUMAN))
     ap.add_argument("--gpu-mem", type=float, default=0.25)
     args = ap.parse_args()
     torch.cuda.set_per_process_memory_fraction(args.gpu_mem)

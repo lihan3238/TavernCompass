@@ -10,15 +10,13 @@ from __future__ import annotations
 import hashlib
 import os
 import sys
-from pathlib import Path
 
 import numpy as np
 
 import tcarena
-from .lobbies import arenas, bend_of, book_of, real_boards
+from .lobbies import HUMAN, arenas, bend_of, book_of, real_boards
 from .play import Rows
 
-HUMAN = Path.home() / ".local/share/taverncompass/human"
 ASKED = 45_000  # decisions of each kind of lobby, about 10 seconds
 
 

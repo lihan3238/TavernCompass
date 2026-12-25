@@ -54,10 +54,9 @@ def I(v):
     return struct.pack("<i", v)
 
 
-def build(races=(18, 17, 23, 20, 24), rating=(103, 4603), has_rating=True, instance=True, other_mode=False):
+def build(races=(18, 17, 23, 20, 24), instance=True):
     """A Mono module, its root domain with mscorlib and Assembly-CSharp, and a GameState whose
-    instance has the lobby's tribes and a game entity with the rating change. Returns
-    (memory, module address, GameState instance)."""
+    instance has the lobby's tribes. Returns (memory, module address, GameState instance)."""
     m = FakeMemory()
     mod = m.alloc(0x1000)  # the module's export table: mono_jit_init, then mono_get_root_domain
     m.put(mod + 0x3C, I(0x80))
@@ -85,10 +84,9 @@ def build(races=(18, 17, 23, 20, 24), rating=(103, 4603), has_rating=True, insta
     m.put(node2, P(assembly("Assembly-CSharp", image)) + P(0))
     m.put(domain + 160, P(node1))
 
-    def klass(name, ns="", fields=(), parent=0, kind=1, vtable_size=0):
+    def klass(name, ns="", fields=(), kind=1, vtable_size=0):
         k = m.alloc(280)
         m.put(k + 27, bytes([kind]))
-        m.put(k + 48, P(parent))
         m.put(k + 72, P(m.cstr(name)) + P(m.cstr(ns) if ns else 0))
         m.put(k + 92, I(vtable_size))
         if fields:
@@ -108,20 +106,16 @@ def build(races=(18, 17, 23, 20, 24), rating=(103, 4603), has_rating=True, insta
         m.put(o, P(vt))
         return o
 
-    gs_class = klass("GameState", fields=[("m_gameEntity", 0x28, False), ("s_instance", 8, True),
+    gs_class = klass("GameState", fields=[("s_instance", 8, True),
                                           ("m_availableRacesInBattlegroundsExcludingAmalgam", 0x20, False)],
                      vtable_size=3)
-    entity = klass("Entity", fields=[] if other_mode else [("<RatingChangeData>k__BackingField", 0x30, False)])
-    game_entity = klass("GameEntity", fields=[("m_other", 0x18, False)], parent=entity)
-    change_class = klass("BattlegroundsRatingChange", ns="PegasusShared", fields=[
-        ("HasNewRating", 16, False), ("_NewRating", 20, False), ("HasRatingChange", 24, False), ("_RatingChange", 28, False)])
     list_def = klass("List`1", ns="System.Collections.Generic", kind=2,
                      fields=[("_items", 16, False), ("_size", 24, False)])
     list_int = klass("List`1", kind=3)  # a generic instance: its fields are the definition's
     generic = m.alloc(16)
     m.put(generic, P(list_def))
     m.put(list_int + 240, P(generic))
-    m.put(gs_class + 264, P(game_entity))  # a hash chain
+    m.put(gs_class + 264, P(klass("GameEntity")))  # a hash chain
     table = m.alloc(24)
     m.put(table, P(gs_class) + P(list_def) + P(0))
     m.put(image + 1232 + 24, struct.pack("<I", 3))
@@ -133,12 +127,7 @@ def build(races=(18, 17, 23, 20, 24), rating=(103, 4603), has_rating=True, insta
     m.put(items + 24, P(len(races)))
     m.put(items + 32, struct.pack("<%di" % len(races), *races))
     m.put(lst + 16, P(items) + I(len(races)))
-    ge = obj(game_entity)
-    change = obj(change_class)
-    m.put(change + 16, bytes([has_rating]) + b"\0\0\0" + I(rating[1]) + b"\x01\0\0\0" + I(rating[0]))
-    m.put(ge + 0x30, P(change))
     m.put(gs + 0x20, P(lst))
-    m.put(gs + 0x28, P(ge))
     info, vt, statics = m.alloc(16), m.alloc(72 + 3 * 8 + 8), m.alloc(16)
     m.put(gs_class + 208, P(info))
     m.put(info + 8, P(vt))
@@ -158,17 +147,13 @@ class MonoTest(unittest.TestCase):
         self.assertTrue(mono.find_class("GameEntity"))  # further down a hash chain
         self.assertEqual(mono.find_class("Nothing"), 0)
         r = Hearthstone(mono).reading()
-        self.assertEqual(r, Reading(gs, ("BEAST", "DRAGON", "ELEMENTAL", "MECHANICAL", "PIRATE"), (4500, 4603)))
+        self.assertEqual(r, Reading(gs, ("BEAST", "DRAGON", "ELEMENTAL", "MECHANICAL", "PIRATE"), ))
 
     def test_partial_readings(self):
-        m, mod, gs = build(races=(18, 17, 23), has_rating=False)  # still filling in; the game not over
+        m, mod, gs = build(races=(18, 17, 23))  # still filling in
         self.assertEqual(Hearthstone(Mono(m.read, root_domain_function(m.read, mod))).reading(), Reading(gs))
         m, mod, _ = build(instance=False)  # no game
         self.assertIsNone(Hearthstone(Mono(m.read, root_domain_function(m.read, mod))).reading())
-        # Another mode's game entity (Hearthstone's own Duos, 2026-12-17) has no rating: not a failure,
-        # which would make the reader wait longer and longer and miss the next lobby's tribes.
-        m, mod, gs = build(races=(), other_mode=True)
-        self.assertEqual(Hearthstone(Mono(m.read, root_domain_function(m.read, mod))).reading(), Reading(gs))
 
     def test_not_the_code_expected(self):
         m, mod, _ = build()
@@ -248,10 +233,10 @@ class WatcherTest(unittest.TestCase):
 
 
 class SessionTest(unittest.TestCase):
-    """The session takes the tribes read while a game is live, unless the cards rule them out,
-    and a finished game's rating; a GameState seen in one game is not taken for the next."""
+    """The session takes the tribes read while a game is live, unless the cards rule them out;
+    a GameState seen in one game is not taken for the next."""
 
-    def test_tribes_and_rating(self):
+    def test_tribes(self):
         from taverncompass.session import Session
         from taverncompass.stats import JsonFileStats
 
@@ -278,14 +263,12 @@ class SessionTest(unittest.TestCase):
             g1 = s.tracker.game
             self.assertEqual(g1.confirmed_races, set(first))
             s.feed(lines[game2 // 2:game2])
-            w.reading = Reading(0x100, first, None)  # game 1 over; its rating never came
             s.feed(lines[game2:choice2])
             s.tick()
             g2 = s.tracker.game
             self.assertIsNot(g2, g1)
             self.assertNotEqual(g2.confirmed_races, set(first))  # game 1's GameState: not this game's
             self.assertEqual(s.panel.kind, "heroes")
-            self.assertTrue(s.panel.tabs)  # tribes to click in
             s.feed(lines[choice2:choice2 + 3000])
             known = set(g2.confirmed_races)
             self.assertTrue({"PIRATE", "QUILBOAR"} <= known)  # from cards
@@ -295,15 +278,9 @@ class SessionTest(unittest.TestCase):
             w.reading = Reading(0x300, second)
             s.tick()
             self.assertEqual(g2.confirmed_races, set(second))
-            self.assertEqual(s.panel.tabs, [])  # nothing left to click
+            self.assertTrue(g2.races_certain)
             s.feed(lines[choice2 + 3000:])
             self.assertEqual(s.panel.kind, "end")
-            self.assertEqual(store.rating_of(g2.game_seed), (None, None))
-            w.reading = Reading(0x300, second, (4500, 4603))
-            s.tick()
-            self.assertEqual(store.rating_of(g2.game_seed), (4500, 4603))
-            self.assertIn("4500 → 4603  +103", s.panel.text())
-            self.assertEqual(store.rating_of(g1.game_seed), (None, None))
             store.close()
 
 

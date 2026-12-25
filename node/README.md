@@ -11,9 +11,7 @@
 
 社区站是一个进程加一个 SQLite 数据库文件，用 FastAPI（Python 网页框架）写成，一台很小的服务器就够用。
 
-网页是一个单页应用（SPA，浏览器里只加载一次、之后换页不再整页刷新的网页）：源码在 `node/web`，构建结果提交在 `node/compassnode/static`，所以只跑社区站不需要 Node.js（JavaScript 运行环境）。服务端对每个页面路径都返回同一个外壳，数据从 `/api/v2/web/` 取（见 [protocol.md](../docs/protocol.md) 的“网页”一节）。网页不向别的网站发任何请求：没有外部脚本、字体和图片，也没有卡图。
-
-前端选型：SvelteKit 3（Svelte 官方的网页应用框架；Svelte 5 用 runes 写响应式状态，组件编译成原生 JavaScript，不带虚拟 DOM 运行时）、Vite 8（前端构建工具）、TypeScript 6（带类型检查的 JavaScript）、Tailwind CSS 4（按类名写样式的 CSS 工具）。全站的脚本 gzip 压缩后共 74 KB，手机上也快；图表是几个手写的 SVG（矢量图）组件，几种小图不值得再引一个图表库。
+网页的构建结果提交在 `node/compassnode/static`，所以只跑社区站不需要 Node.js（JavaScript 运行环境）。网页不向别的网站发任何请求：没有外部脚本、字体和图片，也没有卡图。
 
 ## 运行
 
@@ -30,9 +28,17 @@ docker run -d --name compassnode --restart unless-stopped \
 
 要对外开放，前面再加一层 HTTPS，比如反向代理（nginx、Caddy）或 Cloudflare Tunnel。社区站放在 Cloudflare 后面时，会用 `CF-Connecting-IP` 区分访问者。这个地址只用来限制每天的提交量，只在内存里计数，不写进数据库；容器也不开访问日志。
 
-本站每天向它同步的每个社区站介绍一次本站知道的社区站。写上 `COMPASSNODE_URL` 以后，还报上自己的网址：对方回头访问本站、确认是社区站以后，就会从本站同步，并在列表里列出本站，浮窗和别的社区站从这些列表里找到本站，分担同步的流量。地址要是 https 的公网地址；不写就不报自己，本站照样从别处同步，有开着上传的浮窗同时连着本站和别的社区站时，浮窗也会把本站介绍过去。
+**让别人找到本站**：写上 `COMPASSNODE_URL`（https 的公网地址）。本站每天向它同步的社区站报上自己，对方核对过就会从本站同步，并在列表里列出本站；几轮之后整个网络都知道它，站长不用互相登记。不写也照样从别处同步。怎么核对、有哪些限额见 [protocol.md](../docs/protocol.md) 的“节点发现”。
 
-不用 Docker 时（需要 [uv](https://docs.astral.sh/uv/)，一个 Python 包管理工具）：
+**自动更新**：默认开着，不用管。社区站每小时找一次新发布（先问关注的社区站，再问 GitHub），核对签名后换过去，中断几秒。和浮窗用的是同一次发布、同一把签名钥匙。
+
+- 新版起不来，或者一小时内退出，就退回上一版，以后跳过那个版本；新版要换数据库格式时先转换出一个新文件，旧文件留着供退回。
+- 新版连续跑满一小时，旧数据库和旧程序就删掉，不留备份。
+- 新版需要更高的 Python 版本时换不过去，日志里会说要重新构建镜像。平时重新构建只是为了更新镜像里的系统和 Python。
+- 换下来的程序放在数据卷的 `programs/` 里；`docker logs compassnode` 里 `run.py:` 开头的行说明正在跑哪个版本，`/api/v3/node` 的 `version` 也是。
+- 不想自动更新就设 `COMPASSNODE_UPDATE=off`。
+
+不用 Docker 时不会自动更新，要自己 `git pull` 再重启（需要 [uv](https://docs.astral.sh/uv/)，一个 Python 包管理工具）：
 
 ```sh
 uv venv node/.venv --python 3.12 && uv pip install --python node/.venv/bin/python -r node/requirements.txt
@@ -48,17 +54,18 @@ COMPASSNODE_DB=/path/compassnode.sqlite PYTHONPATH=.:node node/.venv/bin/uvicorn
 | `COMPASSNODE_PEERS` | `https://bg.lihan3238.com` | 要关注的社区站地址，用逗号隔开，每 10 分钟复制一次。写成空值就不主动关注任何站 |
 | `COMPASSNODE_URL` | 空 | 本站的公网地址（`https://...`），报给关注的社区站，让别人找到本站。空值不报 |
 | `COMPASSNODE_TRACES` | `keep` | 对局的操作记录（轨迹，训练出牌 AI 用，占数据的大头）：`keep` 存 180 天；`relay` 只存 14 天，够存全量的站复制走；`drop` 不收也不取 |
-| `COMPASSNODE_RELEASES` | 浮窗的 GitHub 发布页 | 镜像浮窗更新的来源，每小时取一次，存在数据库旁边的 `release/`；空值不镜像 |
+| `COMPASSNODE_RELEASES` | 浮窗的 GitHub 发布页 | 新发布的来源（关注的社区站之外），每小时取一次，存在数据库旁边的 `release/`；空值不镜像，也不自动更新 |
+| `COMPASSNODE_UPDATE` | `on` | `off`：社区站自己不自动更新（照样镜像浮窗的） |
 
-新社区站关注一个已有的社区站后，第一次复制就会拿到它的全部数据；写了 `COMPASSNODE_URL` 的，几轮同步之后别的社区站也会关注它。站长不用互相登记：每个站还会试别的站列出和介绍的社区站，核对过才关注，自动找到的最多 64 个，7 天连不上就忘掉。玩家的浮窗默认连公共社区站，再从它的列表里随机挑别的社区站同步；要固定连你的站，在 `config.json` 的 `nodes` 里写上它的地址（关于页上有现成的一行），开着上传时，写在那里的几个站会被浮窗互相介绍。
+新社区站第一次复制就会拿到所关注的站的全部数据。玩家的浮窗默认连公共社区站，再从它的列表里随机挑别的站同步；要固定连你的站，在浮窗 `config.json` 的 `nodes` 里写上它的地址（关于页上有现成的一行）。
 
-存储：每天 1 千个玩家、每人 10 局时，`keep` 的数据库约 16 GB，`drop` 约 7 GB（见 [decentralization.md](../docs/decentralization.md) 的“规模”）。小服务器用 `relay` 或 `drop`。
+存储：每天 1 千个玩家、每人 10 局时，`keep` 的数据库约 16 GB，`drop` 约 2 GB（见 [decentralization.md](../docs/decentralization.md) 的“规模”）。小服务器用 `relay` 或 `drop`。
 
 ### 放在 CDN 后面
 
 每个响应都写了 `Cache-Control`（见 [protocol.md](../docs/protocol.md) 的“缓存”）：公开的读取 60 秒，带哈希的网页文件和浮窗压缩包永久，按访问者变的、浮窗的更新清单和 `POST` 不缓存。Cloudflare 默认不缓存 JSON 和网页，要加一条缓存规则（Caching → Cache Rules）：
 
-- 条件：主机名是本站，请求方法是 `GET`，路径以 `/api/v2/` 开头，或者是网页的路径（`/`、`/guides`、`/cards`、`/nodes` 及其下的路径）；
+- 条件：主机名是本站，请求方法是 `GET`，路径以 `/api/v3/` 开头，或者是网页的路径（`/`、`/guides`、`/cards`、`/nodes` 及其下的路径）；
 - 动作：Eligible for cache；Edge TTL 选 “Use cache-control header if present, bypass cache if not”，Browser TTL 选 “Respect origin TTL”（都按源站的头）。
 
 ## 管理
@@ -73,8 +80,8 @@ docker exec compassnode python -m compassnode peers              # 关注的社�
 docker exec compassnode python -m compassnode versions           # 近 14 天各版本浮窗来查更新的次数（不是人数；日期按容器的时区，默认 UTC）
 docker exec compassnode python -m compassnode pull https://某社区站  # 关注并马上复制
 docker exec compassnode python -m compassnode forget https://某社区站 # 停止关注，并删掉最先从它来的条目
-docker exec compassnode python -m compassnode export /data/all.jsonl.gz  # 导出数据包
-docker exec compassnode python -m compassnode load /tmp/all.jsonl.gz     # 导入数据包（逐条校验）
+docker exec compassnode python -m compassnode export /data/all.items  # 导出数据包
+docker exec compassnode python -m compassnode load /tmp/all.items     # 导入数据包（逐条校验）
 ```
 
 站长发布自己写的整份攻略文件时，每个流派发成一篇，用本站的站长钥匙签名（钥匙在数据库里，第一次用时生成）。文件里要写“许可：”：
@@ -86,7 +93,7 @@ docker exec compassnode python -m compassnode import 作者名 /tmp/g.txt
 
 仓库附带的种子攻略（`guides/`）可以这样导入：编号和浮窗里的一致，所以不会和浮窗附带的那份重复。
 
-新补丁加了卡：在仓库里重新生成卡牌表（`tools/make_cards.py`），再重新构建镜像。数据在 `compassnode-data` 卷里，重建镜像不会丢。
+新补丁加了卡：卡牌表跟着下一次发布自动换。数据在 `compassnode-data` 卷里，重建镜像不会丢。
 
 ## 开发
 
@@ -95,7 +102,7 @@ uv pip install --python node/.venv/bin/python -r node/requirements-dev.txt
 PYTHONPATH=. node/.venv/bin/python -m unittest discover -s node/nodetests -t node
 ```
 
-网页（需要 Node.js 22.17 以上和 pnpm 12，pnpm 是 Node.js 的包管理工具）：
+网页（源码在 `node/web`，需要 Node.js 22.17 以上和它的包管理工具 pnpm 12）是一个单页应用（SPA，换页不整页刷新）：SvelteKit 3（网页应用框架）、Vite 8（构建工具）、TypeScript 6（带类型检查的 JavaScript）、Tailwind CSS 4（按类名写样式的工具）。图表是几个手写的 SVG（矢量图）组件，几种小图不值得再引一个图表库。
 
 ```sh
 cd node/web

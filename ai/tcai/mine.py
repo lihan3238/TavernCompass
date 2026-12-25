@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT))
 from taverncompass import cards  # noqa: E402
 from taverncompass.events import RACE_ZH  # noqa: E402
 from taverncompass.guides import GuideBook  # noqa: E402
+from . import games  # noqa: E402
 
 
 def normal(cid: str) -> str:
@@ -40,7 +41,7 @@ def main_tribe(board) -> str:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--guides", default=str(ROOT / "guides"))
-    ap.add_argument("--real", default=str(Path.home() / ".local/share/taverncompass/human/boards.jsonl"))
+    ap.add_argument("--real", default=str(games.human() / "boards.jsonl"))
     args = ap.parse_args()
     rows = [json.loads(line) for line in open(args.real, encoding="utf-8")]
     rows = [r for r in rows if r.get("place")]

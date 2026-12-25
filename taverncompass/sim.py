@@ -9,6 +9,7 @@ answers the advisor (AdviceWorker) and the plan (PlanWorker) with the network's 
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -45,7 +46,7 @@ PLAYER_TAGS = COUNTER_TAGS + tuple(n for names in PLAYER_ENCHANTS.values() for n
 def side_input(side: dict) -> dict:
     hero = side.get("hero") or ""
     return {"hero": base_hero_id(hero) if hero else "", "powers": side.get("powers", []), "tier": side.get("tier", 1),
-            "power_data": side.get("power_data", {}),
+            "power_data": side.get("power_data", {}), "extra_data": side.get("extra_data", {}),
             "health": side.get("health"), "armor": side.get("armor", 0),
             "player": {k: v for k, v in side.get("player", {}).items() if k in PLAYER_TAGS},
             "minions": [{k: m[k] for k in MINION_KEYS if k in m} for m in side.get("minions", [])],
@@ -55,7 +56,7 @@ def side_input(side: dict) -> dict:
             "deity": side.get("deity")}
 
 
-MINION_KEYS = ("card", "atk", "hp", "max_hp", "golden", "kw", "data", "ench", "ench_data", "ench_data2", "tier")
+MINION_KEYS = ("card", "atk", "hp", "max_hp", "golden", "kw", "data", "parts", "ench", "ench_data", "ench_data2", "tier")
 
 
 def spread(hist: list, cap: int | None) -> tuple | None:
@@ -94,8 +95,10 @@ class Simulator:
 
     WAIT = 60  # seconds for an answer: the longest, a plan, takes 11 on a slow machine
 
-    def __init__(self, exe: Path):
+    def __init__(self, exe: Path, rules: str = ""):
+        """`rules`: a version of the rules other than the newest bgsim has (engine/src/cards.rs `db`)."""
         self.exe = Path(exe)
+        self.env = {**os.environ, "HSBG_RULES": rules} if rules else None
         self.proc: subprocess.Popen | None = None
         self.lock = threading.Lock()
 
@@ -104,7 +107,7 @@ class Simulator:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
         self.proc = subprocess.Popen([str(self.exe)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.DEVNULL, text=True, encoding="utf-8", bufsize=1,
-                                     creationflags=flags)
+                                     creationflags=flags, env=self.env)
 
     def run(self, us: dict, them: dict, n: int = 1000, seed: int = 1, ghost: bool = False, turn: int = 0) -> dict:
         return self.ask({"n": n, "seed": seed, "a": side_input(us), "b": side_input(them), "ghost": ghost, "turn": turn})

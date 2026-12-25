@@ -163,7 +163,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 start_of_turn: Some(|c, me| {
                     if c.use_secret(me.side, me.card) {
                         for t in c.friendly(me.side) {
-                            c.buff(t, 1, 1);
+                            c.buff(t, me.num(0), me.num(1));
                         }
                     }
                 }),
@@ -185,7 +185,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     };
                     if *side != me.side
-                        || *amount < 3
+                        || *amount < me.num(0)
                         || !c.boards[1 - me.side].iter().any(|m| m.eid == *source)
                     {
                         return;

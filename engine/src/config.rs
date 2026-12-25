@@ -85,9 +85,9 @@ pub struct RulesConfig {
     /// Roame (official 27.0 notes), Fungalmancer Flurgl (28.6.2).
     #[serde(default = "hero_power_discover_excluded")]
     pub hero_power_discover_excluded: Vec<String>,
-    /// Silas Darkmoon: chance (%) that each new Tavern card carries a Darkmoon Ticket (30; on top
-    /// of it one Refresh in twenty tickets every new card, `content::heroes_gen`).
-    #[serde(default = "thirty")]
+    /// Silas Darkmoon: chance (%) that a new Tavern card carries a Darkmoon Ticket besides the one
+    /// that always does (`content::heroes_gen`).
+    #[serde(default = "eight")]
     pub silas_ticket_pct: u64,
 
     // --- Lobby ----------------------------------------------------------------------------
@@ -290,7 +290,7 @@ impl Default for RulesConfig {
             strict_pool_tag: true,
             excluded_cards: vec![],
             hero_power_discover_excluded: hero_power_discover_excluded(),
-            silas_ticket_pct: 30,
+            silas_ticket_pct: 8,
             lobby_races: 5,
             aberration_forced: false,
             lobby_types: vec![],
@@ -352,6 +352,11 @@ impl RulesConfig {
     /// A configuration written by hand: a JSON object of the fields to change. An unknown
     /// key is an error, and the result is validated. (A saved game's own configuration is read
     /// with serde: it may carry fields of an older build.)
+    /// The live game's rules, in the version of the card table.
+    pub fn live() -> RulesConfig {
+        Self::from_json(&crate::cards::db().live).expect("the table's live rules")
+    }
+
     pub fn from_json(s: &str) -> Result<RulesConfig, String> {
         let v: serde_json::Value =
             serde_json::from_str(s).map_err(|e| format!("bad config: {e}"))?;
@@ -615,8 +620,8 @@ fn two() -> i32 {
     2
 }
 
-fn thirty() -> u64 {
-    30
+fn eight() -> u64 {
+    8
 }
 
 fn hero_power_discover_excluded() -> Vec<String> {

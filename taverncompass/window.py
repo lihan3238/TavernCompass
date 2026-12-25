@@ -112,7 +112,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
             rows.append(("推荐阵容", cfg.get("plan", True), toggle_plan))
         rows += [("指头像看阵容", cfg.get("hover_boards", True), toggle_hover),
                  ("指卡名看卡图", cfg.get("card_art", True), toggle_art),
-                 ("自动识别种族和分数", cfg.get("read_memory", True), toggle_memory)]
+                 ("自动识别种族", cfg.get("read_memory", True), toggle_memory)]
         if leave is not None:
             rows.append(("随炉石自动开关", cfg.get(follow.FOLLOW, True), toggle_follow))
         rows = [(label, on, switch(toggle)) for label, on, toggle in rows]
@@ -156,7 +156,8 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
     popup.set_visible(False)
     art = cardart.ArtCache(APP_DIR / "cards")
     fg = ForegroundWatch()
-    hover_at = {"slot": None}
+    hover_at = {"slot": None, "panel": None}
+    drawn: dict = {}  # what each window shows: the panel object it drew last
     scaled = {"by": 1.0}
 
     def rescale():
@@ -197,20 +198,18 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
                 if any(w is not None and w.pending() for w in (session.odds, session.advisor)):
                     delay = 25  # the answer takes milliseconds: show it then, not a tick later
         rescale()
-        drawn = False
         if session.live or tail is None:  # replaying the log at start: draw once caught up
-            for win, name in ((ov, ""), (lobby_win, "lobby_"), (tiers_win, "tiers_"), (banner_win, "banner_"),
-                              (guide_win, "guide_")):
-                if getattr(session, name + "dirty"):
-                    panel = getattr(session, name + "panel")
-                    if panel is not None:
-                        win.render(panel)
-                    setattr(session, name + "dirty", False)
-                    drawn = True
-        if drawn:
-            place_all()
-        if session.marks_dirty:
-            session.marks_dirty = False
+            now = {ov: session.panel, lobby_win: session.lobby_panel, tiers_win: session.tiers_panel,
+                   banner_win: session.banner_panel, guide_win: session.guide_panel}
+            changed = [win for win, panel in now.items() if panel is not drawn.get(win)]
+            for win in changed:
+                drawn[win] = now[win]
+                if now[win] is not None:
+                    win.render(now[win])
+            if changed:
+                place_all()
+        if session.marks is not drawn.get("marks"):
+            drawn["marks"] = session.marks
             show_marks(fg.hearthstone_rect() is not None and not session.away())
         return delay
 
@@ -349,9 +348,9 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
             cx, cy = fg.cursor()
             slot = leaderboard_slot(w, h, cx - left, cy - top)
         session.hover(slot)
-        if not session.hover_dirty and slot == hover_at["slot"]:
+        if session.hover_panel is hover_at["panel"] and slot == hover_at["slot"]:
             return
-        hover_at["slot"], session.hover_dirty = slot, False
+        hover_at.update(slot=slot, panel=session.hover_panel)
         if session.hover_panel is None or rect is None:
             hover_win.set_visible(False)
             dim_others(False)

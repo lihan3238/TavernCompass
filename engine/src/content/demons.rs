@@ -66,7 +66,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG35_150",
             Script {
-                battlecry: Some(|c, me, _| fodder(c, me, 3)),
+                battlecry: Some(|c, me, _| fodder(c, me, me.num(0) as usize)),
                 ..E
             },
         ),
@@ -85,9 +85,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_Giant_583",
             Script {
-                activate: Some((0, TargetSpec::FriendlyOther, |c, me, t| {
+                activate: Some((TargetSpec::FriendlyOther, |c, me, t| {
                     if c.consume_friendly(me.side, me.eid, t, me.g()).is_some() {
-                        c.gain_gold(me.side, 3 * me.g());
+                        c.gain_gold(me.side, me.num(1) * me.g());
                     }
                 })),
                 ..E
@@ -97,7 +97,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_730",
             Script {
-                deathrattle: Some(|c, me| fodder(c, me, 3)),
+                deathrattle: Some(|c, me| fodder(c, me, me.num(0) as usize)),
                 ..E
             },
         ),
@@ -107,7 +107,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 battlecry: Some(|c, me, t| {
                     if c.consume_friendly(me.side, me.eid, t, me.g()).is_some() {
-                        c.gain_gold(me.side, 3 * me.g());
+                        c.gain_gold(me.side, me.num(0) * me.g());
                     }
                 }),
                 battlecry_target: TargetSpec::FriendlyRaceOther(Races::DEMON),
@@ -118,7 +118,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG27_009",
             Script {
-                battlecry: Some(|c, me, _| consume_n(c, me.side, me.eid, 3, me.g())),
+                battlecry: Some(|c, me, _| consume_n(c, me.side, me.eid, me.num(0) as usize, me.g())),
                 ..E
             },
         ),
@@ -155,7 +155,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG35_151",
             Script {
-                end_of_turn: Some(|c, me| fodder(c, me, 3)),
+                end_of_turn: Some(|c, me| fodder(c, me, me.num(0) as usize)),
                 ..E
             },
         ),
@@ -163,7 +163,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_503",
             Script {
-                activate: Some((2, TargetSpec::None, |c, me, _| {
+                activate: Some((TargetSpec::None, |c, me, _| {
                     demons_consume(c, me.side, 0, me.g())
                 })),
                 ..E
@@ -175,7 +175,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG36_880",
             Script {
                 spell: Some(|c, me, t| {
-                    for _ in 0..2 {
+                    for _ in 0..me.num(0) {
                         if let Some(kw) = c.consume_random(me.side, t, 1) {
                             c.give_kw(t, bonus_keywords(kw));
                         }
@@ -210,7 +210,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG28_607",
             Script {
-                spell: Some(|c, me, t| consume_n(c, me.side, t, 3, 1)),
+                spell: Some(|c, me, t| consume_n(c, me.side, t, me.num(0) as usize, 1)),
                 spell_target: TargetSpec::FriendlyRace(Races::DEMON),
                 ..E
             },
@@ -227,7 +227,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     };
                     m.counter += 1;
-                    if m.counter >= 4 {
+                    if m.counter >= me.num(0) {
                         m.counter = 0;
                         c.consume_random(me.side, me.eid, me.g());
                     }
@@ -235,7 +235,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 listens: ev::SPELL_CAST,
                 // "After you cast 4 spells, consume a minion in the Tavern to gain its stats.
                 // (4 left!)"
-                shown: Some(|_, sh| vec![4, (4 - sh.counter()).max(0)]),
+                shown: Some(|_, sh| vec![sh.num(0), (sh.num(1) - sh.counter()).max(0)]),
                 ..E
             },
         ),
@@ -274,7 +274,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 choose_one: true,
                 battlecry: Some(|c, me, _| {
                     if me.opt_a() {
-                        let k = 4 * me.g();
+                        let k = me.num(0) * me.g();
                         if let Some(p) = c.player(me.side) {
                             p.stats.tavern_atk = p.stats.tavern_atk.saturating_add(k);
                             p.stats.tavern_hp = p.stats.tavern_hp.saturating_add(k);
@@ -314,7 +314,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::Consumed { side, .. } if *side == me.side) {
-                        c.buff_tavern_temp(me.side, me.g(), me.g());
+                        c.buff_tavern_temp(me.side, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 listens: ev::CONSUMED,
@@ -341,7 +341,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG32_MagicItem_824",
             Script {
-                on_attach: Some(|c, me| give_n(c, me.side, "BG29_140", 2)),
+                on_attach: Some(|c, me| give_n(c, me.side, "BG29_140", me.num(0) as usize)),
                 ..E
             },
         ),
@@ -351,7 +351,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::Consumed { side, tavern: true, .. } if *side == me.side)
-                        && c.tick_counter(me.side, me.card, 2)
+                        && c.tick_counter(me.side, me.card, me.num(0))
                     {
                         let tier = c.tier(me.side);
                         if let Some(s) = c.random_spell(|d| d.tier <= tier) {
@@ -393,7 +393,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         && c.minion(*eater).is_some_and(|m| m.is(Races::DEMON))
                     {
                         c.give_kw(*eater, bonus_keywords(*kw));
-                        c.buff(*eater, 5, 5);
+                        c.buff(*eater, me.num(0), me.num(1));
                     }
                 }),
                 listens: ev::CONSUMED,

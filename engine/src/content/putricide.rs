@@ -1,10 +1,10 @@
 //! Professor Putricide's Build-An-Undead: choose a base Undead from pool 1, then a part from pool
 //! 2; the Creation (`BG25_HERO_100pt`, can't triple: no golden form) gets both cards' stats added,
-//! their keywords, and their effects (both cards are attached to it). Pools: Firestone reference
-//! data (`battlegroundsPutridicePool1/2`) minus the five removed in 34.6.2 (Skeletal Sidekick,
-//! Incorporeal Corporal, Festeroot Hulk, Acherus Veteran, Ticking Abomination). Each step offers 3
-//! options: one of Tier T or T-1, one of Tier T-2..T, one of any Tier up to T (wiki description; T
-//! = Tavern Tier). Also used by Putricide Sticker and Festergut.
+//! their keywords, and their effects (both cards are attached to it). Pools: hearthstone.wiki.gg's
+//! (2026-12-25; the Creations of 100 logged games come from no other card, but for Patrolling
+//! Gargoyle, which the wiki did not have yet). Each step offers 3 options: one of Tier T or T-1,
+//! one of Tier T-2..T, one of any Tier up to T (the same page; T = Tavern Tier). Also used by
+//! Putricide Sticker and Festergut.
 
 use super::*;
 
@@ -13,47 +13,64 @@ pub const CREATION: &str = "BG25_HERO_100pt";
 pub const STEP1: &str = "BG25_HERO_100p";
 pub const STEP2: &str = "BG25_HERO_100pt";
 
-const POOL1: [&str; 14] = [
-    "BG25_005",      // Jelly Belly
-    "BG25_009",      // Eternal Summoner
-    "BG25_010",      // Handless Forsaken
-    "BG25_014",      // Hungering Abomination
-    "BG_GIL_681",    // Nightmare Amalgam
-    "BG26_RLK_833",  // Foul Egg
-    "BG_RLK_957",    // Wailing Banshee
+const POOL1: [&str; 26] = [
     "BG26_RLK_824",  // Arms Dealer
+    "BG26_RLK_833",  // Foul Egg
+    "BG28_300",      // Harmless Bonehead
     "BG26_GIL_513",  // Lost Spirit
-    "BG_LOE_012",    // Tomb Pillager
+    "BG_RLK_957",    // Wailing Banshee
     "BG26_tt_004",   // Flesheating Ghoul
+    "BG34_697",      // Ghostly Ymirjar
+    "BG30_850",      // Museum Mummy
+    "BG_GIL_681",    // Nightmare Amalgam
+    "BG33_115",      // Ride-or-Die
     "BG26_LOOT_534", // Gilded Gargoyle
+    "BG25_010",      // Handless Forsaken
+    "BG25_005",      // Jelly Belly
+    "BG25_003",      // Relentless Sentry
+    "BG33_113",      // Campfire Shadow
+    "BG26_361",      // Plagued Tidewalker
+    "BG28_306",      // Steadfast Spirit
+    "BG_LOE_012",    // Tomb Pillager
+    "BG33_111",      // Carapace Raiser
+    "BG32_324",      // Drustfallen Butcher
+    "BG25_009",      // Eternal Summoner
+    "BG25_014",      // Hungering Abomination
+    "BG28_304",      // Moroes, Steward of Death
+    "BG34_694",      // Wintergrasp Ghoul
     "BG26_ICC_065",  // Bone Baron
     "BG26_ICC_027",  // Bone Drake (Dragon lobbies only)
 ];
 
-const POOL2: [&str; 14] = [
+const POOL2: [&str; 18] = [
+    "BG_EX1_059",   // Crazed Alchemist
+    "BG_ICC_094",   // Fallen Sun Cleric
     "BG25_001",     // Risen Rider
-    "BG25_050",     // Colossus of the Sun
-    "BG26_RLK_119", // Drakkari Embalmer
     "BG26_OG_248",  // Am'gam Rager
+    "BG_ULD_205",   // Candletaker
+    "BG37_041",     // Patrolling Gargoyle
+    "BG_ULD_275",   // Bone Wraith
+    "BG26_ICC_026", // Grim Necromancer
     "BG26_FP1_005", // Shade of Naxxramas
     "BG26_ICC_028", // Sunborne Val'kyr
+    "BG26_RLK_119", // Drakkari Embalmer
+    "BG25_004",     // Possessive Banshee
     "BG26_CFM_636", // Shadow Rager
-    "BG26_ICC_026", // Grim Necromancer
-    "BG_ULD_275",   // Bone Wraith
-    "BG_ICC_032",   // Venomancer
-    "BG_ULD_205",   // Candletaker
-    "BG_ICC_094",   // Fallen Sun Cleric
-    "BG_FP1_014t",  // Thaddius
     "BG_BT_703t",   // Cursed Shadow
+    "BG_FP1_014t",  // Thaddius
+    "BG25_050",     // Colossus of the Sun
+    "BG_ICC_032",   // Venomancer
+    "BG26_ULD_274", // Wasteland Assassin
 ];
 
-/// Parts not offered after a Reborn base (Firestone `battlegroundsPutridiceSummonerExclusion`).
-const REBORN_EXCLUDED: [&str; 5] = [
+/// Parts not offered after a Reborn base: the Reborn and the Poisonous ones (patch 25.2.2).
+const REBORN_EXCLUDED: [&str; 6] = [
     "BG25_001",
     "BG25_050",
     "BG_ULD_275",
     "BG_ICC_032",
     "BG_ULD_205",
+    "BG26_ULD_274",
 ];
 
 const SKELETON: &str = "BG_ICC_026t";
@@ -133,7 +150,7 @@ pub fn picked(c: &mut Ctx, side: Side, step1: bool, card: CardId) {
     if base.0 == 0 {
         return;
     }
-    let m = assemble(c, side, base, card);
+    let m = creation(c, side, base, card);
     let giver = c.card_data(side, cid(STEP1));
     c.set_card_data(side, cid(STEP1), 0);
     let prev = c.src;
@@ -144,7 +161,8 @@ pub fn picked(c: &mut Ctx, side: Side, step1: bool, card: CardId) {
     c.src = prev;
 }
 
-fn assemble(c: &mut Ctx, side: Side, base: CardId, part: CardId) -> Minion {
+/// The Creation made of these two cards.
+pub fn creation(c: &mut Ctx, side: Side, base: CardId, part: CardId) -> Minion {
     let (a, b) = (c.new_minion(side, base), c.new_minion(side, part));
     let mut m = c.new_minion(side, cid(CREATION));
     m.set_stats(
@@ -153,9 +171,7 @@ fn assemble(c: &mut Ctx, side: Side, base: CardId, part: CardId) -> Minion {
     );
     m.give(a.kw);
     m.give(b.kw);
-    if a.races == Races::ALL || b.races == Races::ALL {
-        m.races = Races::ALL; // Nightmare Amalgam
-    }
+    m.races = m.races.union(a.races).union(b.races); // Nightmare Amalgam, Plagued Tidewalker
     m.attached.push(base);
     m.attached.push(part);
     m
@@ -169,7 +185,7 @@ pub fn fresh_copy(c: &mut Ctx, side: Side, dead: &Minion) -> Option<Minion> {
         return None;
     }
     let (base, part) = (*dead.attached.first()?, *dead.attached.get(1)?);
-    Some(assemble(c, side, base, part))
+    Some(creation(c, side, base, part))
 }
 
 /// A random Creation (Festergut): one option of each step, as `craft` would offer them.
@@ -188,7 +204,7 @@ pub fn random_creation(c: &mut Ctx, side: Side) -> Option<Minion> {
         .map(|id| cid(id))
         .collect();
     let part = *options(c, side, &p2).first()?;
-    Some(assemble(c, side, base, part))
+    Some(creation(c, side, base, part))
 }
 
 fn dr_coin(c: &mut Ctx, me: Me) {
@@ -218,7 +234,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::Reborn { side, .. } if *side == me.side) {
-                        c.buff_perm(me.side, me.eid, 2 * me.g(), 3 * me.g());
+                        c.buff_perm(me.side, me.eid, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 listens: ev::REBORN,
@@ -229,14 +245,38 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG25_014",
             Script {
-                avenge: Some((1, 1, |c, me| {
-                    c.buff_perm(me.side, me.eid, me.g(), 2 * me.g())
-                })),
+                avenge: Some(|c, me| {
+                    c.buff_perm(me.side, me.eid, me.num(1) * me.g(), me.num(2) * me.g())
+                }),
                 ..E
             },
         ),
-        // Nightmare Amalgam: all minion types (`picked`).
+        // Their types and keywords only (Ride-or-Die's "Your other Undead have +1 Attack" is left out).
         ("BG_GIL_681", E),
+        ("BG33_115", E),
+        ("BG26_361", E),
+        // Museum Mummy: Battlecry: summon a 1/1 Skeleton.
+        (
+            "BG30_850",
+            Script {
+                battlecry: Some(|c, me, _| {
+                    let pos = c.pos_right_of(me.eid);
+                    c.summon_card(me.side, pos, cid(SKELETON), me.g() as usize);
+                }),
+                ..E
+            },
+        ),
+        // Relentless Sentry: Avenge (4): gain Taunt and Reborn.
+        (
+            "BG25_003",
+            Script {
+                avenge: Some(|c, me| {
+                    c.give_kw(me.eid, Kw::TAUNT);
+                    c.give_kw(me.eid, Kw::REBORN);
+                }),
+                ..E
+            },
+        ),
         // Foul Egg: Deathrattle: summon a 3/3 Undead Chicken (the token isn't in the card
         // data: a 3/3 Skeleton stands in).
         (
@@ -245,7 +285,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 deathrattle: Some(|c, me| {
                     for i in 0..me.g() as usize {
                         let mut m = c.new_minion(me.side, cid(SKELETON));
-                        m.set_base_stats(3, 3);
+                        m.set_base_stats(me.num(0), me.num(1));
                         c.summon(me.side, me.pos + i, m);
                     }
                 }),
@@ -258,7 +298,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 deathrattle: Some(|c, me| {
                     if let Some(t) = c.random_friendly(me.side, |m| m.is(Races::UNDEAD)) {
-                        c.buff(t, 2 * me.g(), me.g());
+                        c.buff(t, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 ..E
@@ -274,7 +314,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         && *eid != me.eid
                         && c.minion(*eid).is_some_and(|m| m.is(Races::UNDEAD))
                     {
-                        c.buff(*eid, me.g(), 0);
+                        c.buff(*eid, me.num(0) * me.g(), 0);
                     }
                 }),
                 listens: ev::SUMMONED,
@@ -287,7 +327,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 deathrattle: Some(|c, me| {
                     for t in c.friendly(me.side) {
-                        c.buff(t, me.g(), 0);
+                        c.buff(t, me.num(0) * me.g(), 0);
                     }
                 }),
                 ..E
@@ -314,7 +354,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::Died { eid, .. } if *eid != me.eid) {
-                        c.buff(me.eid, me.g(), 0);
+                        c.buff(me.eid, me.num(0) * me.g(), 0);
                     }
                 }),
                 listens: ev::DIED,
@@ -351,6 +391,35 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // --- pool 2 (parts) ---
+        // Crazed Alchemist: Battlecry: swap the Attack and Health of a minion.
+        (
+            "BG_EX1_059",
+            Script {
+                battlecry: Some(|c, me, t| {
+                    if let Some(t) = bc_random_friendly(c, me, t, false)
+                        && let Some(m) = c.find_any(t)
+                    {
+                        let (a, h) = (m.atk, m.hp);
+                        c.set_stats(t, h, a.max(1));
+                    }
+                }),
+                battlecry_target: TargetSpec::FriendlyOther,
+                ..E
+            },
+        ),
+        // Possessive Banshee: Battlecry: give an Undead +2/+7.
+        (
+            "BG25_004",
+            Script {
+                battlecry: Some(|c, me, t| {
+                    if let Some(t) = bc_random_friendly(c, me, t, true) {
+                        c.buff(t, me.num(0) * me.g(), me.num(1) * me.g());
+                    }
+                }),
+                battlecry_target: TargetSpec::FriendlyRaceOther(Races::UNDEAD),
+                ..E
+            },
+        ),
         // Drakkari Embalmer: Battlecry: give a friendly Undead Reborn.
         (
             "BG26_RLK_119",
@@ -367,7 +436,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG26_FP1_005",
             Script {
-                start_of_turn: Some(|c, me| c.buff(me.eid, me.g(), me.g())),
+                start_of_turn: Some(|c, me| c.buff(me.eid, me.num(0) * me.g(), me.num(1) * me.g())),
                 ..E
             },
         ),
@@ -385,7 +454,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         .filter_map(|j| c.boards[s].get(j).map(|m| m.eid))
                         .collect();
                     for t in n {
-                        c.buff(t, 0, 2 * me.g());
+                        c.buff(t, 0, me.num(0) * me.g());
                     }
                 }),
                 ..E
@@ -408,7 +477,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 battlecry: Some(|c, me, t| {
                     if let Some(t) = bc_random_friendly(c, me, t, false) {
-                        c.buff(t, me.g(), me.g());
+                        c.buff(t, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 ..E
@@ -423,5 +492,6 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ("BG_ULD_205", E),
         ("BG_FP1_014t", E),
         ("BG_BT_703t", E),
+        ("BG26_ULD_274", E),
     ]
 }

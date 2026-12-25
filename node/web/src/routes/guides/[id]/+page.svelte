@@ -22,7 +22,7 @@
 
 	async function like() {
 		if (liked) return;
-		const r = await post<{ likes: number; liked: boolean }>(`/api/v2/web/guides/${g.id}/like`, {});
+		const r = await post<{ likes: number; liked: boolean }>(`/api/v3/web/guides/${g.id}/like`, {});
 		if (r.ok) {
 			likes = r.data.likes;
 			liked = true;

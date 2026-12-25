@@ -7,6 +7,10 @@ license = "MIT"
 publish = false
 description = "Hearthstone Battlegrounds solo-mode simulator (from HSBRSIM's fork of TavernGym / AutoTavern, MIT)"
 
+[features]
+# The probe (examples/probe.rs) sees which printed numbers of a card are read.
+watch = []
+
 [dependencies]
 serde = { version = "1.0.229", features = ["derive", "rc"] }
 serde_json = "1.0.151"

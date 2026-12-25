@@ -1,13 +1,12 @@
 """What Hearthstone shows but does not log, read from its memory (Windows): the lobby's five
-tribes, and the rating change of a finished game. Read-only: the process is opened for
-PROCESS_VM_READ alone and its modules are listed from a Toolhelp snapshot; nothing is written,
-injected or hooked.
+tribes. Read-only: the process is opened for PROCESS_VM_READ alone and its modules are listed from
+a Toolhelp snapshot; nothing is written, injected or hooked.
 
 Hearthstone runs on Unity's Mono. The walk from Mono's root domain to a class's static fields and
 an object's fields follows UnitySpy (MIT: hackf5/unityspy and its Hearthstone fork
 Zero-to-Heroes/unity-spy-.net4.5; its notice is at the end of this file), with its Unity 6000.3 x64 offsets
 (`OFF`). A Unity upgrade can move them: then attaching fails, `Watcher.latest` stays None and the
-overlay goes on with the log alone (tribes clicked in, ratings from HDT).
+overlay goes on with the log alone (tribes from the cards seen).
 
 Everything here reads through `read(address, size) -> bytes` (OSError when unreadable), so the
 walk runs on Linux against a fake memory in the tests; only `Process` and `attach` are Windows.
@@ -28,7 +27,7 @@ OFF = {
     "domain_assemblies": 160,  # MonoDomain: GSList of MonoAssembly*
     "assembly_name": 16, "assembly_image": 96,  # MonoAssembly: aname.name, image
     "class_cache": 1232, "hash_size": 24, "hash_table": 32,  # MonoImage: class_cache, a MonoInternalHashTable
-    "class_kind": 27, "class_parent": 48, "class_name": 72, "class_namespace": 80, "class_vtable_size": 92,
+    "class_kind": 27, "class_name": 72, "class_namespace": 80, "class_vtable_size": 92,
     "class_fields": 152, "class_runtime_info": 208, "class_generic": 240, "class_field_count": 256,
     "class_next": 264,  # MonoClass; next_class_cache: the hash table's chain
     "field_size": 32, "field_name": 8, "field_offset": 24,  # MonoClassField: type, name, parent, offset
@@ -111,25 +110,20 @@ class Mono:
         return self._classes.get(full_name, 0)
 
     def fields(self, klass: int) -> list[tuple[str, int, bool]]:
-        """(name, offset, static) of a class's own fields, then its parents'."""
+        """(name, offset, static) of the fields a class itself declares."""
+        if self.read(klass + OFF["class_kind"], 1)[0] & 7 == GINST:
+            klass = self.ptr(self.ptr(klass + OFF["class_generic"]))  # generic_class->container_class
+        first, n = self.ptr(klass + OFF["class_fields"]), self.i32(klass + OFF["class_field_count"])
         out = []
-        for _ in range(50):
-            if not klass:
-                break
-            own = klass
-            if self.read(klass + OFF["class_kind"], 1)[0] & 7 == GINST:
-                own = self.ptr(self.ptr(klass + OFF["class_generic"]))  # generic_class->container_class
-            first, n = self.ptr(own + OFF["class_fields"]), self.i32(own + OFF["class_field_count"])
-            if first and 0 < n < 10000:
-                raw = self.read(first, n * OFF["field_size"])
-                for i in range(n):
-                    typ, name = struct.unpack_from("<QQ", raw, i * OFF["field_size"])
-                    if not typ:
-                        break
-                    attrs = struct.unpack("<I", self.read(typ + 8, 4))[0]  # MonoType.attrs
-                    offset = struct.unpack_from("<i", raw, i * OFF["field_size"] + OFF["field_offset"])[0]
-                    out.append((self.cstr(name), offset, bool(attrs & 0x10)))
-            klass = self.ptr(klass + OFF["class_parent"])
+        if first and 0 < n < 10000:
+            raw = self.read(first, n * OFF["field_size"])
+            for i in range(n):
+                typ, name = struct.unpack_from("<QQ", raw, i * OFF["field_size"])
+                if not typ:
+                    break
+                attrs = struct.unpack("<I", self.read(typ + 8, 4))[0]  # MonoType.attrs
+                offset = struct.unpack_from("<i", raw, i * OFF["field_size"] + OFF["field_offset"])[0]
+                out.append((self.cstr(name), offset, bool(attrs & 0x10)))
         return out
 
     def _field(self, klass: int, name: str) -> tuple[int, bool]:
@@ -137,7 +131,7 @@ class Mono:
         if key not in self._fields:
             found = next(((o, s) for n, o, s in self.fields(klass) if n == name), None)
             if found is None:
-                raise NoField("no field %s" % name)
+                raise OSError("no field %s" % name)
             self._fields[key] = found
         return self._fields[key]
 
@@ -163,14 +157,6 @@ class Mono:
     def at(self, obj: int, name: str) -> int:
         """The address of an object's field."""
         return obj + self._field(self.class_of(obj), name)[0]
-
-    def get(self, obj: int, *path: str) -> int:
-        """Follows references along field names: 0 as soon as one is null."""
-        for name in path:
-            if not obj:
-                return 0
-            obj = self.ptr(self.at(obj, name))
-        return obj
 
     def int_list(self, lst: int) -> list[int]:
         """The items of a List<int> (or of an int enum)."""
@@ -202,11 +188,6 @@ def root_domain_function(read, module: int) -> int:
 class Reading:
     game: int  # the address of this game's GameState: a new one each game (and reconnect)
     tribes: tuple = ()  # the lobby's tribes (CARDRACE names), all five or none
-    rating: tuple | None = None  # (before, after) once the game has ended rated
-
-
-class NoField(OSError):
-    """The object's class has no field of that name."""
 
 
 class Hearthstone:
@@ -223,19 +204,9 @@ class Hearthstone:
         gs = m.static(self.game_state, "s_instance")
         if not gs:
             return None
-        ids = m.int_list(m.get(gs, "m_availableRacesInBattlegroundsExcludingAmalgam"))
+        ids = m.int_list(m.ptr(m.at(gs, "m_availableRacesInBattlegroundsExcludingAmalgam")))
         tribes = tuple(sorted(TRIBES[i] for i in ids if i in TRIBES)) if len(ids) == 5 else ()
-        rating = None
-        ge = m.get(gs, "m_gameEntity")
-        try:  # BattlegroundsRatingChange: only on a Battlegrounds game's entity (not Hearthstone's own Duos)
-            change = m.get(ge, "<RatingChangeData>k__BackingField")
-        except NoField:
-            change = 0
-        if change and m.read(m.at(change, "HasNewRating"), 1)[0] and m.read(m.at(change, "HasRatingChange"), 1)[0]:
-            delta, after = m.i32(m.at(change, "_RatingChange")), m.i32(m.at(change, "_NewRating"))
-            if after > 0:
-                rating = (after - delta, after)
-        return Reading(gs, tribes if len(tribes) == 5 else (), rating)
+        return Reading(gs, tribes if len(tribes) == 5 else ())
 
 
 # --- Windows ---

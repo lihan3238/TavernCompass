@@ -20,7 +20,6 @@ from . import follow
 from .config import APP_DIR, COMMUNITY_STATS, COMP_RATINGS, LOGS_DIR, load_config, nodes, save_config
 from .gamelog import Keeper
 from .guides import GuideBook
-from .hdt import HdtResults
 from .logwatch import Tail, find_hs_dir, fix_log_config, log_config_problem
 from .report import print_guides, print_stats
 from .session import Session
@@ -29,13 +28,14 @@ from .store import Store
 
 
 def run_headless(session: Session, tail: Tail | None, seconds: float):
+    shown = [None, None]
+
     def show():
-        if session.dirty:
+        if session.panel is not shown[0]:
             print(session.panel.text(), flush=True)
-            session.dirty = False
-        if session.lobby_dirty:
+        if session.lobby_panel is not shown[1]:
             print(session.lobby_panel.text() if session.lobby_panel else "[全体对手] —", flush=True)
-            session.lobby_dirty = False
+        shown[:] = session.panel, session.lobby_panel
 
     end = time.time() + seconds if seconds else None
     while tail is not None and (end is None or time.time() < end):
@@ -69,8 +69,7 @@ def main(argv=None):
     ap.add_argument("--share-preview", action="store_true",
                     help="print the anonymous records the community upload would send next, and exit")
     ap.add_argument("--import-items", metavar="FILE", help="add a bundle of community items to your copy, and exit")
-    ap.add_argument("--export-items", metavar="FILE", help="write your copy of the community items (.jsonl or"
-                    " .jsonl.gz), and exit")
+    ap.add_argument("--export-items", metavar="FILE", help="write your copy of the community items, and exit")
     ap.add_argument("--fix-logs", action="store_true", help="turn on the logging the overlay reads (log.config,"
                     " client.config), and exit")
     args = ap.parse_args(argv)
@@ -88,13 +87,13 @@ def main(argv=None):
         print_guides(GuideBook(guide_dir, builtin=builtin, ratings_path=APP_DIR / COMP_RATINGS))
         return code
     if args.share_preview:
-        from .share import SETTLE, game_record
+        from .share import game_record, unshared_traces
         for stream in (sys.stdout, sys.stderr):  # a redirected Windows stream would escape the Chinese
             stream.reconfigure(encoding="utf-8")
-        rows = store.unshared(time.time() - SETTLE)
-        traces = store.unshared_traces()
-        print(json.dumps([game_record(r) for r in rows] + [{"lobby": lobby, "trace": json.loads(data)}
-                                                            for lobby, _, data in traces], ensure_ascii=False, indent=1))
+        rows = store.unshared()
+        traces = [{"lobby": lobby, "trace": t} for _, found in unshared_traces(store, APP_DIR / LOGS_DIR)
+                  for lobby, _, t in found]
+        print(json.dumps([game_record(r) for r in rows] + traces, ensure_ascii=False, indent=1))
         print(f"上面是还没上传的 {len(rows)} 局对局记录和 {len(traces)} 局操作记录（给出牌 AI 学习用）："
               "不带昵称、账号和具体时间，每局用一把新密钥签名", file=sys.stderr)
         if not cfg.get("share_enabled", True):
@@ -122,11 +121,12 @@ def main(argv=None):
         session.set_log_path(args.replay)
         with open(args.replay, encoding="utf-8", errors="replace") as f:
             if args.headless:
+                shown = None
                 for line in f:
                     session.feed([line])
-                    if session.dirty:
-                        print(session.panel.text(), flush=True)
-                        session.dirty = False
+                    if session.panel is not shown:
+                        shown = session.panel
+                        print(shown.text(), flush=True)
             else:
                 session.feed(f)
         session.close()
@@ -166,7 +166,7 @@ def main(argv=None):
         if cfg.get(follow.FOLLOW, True) and not follow.waiter_running():  # started by hand
             follow.start_waiter()
     watcher = memory.Watcher().start() if memory.IS_WIN and cfg.get("read_memory", True) else None
-    session = Session(store, stats, trace_path=args.trace, problem=problem, hdt=HdtResults(cfg.get("hdt_results")),
+    session = Session(store, stats, trace_path=args.trace, problem=problem,
                       guides=guides, odds=odds, memory=watcher, advisor=advisor, planner=planner,
                       keeper=Keeper(APP_DIR / LOGS_DIR) if cfg.get("keep_logs", True) else None, notice=notice)
     tail = Tail(hs) if hs else None

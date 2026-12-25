@@ -4,7 +4,6 @@
 //! 玩家级钩子；普通新卡脚本放 `upg372_new_*` 模块。由 engine-372 维护；
 //! 注册入口在 `content/mod.rs::all_scripts`。
 
-#![allow(unused_imports)]
 
 use super::*;
 
@@ -105,7 +104,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let k = 1 + c
                         .player_ref(sh.side)
                         .map_or(0, |p| p.stats.growing_ooze_bonus.max(0));
-                    vec![2 * k, k]
+                    vec![sh.num(0) * k, k]
                 }),
                 ..E
             },
@@ -119,7 +118,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let bought = c
                         .player_ref(me.side)
                         .map_or(0, |p| p.stats.minions_bought_turn.max(0));
-                    let tier = (1 + bought).clamp(1, 6) as u8;
+                    let tier = (me.num(0) + bought).clamp(1, 6) as u8;
                     c.discover_minion(me.side, me.card, 3, |d| {
                         d.tier == tier && d.pools.minion
                     });
@@ -128,29 +127,28 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // Eternus (BG37_HERO_301p Dawn of the Infinite): skip your first turn to visit the Major
-        // Timewarp instead; lock the cards you buy until 45 Gold has been spent.
+        // Timewarp instead (`heroes::own_visit`); lock the cards you buy until 45 Gold has been spent.
         (
             "BG37_HERO_301p",
             Script {
                 on_attach: Some(|c, me| {
                     if let Some(p) = c.player(me.side) {
-                        p.buy_lock_until_gold = 45;
+                        p.buy_lock_until_gold = me.num(0);
                     }
                 }),
                 start_of_turn: Some(|c, me| {
-                    if c.g.turn == 1 {
-                        if let Some(p) = c.player(me.side) {
-                            p.gold = 0;
-                            p.skipping = true;
-                        }
-                        crate::content::timewarp::open(c, me.side, true);
+                    if c.g.turn == 1
+                        && let Some(p) = c.player(me.side)
+                    {
+                        p.gold = 0;
+                        p.skipping = true;
                     }
                 }),
                 shown: Some(|c, sh| {
                     let left = c
                         .player_ref(sh.side)
                         .map_or(0, |p| p.buy_lock_until_gold);
-                    vec![45, left]
+                    vec![sh.num(0), left]
                 }),
                 flags: flag::PASSIVE,
                 hero_power_uses: 0,
@@ -169,10 +167,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG34_Treasure_966",
             Script {
                 spell: Some(|c, me, _| {
-                    let sd = &db().get(me.card).script_data;
-                    let a = sd.first().copied().unwrap_or(20);
-                    let h = sd.get(1).copied().unwrap_or(20);
-                    timewarped_thief(c, me, Some((a, h)));
+                    timewarped_thief(c, me, Some((me.own(0), me.own(1))));
                 }),
                 ..E
             },
@@ -181,7 +176,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_910",
             Script {
-                activate: Some((0, TargetSpec::None, holmes_activate)),
+                activate: Some((TargetSpec::None, holmes_activate)),
                 discover_pick: Some(holmes_pick),
                 ..E
             },

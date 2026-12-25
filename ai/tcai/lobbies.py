@@ -4,17 +4,21 @@ network learns in."""
 from __future__ import annotations
 
 import json
+import math
 import random
 from collections import defaultdict
 from pathlib import Path
 
 import tcarena
+from .games import DATA
 
 # Real players with this many boards (combats seen) a seat can follow: the overlay's own player in almost
 # every game, an opponent seldom.
 REAL_MIN = 6
-# The rules of the live game the engine leaves off.
-LIVE_RULES = json.dumps({"timewarp_enabled": True, "lesser_trinket_turn": 0, "greater_trinket_turn": 999, "dark_gift_unlock_turn": 999})
+# The arena's version of the rules (engine/data/cards.json), the live game's configuration in it, and where
+# tcai.human puts the real games of that version.
+RULES, LIVE_RULES = (tcarena.layout()[k] for k in ("RULES", "LIVE"))
+HUMAN = DATA / "human" / RULES
 # What the overlay adds to the logits besides the comp's (sim/src/tactics.rs LIVE): the seats that play
 # by the guides play with it too.
 TACTICS = {"gold": 8.0, "hand": 2.0, "target": 100.0, "save": 3.0}
@@ -61,8 +65,9 @@ def carried_on(lines, pool, upto=18, copies=3, seed=1):
     return "\n".join(map(json.dumps, out))
 
 
-def met_boards(lines, upto=18):
-    """The boards real games met on each turn, weakest first: of the opponents, not of the overlay's own player."""
+def met_boards(lines, upto=18, least=20):
+    """The boards real games met on each turn, weakest first: of the opponents, not of the overlay's own player. A turn
+    with fewer than `least` takes all of the late ones."""
     of, boards = {}, {}
     for r in map(json.loads, lines.splitlines()):
         of.setdefault(r["who"], []).append(r)
@@ -73,7 +78,7 @@ def met_boards(lines, upto=18):
                 boards.setdefault(r["turn"], []).append(r)
     late = [r for t, rs in boards.items() if t >= 13 for r in rs]
     # few games last longer: those turns share their boards
-    return {t: sorted(boards.get(t, []) if len(boards.get(t, [])) >= 20 else late, key=power) for t in range(1, upto + 1)}
+    return {t: sorted(boards.get(t, []) if len(boards.get(t, [])) >= least else late, key=power) for t in range(1, upto + 1)}
 
 
 def bend_of(path):
@@ -81,19 +86,29 @@ def bend_of(path):
     return {int(t): b for t, b in json.loads((Path(path) / "bend.json").read_text()).items()}
 
 
-def met(lines, n=400, step=0.25, seed=1, bend=None):
+def varied(side, by, rng):
+    """`side`, the stats of all its minions and of each a little other (`by`: about the share), as often up as down."""
+    every = rng.gauss(0, by)
+    def of(x, least):
+        return max(least, round(x * math.exp(every + rng.gauss(0, by))))
+    return dict(side, minions=[dict(m, atk=of(m["atk"], 0), hp=of(m["hp"], 1)) for m in side["minions"]])
+
+
+def met(lines, n=400, step=0.25, seed=1, bend=None, least=20, vary=0.0):
     """`n` players as strong turn by turn as the opponents real games met: each turn a board of that turn
     met in `lines`, their rank among the turn's drifting by up to `step` a turn (seen: 0.12 a turn).
     A player with enough boards to follow is nearly always the overlay's own (71 of 73), and those
     are weaker on turns 4 to 8 than the opponents they met: 16 total stats to 22 on turn 4, 21 to 35 on
     turn 5, 70 to 83 on turn 7 (2026-12-24). `bend` (tcai.calibrate): a rank u counts as u ** bend[turn],
-    because the weak go out first."""
-    boards, out, rng, bend = met_boards(lines), [], random.Random(seed), bend or {}
+    because the weak go out first. `vary`: no two of them have quite the same board (`varied`)."""
+    boards, out, rng, bend = met_boards(lines, least=least), [], random.Random(seed), bend or {}
+    other = random.Random(seed + 1)  # the players are the same ones with it and without
     for i in range(n):
         u = rng.random()
         for t, rs in boards.items():
             b = rs[min(len(rs) - 1, int(u ** bend.get(t, 1.0) * len(rs)))]
-            out.append(dict(b, turn=t, who=f"met{i}", side=dict(b["side"], health=None)))
+            side = varied(b["side"], vary, other) if vary else b["side"]
+            out.append(dict(b, turn=t, who=f"met{i}", side=dict(side, health=None)))
             u += rng.uniform(-step, step)
             u = min(0.9999, max(0.0, -u if u < 0 else 2 - u if u > 1 else u))
     return "\n".join(map(json.dumps, out))
@@ -151,12 +166,12 @@ def on_turns(lines, first, last):
 
 
 def arenas(lines, bend, book, games=72, real_games=576, groups=2, real_seats=7, giants=0.0, gifts=0.2, starts=0.5, starts_top=0.5,
-           starts_turns=(5, 10), lam=0.99, seed=1, threads=0):
+           starts_turns=(5, 10), lam=0.99, seed=1, threads=0, players=400, vary=0.0):
     """The lobbies a network learns in, one arena of each kind for every group: {"self": of networks alone,
-    "real": the last `real_seats` seats follow players made of `lines` (`met`)}. `gifts`, `starts`: the shares of the
+    "real": the last `real_seats` seats follow `players` players made of `lines` (`met`)}. `gifts`, `starts`: the shares of the
     network's seats given tavern tiers for free, and going on from the strongest `starts_top` of real boards of
     `starts_turns`."""
-    opponents, out = with_giants(met(lines, bend=bend), lines, lines, giants), {"self": [], "real": []}
+    opponents, out = with_giants(met(lines, n=players, bend=bend, vary=vary), lines, lines, giants), {"self": [], "real": []}
     sides = stronger(on_turns(lines, *starts_turns), starts_top)
     for j in range(groups):
         for k, (name, n) in enumerate((("self", games // groups), ("real", real_games // groups))):

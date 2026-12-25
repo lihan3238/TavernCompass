@@ -1,7 +1,7 @@
 """A TavernCompass community node: a copy of the commons (signed games, guides, likes) that
 overlays and other nodes sync with, and a web app for the statistics and the guides people
 publish and improve (docs/protocol.md). The app is built from node/web into static/ (committed,
-so running a node needs only Python); every page path serves its shell, /api/v2/web/ its data.
+so running a node needs only Python); every page path serves its shell, /api/v3/web/ its data.
 
 Run: uvicorn compassnode.app:app (see node/README.md). Settings come from the environment:
 COMPASSNODE_DB (SQLite file), COMPASSNODE_PEERS (comma-separated node URLs to copy from; unset:
@@ -34,8 +34,9 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Res
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
+from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES
 
-from taverncompass import cards
+from taverncompass import cards, update
 from taverncompass.commons import items as it
 from taverncompass.commons import sync
 from taverncompass.config import DEFAULT_NODES
@@ -46,6 +47,7 @@ from .peers import Finder
 from .release import UPSTREAM, Mirror
 
 DB_PATH = os.environ.get("COMPASSNODE_DB", "compassnode.sqlite")
+VERSION = update.current_version()
 NAME = os.environ.get("COMPASSNODE_NAME", "酒馆罗盘社区")
 OWN_URL = sync.public_url(os.environ.get("COMPASSNODE_URL", "").strip()) if os.environ.get("COMPASSNODE_URL") else None
 _peers = os.environ.get("COMPASSNODE_PEERS")
@@ -56,8 +58,8 @@ FRESH = 60  # seconds the statistics and listings stand before they are made aga
 PER_ADDRESS_DAY = {"push": 5000, "guide": 10, "like": 300, "announce": 20}  # per sender address per day
 # (in memory only); "announce" counts the new addresses checked, not the announcements
 COOKIE = "tckey"
-MAX_IDS = 500
-MAX_BODY = 128 << 20  # bytes of a request body, compressed or not (100 items of up to 1 MB)
+MAX_IDS = 500  # items asked for, and items pushed, at a time
+MAX_BODY = 128 << 20  # bytes of a request body, compressed or not (a push of traces of up to 1 MB each)
 ANNOUNCE_BODY = 64 << 10  # bytes of an announcement: ANNOUNCE_PEERS addresses of up to 200 characters fit
 STATIC = Path(__file__).parent / "static"  # the built web app (node/web)
 SHORT = f"public, max-age={FRESH}"
@@ -93,7 +95,8 @@ class CachePolicy:
 
 
 app = FastAPI(title=NAME, docs_url=None, redoc_url=None, openapi_url=None)
-app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=6)
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=6,
+                   exclude_content_types=(*DEFAULT_EXCLUDED_CONTENT_TYPES, sync.PACKED))
 app.add_middleware(CachePolicy)
 db = Db(DB_PATH)
 db.fresh_for = FRESH
@@ -128,7 +131,7 @@ for _url in PEERS:
     db.add_peer(_url)
 if not os.environ.get("COMPASSNODE_NO_PULL"):
     threading.Thread(target=_pull_loop, daemon=True, name="compassnode-pull").start()
-mirror = Mirror(Path(DB_PATH).resolve().parent / "release")
+mirror = Mirror(Path(DB_PATH).resolve().parent / "release", PEERS)
 if UPSTREAM and not os.environ.get("COMPASSNODE_NO_PULL"):
     threading.Thread(target=mirror.loop, daemon=True, name="compassnode-release").start()
 
@@ -170,9 +173,9 @@ def _with_cookie(resp, ident: it.Identity, new: bool):
     return resp
 
 
-async def _body(request: Request, limit: int = MAX_BODY) -> dict:
-    """A JSON object posted by an overlay or a node, plain or gzip-compressed (Content-Encoding),
-    of at most `limit` bytes either way (reading stops there)."""
+async def _raw(request: Request, limit: int = MAX_BODY) -> bytes:
+    """What an overlay or a node posted, plain or gzip-compressed (Content-Encoding), of at most
+    `limit` bytes either way (reading stops there)."""
     chunks, n = [], 0
     async for chunk in request.stream():
         n += len(chunk)
@@ -191,8 +194,13 @@ async def _body(request: Request, limit: int = MAX_BODY) -> dict:
             raise HTTPException(413, "body too large")
     elif coding != "identity":
         raise HTTPException(415, "body: gzip or not compressed")
+    return raw
+
+
+async def _body(request: Request, limit: int = MAX_BODY) -> dict:
+    """The same, a JSON object."""
     try:
-        body = json.loads(raw)
+        body = json.loads(await _raw(request, limit))
     except ValueError:
         raise HTTPException(422, "body: not JSON") from None
     if not isinstance(body, dict):
@@ -200,17 +208,25 @@ async def _body(request: Request, limit: int = MAX_BODY) -> dict:
     return body
 
 
+@app.get("/healthz")
+def healthz(response: Response):
+    """Whether this node works, whatever the interface's version: for run.py, Docker and monitors."""
+    db.meta("rules")
+    response.headers["Cache-Control"] = "no-store"
+    return {"version": VERSION}
+
+
 # --- API: overlays and other nodes (docs/protocol.md) --------------------------------------------
-@app.get("/api/v2/node")
+@app.get("/api/v3/node")
 def api_node(response: Response, probe: str = ""):
     if probe:  # a node checking an address (peers.Finder.admit): perhaps this one's own
         finder.probed(probe)
         response.headers["Cache-Control"] = "no-store"
-    return {"name": NAME, "software": sync.USER_AGENT, "url": OWN_URL, "traces": db.traces, **db.totals(),
+    return {"name": NAME, "software": sync.USER_AGENT, "version": VERSION, "url": OWN_URL, "traces": db.traces, **db.totals(),
             "peers": finder.listed()}
 
 
-@app.post("/api/v2/announce")
+@app.post("/api/v3/announce")
 async def api_announce(request: Request):
     """A node or an overlay tells of the nodes it knows (`peers`), a node also of its own public
     address (`url`, COMPASSNODE_URL). Each is checked before it is followed and listed."""
@@ -241,7 +257,7 @@ def api_release(name: str, request: Request):
     return FileResponse(path, media_type="application/zip", headers={"Cache-Control": FOREVER})
 
 
-@app.get("/api/v2/buckets")
+@app.get("/api/v3/buckets")
 def api_buckets(since: str = ""):
     """Every bucket, or those of the day `since` (YYYY-MM-DD) and later."""
     buckets = db.buckets()
@@ -250,28 +266,33 @@ def api_buckets(since: str = ""):
     return {"buckets": buckets}
 
 
-@app.post("/api/v2/ids")
+@app.post("/api/v3/ids")
 async def api_ids(request: Request):
+    """The ids in each bucket asked for, joined, that came after the cursor given with it ("": all of them)."""
     keys = (await _body(request)).get("buckets")
-    if not isinstance(keys, list) or len(keys) > 100:
-        raise HTTPException(422, "buckets: a list of at most 100 keys")
-    return {"buckets": {k: db.bucket_ids(k) for k in keys if isinstance(k, str)}}
+    if not isinstance(keys, dict) or len(keys) > 100 or not all(isinstance(c, str) for c in keys.values()):
+        raise HTTPException(422, "buckets: at most 100 keys, each with a cursor or an empty string")
+    cursor = db.cursor()  # before the ids: what comes meanwhile is listed again
+    return {"cursor": cursor, "buckets": {k: "".join(db.bucket_ids(k, after)) for k, after in keys.items()}}
 
 
-@app.post("/api/v2/items/get")
+@app.post("/api/v3/items/get")
 async def api_get(request: Request):
     ids = (await _body(request)).get("ids")
-    if not isinstance(ids, list) or len(ids) > MAX_IDS:
-        raise HTTPException(422, f"ids: a list of at most {MAX_IDS}")
-    return {"items": db.get(i for i in ids if isinstance(i, str))}
+    if not isinstance(ids, str) or len(ids) > MAX_IDS * it.SHORT:
+        raise HTTPException(422, f"ids: at most {MAX_IDS} of {it.SHORT} digits, joined")
+    return Response(it.joined(db.get(ids[i:i + it.SHORT] for i in range(0, len(ids), it.SHORT))), media_type=sync.PACKED)
 
 
-@app.post("/api/v2/items")
+@app.post("/api/v3/items")
 async def api_push(request: Request):
-    """Signed items from anyone: each is checked like a copied one."""
-    batch = (await _body(request)).get("items")
-    if not isinstance(batch, list) or len(batch) > 100:
-        raise HTTPException(422, "items: a list of at most 100")
+    """Signed items from anyone, packed: each is checked like a copied one."""
+    try:
+        batch = it.split(await _raw(request))
+    except ValueError:
+        raise HTTPException(422, "body: packed items, each after its length") from None
+    if len(batch) > MAX_IDS:
+        raise HTTPException(422, f"at most {MAX_IDS} items")
     _spend(request, "push", len(batch))
     out = {"new": 0, "known": 0, "refused": 0, "invalid": 0, "errors": []}
     for item in batch:
@@ -284,12 +305,12 @@ async def api_push(request: Request):
     return JSONResponse(out, status_code=201 if out["new"] else 200)
 
 
-@app.get("/api/v2/stats/heroes")
+@app.get("/api/v3/stats/heroes")
 def api_hero_stats():
     return db.stats_file()
 
 
-@app.get("/api/v2/guides")
+@app.get("/api/v3/guides")
 def api_guides(limit: int = 50):
     """The guides not retired, best first, with their text (for light clients)."""
     out = [{**{k: v for k, v in g.items() if k not in ("turns", "places", "final_places")},
@@ -297,7 +318,7 @@ def api_guides(limit: int = 50):
     return {"guides": out[:max(1, min(limit, 200))]}
 
 
-@app.post("/api/v2/check")
+@app.post("/api/v3/check")
 async def api_check(request: Request):
     """The publish form's live check: what the text parses to, what is wrong, how complete it is."""
     body = await request.json()
@@ -326,22 +347,22 @@ def _guide(gid: str) -> dict:
     return g
 
 
-@app.get("/api/v2/web/site")
+@app.get("/api/v3/web/site")
 def web_site():
     return views.site(db, NAME)
 
 
-@app.get("/api/v2/web/heroes")
+@app.get("/api/v3/web/heroes")
 def web_heroes():
     return views.heroes(db)
 
 
-@app.get("/api/v2/web/guides")
+@app.get("/api/v3/web/guides")
 def web_guides(tribe: str = "", sort: str = "rank", q: str = "", all: int = 0):
     return views.guides(db, tribe, sort if sort in views.SORTS else "rank", q[:40], bool(all))
 
 
-@app.get("/api/v2/web/guides/{gid}")
+@app.get("/api/v3/web/guides/{gid}")
 def web_guide(request: Request, response: Response, gid: str):
     g = _guide(gid)
     ident, new = _visitor(request)
@@ -349,12 +370,12 @@ def web_guide(request: Request, response: Response, gid: str):
     return views.guide(db, g, not new and db.liked(gid, ident.public))
 
 
-@app.get("/api/v2/web/guides/{gid}/draft")
+@app.get("/api/v3/web/guides/{gid}/draft")
 def web_draft(gid: str):
     return {"text": views.draft(db, _guide(gid))}
 
 
-@app.post("/api/v2/web/guides")
+@app.post("/api/v3/web/guides")
 async def web_publish(request: Request):
     """Publish a guide signed with the visitor's key (from their cookie, made on first use)."""
     body = await _json_body(request)
@@ -373,7 +394,7 @@ async def web_publish(request: Request):
     return _with_cookie(JSONResponse({"id": gid}, status_code=201), ident, new)
 
 
-@app.post("/api/v2/web/guides/{gid}/like")
+@app.post("/api/v3/web/guides/{gid}/like")
 async def web_like(request: Request, gid: str):
     await _json_body(request)
     _guide(gid)
@@ -383,24 +404,24 @@ async def web_like(request: Request, gid: str):
     return _with_cookie(JSONResponse({"likes": _guide(gid)["likes"], "liked": True}), ident, new)
 
 
-@app.get("/api/v2/web/cards")
+@app.get("/api/v3/web/cards")
 def web_cards(tier: int = 0):
     return views.card_list(db, tier)
 
 
-@app.get("/api/v2/web/cards/{name}")
+@app.get("/api/v3/web/cards/{name}")
 def web_card(name: str):
     if name not in cards.tier_by_name():
         raise HTTPException(404, "卡池里没有这张卡")
     return views.card_page(db, name)
 
 
-@app.get("/api/v2/web/pool")
+@app.get("/api/v3/web/pool")
 def web_pool():
     return views.pool()
 
 
-@app.get("/api/v2/web/nodes")
+@app.get("/api/v3/web/nodes")
 def web_nodes():
     """The peers at public addresses (an owner's own peers inside a private network stay off the page)."""
     return {"totals": db.totals(), "peers": [{k: p[k] for k in ("url", "checked", "error")} for p in db.peers()
@@ -423,7 +444,7 @@ if (STATIC / "_app").is_dir():
 
 
 def _shell(status: int = 200):
-    """The app's page; it reads the path and asks /api/v2/web/ for the data."""
+    """The app's page; it reads the path and asks /api/v3/web/ for the data."""
     if not (STATIC / "index.html").is_file():
         return PlainTextResponse("网页还没有构建：在 node/web 里运行 pnpm build", status_code=503)
     return FileResponse(STATIC / "index.html", status_code=status)

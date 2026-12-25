@@ -5,9 +5,10 @@ replaced, nothing else needed) through the tracker and gives (lobby, trace) for 
 game in it. A trace is plain JSON that names no engine or network: ai/tcai/human.py turns traces
 into training samples with the engine of its day, so a trace recorded now still trains a later
 network. It holds no names, account or entity ids, seeds or times. VERSION goes up whenever the
-output changes (a snapshot field included): the overlay then makes its kept logs' traces again.
+output changes (a snapshot field included): the overlay then makes its kept logs' traces again. The
+version of the rules is not in it: the prints in the Tavern tell it (ai/tcai/games.py), the build does not.
 
-  {"v": VERSION, "hero": card, "tribes": [5 types], "anomaly": card|null, "place": 1-8,
+  {"v": VERSION, "build": the client's, "hero": card, "tribes": [5 types], "anomaly": card|null, "place": 1-8,
    "conceded": bool,
    "turns": [[turn, "W"|"L"|"T"|"", damage taken], ...],
    "decisions": [{"s": STATE DELTA, "a": ACTION}, ...],
@@ -24,30 +25,31 @@ ACTION, indices into the state's lists (board, hand, shop, choice options):
   {"k": "buy", "i"}  {"k": "sell", "i"}  {"k": "refresh"}  {"k": "freeze"}  {"k": "upgrade"}
   {"k": "play", "i", "pos"?, "target"?, "sub"?}  pos: where a minion goes, 0..len(board)
   {"k": "power", "card", "target"?, "sub"?}  {"k": "activate", "i", "target"?}
-  {"k": "move", "i", "to"}  {"k": "choose", "i"}  {"k": "end"} (the turn ran out)
+  {"k": "move", "i", "to"}  {"k": "choose", "i", "auto"?}  {"k": "end"} (the turn ran out)
+  auto: the time was up and the game chose
   TARGET: {"z": "board"|"shop"|"hand", "i"}, or {"card"} for anything else.
 An action the trace cannot place has "card" instead of "i" (or "k": "other").
 """
 from __future__ import annotations
 
-import gzip
 import re
 from pathlib import Path
 
 from . import cards
 from .events import base_hero_id
-from .game import FREEZE, REROLL, TECH_UP, Tracker
+from .gamelog import lobby_id, open_log
+from .game import DRAG_SELL, FREEZE, REROLL, TECH_UP, Tracker
 from .logparse import REF_RE
-from .share import lobby_id
 from .sim import side_input
 
-VERSION = 10
+VERSION = 18
+WHOLE = 9  # the first format whose states hold all that bears on a decision (before: no bonus of the Tavern's minions)
 OPTION_RE = re.compile(r"^option (\d+) type=\w+ mainEntity=(.*?) error=")
 SENT_RE = re.compile(r"^selectedOption=(\d+) selectedSubOption=(-?\d+) selectedTarget=(\d+) selectedPosition=(\d+)")
 CHOICE_SENT_RE = re.compile(r"^id=(\d+) ChoiceType=(\w+)")
 CHOSEN_SENT_RE = re.compile(r"^m_chosenEntities\[\d+\]=(.+)$")
 BUY = ("TB_BaconShop_DragBuy", "TB_BaconShop_DragBuy_Spell")
-SELL = "TB_BaconShop_DragSell"
+SELL = DRAG_SELL
 GONE = "-"  # the key of a delta that lists the keys dropped
 LIST = "~"  # the key of a delta that rebuilds a list of dicts
 ELEMENT = "^"  # in such a list, the old element a new one is a delta of
@@ -122,6 +124,13 @@ def states(trace: dict) -> list[dict]:
     return out
 
 
+def void(trace: dict) -> set[int]:
+    """The decisions the game did not carry out (a card dragged and let go, a target it refused): the state after
+    them is the one before, to the last card."""
+    ds = trace["decisions"]
+    return {k for k in range(len(ds) - 1) if not ds[k + 1]["s"] and ds[k]["a"]["k"] not in ("move", "end")}
+
+
 class Recorder(Tracker):
     """The tracker, also noting the player's decisions; `traces` gets (lobby, trace) as each
     game ends."""
@@ -132,6 +141,7 @@ class Recorder(Tracker):
         self._options: dict = {}  # option index -> main entity id, of the latest listing
         self._decisions: list = []  # (snapshot, action)
         self._choice = None  # (snapshot, ids) when the client sent a choice, until its pick
+        self._sent = None  # the id of the last choice the client sent
 
     def _ref(self, ref: str) -> int | None:
         m = REF_RE.search(ref)
@@ -161,6 +171,7 @@ class Recorder(Tracker):
                 if a is not None:
                     self._decisions.append((snap, a))
         elif m := CHOICE_SENT_RE.match(body):
+            self._sent = int(m.group(1))
             snap, ids = self._now()
             self._choice = (snap, ids) if snap is not None and m.group(2) != "MULLIGAN" else None
         elif (m := CHOSEN_SENT_RE.match(body)) and self._choice is not None:
@@ -168,9 +179,17 @@ class Recorder(Tracker):
             eid = self._ref(m.group(1))
             if eid in ids["choice"]:
                 a = {"k": "choose", "i": ids["choice"].index(eid)}
-            else:  # an offer the state does not show (a trinket, a quest)
+            else:  # an offer the state does not show
                 a = {"k": "choose", "card": game.entity(eid).card_id if eid else ""}
             self._decisions.append((snap, a))
+
+    def on_chosen(self, game, c):
+        ids: dict = {}
+        if c.id != self._sent and self.game is not None and any(o.choice_id == c.id for o in self.game.offers):
+            snap = self.recruit_snapshot(ids)
+            if snap is not None and c.chosen_ids and c.chosen_ids[0] in ids["choice"]:
+                self._decisions.append((snap, {"k": "choose", "i": ids["choice"].index(c.chosen_ids[0]), "auto": True}))
+        super().on_chosen(game, c)
 
     @staticmethod
     def _target(game, eid: int, ids: dict) -> dict:
@@ -255,7 +274,7 @@ class Recorder(Tracker):
             return o.place if o is not None and o.place and (o.dead_turn is not None or bg.placement == 1) else None
 
         anomaly = cards._table()[1].get(bg.anomaly_dbf) if bg.anomaly_dbf else None
-        return {"v": VERSION, "hero": base_hero_id(bg.hero_card), "tribes": bg.lobby_races,
+        return {"v": VERSION, "build": bg.build, "hero": base_hero_id(bg.hero_card), "tribes": bg.lobby_races,
                 "anomaly": anomaly[0] if anomaly else None, "place": bg.placement, "conceded": bg.conceded,
                 "turns": [[t, r.result, r.taken] for t, r in sorted(bg.turns.items())],
                 "decisions": decisions,
@@ -265,10 +284,9 @@ class Recorder(Tracker):
 
 
 def from_log(source) -> list[tuple[str, dict]]:
-    """(lobby, trace) for each complete game in a log: a path (plain or .gz) or its lines."""
+    """(lobby, trace) for each complete game in a log: a path (gamelog.open_log) or its lines."""
     if isinstance(source, (str, Path)):
-        opener = gzip.open if str(source).endswith(".gz") else open
-        with opener(source, "rt", encoding="utf-8", errors="replace") as f:
+        with open_log(source) as f:
             source = f.readlines()
     r = Recorder()
     r.feed_lines(source)

@@ -5,11 +5,11 @@ import type { Release } from '#lib/types.ts';
 
 type Fetch = typeof fetch;
 
-/** GET /api/v2/web/<path>; a failed request becomes the page's error (404 and its message kept). */
+/** GET /api/v3/web/<path>; a failed request becomes the page's error (404 and its message kept). */
 export async function get<T>(f: Fetch, path: string): Promise<T> {
 	let r: Response;
 	try {
-		r = await f(`/api/v2/web/${path}`, { headers: { accept: 'application/json' } });
+		r = await f(`/api/v3/web/${path}`, { headers: { accept: 'application/json' } });
 	} catch {
 		error(503, '连不上本站，请稍后再试');
 	}

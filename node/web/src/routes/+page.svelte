@@ -188,7 +188,10 @@
 	{#if all.length > rows.length}
 		<button type="button" class="btn showall" onclick={() => (more = true)}>显示全部 {all.length}</button>
 	{/if}
-	<p class="foot-note">选取率：英雄出现在可选项里时被选的比例，不算没解锁的 同一局不会重复计算</p>
+	<p class="foot-note">
+		名次：一局 8 个英雄都算，上传的人出局时还活着的几家按剩下的名次平均
+		选取率：英雄出现在可选项里时被选的比例，不算没解锁的 同一局不会重复计算
+	</p>
 {:else}
 	<div class="panel">
 		<Empty title="还没有对局数据">

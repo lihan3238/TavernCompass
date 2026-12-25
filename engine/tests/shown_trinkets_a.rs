@@ -17,6 +17,7 @@ fn game(seed: u64) -> Game {
         ) {
             g.apply(p, Action::Choose(0)).unwrap();
         }
+        g.leave_visit(p); // Eternus's
         g.players[p].pending.clear();
     }
     g.players[0].board.clear(); // some heroes start with a minion

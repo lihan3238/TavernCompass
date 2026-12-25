@@ -8,7 +8,7 @@ $o.hdt_last_start = if ($starts) { ($starts[-1].Line -split '\|')[0] } else { ''
 try {
     $x = [xml](Get-Content "$h\BgsLastGames.xml" -Raw -Encoding UTF8)
     $g = @($x.BgsLastGames.Game)[-1]
-    $o.hdt_end = $g.EndTime; $o.hdt_hero = $g.Hero; $o.hdt_place = $g.Placemenent; $o.hdt_rating = "$($g.Rating)->$($g.RatingAfter)"
+    $o.hdt_end = $g.EndTime; $o.hdt_hero = $g.Hero; $o.hdt_place = $g.Placemenent
 } catch { $o.hdt_end = 'err' }
 $t = @(Get-Content "$d\trace.jsonl" -Encoding UTF8 -ErrorAction SilentlyContinue)
 $o.tr_lines = $t.Count

@@ -185,10 +185,10 @@ fn rat_in_a_cage_and_bananas() {
     );
     cast_on(&mut g, 0, 0);
     assert_eq!(stats(&g, 0)[0], (a + 5, h + 5));
-    // The doubling itself gets no extra: (+2 +3), then doubled.
+    // The Rat gets no extra (it is no Tavern spell): +2, then doubled.
     g.players[0].hand.clear();
     cast_at(&mut g, "BG34_Treasure_905", 0);
-    assert_eq!(stats(&g, 0)[0], ((a + 10) * 2, (h + 10) * 2));
+    assert_eq!(stats(&g, 0)[0], ((a + 7) * 2, (h + 7) * 2));
 }
 
 /// (attack, health) each Tavern minion has above its card.
@@ -229,6 +229,15 @@ fn new_recruit_buffs_the_tavern_and_keeps_seven_cards() {
     end_turn_all(&mut g);
     assert_eq!(g.players[0].shop.len(), 7);
     assert!(tavern_gains(&g).iter().all(|x| *x == (2, 2)));
+    // A purchase is made up for at once: a spell by a spell (43 logged purchases).
+    g.players[0].gold = 20;
+    let spells = |g: &Game| g.players[0].shop.iter().filter(|s| matches!(s.item, Item::Spell { .. })).count();
+    for spell in [false, true] {
+        let i = g.players[0].shop.iter().position(|s| matches!(s.item, Item::Spell { .. }) == spell).unwrap();
+        g.apply(0, Action::Buy(i)).unwrap();
+        g.players[0].pending.clear();
+        assert_eq!((g.players[0].shop.len(), spells(&g)), (7, 1));
+    }
 }
 
 #[test]
@@ -271,14 +280,16 @@ fn on_the_house_corpse_and_revelation_discovers() {
     }
     assert_eq!(g.players[0].hand.len(), 3);
     g.players[0].hand.clear();
-    // Corpse: a Deathrattle minion of Tier 5-6 (the Tavern is not Tier 7), with Reborn.
+    // Corpse: a Deathrattle minion of Tier 5-6 (the Tavern is not Tier 7); the pick gains Reborn in the hand,
+    // which a Desert Duelist hears (+6/+6).
+    set_board(&mut g, 0, &["BG37_888"]);
+    let before = stats(&g, 0)[0];
     cast(&mut g, "BG34_Treasure_937");
     let (_, options) = discover(&g);
     assert!(!options.is_empty());
     for o in &options {
         let m = o.as_minion().unwrap();
         assert!(m.def().mech.has(Mech::DEATHRATTLE) && (5..=6).contains(&m.tier));
-        assert!(m.has(Kw::REBORN));
     }
     g.apply(0, Action::Choose(0)).unwrap();
     assert!(
@@ -288,6 +299,7 @@ fn on_the_house_corpse_and_revelation_discovers() {
             .unwrap()
             .has(Kw::REBORN)
     );
+    assert_eq!(stats(&g, 0)[0], (before.0 + 6, before.1 + 6));
     g.players[0].hand.clear();
     // Revelation: a 1-Cost, then a 2-Cost minion of the Minor Timewarp.
     cast(&mut g, "BG34_Treasure_953");

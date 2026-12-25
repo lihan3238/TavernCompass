@@ -4,7 +4,7 @@ mod common;
 #[allow(unused_imports)]
 use common::*;
 
-use hsbg_engine::state::ShopSlot;
+use hsbg_engine::state::{Item, ShopSlot};
 
 const MOLTEN_ROCK: &str = "BG34_Giant_006";
 const CYCLONE: &str = "BG34_Giant_012";
@@ -269,4 +269,26 @@ fn stormcloud_deathrattle_and_avenge() {
         }
         assert_eq!(hand_count(&g, 0, TAVERN_TEMPEST), 2 * n);
     }
+}
+
+#[test]
+fn lubber_makes_up_for_a_bought_spell() {
+    // Two spells in every Tavern of a logged game, from the moment it was played.
+    let mut g = game(61);
+    g.players[0].gold = 20;
+    let spells = |g: &Game| g.players[0].shop.iter().filter(|s| matches!(s.item, Item::Spell { .. })).count();
+    assert_eq!(spells(&g), 1);
+    give(&mut g, 0, LUBBER);
+    play_last(&mut g, 0);
+    assert_eq!(spells(&g), 2);
+    for _ in 0..3 {
+        let i = g.players[0].shop.iter().position(|s| matches!(s.item, Item::Spell { .. })).unwrap();
+        g.apply(0, Action::Buy(i)).unwrap();
+        g.players[0].pending.clear();
+        assert_eq!(spells(&g), 2);
+    }
+    let there = g.players[0].shop.len();
+    let i = g.players[0].shop.iter().position(|s| s.item.as_minion().is_some()).unwrap();
+    g.apply(0, Action::Buy(i)).unwrap();
+    assert_eq!((g.players[0].shop.len(), spells(&g)), (there - 1, 2), "a minion is not made up for");
 }

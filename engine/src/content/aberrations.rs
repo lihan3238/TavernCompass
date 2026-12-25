@@ -33,12 +33,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::SpellCast { side, tavern: true, .. } if *side == me.side)
                     {
-                        c.buff(me.eid, me.g(), 2 * me.g());
-                        buff_deity(c, me.side, me.g(), 2 * me.g());
+                        c.buff(me.eid, me.num(0) * me.g(), me.num(1) * me.g());
+                        buff_deity(c, me.side, me.num(0) * me.g(), me.num(1) * me.g());
                         // Mindslasher Portrait: adjacent minions get the stats too.
                         if has_trinket(c, me.side, "BG36_MagicItem_402") {
                             for n in c.neighbors(me.eid) {
-                                c.buff(n, me.g(), 2 * me.g());
+                                c.buff(n, me.num(0) * me.g(), me.num(1) * me.g());
                             }
                         }
                     }
@@ -71,7 +71,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 end_of_turn: Some(|c, me| {
                     let n = c.player_ref(me.side).map_or(0, |p| p.stats.cards_discarded);
-                    let k = 2 * me.g() * (1 + n);
+                    let k = me.num(0) * me.g() * (1 + n);
                     if let Some(t) = c.leftmost(me.side) {
                         c.buff(t, k, k);
                     }
@@ -80,7 +80,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // each card you've discarded this game!)"
                 shown: Some(|c, sh| {
                     let n = c.player_ref(sh.side).map_or(0, |p| p.stats.cards_discarded);
-                    let k = 2 * sh.g() * (1 + n);
+                    let k = sh.num(0) * sh.g() * (1 + n);
                     vec![k, k]
                 }),
                 ..E
@@ -126,7 +126,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         .player_ref(me.side)
                         .map_or(0, |p| p.stats.tavern_spells_cast);
                     let k = me.g() * (1 + n);
-                    buff_deity(c, me.side, 2 * k, k);
+                    buff_deity(c, me.side, me.num(0) * k, k);
                 }),
                 // "Deathrattle: Give your Deity +2/+1. (Improved by each Tavern spell you've
                 // cast this game!)"
@@ -135,7 +135,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         .player_ref(sh.side)
                         .map_or(0, |p| p.stats.tavern_spells_cast);
                     let k = sh.g() * (1 + n);
-                    vec![2 * k, k]
+                    vec![sh.num(0) * k, k]
                 }),
                 ..E
             },
@@ -163,10 +163,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                                 .collect()
                         })
                         .unwrap_or_default();
-                    for h in spells {
-                        if crate::recruit::discard_card(c, me.side, h).is_some() {
-                            c.buff(me.eid, 7, 7);
-                        }
+                    for _ in 0..crate::recruit::discard_together(c, me.side, &spells) {
+                        c.buff(me.eid, me.num(1), me.num(2));
                     }
                 }),
                 ..E
@@ -178,7 +176,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 deathrattle: Some(|c, me| {
                     if let Some(p) = c.player(me.side) {
-                        p.stats.spell_hp = p.stats.spell_hp.saturating_add(4 * me.g());
+                        p.stats.spell_hp = p.stats.spell_hp.saturating_add(me.num(0) * me.g());
                     }
                 }),
                 ..E
@@ -191,7 +189,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::CardAdded { side, .. } if *side == me.side) {
-                        buff_deity(c, me.side, 5 * me.g(), 5 * me.g());
+                        buff_deity(c, me.side, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 listens: ev::CARD_ADDED,
@@ -210,7 +208,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let k = me
                         .g()
                         .saturating_add(c.minion(me.eid).map_or(0, |m| m.counter));
-                    buff_deity(c, me.side, k, k);
+                    buff_deity(c, me.side, me.num(0) * k, me.num(1) * k);
                     c.counter_perm(me.side, me.eid, me.g());
                 }),
                 listens: ev::DISCARDED,
@@ -218,7 +216,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "Whenever you discard a card, give your Deity +1/+1 and improve this."
                 shown: Some(|_, sh| {
                     let k = sh.g().saturating_add(sh.counter());
-                    vec![k, k]
+                    vec![sh.num(0) * k, sh.num(1) * k]
                 }),
                 ..E
             },
@@ -238,11 +236,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 spell: Some(|c, me, _| {
                     for (t, _) in one_minion_per_type(c, me.side, |_| true) {
-                        spell_buff(c, me, t, 3, 3);
+                        spell_buff(c, me, t, me.num(0), me.num(1));
                     }
                 }),
                 // "Give a friendly minion of each type +4/+4."
-                shown: Some(|c, sh| shown_spell_stats(c, sh, 3, 3)),
+                shown: Some(|c, sh| shown_spell_stats(c, sh, sh.num(0), sh.num(1))),
                 ..E
             },
         ),

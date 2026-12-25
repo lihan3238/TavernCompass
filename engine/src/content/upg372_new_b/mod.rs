@@ -1,22 +1,5 @@
-//! 37.2.0 新卡脚本：新入池随从批 B
-//! （MECHANICAL 6 / MURLOC 5 / PIRATE 6 / QUILBOAR 4 / UNDEAD 7 / 中立 4，共 32 张）。
-//!
-//! 数据真值：`data/p2_372/cards_372.json`（普通卡文本/数值；金色用卡自身数据，故
-//! `script_data` 直接读 `me.card` 的，金色卡的数据已含金色数值）。脚本模式照
-//! `content/pirates.rs` / `mechs.rs` / `neutral.rs` / `undead.rs`。
-//!
-//! 依赖说明（详见任务汇报）：
-//! - Mission 用引擎 37.2 的 `Ctx::mission_advance` / `mission_left`（`Minion::mission_*`，
-//!   战斗内进度会回写 owner 的 warband）。
-//! - `BG37_238` 的「This costs (2)」由数据 `bg_cost=2` 表达（SYS-COST 已落地）；本卡
-//!   无行为脚本，只以 `E` 注册（池覆盖守卫需要 `script::implemented`）。
-//! - `BG37_031` / `BG37_231` / `BG37_232` 的酒馆价格用 `ShopSlot::price` 覆盖
-//!   （`slot_price` 的随从与法术分支都会读取）。
-//! - `BG37_039` 的过量召唤用引擎 `Event::SummonExcess`（SYS-EXCESS）。
-//! - `BG37_862` 的手牌法术额外数值用 `Ctx::boost_hand_spell`（SYS-HANDSPELL）；目标筛选
-//!   暂用 `TargetSpec::Hand` + 处理器校验（等引擎加手牌「给属性法术」spec）。
+//! 37.2: the new minions, Mechs to neutrals.
 
-#![allow(unused_imports)]
 
 use super::*;
 
@@ -27,37 +10,9 @@ const BIG_BRANN_PLAY: &str = "BGS_Treasures_030";
 
 // ---------------------------------------------------------------------------- 通用 helper
 
-/// 本卡 `script_data[i]`（金色卡的数据已含金色数值）。
-fn sd(me: Me, i: usize) -> i32 {
-    db().get(me.card).script_data.get(i).copied().unwrap_or(0)
-}
-
-/// 普通卡（非金色）的 `script_data[i]`：「improve this」按普通卡步长计。
-fn sd_normal(me: Me, i: usize) -> i32 {
-    db().get(db().normal_of(me.card))
-        .script_data
-        .get(i)
-        .copied()
-        .unwrap_or(0)
-}
-
-fn sd_card(card: CardId, i: usize) -> i32 {
-    db().get(card).script_data.get(i).copied().unwrap_or(0)
-}
-
-/// Mission 目标值（`mission=true` 卡的 `script_data[0]`）。
-fn mission_goal(card: CardId) -> i32 {
-    db().get(db().normal_of(card))
-        .script_data
-        .first()
-        .copied()
-        .unwrap_or(0)
-        .max(0)
-}
-
 /// 展示用：Mission 还剩多少（`shown` 钩子）。
-fn mission_left_sh(sh: &crate::script::Shown) -> i32 {
-    let goal = mission_goal(sh.card);
+fn mission_left_sh(c: &Ctx, sh: &crate::script::Shown) -> i32 {
+    let goal = c.mission_goal(sh.card);
     let progress = sh.minion.map_or(0, |m| m.mission_progress);
     (goal - progress).max(0)
 }
@@ -149,46 +104,6 @@ fn cast_leftmost_tavern_spell(c: &mut Ctx, me: Me) {
     }
 }
 
-/// "给属性"的酒馆法术清单（与 `content/p3_batch_b.rs::STAT_SPELLS` 同口径：37 数据
-/// 未导出 CardDefs tag 4254，沿用上游显式清单 + 37 新增的 2 张）。
-const STAT_SPELLS: [&str; 31] = [
-    "BG28_168",
-    "BG28_169",
-    "BG28_503",
-    "BG28_520",
-    "BG28_825",
-    "BG28_838",
-    "BG28_845",
-    "BG28_886",
-    "BG28_888",
-    "BG28_897",
-    "BG28_966",
-    "BG31_880",
-    "BG31_881",
-    "BG31_886",
-    "BG32_337",
-    "BG32_815",
-    "BG33_811",
-    "BG33_812",
-    "BG33_813",
-    "BG34_272",
-    "BG34_444",
-    "BG34_990",
-    "BG35_912",
-    "BG35_922",
-    "BG35_951",
-    "BG36_246",
-    "BG36_301t",
-    "BG36_371",
-    "BG36_624",
-    "BG36_883",
-    "EBG_Spell_032",
-];
-
-fn is_stat_spell(card: CardId) -> bool {
-    STAT_SPELLS.contains(&db().get(db().normal_of(card)).id.as_str())
-}
-
 pub fn scripts() -> Vec<(&'static str, Script)> {
     vec![
         // ================================================================ PIRATE
@@ -202,8 +117,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG37_031",
             Script {
                 start_of_turn: Some(|c, me| {
-                    // 普通 -1，金色 -2（金色卡 script_data 已是 2）。
-                    discount_tavern(c, me.side, 2, sd(me, 0));
+                    // 普通 -1，金色 -2。
+                    discount_tavern(c, me.side, 2, me.own(0));
                 }),
                 ..E
             },
@@ -215,9 +130,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_sell: Some(|c, me| {
                     c.refresh_shop(me.side);
-                    // 普通 2 张，金色 4 张（金色 script_data[0]=4）。
-                    let count = sd(me, 0).max(0);
-                    for _ in 0..count {
+                    for _ in 0..2 * me.g() {
                         if !c.shop_make_room(me.side) {
                             break;
                         }
@@ -227,7 +140,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         let Some(p) = c.owner[me.side] else { break };
                         let sid = c.g.alloc_eid();
                         let mut slot = crate::state::ShopSlot::new(sid, Item::spell(cid(b)));
-                        slot.price = Some(1);
+                        slot.price = Some(me.num(0));
                         c.g.players[p].shop.push(slot);
                     }
                 }),
@@ -239,9 +152,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_231",
             Script {
-                activate: Some((1, TargetSpec::None, |c, me, _| {
-                    // 普通 -1，金色 -2（金色 script_data[1]=2）。
-                    discount_tavern(c, me.side, usize::MAX, sd(me, 1));
+                activate: Some((TargetSpec::None, |c, me, _| {
+                    // 普通 -1，金色 -2。
+                    discount_tavern(c, me.side, usize::MAX, me.own(1));
                 })),
                 ..E
             },
@@ -256,10 +169,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let Event::Bought { side, price, .. } = e else {
                         return;
                     };
-                    if *side != me.side || *price > 2 {
+                    if *side != me.side || *price > me.num(0) {
                         return;
                     }
-                    let (a, h) = (sd(me, 0), sd(me, 1));
+                    let (a, h) = (me.own(1), me.own(2));
                     for _ in 0..me.g() {
                         for t in c.friendly_where(me.side, |m| m.is(Races::PIRATE)) {
                             c.buff(t, a, h);
@@ -298,7 +211,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 }),
                 listens: ev::SHIELD_LOST,
                 // "Divine Shield. Mission: ... (5 left!)"
-                shown: Some(|_, sh| vec![mission_goal(sh.card), mission_left_sh(sh)]),
+                shown: Some(|c, sh| vec![c.mission_goal(sh.card), mission_left_sh(c, sh)]),
                 ..E
             },
         ),
@@ -341,10 +254,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_event: Some(|c, me, e| match e {
                     Event::ShieldLost { side, .. } if *side == me.side => {
                         let counter = c.minion(me.eid).map_or(0, |m| m.counter);
-                        let base = sd_normal(me, 0);
-                        let k = base.saturating_mul(me.g().saturating_add(counter));
+                        let k = me.g().saturating_add(counter);
                         for t in c.friendly(me.side) {
-                            c.buff(t, k, k);
+                            c.buff(t, me.num(0).saturating_mul(k), me.num(1).saturating_mul(k));
                         }
                     }
                     Event::Magnetized { side, .. } if *side == me.side => {
@@ -356,14 +268,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 flags: flag::IMPROVES,
                 // "After a friendly minion loses Divine Shield, give your minions +1/+1."
                 shown: Some(|_, sh| {
-                    let base = db()
-                        .get(db().normal_of(sh.card))
-                        .script_data
-                        .first()
-                        .copied()
-                        .unwrap_or(0);
-                    let v = base.saturating_mul(sh.g().saturating_add(sh.counter()));
-                    vec![v, v]
+                    let k = sh.g().saturating_add(sh.counter());
+                    vec![sh.num(0).saturating_mul(k), sh.num(1).saturating_mul(k)]
                 }),
                 ..E
             },
@@ -401,7 +307,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if !matches!(e, Event::ShieldLost { side, .. } if *side == me.side) {
                         return;
                     }
-                    let n = 2 * me.g();
+                    let n = me.num(0) * me.g();
                     c.bump_player_stat(me.side, |s| {
                         s.spell_atk = s.spell_atk.saturating_add(n)
                     });
@@ -419,8 +325,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if !aimed_at_me(c, me, e) {
                         return;
                     }
-                    for _ in 0..sd(me, 0).max(0) * me.g() {
-                        c.cast_spell(me.side, cid(SANCTIFY), 0, 0, 0);
+                    for _ in 0..me.g() {
+                        c.you_cast(me.side, cid(SANCTIFY), 0, 0, 0);
                     }
                 }),
                 listens: ev::SPELL_CAST,
@@ -448,7 +354,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 }),
                 listens: ev::DAMAGED,
                 // "Mission: Once this deals 15 damage ... (15 left!)"
-                shown: Some(|_, sh| vec![mission_goal(sh.card), mission_left_sh(sh)]),
+                shown: Some(|c, sh| vec![c.mission_goal(sh.card), mission_left_sh(c, sh)]),
                 ..E
             },
         ),
@@ -460,7 +366,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_862",
             Script {
-                activate: Some((0, TargetSpec::Hand, |c, me, t| {
+                activate: Some((TargetSpec::Hand, |c, me, t| {
                     let ok = c.player_ref(me.side).is_some_and(|p| {
                         p.hand.iter().any(|h| {
                             h.hid == t
@@ -468,15 +374,15 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                                     &h.item,
                                     Item::Spell { card, data }
                                         if is_tavern_spell_instance(*card, *data)
-                                            && is_stat_spell(*card)
+                                            && crate::script::is_stat_spell(*card)
                                 )
                         })
                     });
                     if !ok {
                         return;
                     }
-                    let k = sd(me, 0);
-                    c.boost_hand_spell(me.side, t, k, k);
+                    let (a, h) = (me.own(1), me.own(2));
+                    c.boost_hand_spell(me.side, t, a, h);
                 })),
                 ..E
             },
@@ -494,11 +400,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let n = c
                         .player_ref(me.side)
                         .map_or(0, |p| p.stats.tavern_spells_cast_turn);
-                    let base = sd_normal(me, 0);
-                    let k = base
-                        .saturating_mul(me.g())
-                        .saturating_mul(1i32.saturating_add(n));
-                    c.buff(t, k, k);
+                    let k = me.g().saturating_mul(1i32.saturating_add(n));
+                    c.buff(t, me.num(0).saturating_mul(k), me.num(1).saturating_mul(k));
                 }),
                 battlecry_target: TargetSpec::HandMinion,
                 // "Battlecry: Give a minion in your hand +6/+6."
@@ -506,16 +409,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let n = c
                         .player_ref(sh.side)
                         .map_or(0, |p| p.stats.tavern_spells_cast_turn);
-                    let base = db()
-                        .get(db().normal_of(sh.card))
-                        .script_data
-                        .first()
-                        .copied()
-                        .unwrap_or(0);
-                    let k = base
-                        .saturating_mul(sh.g())
-                        .saturating_mul(1i32.saturating_add(n));
-                    vec![k, k]
+                    let k = sh.g().saturating_mul(1i32.saturating_add(n));
+                    vec![sh.num(0).saturating_mul(k), sh.num(1).saturating_mul(k)]
                 }),
                 ..E
             },
@@ -542,14 +437,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if *side != me.side || played.source == me.eid {
                         return;
                     }
-                    let goal = sd(me, 0).max(1);
+                    let goal = me.own(0).max(1);
                     let Some(m) = c.minion_mut(me.eid) else { return };
                     m.counter += 1;
                     if m.counter < goal {
                         return;
                     }
                     m.counter = 0;
-                    let tier = sd(me, 2).max(1) as u8;
+                    let tier = me.own(1).max(1) as u8;
                     for _ in 0..me.g() {
                         if let Some(s) = c
                             .random_spell(|d| d.tier == tier && is_tavern_spell(d.cid))
@@ -561,8 +456,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 listens: ev::PLAYED,
                 // "After you play 3 minions, get a random Tier 3 Tavern spell. (3 left!)"
                 shown: Some(|_, sh| {
-                    let goal = sd_card(sh.card, 0);
-                    let tier = sd_card(sh.card, 2);
+                    let goal = sh.own(0);
+                    let tier = sh.own(1);
                     vec![goal, tier, (goal - sh.counter()).max(0)]
                 }),
                 ..E
@@ -580,19 +475,19 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     if c.mission_advance(me.eid, 1) {
-                        let (a, h) = (sd(me, 2), sd(me, 3));
+                        let (a, h) = (me.own(1), me.own(2));
                         gem_bonus(c, me.side, a, h);
                     }
                 }),
                 listens: ev::SPELL_CAST,
                 // "Mission: Once 8 spells are cast on this, your Blood Gems give an extra
                 // +2/+3 this game. (8 left!)"
-                shown: Some(|_, sh| {
+                shown: Some(|c, sh| {
                     vec![
-                        mission_goal(sh.card),
-                        sd_card(sh.card, 2),
-                        sd_card(sh.card, 3),
-                        mission_left_sh(sh),
+                        c.mission_goal(sh.card),
+                        sh.own(1),
+                        sh.own(2),
+                        mission_left_sh(c, sh),
                     ]
                 }),
                 ..E
@@ -605,7 +500,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG37_038",
             Script {
                 on_event: Some(|c, me, e| {
-                    let every = sd(me, 0).max(1);
+                    let every = me.own(0).max(1);
                     gold_counter(c, me, e, every, |c, me| {
                         for _ in 0..me.g() {
                             if let Some(k) = pick_bonus_kw(c, me.eid) {
@@ -618,7 +513,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "After you spend 5 Gold, gain a random Bonus Keyword until next turn.
                 // (5 left!)"
                 shown: Some(|_, sh| {
-                    let every = sd_card(sh.card, 0);
+                    let every = sh.own(0);
                     vec![every, (every - sh.counter()).max(0)]
                 }),
                 ..E
@@ -630,26 +525,18 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_035",
             Script {
-                activate: Some((1, TargetSpec::FriendlyOther, |c, me, t| {
-                    if !c.minion(t).is_some_and(|m| m.alive()) {
-                        return;
-                    }
-                    let n = sd_normal(me, 0)
+                activate: Some((TargetSpec::FriendlyOther, |c, me, t| {
+                    let n = me.num(1)
                         .saturating_mul(me.g())
                         .saturating_mul(1i32.saturating_add(distinct_bonus_kw(c, me.side)));
                     gems_on(c, me.side, t, n);
                 })),
                 shown: Some(|c, sh| {
-                    let base = db()
-                        .get(db().normal_of(sh.card))
-                        .script_data
-                        .first()
-                        .copied()
-                        .unwrap_or(0);
+                    let base = sh.num(1);
                     let n = base
                         .saturating_mul(sh.g())
                         .saturating_mul(1i32.saturating_add(distinct_bonus_kw(c, sh.side)));
-                    vec![1, n]
+                    vec![sh.num(0), n]
                 }),
                 ..E
             },
@@ -664,7 +551,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if !matches!(e, Event::KwGained { side, .. } if *side == me.side) {
                         return;
                     }
-                    for _ in 0..2 * me.g() {
+                    for _ in 0..me.num(0) * me.g() {
                         for t in c.friendly_where(me.side, |m| m.eid != me.eid) {
                             c.play_gem(me.side, t);
                         }
@@ -697,18 +584,18 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     if c.mission_advance(me.eid, 1) {
-                        let n = sd(me, 1);
+                        let n = me.own(1);
                         undead_atk(c, me.side, n);
                     }
                 }),
                 listens: ev::DIED,
                 // "Mission: Once 18 friendly minions die, your Undead have +10 Attack this
                 // game, wherever they are. (18 left!)"
-                shown: Some(|_, sh| {
+                shown: Some(|c, sh| {
                     vec![
-                        mission_goal(sh.card),
-                        sd_card(sh.card, 1),
-                        mission_left_sh(sh),
+                        c.mission_goal(sh.card),
+                        sh.own(1),
+                        mission_left_sh(c, sh),
                     ]
                 }),
                 ..E
@@ -719,9 +606,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_870",
             Script {
-                activate: Some((
-                    0,
-                    TargetSpec::FriendlyRaceOther(Races::UNDEAD),
+                activate: Some((TargetSpec::FriendlyRaceOther(Races::UNDEAD),
                     |c, me, t| {
                         if t == 0
                             || !c
@@ -732,7 +617,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         }
                         c.destroy(t);
                         c.resolve_deaths();
-                        c.gain_gold(me.side, sd(me, 1));
+                        c.gain_gold(me.side, me.own(1));
                     },
                 )),
                 ..E
@@ -748,7 +633,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if !aimed_at_me(c, me, e) {
                         return;
                     }
-                    let limit = sd(me, 0).max(1);
+                    let limit = me.own(2);
                     if c.minion(me.eid).map_or(true, |m| m.counter >= limit) {
                         return;
                     }
@@ -781,8 +666,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         .map(|m| (m.eid, m.hp as i64))
                         .collect();
                     if let Some(t) = c.pick_max(keyed) {
-                        let k = sd(me, 0);
-                        c.buff(t, k, k);
+                        c.buff(t, me.own(0), me.own(1));
                     }
                 }),
                 listens: ev::SUMMON_EXCESS,
@@ -794,19 +678,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_871",
             Script {
-                activate: Some((
-                    1,
-                    TargetSpec::FriendlyRaceOther(Races::UNDEAD),
+                activate: Some((TargetSpec::FriendlyRaceOther(Races::UNDEAD),
                     |c, me, t| {
-                        if t == 0
-                            || !c
-                                .minion(t)
-                                .is_some_and(|m| m.alive() && m.is(Races::UNDEAD))
-                        {
-                            return;
-                        }
+                        // Your cast: Forsaken Weavers in the warband hear it (real games).
                         for _ in 0..me.g() {
-                            c.cast_spell(me.side, cid(UNHOLY_RITUAL), 0, t, 0);
+                            c.you_cast_on(me.side, cid(UNHOLY_RITUAL), t);
                         }
                     },
                 )),
@@ -829,7 +705,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if c.dead_record(me.side, *eid)
                         .is_some_and(|d| d.had_deathrattle)
                     {
-                        let n = sd(me, 0);
+                        let n = me.own(0);
                         undead_atk(c, me.side, n);
                     }
                 }),
@@ -851,7 +727,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     if c.mission_advance(me.eid, 1) {
-                        let (a, h) = (sd(me, 1), sd(me, 2));
+                        let (a, h) = (me.own(0), me.own(1));
                         for t in c.friendly(me.side) {
                             c.buff_perm(me.side, t, a, h);
                         }
@@ -873,14 +749,15 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                     if c.mission_advance(me.eid, 1) {
                         for _ in 0..me.g() {
-                            c.discover_minion(me.side, me.card, 3, |d| d.tier == 4);
+                            let tier = me.num(1) as u8;
+                            c.discover_minion(me.side, me.card, 3, |d| d.tier == tier);
                         }
                     }
                 }),
                 listens: ev::BOUGHT,
                 // "Mission: Buy 5 cards to Discover a Tier 4 minion. (5 left!)"
-                shown: Some(|_, sh| {
-                    vec![mission_goal(sh.card), 4, mission_left_sh(sh)]
+                shown: Some(|c, sh| {
+                    vec![c.mission_goal(sh.card), sh.num(1), mission_left_sh(c, sh)]
                 }),
                 ..E
             },
@@ -891,14 +768,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_312",
             Script {
-                activate: Some((
-                    0,
-                    TargetSpec::FriendlyOther,
+                activate: Some((TargetSpec::FriendlyOther,
                     |c, me, t| {
-                        if t == 0 || c.minion(t).is_none_or(|m| !m.alive()) {
-                            return;
-                        }
-                        for _ in 0..sd(me, 1) {
+                        for _ in 0..me.own(1) {
                             if let Some(k) = pick_bonus_kw(c, t) {
                                 c.give_kw_temp(t, k);
                             }
@@ -917,7 +789,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 end_of_turn: Some(|c, me| {
                     let counter = c.minion(me.eid).map_or(0, |m| m.counter);
                     let k = me.g().saturating_add(counter);
-                    let (a, h) = (sd_normal(me, 0).saturating_mul(k), sd_normal(me, 1).saturating_mul(k));
+                    let (a, h) = (me.num(0).saturating_mul(k), me.num(1).saturating_mul(k));
                     for (t, _) in one_minion_per_type(c, me.side, |_| true) {
                         c.buff(t, a, h);
                     }
@@ -927,9 +799,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "At the end of your turn, give a friendly minion of each type +3/+3 and
                 // improve this."
                 shown: Some(|_, sh| {
-                    let sd = &db().get(db().normal_of(sh.card)).script_data;
                     let k = sh.g().saturating_add(sh.counter());
-                    vec![sd[0].saturating_mul(k), sd[1].saturating_mul(k)]
+                    vec![sh.num(0).saturating_mul(k), sh.num(1).saturating_mul(k)]
                 }),
                 ..E
             },
@@ -941,16 +812,15 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG37_314",
             Script {
                 end_of_turn: Some(|c, me| {
-                    let threshold = sd(me, 0);
+                    let threshold = me.own(0);
                     let atk = c.minion(me.eid).map_or(0, |m| m.atk);
                     if atk < threshold {
                         return;
                     }
-                    // 本卡 `script_data[0]` 是触发所需的攻击阈值（7），Mission 目标恒为 1 次；
-                    // 引擎 `mission_goal_of` 取 `script_data[0]`，故一次推进到完成。
-                    let goal = mission_goal(me.card).max(1);
+                    // One turn completes it.
+                    let goal = c.mission_goal(me.card);
                     if c.mission_advance(me.eid, goal) {
-                        c.add_max_gold(me.side, sd(me, 1));
+                        c.add_max_gold(me.side, me.own(1));
                     }
                 }),
                 ..E

@@ -47,7 +47,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         // ------------------------------------------------------------ Spellcraft spells
         (
             "BG23_000t",
-            sc_spell(|c, me, t| sc_buff(c, me, t, 2 * sc_g(me), 0, Kw::NONE)),
+            sc_spell(|c, me, t| sc_buff(c, me, t, me.num(0) * sc_g(me), 0, Kw::NONE)),
         ),
         (
             "BG23_000_Gt",
@@ -55,7 +55,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         (
             "BG23_004t",
-            sc_spell(|c, me, t| sc_buff(c, me, t, 2 * sc_g(me), 6 * sc_g(me), Kw::TAUNT)),
+            sc_spell(|c, me, t| sc_buff(c, me, t, me.num(0) * sc_g(me), me.num(1) * sc_g(me), Kw::TAUNT)),
         ),
         (
             "BG23_004_Gt",
@@ -63,7 +63,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         (
             "BG26_171t",
-            sc_spell(|c, me, t| sc_buff(c, me, t, 3 * sc_g(me), 4 * sc_g(me), Kw::STEALTH)),
+            sc_spell(|c, me, t| sc_buff(c, me, t, me.num(0) * sc_g(me), me.num(1) * sc_g(me), Kw::STEALTH)),
         ),
         (
             "BG26_171_Gt",
@@ -123,14 +123,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BGS_200t",
             Script {
-                spell: Some(|c, me, _| c.gain_gold(me.side, 1)),
+                spell: Some(|c, me, _| c.gain_gold(me.side, me.num(0))),
                 ..E
             },
         ),
         (
             "TB_BaconUps_256t",
             Script {
-                spell: Some(|c, me, _| c.gain_gold(me.side, 2)),
+                spell: Some(|c, me, _| c.gain_gold(me.side, me.num(0))),
                 ..E
             },
         ),
@@ -142,7 +142,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG28_606",
             Script {
-                spell: Some(|c, me, _| give_random_spellcraft(c, me.side, 3)),
+                spell: Some(|c, me, _| give_random_spellcraft(c, me.side, me.num(0))),
                 ..E
             },
         ),
@@ -201,7 +201,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         && db().get(*card).spellcraft_spell
                     {
                         for t in c.friendly_where(me.side, |m| m.has(Kw::DIVINE_SHIELD)) {
-                            c.buff(t, 3, 3);
+                            c.buff(t, me.num(0), me.num(1));
                         }
                     }
                 }),
@@ -214,7 +214,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG32_MagicItem_920",
             Script {
-                on_attach: Some(|c, me| give_n(c, me.side, "BG31_924", 2)),
+                on_attach: Some(|c, me| give_n(c, me.side, "BG31_924", me.num(0) as usize)),
                 ..E
             },
         ),
@@ -288,8 +288,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG35_MagicItem_890",
             Script {
-                on_attach: Some(|c, me| give_random_of(c, me.side, &BOUNTIES, 2)),
-                start_of_turn: Some(|c, me| give_random_of(c, me.side, &BOUNTIES, 2)),
+                on_attach: Some(|c, me| give_random_of(c, me.side, &BOUNTIES, me.num(0))),
+                start_of_turn: Some(|c, me| give_random_of(c, me.side, &BOUNTIES, me.num(0))),
                 ..E
             },
         ),

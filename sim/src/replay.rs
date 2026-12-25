@@ -208,10 +208,7 @@ fn one(item: &Value, seed: u64) -> Value {
         let same = [0xD1CE, 0xB0A7, 0xC0DE]
             .iter()
             .all(|k| finish(&b, a, x, seed ^ k).is_ok_and(|d| view(&d.game) == view(&done.game)));
-        // The log's Timewarped Tavern opens before the turn's start (Gold, start-of-turn effects),
-        // which come between the pick and the next state: nothing to compare with.
-        let timewarp = matches!(b.game.players[0].pending.last(), Some(Pending::Timewarp { .. }));
-        let checked = same && after.is_some() && !timewarp;
+        let checked = same && after.is_some();
         if checked && let Some(r) = differs(&view(&done.game), after.as_ref().unwrap()) {
             if first_err.is_none() {
                 detail = json!({"engine": show(&view(&done.game)), "log": show(after.as_ref().unwrap())});
@@ -239,24 +236,39 @@ fn show(v: &View) -> Value {
            "hand": v.1.iter().map(|h| format!("{} {}/{}", id(h.0), h.1, h.2)).collect::<Vec<_>>(), "gold": v.2, "tier": v.3})
 }
 
-/// {"was": total stats on the board before the action, "got": after it, the mean over seeds; null
-/// when the engine cannot take it; "life": the hero's Health and Armor then, over the same}: what tools/enginecheck.py compares with the log. Of two readings
-/// (a Magnetic minion played or attached), the one that leaves the item's `size` minions.
+/// {"was": total stats on the board before the action, "got": [[after it, the hero's Health and Armor then], ...]}:
+/// one outcome for each seed, a single one when chance has no part in it, so that the log's can be looked for among
+/// what the engine can give; empty when the engine cannot take the action. What tools/enginecheck.py compares with
+/// the log. Of two readings of the action the one that leaves as many minions as the log (`size`), else the first.
 fn audit(item: &Value, seed: u64) -> Value {
     let stats = |g: &Game| g.players[0].board.iter().map(|m| i64::from(m.atk) + i64::from(m.hp)).sum::<i64>();
     let Some(b) = serde_json::from_value::<Snapshot>(item["state"].clone()).ok().and_then(|s| build(&s, seed).ok()) else {
-        return json!({"was": null, "got": null});
+        return json!({"was": null, "got": []});
     };
-    let ends = candidates(&b, &item["action"]).unwrap_or_default().into_iter().map(|x| {
-        let done = (0..8u64).filter_map(|k| finish(&b, &item["action"], x, seed ^ (k * 7919 + 1)).ok());
-        let life = |g: &Game| f64::from(g.players[0].health + g.players[0].armor);
-        done.map(|d| (d.game.players[0].board.len() as u64, stats(&d.game) as f64, life(&d.game))).collect::<Vec<_>>()
-    });
-    let ends: Vec<_> = ends.filter(|v| !v.is_empty()).collect();
-    let read = ends.iter().find(|v| item["size"].as_u64() == Some(v[0].0)).or(ends.first());
-    let mean = |f: fn(&(u64, f64, f64)) -> f64| read.map(|v| v.iter().map(f).sum::<f64>() / v.len() as f64);
-    json!({"was": stats(&b.game), "got": mean(|x| x.1), "life": mean(|x| x.2)})
+    let nth = |k: u64| seed ^ (k * 7919 + 1);
+    let end = |x: usize, k: u64| finish(&b, &item["action"], x, nth(k)).ok().map(|d| d.game);
+    let ends = item["action"]["k"] == "end";
+    // At a turn's end: what went into the fight, not what came out of it.
+    let of = |g: &Game| {
+        let pl = &g.players[0];
+        let went: i64 = pl.last_board.iter().map(|m| i64::from(m.atk) + i64::from(m.hp)).sum();
+        (if ends { went } else { stats(g) }, pl.health + pl.armor)
+    };
+    let size = item["size"].as_u64();
+    let read = |x: &usize| (0..FEW).find_map(|k| end(*x, k)).map(|g| g.players[0].board.len() as u64);
+    let firsts = candidates(&b, &item["action"]).unwrap_or_default();
+    let x = firsts.iter().find(|x| size.is_some() && read(x) == size).or_else(|| firsts.iter().find(|x| read(x).is_some()));
+    let Some(&x) = x else { return json!({"was": stats(&b.game), "got": []}) };
+    // Chance has a part when it was asked for a number (one Chromadrake in five gives stats: four tries alike
+    // did not tell).
+    let first = end(x, 0);
+    let chance = first.as_ref().is_some_and(|g| g.rng != Rng::new(nth(0)));
+    let got: Vec<_> = first.into_iter().chain((1..if chance { MANY } else { 1 }).filter_map(|k| end(x, k))).map(|g| of(&g)).collect();
+    json!({"was": stats(&b.game), "got": got})
 }
+/// Seeds that find the legal action the game had, and those that show what chance can do.
+const FEW: u64 = 4;
+const MANY: u64 = 256;
 
 /// What the action leaves the player with, once per seed: Gold, prices, hand, Tavern (card, price, stats) and
 /// the choice then open; before it, `was`. What tools/offercheck.py compares with the log: the numbers
@@ -269,10 +281,15 @@ fn offers(item: &Value, seed: u64, seeds: u64) -> Value {
         let choice = match pl.pending.last() {
             None => Value::Null,
             Some(Pending::Discover { options, .. }) => json!(["discover", ids(options)]),
+            Some(Pending::HeroPowerChoice { options, .. }) => json!(["discover", options.iter().map(|c| id(*c)).collect::<Vec<_>>()]),
             Some(Pending::Timewarp { options, .. }) => json!(["timewarp", options.iter().map(|x| id(x.0.card())).collect::<Vec<_>>()]),
+            Some(Pending::Trinket { options, .. }) => json!(["trinket", options.iter().map(|c| id(*c)).collect::<Vec<_>>()]),
+            Some(Pending::Quest { options, .. }) => json!(["quest", options.iter().map(|x| id(x.0)).collect::<Vec<_>>()]),
             Some(p) => json!([format!("{p:?}").split([' ', '{']).next().unwrap_or(""), []]),
         };
-        json!({"gold": pl.gold, "tier": pl.tier, "upgrade": g.upgrade_price(0), "refresh": g.refresh_price(0), "free": pl.free_refreshes,
+        // A visit to the Timewarp shows its Chronum as the Gold.
+        let gold = if let Some(Pending::Timewarp { chronum, .. }) = pl.pending.last() { *chronum } else { pl.gold };
+        json!({"gold": gold, "tier": pl.tier, "upgrade": g.upgrade_price(0), "refresh": g.refresh_price(0), "free": pl.free_refreshes,
                "hand": pl.hand.iter().map(|h| id(h.item.card())).collect::<Vec<_>>(), "board": pl.board.iter().map(|m| id(m.card)).collect::<Vec<_>>(),
                "shop": (0..pl.shop.len()).map(|i| json!([id(pl.shop[i].item.card()), g.slot_price(0, i).map(|x| x.0), pl.shop[i].item.as_minion().map(|m| (m.atk, m.hp))])).collect::<Vec<_>>(), "choice": choice})
     };
@@ -286,7 +303,11 @@ fn offers(item: &Value, seed: u64, seeds: u64) -> Value {
     let mut why = "no way to do it";
     let mut read: Vec<Vec<Game>> = vec![];
     for x in firsts {
-        let done: Vec<_> = (0..seeds).map(|k| finish(&b, &item["action"], x, seed ^ (k * 7919 + 1))).collect();
+        let nth = |k: u64| seed ^ (k * 7919 + 1);
+        // What the choices still to come offer is drawn when the state is built.
+        let state = || serde_json::from_value::<Snapshot>(item["state"].clone()).ok();
+        let again = |k: u64| if b.game.players[0].pending.len() > 1 { state().and_then(|s| build(&s, nth(k)).ok()) } else { None };
+        let done: Vec<_> = (0..seeds).map(|k| finish(again(k).as_ref().unwrap_or(&b), &item["action"], x, nth(k))).collect();
         why = done.iter().find_map(|d| d.as_ref().err().copied()).unwrap_or(why);
         read.push(done.into_iter().filter_map(|d| d.ok().map(|d| d.game)).collect());
     }

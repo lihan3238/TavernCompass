@@ -29,7 +29,6 @@ tools/complab/src/main.rs for the job format.
 from __future__ import annotations
 
 import argparse
-import gzip
 import hashlib
 import json
 import math
@@ -44,24 +43,24 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+sys.path[:0] = [str(ROOT), str(ROOT / "ai")]
+from tcai import games  # noqa: E402
 from taverncompass import events as ev  # noqa: E402
 from taverncompass.game import Tracker  # noqa: E402
+from taverncompass.gamelog import open_log  # noqa: E402
 from taverncompass import cards  # noqa: E402
 from taverncompass.guides import TRIBES, Comp, GuideBook, parse, review  # noqa: E402
 from taverncompass.pool import COPIES, SHOP_MINIONS  # noqa: E402
 
 EXE = ROOT / "tools" / "complab" / "target" / "release" / "complab"
 SNAPS = [6, 8, 10, 12, 14]
-# The live rules (37.2, CN): the Timewarped Tavern on turns 6 and 9; no trinket offers, no Dark Gifts.
-CFG = {"timewarp_enabled": True, "lesser_trinket_turn": 0, "greater_trinket_turn": 999, "dark_gift_unlock_turn": 999}
 
 
 def games_of(path: Path):
-    data = gzip.open(path).read() if path.suffix == ".gz" else path.read_bytes()
     t = Tracker()
     t.set_log_path("Hearthstone_2026_12_14_00_00_00")
-    events = t.feed_lines(data.decode("utf-8", "replace").splitlines(keepends=True)) + t.close()
+    with open_log(path) as f:
+        events = t.feed_lines(f) + t.close()
     return [e.game for e in events if isinstance(e, ev.GameEnded)]
 
 
@@ -168,18 +167,18 @@ def remote_job(job: dict) -> list[dict]:
 
 def run_job(plans: list[dict], pnl: dict, games: int, seed: int = 0, fights: int = 10, snaps: list[int] = SNAPS,
             per_game: bool = False) -> list[dict]:
-    job = {"games": games, "seed": seed, "snap": snaps, "fights": fights, "cfg": CFG, "plans": plans,
+    job = {"games": games, "seed": seed, "snap": snaps, "fights": fights, "plans": plans,
            "threads": THREADS, "summary": not per_game}
     return send(job, panel={t: v for t, v in pnl.items() if HOST or int(t) in snaps})
 
 
-def send(job: dict, **panels: dict) -> list[dict]:
-    """Run a job on HOST, or here. `panels` are its fields that hold boards by turn."""
+def send(job: dict, rules: str = "", **panels: dict) -> list[dict]:
+    """Run a job on HOST, or here (there under another version of the rules when asked). `panels` are its fields that hold boards by turn."""
     if HOST:
         return remote_job(job | {f"{k}_file": remote_panel(v) for k, v in panels.items()})
     job |= {k: {str(t): v for t, v in pnl.items()} for k, pnl in panels.items()}
     p = subprocess.run(["nice", "-n", "19", str(EXE)], input=json.dumps(job, ensure_ascii=False), capture_output=True,
-                       text=True, check=True)
+                       text=True, check=True, env=os.environ | ({"HSBG_RULES": rules} if rules else {}))
     if p.stderr.strip():
         print(p.stderr.strip(), file=sys.stderr)
     return [json.loads(line) for line in p.stdout.splitlines() if line.strip()]
@@ -275,7 +274,6 @@ def climb(pnl: dict, name: str, tribes: list[str], plan: list[str], rounds: int 
 
 # ---------------------------------------------------------------- the look-ahead pilot
 
-BOARDS = Path.home() / ".local/share/taverncompass/human/boards.jsonl"  # real boards (ai/tcai/human.py)
 REFERENCES = ["关键词元素", "手牌鱼人", "巨狼野兽", "圣盾机械", "挂机野猪"]  # what a comp is compared with
 PILOT_SNAPS = [10, 12, 14, 16]
 FORMED_FROM = 9  # real boards from this turn on count as a finished comp
@@ -285,7 +283,8 @@ LATEST = 15  # few games last longer: the boards of later turns count as this on
 
 
 def real_boards() -> list[dict]:
-    return [json.loads(line) for line in BOARDS.read_text().splitlines()]
+    """The boards of real games of the present version (ai/tcai/human.py)."""
+    return [json.loads(line) for line in (games.human() / "boards.jsonl").read_text().splitlines()]
 
 
 def bench(rows: list[dict], half: int | None, best: int) -> dict:
@@ -301,7 +300,7 @@ def bench(rows: list[dict], half: int | None, best: int) -> dict:
 def pilot(plans: list[dict], games: int, seed: int = 0) -> list[dict]:
     """The plans, the references first, played by the look-ahead pilot: its lines (expert.rs)."""
     rows = real_boards()
-    job = {"expert": LOOKS, "refs": len(REFERENCES), "games": games, "seed": seed, "snap": PILOT_SNAPS, "cfg": CFG, "plans": plans,
+    job = {"expert": LOOKS, "refs": len(REFERENCES), "games": games, "seed": seed, "snap": PILOT_SNAPS, "plans": plans,
            "threads": THREADS, "keep": True}
     return send(job, panel=bench(rows, 0, 4), test=bench(rows, 1, 2))
 

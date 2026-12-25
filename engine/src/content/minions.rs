@@ -24,7 +24,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG26_146",
             Script {
-                end_of_turn: Some(|c, me| c.buff(me.eid, 0, me.g())),
+                end_of_turn: Some(|c, me| c.buff(me.eid, 0, me.num(0) * me.g())),
                 ..E
             },
         ),
@@ -45,7 +45,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG29_888",
             Script {
-                rally: Some(|c, me, _| c.buff(me.eid, 2 * me.g(), 0)),
+                rally: Some(|c, me, _| c.buff(me.eid, me.num(0) * me.g(), 0)),
                 ..E
             },
         ),
@@ -81,7 +81,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG36_110",
             Script {
                 // Joyous: Deity +2/+1 (hotfix 36.6.2).
-                battlecry: Some(|c, me, _| buff_deity(c, me.side, 2 * me.g(), me.g())),
+                battlecry: Some(|c, me, _| buff_deity(c, me.side, me.num(0) * me.g(), me.num(1) * me.g())),
                 ..E
             },
         ),
@@ -95,8 +95,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_345",
             Script {
-                activate: Some((1, TargetSpec::FriendlyOther, |c, me, t| {
-                    c.buff(t, 3 * me.g(), 3 * me.g())
+                activate: Some((TargetSpec::FriendlyOther, |c, me, t| {
+                    c.buff(t, me.num(1) * me.g(), me.num(2) * me.g())
                 })),
                 ..E
             },
@@ -112,7 +112,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG20_100",
             Script {
-                battlecry: Some(|c, me, _| give_n(c, me.side, BLOOD_GEM, 2 * me.g() as usize)),
+                battlecry: Some(|c, me, _| give_n(c, me.side, BLOOD_GEM, (me.num(0) as usize) * me.g() as usize)),
                 ..E
             },
         ),
@@ -129,8 +129,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG25_011",
             Script {
                 battlecry: Some(|c, me, _| {
-                    let g = me.g();
-                    c.bump_player_stat(me.side, |st| st.undead_atk += g)
+                    let a = me.num(0) * me.g();
+                    c.bump_player_stat(me.side, |st| st.undead_atk += a)
                 }),
                 ..E
             },
@@ -171,7 +171,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 battlecry: Some(|c, me, _| {
                     let g = me.g();
                     c.bump_player_stat(me.side, |st| {
-                        st.beetle_atk = st.beetle_atk.saturating_add(2 * g);
+                        st.beetle_atk = st.beetle_atk.saturating_add(me.num(0) * g);
                         st.beetle_hp = st.beetle_hp.saturating_add(g);
                     })
                 }),
@@ -261,7 +261,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG34_405",
             Script {
                 flags: flag::TAUNT_WHILE_SHIELDED,
-                avenge: Some((3, 3, |c, me| c.give_kw(me.eid, Kw::DIVINE_SHIELD))),
+                avenge: Some(|c, me| c.give_kw(me.eid, Kw::DIVINE_SHIELD)),
                 ..E
             },
         ),
@@ -282,7 +282,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 shown: Some(|c, sh| {
                     let bonus = c.player_ref(sh.side).map_or(0, |p| p.stats.lobster_bonus);
                     let k = (1 + bonus) * sh.g();
-                    vec![2 * k, k]
+                    vec![sh.num(0) * k, k]
                 }),
                 ..E
             },
@@ -293,7 +293,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 rally: Some(|c, me, _| {
                     for e in c.friendly(me.side) {
                         if e != me.eid {
-                            c.buff(e, 4 * me.g(), me.g());
+                            c.buff(e, me.num(0) * me.g(), me.num(1) * me.g());
                         }
                     }
                 }),
@@ -310,7 +310,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_113",
             Script {
-                deathrattle: Some(|c, me| buff_deity(c, me.side, 2 * me.g(), me.g())),
+                deathrattle: Some(|c, me| buff_deity(c, me.side, me.num(0) * me.g(), me.num(1) * me.g())),
                 ..E
             },
         ),
@@ -319,7 +319,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG26_147",
             Script {
-                start_of_turn: Some(|c, me| c.gain_gold(me.side, me.g())),
+                start_of_turn: Some(|c, me| c.gain_gold(me.side, me.num(0) * me.g())),
                 ..E
             },
         ),
@@ -336,7 +336,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 battlecry: Some(|c, me, _| {
                     if let Some(p) = c.player(me.side) {
-                        p.free_refreshes += 2 * me.g();
+                        p.free_refreshes += me.num(0) * me.g();
                     }
                 }),
                 ..E
@@ -397,7 +397,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if c.player_ref(me.side).is_some_and(|p| p.stats.lost_last) {
                         // Sells for 5 (golden 10) instead of the base 1.
                         let base = c.cfg().sell_value;
-                        c.gain_gold(me.side, 5 * me.g() - base);
+                        c.gain_gold(me.side, me.num(0) * me.g() - base);
                     }
                 }),
                 ..E
@@ -435,7 +435,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 end_of_turn: Some(|c, me| {
                     for (t, _) in one_minion_per_type(c, me.side, |_| true) {
-                        c.buff(t, 4 * me.g(), 4 * me.g());
+                        c.buff(t, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 ..E
@@ -544,7 +544,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG34_856",
             Script {
                 deathrattle: Some(|c, me| c.add_player_effect(me.side, me.card, me.g())),
-                ..refresh_effect(|c, me, e| refresh_random_tavern_minion(c, me, e, 6, 6))
+                ..refresh_effect(|c, me, e| refresh_random_tavern_minion(c, me, e, me.num(0), me.num(1)))
             },
         ),
         // En-Djinn Blazer: Battlecry: same, +10/+10 (golden: twice).
@@ -552,16 +552,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG34_865",
             Script {
                 battlecry: Some(|c, me, _| c.add_player_effect(me.side, me.card, me.g())),
-                ..refresh_effect(|c, me, e| refresh_random_tavern_minion(c, me, e, 10, 10))
+                ..refresh_effect(|c, me, e| refresh_random_tavern_minion(c, me, e, me.num(0), me.num(1)))
             },
         ),
         // Kelp Keeper: Activate (1): trigger a friendly minion's Battlecry (golden: twice).
         (
             "BG36_701",
             Script {
-                activate: Some((
-                    1,
-                    TargetSpec::FriendlyHas(crate::script::Hook::Battlecry),
+                activate: Some((TargetSpec::FriendlyHas(crate::script::Hook::Battlecry),
                     |c, me, t| {
                         for _ in 0..me.g() {
                             c.trigger_battlecry_ext(me.side, t);
@@ -575,7 +573,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_243",
             Script {
-                activate: Some((1, TargetSpec::FriendlyRallyTriggerable, |c, me, t| {
+                activate: Some((TargetSpec::FriendlyRallyTriggerable, |c, me, t| {
                     for _ in 0..me.g() {
                         c.trigger_rally(me.side, t, 0);
                     }
@@ -596,7 +594,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG31_835",
             Script {
-                avenge: Some((4, 4, deathly_striker_avenge)),
+                avenge: Some(deathly_striker_avenge),
                 deathrattle: Some(|c, me| {
                     let refs = c.cs[me.side]
                         .striker_refs
@@ -619,7 +617,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG25_009",
             Script {
-                deathrattle: Some(|c, me| summon_n(c, me, ETERNAL_KNIGHT, 1, me.golden)),
+                deathrattle: Some(|c, me| summon_n(c, me, ETERNAL_KNIGHT, me.num(0) as usize, me.golden)),
                 ..E
             },
         ),
@@ -652,8 +650,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_356",
             Script {
-                activate: Some((1, TargetSpec::FriendlyOther, |c, me, t| {
-                    let v = 50 * me.g();
+                activate: Some((TargetSpec::FriendlyOther, |c, me, t| {
+                    let v = me.num(1) * me.g();
                     c.set_stats(t, v, v)
                 })),
                 ..E
@@ -728,11 +726,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_697", // Ghostly Ymirjar
             Script {
-                avenge: Some((4, 4, |c, me| {
+                avenge: Some(|c, me| {
                     if let Some(p) = c.player(me.side) {
                         p.free_refreshes += me.g();
                     }
-                })),
+                }),
                 ..E
             },
         ),
@@ -755,7 +753,7 @@ fn rot_hide_gnoll(c: &mut Ctx, me: Me, e: &Event) {
         && *side == me.side
         && c.combat
     {
-        c.buff(me.eid, me.g(), 0);
+        c.buff(me.eid, me.num(0) * me.g(), 0);
     }
 }
 
@@ -770,12 +768,12 @@ fn bubble_gunner(c: &mut Ctx, me: Me, _t: EntityId) {
 }
 
 fn dune_dweller(c: &mut Ctx, me: Me, _t: EntityId) {
-    let g = me.g();
+    let (a, h) = (me.num(0) * me.g(), me.num(1) * me.g());
     if let Some(p) = c.player(me.side) {
-        p.stats.tavern_elemental_atk = p.stats.tavern_elemental_atk.saturating_add(g);
-        p.stats.tavern_elemental_hp = p.stats.tavern_elemental_hp.saturating_add(g);
+        p.stats.tavern_elemental_atk = p.stats.tavern_elemental_atk.saturating_add(a);
+        p.stats.tavern_elemental_hp = p.stats.tavern_elemental_hp.saturating_add(h);
     }
-    c.buff_tavern(me.side, g, g, Races::ELEMENTAL);
+    c.buff_tavern(me.side, a, h, Races::ELEMENTAL);
 }
 
 fn flittering_bat(c: &mut Ctx, me: Me, _t: EntityId) {
@@ -791,8 +789,8 @@ fn wrath_weaver(c: &mut Ctx, me: Me, e: &Event) {
         return;
     }
     for _ in 0..me.g() {
-        c.hero_damage(me.side, 1);
-        c.buff(me.eid, 2, 2);
+        c.hero_damage(me.side, me.num(0));
+        c.buff(me.eid, me.num(1), me.num(2));
     }
 }
 
@@ -810,7 +808,7 @@ fn tad(c: &mut Ctx, me: Me) {
 
 fn scarlet_skull(c: &mut Ctx, me: Me) {
     if let Some(t) = c.random_friendly(me.side, |m| m.is(Races::UNDEAD)) {
-        c.buff(t, me.g(), 2 * me.g());
+        c.buff(t, me.num(0) * me.g(), me.num(1) * me.g());
     }
 }
 
@@ -819,13 +817,13 @@ fn scarlet_skull(c: &mut Ctx, me: Me) {
 fn humming_bird(c: &mut Ctx, me: Me) {
     c.cs[me.side].atk_aura += me.g();
     for e in c.friendly(me.side) {
-        c.buff(e, me.g(), 0);
+        c.buff(e, me.num(0) * me.g(), 0);
     }
 }
 
 fn synthesizer(c: &mut Ctx, me: Me) {
     for e in c.friendly_where(me.side, |m| m.is(Races::DRAGON) && m.eid != me.eid) {
-        c.buff(e, me.g(), me.g());
+        c.buff(e, me.num(0) * me.g(), me.num(1) * me.g());
     }
 }
 
@@ -846,7 +844,7 @@ fn winterfinner(c: &mut Ctx, me: Me, e: &Event) {
         .map(|h| h.hid)
         .collect();
     if let Some(&t) = c.g.rng.pick(&targets) {
-        c.buff(t, 2 * me.g(), me.g());
+        c.buff(t, me.num(0) * me.g(), me.num(1) * me.g());
     }
 }
 
@@ -855,7 +853,7 @@ fn baller(c: &mut Ctx, me: Me, attack: bool) {
         .player_ref(me.side)
         .map(|p| p.stats.baller_bonus)
         .unwrap_or(0);
-    let v = (1 + bonus) * me.g();
+    let v = (me.num(0) + bonus) * me.g();
     for e in c.friendly(me.side) {
         if attack {
             c.buff(e, v, 0);
@@ -871,14 +869,14 @@ fn baller(c: &mut Ctx, me: Me, attack: bool) {
 /// `Script::shown` of Fire Baller and Snow Baller: the amount `baller` gives now.
 fn shown_baller(c: &Ctx, sh: &crate::script::Shown) -> Vec<i32> {
     let bonus = c.player_ref(sh.side).map_or(0, |p| p.stats.baller_bonus);
-    vec![(1 + bonus) * sh.g()]
+    vec![(sh.num(0) + bonus) * sh.g()]
 }
 
 fn surfing_sylvar(c: &mut Ctx, me: Me) {
     let goldens = c.boards[me.side].iter().filter(|m| m.golden).count() as i32;
     for _ in 0..(1 + goldens) {
         for n in c.neighbors(me.eid) {
-            c.buff(n, 2 * me.g(), 0);
+            c.buff(n, me.num(0) * me.g(), 0);
         }
     }
 }
@@ -886,7 +884,7 @@ fn surfing_sylvar(c: &mut Ctx, me: Me) {
 fn underrot_spawn(c: &mut Ctx, me: Me) {
     summon_n(c, me, TENTACLE, me.g() as usize, false);
     for e in c.friendly(me.side) {
-        c.buff(e, me.g(), 0);
+        c.buff(e, me.num(2) * me.g(), 0);
     }
 }
 
@@ -895,7 +893,7 @@ fn paradox_played(c: &mut Ctx, me: Me, e: &Event) {
         && *side == me.side
         && (*eid != me.eid || c.magnet_play)
     {
-        c.buff(me.eid, 0, 2 * me.g());
+        c.buff(me.eid, 0, me.num(0) * me.g());
     }
 }
 
@@ -905,7 +903,7 @@ fn amber_guardian(c: &mut Ctx, me: Me) {
     let mut cands = c.friendly_where(me.side, |m| m.is(Races::DRAGON) && m.eid != me.eid);
     c.g.rng.shuffle(&mut cands);
     for e in cands.into_iter().take(me.g() as usize) {
-        c.buff(e, 2, 2);
+        c.buff(e, me.num(0), me.num(1));
         c.give_kw(e, Kw::DIVINE_SHIELD);
     }
 }
@@ -917,7 +915,7 @@ fn hooktail(c: &mut Ctx, me: Me, e: &Event) {
         && *side == me.side
     {
         for e in c.friendly(me.side) {
-            c.buff(e, me.g(), 0);
+            c.buff(e, me.num(0) * me.g(), 0);
         }
     }
 }
@@ -929,7 +927,7 @@ fn tasty_lobster(c: &mut Ctx, me: Me) {
         .unwrap_or(0);
     let k = (1 + bonus) * me.g();
     if let Some(t) = c.random_friendly(me.side, |m| m.is(Races::BEAST)) {
-        c.buff(t, 2 * k, k);
+        c.buff(t, me.num(0) * k, k);
     }
     if let Some(p) = c.player(me.side) {
         p.stats.lobster_bonus = p.stats.lobster_bonus.saturating_add(1);
@@ -971,14 +969,14 @@ fn boom_in_a_box(c: &mut Ctx, me: Me) {
             .filter(|e| *e != me.eid)
             .collect();
         for e in all {
-            c.damage(me.eid, e, 3);
+            c.damage(me.eid, e, me.num(0));
         }
         c.resolve_deaths();
     }
 }
 
 fn plaguerunner(c: &mut Ctx, me: Me) {
-    let v = if c.combat { 3 } else { 6 } * me.g();
+    let v = if c.combat { me.num(0) } else { me.num(1) } * me.g();
     c.bump_player_stat(me.side, |st| {
         st.undead_atk = st.undead_atk.saturating_add(v)
     });
@@ -1004,14 +1002,14 @@ fn cage_gnawer(c: &mut Ctx, me: Me, e: &Event) {
         return;
     }
     for b in c.friendly_where(me.side, |m| m.is(Races::BEAST)) {
-        c.buff(b, 2 * me.g(), me.g());
+        c.buff(b, me.num(0) * me.g(), me.num(1) * me.g());
     }
 }
 
 fn cutthroat_kthir(c: &mut Ctx, me: Me, e: &Event) {
     if e.side() == me.side {
-        c.buff(me.eid, 4 * me.g(), 4 * me.g());
-        buff_deity(c, me.side, 4 * me.g(), 4 * me.g());
+        c.buff(me.eid, me.num(0) * me.g(), me.num(1) * me.g());
+        buff_deity(c, me.side, me.num(0) * me.g(), me.num(1) * me.g());
     }
 }
 
@@ -1021,8 +1019,7 @@ fn cutthroat_kthir(c: &mut Ctx, me: Me, e: &Event) {
 /// The bonus is a player-level Beast bonus (`Ctx::bump_race_bonus`), so it reaches Beasts in
 /// the warband, in hand and Beasts gained later; `engine::bonus_of` applies it to instances.
 fn goldrinn(c: &mut Ctx, me: Me) {
-    let k = 6 * me.g();
-    c.bump_race_bonus(me.side, Races::BEAST, k, k);
+    c.bump_race_bonus(me.side, Races::BEAST, me.num(0) * me.g(), me.num(1) * me.g());
 }
 
 fn ghastcoiler(c: &mut Ctx, me: Me) {
@@ -1031,7 +1028,7 @@ fn ghastcoiler(c: &mut Ctx, me: Me) {
     let mut pos = me.pos;
     // Of the owner's Tavern Tier or below, like every random summon.
     let tier = c.tier(me.side);
-    for _ in 0..(2 * me.g()) {
+    for _ in 0..(me.num(0) * me.g()) {
         let Some(card) =
             c.random_minion(|x| x.mech.has(Mech::DEATHRATTLE) && x.cid != own && x.tier <= tier)
         else {
@@ -1055,13 +1052,13 @@ fn ghursha(c: &mut Ctx, me: Me, e: &Event) {
     }
     for x in c.friendly(me.side) {
         if x != me.eid {
-            c.buff(x, 4 * me.g(), 4 * me.g());
+            c.buff(x, me.num(0) * me.g(), me.num(1) * me.g());
         }
     }
 }
 
 fn turquoise_skitterer(c: &mut Ctx, me: Me) {
-    let v = 5 * me.g();
+    let v = me.num(0) * me.g();
     c.bump_player_stat(me.side, |st| {
         st.beetle_atk = st.beetle_atk.saturating_add(v);
         st.beetle_hp = st.beetle_hp.saturating_add(v);
@@ -1072,7 +1069,7 @@ fn turquoise_skitterer(c: &mut Ctx, me: Me) {
 fn barrier_banshee(c: &mut Ctx, me: Me, e: &Event) {
     if e.side() == me.side {
         c.give_kw(me.eid, Kw::DIVINE_SHIELD);
-        c.buff(me.eid, 8 * me.g(), 8 * me.g());
+        c.buff(me.eid, me.num(0) * me.g(), me.num(1) * me.g());
     }
 }
 
@@ -1081,7 +1078,7 @@ fn kalecgos(c: &mut Ctx, me: Me, e: &Event) {
         return;
     }
     for x in c.friendly_where(me.side, |m| m.is(Races::DRAGON)) {
-        c.buff(x, 3 * me.g(), 3 * me.g());
+        c.buff(x, me.num(0) * me.g(), me.num(1) * me.g());
     }
 }
 
@@ -1092,7 +1089,7 @@ fn nadina(c: &mut Ctx, me: Me) {
         m.is(Races::DRAGON) && !m.has(Kw::DIVINE_SHIELD)
     });
     c.g.rng.shuffle(&mut cands);
-    for e in cands.into_iter().take(3 * me.g() as usize) {
+    for e in cands.into_iter().take((me.num(0) as usize) * me.g() as usize) {
         c.give_kw(e, Kw::DIVINE_SHIELD);
     }
 }
@@ -1125,7 +1122,7 @@ fn paradox_golem(c: &mut Ctx, me: Me) {
 // ---------------------------------------------------------------------- deities
 
 fn yshaarj(c: &mut Ctx, me: Me) {
-    let n = 2 * me.g() as usize;
+    let n = (me.num(1) * me.g()) as usize;
     let d = db();
     // Which minions died as Aberrations is recorded at their death (their types then, e.g. from the
     // Amalgamation gift), so those are the ones that come back -- as the plain card with its
@@ -1160,7 +1157,7 @@ fn yshaarj(c: &mut Ctx, me: Me) {
 
 /// "Activate (0): Discard a card to..." -- the target is the hand card to discard.
 const DISCARD_ACTIVATE: Script = Script {
-    activate: Some((0, TargetSpec::Hand, discard_then)),
+    activate: Some((TargetSpec::Hand, discard_then)),
     ..E
 };
 
@@ -1189,7 +1186,7 @@ fn discard_then(c: &mut Ctx, me: Me, t: EntityId) {
         return;
     }
     match id {
-        "BG36_099" => buff_deity(c, me.side, 2 * g, 2 * g),
+        "BG36_099" => buff_deity(c, me.side, me.num(1) * g, me.num(2) * g),
         "BG36_311" => {
             let tier = c.tier(me.side);
             for _ in 0..g {
@@ -1198,7 +1195,7 @@ fn discard_then(c: &mut Ctx, me: Me, t: EntityId) {
                 }
             }
         }
-        "BG28_582" => give_n(c, me.side, BLOOD_GEM, 3 * g as usize),
+        "BG28_582" => give_n(c, me.side, BLOOD_GEM, (me.num(1) * g) as usize),
         // Mindbending Recruiter: get 1 (2) random Aberrations.
         "BG36_312" => {
             let tier = c.tier(me.side);

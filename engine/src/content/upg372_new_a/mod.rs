@@ -1,16 +1,6 @@
-//! 37.2.0 新入池随从批 A：ABERRATION / BEAST / DEMON / DRAGON / ELEMENTAL（35 张）。
-//!
-//! 数值来源：`data/p2_372/cards_372.json`。金色实例的 `Me::card` 是金色卡（registry 让金色
-//! 解析到普通卡脚本），因此数字一律优先读 `db().get(me.card).script_data[i]`；卡面里
-//! "twice"/"2 copies" 这类把整套效果重复的文字用 `me.g()` 循环。纯关键词卡以 `E` 注册
-//! （关键字由数据进 `CardDef.kw`），脚本只为把卡标记成已实现。
-//!
-//! 新系统依赖（由 engine-372 提供，均已落地）：Mission 用 `Ctx::mission_advance` /
-//! `mission_left`，临时亡语用 `Ctx::give_temp_deathrattle`，全局种族加成用
-//! `Ctx::bump_race_bonus`，本局英雄累计受伤由 `bonus_of` 直接读 `damage_taken_total`，
-//! 下一张 Battlecry 折扣用 `Ctx::discount_next_battlecry`。
+//! 37.2: the new minions, Aberrations to Elementals. Those of keywords alone are registered with `E` so that they
+//! count as implemented.
 
-#![allow(unused_imports)]
 
 use super::*;
 
@@ -30,16 +20,6 @@ const TAVERN_DISH: &str = "BG28_897";
 const MONKEY: &str = "BG37_330t";
 /// Dragonstorm（新酒馆法术，由 upg372_spells 实现）。
 const DRAGONSTORM: &str = "BG37_311";
-
-/// `script_data[i]` 的当前卡（金色卡自带金色数值）。
-fn num(me: Me, i: usize) -> i32 {
-    db().get(me.card).script_data.get(i).copied().unwrap_or(0)
-}
-
-/// `script_data[i]` of a displayed card (`Script::shown` 里 `Shown::card`)。
-fn num_of(card: CardId, i: usize) -> i32 {
-    db().get(card).script_data.get(i).copied().unwrap_or(0)
-}
 
 /// 37.2 的 Bonus Keyword 个数（`Kw::BONUS`：Stealth 已换成 Resilient）。
 /// 注意 `content::BONUS_KWS` 仍保留旧集合，本批不依赖它。
@@ -143,7 +123,7 @@ fn get_golden_demon(c: &mut Ctx, me: Me) {
 /// Loti 的卡面数字：目标、(文字里的 "Tier 7")、(N left!)。
 fn loti_numbers(c: &Ctx, sh: &crate::script::Shown) -> Vec<i32> {
     let mut v = mission_numbers(c, sh);
-    v.insert(1, 7);
+    v.insert(1, sh.num(1));
     v
 }
 
@@ -195,7 +175,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     {
                         return;
                     }
-                    let (a, h) = (num(me, 0), num(me, 1));
+                    let (a, h) = (me.own(0), me.own(1));
                     c.buff(me.eid, a, h);
                     buff_deity(c, me.side, a, h);
                 }),
@@ -208,7 +188,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_512",
             Script {
-                activate: Some((0, TargetSpec::Hand, |c, me, t| {
+                activate: Some((TargetSpec::Hand, |c, me, t| {
                     if crate::recruit::discard_card(c, me.side, t).is_none() {
                         return;
                     }
@@ -265,10 +245,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_054",
             Script {
-                avenge: Some((3, 3, |c, me| {
-                    let (a, h) = (num(me, 1), num(me, 2));
+                avenge: Some(|c, me| {
+                    let (a, h) = (me.own(1), me.own(2));
                     buff_deity(c, me.side, a, h);
-                })),
+                }),
                 ..E
             },
         ),
@@ -286,7 +266,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_052",
             Script {
-                activate: Some((0, TargetSpec::Hand, |c, me, t| {
+                activate: Some((TargetSpec::Hand, |c, me, t| {
                     let Some(p) = c.owner[me.side] else { return };
                     let hand = &c.g.players[p].hand;
                     let Some(i) = hand.iter().position(|h| h.hid == t) else {
@@ -300,14 +280,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         hids.push(hand[i + 1].hid);
                     }
                     // 锁定的牌不能弃（discard_card 会拒绝），因此只有真正弃掉的才给金币。
-                    let mut n = 0;
-                    for hid in hids {
-                        if crate::recruit::discard_card(c, me.side, hid).is_some() {
-                            n += 1;
-                        }
-                    }
+                    let n = crate::recruit::discard_together(c, me.side, &hids);
                     if n > 0 {
-                        c.gain_gold(me.side, n * me.g());
+                        c.gain_gold(me.side, me.num(1) * n * me.g());
                     }
                 })),
                 ..E
@@ -329,7 +304,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     let n = c.player_ref(me.side).map_or(0, |p| p.stats.cards_discarded);
-                    let k = num(me, 0).saturating_mul(1 + n);
+                    let k = me.own(0).saturating_mul(1 + n);
                     c.buff(*eid, k, 0);
                 }),
                 listens: ev::SUMMONED,
@@ -337,7 +312,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // card you've discarded this game!)"
                 shown: Some(|c, sh| {
                     let n = c.player_ref(sh.side).map_or(0, |p| p.stats.cards_discarded);
-                    vec![num_of(sh.card, 0).saturating_mul(1 + n)]
+                    vec![sh.own(0).saturating_mul(1 + n)]
                 }),
                 ..E
             },
@@ -347,7 +322,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_510",
             Script {
-                avenge: Some((4, 4, |c, me| {
+                avenge: Some(|c, me| {
                     let Some(a) = c.minion(me.eid).map(|m| m.atk) else {
                         return;
                     };
@@ -361,7 +336,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                             c.damage(me.eid, t, a);
                         }
                     }
-                })),
+                }),
                 ..E
             },
         ),
@@ -370,7 +345,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_325",
             Script {
-                battlecry: Some(|c, me, _| give_n(c, me.side, TAVERN_DISH, num(me, 0).max(0) as usize)),
+                battlecry: Some(|c, me, _| give_n(c, me.side, TAVERN_DISH, me.own(0).max(0) as usize)),
                 ..E
             },
         ),
@@ -378,7 +353,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_326",
             Script {
-                deathrattle: Some(|c, me| give_n(c, me.side, TAVERN_DISH, num(me, 0).max(0) as usize)),
+                deathrattle: Some(|c, me| give_n(c, me.side, TAVERN_DISH, me.own(0).max(0) as usize)),
                 ..E
             },
         ),
@@ -405,14 +380,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 deathrattle: Some(|c, me| {
                     let n = c.player_ref(me.side).map_or(0, |p| p.stats.tavern_spells_cast);
-                    let k = num(me, 0).saturating_mul(1 + n);
+                    let k = me.own(0).saturating_mul(1 + n);
                     summon_stats(c, me, MONKEY, k, k, 1);
                 }),
                 // "Deathrattle: Summon a 2/2 Monkey. (Improved by each Tavern spell you've
                 // cast this game!)"
                 shown: Some(|c, sh| {
                     let n = c.player_ref(sh.side).map_or(0, |p| p.stats.tavern_spells_cast);
-                    let k = num_of(sh.card, 0).saturating_mul(1 + n);
+                    let k = sh.own(0).saturating_mul(1 + n);
                     vec![k, k]
                 }),
                 ..E
@@ -423,13 +398,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_323",
             Script {
-                avenge: Some((3, 3, |c, me| {
-                    let (a, h) = (num(me, 1), num(me, 2));
+                avenge: Some(|c, me| {
+                    let (a, h) = (me.own(1), me.own(2));
                     c.bump_player_stat(me.side, |s| {
                         s.spell_atk = s.spell_atk.saturating_add(a);
                         s.spell_hp = s.spell_hp.saturating_add(h);
                     });
-                })),
+                }),
                 ..E
             },
         ),
@@ -438,7 +413,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_321",
             Script {
-                activate: Some((2, TargetSpec::None, |c, me, _| {
+                activate: Some((TargetSpec::None, |c, me, _| {
                     for _ in 0..me.g() {
                         offer_targeted_transform(c, me.side, me.card, me.eid, 3, |d| {
                             d.kind == crate::cards::CardKind::Minion
@@ -480,8 +455,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if !aimed_at_me(c, me, e) {
                         return;
                     }
-                    let a = num(me, 0);
-                    c.bump_race_bonus(me.side, Races::BEAST, a, a);
+                    let (a, h) = (me.own(0), me.own(1));
+                    c.bump_race_bonus(me.side, Races::BEAST, a, h);
                 }),
                 listens: ev::SPELL_CAST,
                 ..E
@@ -542,7 +517,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG28_590",
             Script {
-                end_of_turn: Some(|c, me| c.buff(me.eid, num(me, 0), num(me, 1))),
+                end_of_turn: Some(|c, me| c.buff(me.eid, me.own(0), me.own(1))),
                 ..E
             },
         ),
@@ -551,7 +526,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_009",
             Script {
-                end_of_turn: Some(|c, me| c.discount_next_battlecry(me.side, me.g())),
+                end_of_turn: Some(|c, me| c.discount_next_battlecry(me.side, me.num(0) * me.g())),
                 ..E
             },
         ),
@@ -579,7 +554,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_011",
             Script {
-                activate: Some((2, TargetSpec::None, |c, me, _| {
+                activate: Some((TargetSpec::None, |c, me, _| {
                     for _ in 0..me.g() {
                         c.you_cast(me.side, cid(DRAGONSTORM), 0, 0, 0);
                     }
@@ -615,7 +590,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if *side != me.side {
                         return;
                     }
-                    let (a, h) = (num(me, 0), num(me, 1));
+                    let (a, h) = (me.own(0), me.own(1));
                     for _ in 0..me.g() {
                         c.buff(me.eid, a, h);
                     }
@@ -669,7 +644,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 end_of_turn: Some(|c, me| {
                     let kws = distinct_bonus_keywords(c, me.side);
-                    let (a, h) = (num(me, 0), num(me, 1));
+                    let (a, h) = (me.own(0), me.own(1));
                     for _ in 0..me.g().saturating_mul(1 + kws) {
                         for t in c.friendly_where(me.side, |m| m.is(Races::ELEMENTAL)) {
                             c.buff(t, a, h);
@@ -691,7 +666,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if *side != me.side {
                         return;
                     }
-                    let (a, h) = (num(me, 0), num(me, 1));
+                    let (a, h) = (me.own(0), me.own(1));
                     for _ in 0..me.g() {
                         for t in c.friendly(me.side) {
                             c.buff(t, a, h);
@@ -717,7 +692,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 deathrattle: Some(|c, me| {
                     let n = c.player_ref(me.side).map_or(0, |p| p.stats.elementals_played);
-                    let (a, h) = (num(me, 0).saturating_mul(1 + n), num(me, 1).saturating_mul(1 + n));
+                    let (a, h) = (me.own(0).saturating_mul(1 + n), me.own(1).saturating_mul(1 + n));
                     for _ in 0..me.g() {
                         for t in c.friendly_where(me.side, |m| m.is(Races::ELEMENTAL)) {
                             c.buff(t, a, h);
@@ -728,7 +703,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // played this game!)"
                 shown: Some(|c, sh| {
                     let n = c.player_ref(sh.side).map_or(0, |p| p.stats.elementals_played);
-                    vec![num_of(sh.card, 0).saturating_mul(1 + n), num_of(sh.card, 1).saturating_mul(1 + n)]
+                    vec![sh.own(0).saturating_mul(1 + n), sh.own(1).saturating_mul(1 + n)]
                 }),
                 ..E
             },

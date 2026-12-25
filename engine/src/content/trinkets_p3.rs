@@ -266,7 +266,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_attach: Some(|c, me| super::trinkets_p6::sync_held_trinket_auras(c, me.side)),
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::HeroDamaged { side, in_combat: false, amount } if *side == me.side && *amount > 0)
-                        && c.tick_counter(me.side, me.card, 3)
+                        && c.tick_counter(me.side, me.card, me.num(2))
                     {
                         c.improve_card(me.side, me.card);
                         super::trinkets_p6::sync_held_trinket_auras(c, me.side);
@@ -275,7 +275,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 listens: ev::HERO_DAMAGED,
                 // "Minions in the Tavern have +2/+2. Improves every 3 times your hero takes
                 // damage outside combat. (3 left!)"
-                shown: Some(|c, sh| shown_tavern_aura(c, sh, 3)),
+                shown: Some(|c, sh| shown_tavern_aura(c, sh, sh.num(2))),
                 ..E
             },
         ),
@@ -285,7 +285,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_event: Some(|c, me, e| {
                     if played_elemental(c, me, e) {
-                        tavern_elementals(c, me.side, 3, 2);
+                        tavern_elementals(c, me.side, me.num(0), me.num(1));
                     }
                 }),
                 listens: ev::PLAYED,
@@ -297,7 +297,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_event: Some(|c, me, e| {
                     if played_elemental(c, me, e) {
-                        tavern_elementals(c, me.side, 5, 5);
+                        tavern_elementals(c, me.side, me.num(0), me.num(1));
                     }
                 }),
                 listens: ev::PLAYED,
@@ -316,7 +316,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 }),
                 listens: ev::BOUGHT,
                 // "Every fourth card you buy costs Health instead of Gold. (3 left!)"
-                shown: Some(|c, sh| vec![shown_left(c, sh, 3)]),
+                shown: Some(|c, sh| vec![shown_left(c, sh, sh.num(0))]),
                 ..E
             },
         ),
@@ -324,8 +324,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG30_MagicItem_705",
             Script {
-                on_attach: Some(|c, me| reduce_upgrade(c, me.side, 3)),
-                start_of_turn: Some(|c, me| reduce_upgrade(c, me.side, 3)),
+                on_attach: Some(|c, me| reduce_upgrade(c, me.side, me.num(0))),
+                start_of_turn: Some(|c, me| reduce_upgrade(c, me.side, me.num(0))),
                 ..E
             },
         ),
@@ -337,7 +337,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_attach: Some(|c, me| super::trinkets_p6::sync_held_trinket_auras(c, me.side)),
                 // "Minions in the Tavern have +2/+2. Improves every 4 times you Refresh.
                 // (4 left!)"
-                shown: Some(|c, sh| shown_tavern_aura(c, sh, 4)),
+                shown: Some(|c, sh| shown_tavern_aura(c, sh, sh.num(2))),
                 ..E
             },
         ),
@@ -346,7 +346,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             CANDLE,
             Script {
                 // "Your first two Refreshes each turn contain only Tier 6 cards. (2 left!)"
-                shown: Some(|c, sh| vec![6, shown_turn_left(c, sh, 2)]),
+                shown: Some(|c, sh| vec![sh.num(0), shown_turn_left(c, sh, sh.num(1))]),
                 ..E
             },
         ),
@@ -355,7 +355,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG32_MagicItem_821",
             Script {
                 // "One Demon each turn costs Health instead of Gold to buy. (1 left!)"
-                shown: Some(|c, sh| vec![shown_turn_left(c, sh, 1)]),
+                shown: Some(|c, sh| vec![shown_turn_left(c, sh, sh.num(0))]),
                 ..E
             },
         ),
@@ -363,7 +363,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG32_MagicItem_822",
             Script {
                 // "One Tavern spell each turn costs Health instead of Gold to buy. (1 left!)"
-                shown: Some(|c, sh| vec![shown_turn_left(c, sh, 1)]),
+                shown: Some(|c, sh| vec![shown_turn_left(c, sh, sh.num(0))]),
                 ..E
             },
         ),
@@ -389,7 +389,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG32_MagicItem_901",
             Script {
                 on_attach: Some(|c, me| {
-                    free_refreshes(c, me.side, 5);
+                    free_refreshes(c, me.side, me.num(1));
                     super::trinkets_p2::compass_type(c, me.side, me.card);
                 }),
                 on_event: Some(|c, me, e| {
@@ -417,7 +417,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 // "After you Refresh 4 times, the highest-Tier minion in the Tavern costs Health
                 // instead of Gold to buy. (4 left!)"
-                shown: Some(|c, sh| vec![4, shown_left(c, sh, 4)]),
+                shown: Some(|c, sh| vec![sh.num(0), shown_left(c, sh, sh.num(1))]),
                 ..E
             },
         ),
@@ -441,7 +441,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     };
                     if *side != me.side
                         || !is_tavern_spell(*card)
-                        || c.turn_data(me.side, me.card) >= 2
+                        || c.turn_data(me.side, me.card) >= me.num(2)
                     {
                         return;
                     }
@@ -487,22 +487,22 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG35_MagicItem_931",
             Script {
-                on_attach: Some(|c, me| c.set_card_data(me.side, me.card, 2)),
+                on_attach: Some(|c, me| c.set_card_data(me.side, me.card, me.num(0))),
                 on_event: Some(typewriter),
                 listens: ev::BOUGHT,
                 // "Get an extra copy of the next 2 minions you buy. (2 left!)"
-                shown: Some(|c, sh| vec![2, typewriter_left(c, sh, 2)]),
+                shown: Some(|c, sh| vec![sh.num(0), typewriter_left(c, sh, sh.num(1))]),
                 ..E
             },
         ),
         (
             "BG35_MagicItem_931t",
             Script {
-                on_attach: Some(|c, me| c.set_card_data(me.side, me.card, 4)),
+                on_attach: Some(|c, me| c.set_card_data(me.side, me.card, me.num(0))),
                 on_event: Some(typewriter),
                 listens: ev::BOUGHT,
                 // "Get an extra copy of the next 4 minions you buy. (4 left!)"
-                shown: Some(|c, sh| vec![4, typewriter_left(c, sh, 4)]),
+                shown: Some(|c, sh| vec![sh.num(0), typewriter_left(c, sh, sh.num(1))]),
                 ..E
             },
         ),
@@ -529,7 +529,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG36_MagicItem_202",
             Script {
                 // "The first two Battlecry minions you buy each turn are free. (2 left!)"
-                shown: Some(|c, sh| vec![shown_turn_left(c, sh, 2)]),
+                shown: Some(|c, sh| vec![shown_turn_left(c, sh, sh.num(0))]),
                 ..E
             },
         ),
@@ -551,7 +551,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_event: Some(|c, me, e| {
                     // "After you Refresh": not the turn-start refill or an effect's Refresh.
                     if matches!(e, Event::Refreshed { side, auto: false } if *side == me.side) {
-                        reduce_upgrade(c, me.side, 1);
+                        reduce_upgrade(c, me.side, me.num(0));
                     }
                 }),
                 listens: ev::REFRESHED,
@@ -564,14 +564,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::SpellCast { side, target, .. } if *side == me.side && *target != 0)
-                        && c.tick_counter(me.side, me.card, 2)
+                        && c.tick_counter(me.side, me.card, me.num(0))
                     {
-                        c.gain_gold(me.side, 1);
+                        c.gain_gold(me.side, me.num(1));
                     }
                 }),
                 listens: ev::SPELL_CAST,
                 // "After you cast 2 spells on minions, gain 1 Gold. (2 left!)"
-                shown: Some(|c, sh| vec![2, 1, shown_left(c, sh, 2)]),
+                shown: Some(|c, sh| vec![sh.num(0), sh.num(1), shown_left(c, sh, sh.num(2))]),
                 ..E
             },
         ),
@@ -599,7 +599,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let spell = db().get(*card).kind != crate::cards::CardKind::Minion;
                     let mode = c.card_data(me.side, me.card);
                     if (mode == 1) == spell {
-                        c.gain_gold(me.side, 1);
+                        c.gain_gold(me.side, me.num(0));
                         c.set_card_data(me.side, me.card, 1 - mode);
                     }
                 }),
@@ -615,7 +615,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::SpellCast { side, tavern: true, .. } if *side == me.side)
                     {
-                        tavern_aura(c, me.side, 1, 1);
+                        tavern_aura(c, me.side, me.num(0), me.num(1));
                     }
                 }),
                 listens: ev::SPELL_CAST,

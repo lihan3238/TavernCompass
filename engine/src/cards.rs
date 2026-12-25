@@ -209,12 +209,19 @@ pub struct CardDef {
     pub window: Option<(u8, Option<u8>)>,
     /// BACON_MISSION: a Mission minion (37.2). Progress/display come from the card script.
     pub mission: bool,
+    /// Its text says how much is left: "(5 left!)".
+    pub counts_down: bool,
     /// `Deity (x)` threshold (0 = not a Deity; C'Thun/Y'Shaarj=4, N'Zoth=3 in 37.2).
     pub deity: u8,
     /// BACON_OVERRIDE_BG_COST: Tavern price override for this minion ("This costs (N)").
     pub bg_cost: Option<i32>,
-    /// TAG_SCRIPT_DATA_NUM_1..6 (37.2 new card scripts read printed numbers from here).
-    pub script_data: Vec<i32>,
+    /// Its script was written for another text (tools/patch.py): not to be relied on.
+    pub stale: bool,
+    /// The numbers in the English text, in order: what the scripts read (`CardDb::num`).
+    pub nums: Vec<i32>,
+    /// Which of them are the N of "Avenge (N)" and of "Activate (N)".
+    pub avenge_at: Option<u8>,
+    pub activate_at: Option<u8>,
 }
 
 impl CardDef {
@@ -227,21 +234,31 @@ impl CardDef {
 }
 
 #[derive(Deserialize)]
-struct RawDb {
-    // fork: 数据替换任务可能写出不一样的 meta（甚至缺 meta）；缺失时回落到
-    // lib.rs 的 GAME_VERSION / SERVER_RULES_VERSION 常量，不 panic。
-    #[serde(default)]
+struct RawDb<C> {
     meta: RawMeta,
-    cards: Vec<RawCard>,
+    cards: Vec<C>,
 }
 
-#[derive(Deserialize, Default)]
-pub struct RawMeta {
-    #[serde(default)]
-    pub client_version: String,
-    #[serde(default)]
-    pub server_patch: String,
+/// About the table (tools/patch.py writes it).
+#[derive(Deserialize)]
+struct RawMeta {
+    /// The version of the rules: the client build whose cards these are.
+    rules: String,
+    /// The version the tests were written for (they hold its numbers).
+    tested: String,
+    /// What the live game of this version is played under (`RulesConfig::from_json`).
+    live: serde_json::Value,
 }
+
+/// An earlier version of the rules: what its cards had otherwise than those of the version after it.
+#[derive(Deserialize)]
+struct Older {
+    rules: String,
+    #[serde(default)]
+    live: Option<serde_json::Value>,
+    cards: std::collections::HashMap<String, Row>,
+}
+type Row = serde_json::Map<String, serde_json::Value>;
 
 #[derive(Deserialize)]
 struct RawCard {
@@ -300,28 +317,65 @@ struct RawCard {
     #[serde(default)]
     bg_cost: Option<i32>,
     #[serde(default)]
-    script_data: Vec<i32>,
+    stale: Option<String>,
 }
 
 pub struct CardDb {
-    pub client_version: String,
-    pub server_patch: String,
+    /// The version of the rules these cards are of.
+    pub rules: String,
+    /// The live game's configuration in that version (`RulesConfig::from_json`).
+    pub live: String,
     cards: Vec<CardDef>,
     by_id: FxMap<String, CardId>,
 }
 
 const CARDS_JSON: &str = include_str!("../data/cards.json");
+const HISTORY_JSON: &str = include_str!("../data/history.json");
 
 static DB: OnceLock<CardDb> = OnceLock::new();
 
-/// Global card database (parsed once on first use).
+/// Global card database (parsed once on first use): the newest version of the rules, or the one the
+/// environment variable HSBG_RULES names ("tested": the one the tests were written for), so that a game
+/// recorded before a patch is replayed under the rules it was played by.
 pub fn db() -> &'static CardDb {
-    DB.get_or_init(|| CardDb::parse(CARDS_JSON))
+    DB.get_or_init(|| CardDb::of(&std::env::var("HSBG_RULES").unwrap_or_default()))
+}
+
+/// The versions of the rules the engine knows, newest first.
+pub fn versions() -> Vec<String> {
+    #[derive(Deserialize)]
+    struct Meta {
+        meta: RawMeta,
+    }
+    let now: Meta = serde_json::from_str(CARDS_JSON).expect("cards.json parses");
+    let older: Vec<Older> = serde_json::from_str(HISTORY_JSON).expect("history.json parses");
+    std::iter::once(now.meta.rules).chain(older.into_iter().map(|x| x.rules)).collect()
 }
 
 impl CardDb {
-    fn parse(json: &str) -> CardDb {
-        let raw: RawDb = serde_json::from_str(json).expect("cards.json parses");
+    fn of(rules: &str) -> CardDb {
+        if rules.is_empty() {
+            return CardDb::parse(serde_json::from_str(CARDS_JSON).expect("cards.json parses"));
+        }
+        let mut raw: RawDb<Row> = serde_json::from_str(CARDS_JSON).expect("cards.json parses");
+        let rules = if rules == "tested" { raw.meta.tested.clone() } else { rules.to_string() };
+        let older: Vec<Older> = serde_json::from_str(HISTORY_JSON).expect("history.json parses");
+        let mut back = older.into_iter();
+        while raw.meta.rules != rules {
+            let mut was = back.next().unwrap_or_else(|| panic!("no version {rules} of the rules (HSBG_RULES)"));
+            for row in &mut raw.cards {
+                if let Some(had) = row.get("id").and_then(|x| x.as_str()).and_then(|id| was.cards.remove(id)) {
+                    row.extend(had);
+                }
+            }
+            raw.meta.rules = was.rules;
+            raw.meta.live = was.live.unwrap_or(raw.meta.live);
+        }
+        let row = |r| serde_json::from_value(serde_json::Value::Object(r)).expect("a card of history.json parses");
+        CardDb::parse(RawDb { meta: raw.meta, cards: raw.cards.into_iter().map(row).collect() })
+    }
+
+    fn parse(raw: RawDb<RawCard>) -> CardDb {
         assert!(
             raw.cards.len() <= CardId::BASE_MASK as usize + 1,
             "card table exceeds the reviewed CardId instance layout"
@@ -408,15 +462,19 @@ impl CardDb {
                     tw_min_minions: c.tw_min_minions,
                     window: c.window.map(|(a, b)| (a.unwrap_or(0), b)),
                     mission: c.mission,
+                    counts_down: c.text.contains(" left!)"),
                     deity: c.deity,
                     bg_cost: c.bg_cost,
-                    script_data: c.script_data.clone(),
+                    stale: c.stale.is_some(),
+                    nums: numbers(&c.text),
+                    avenge_at: number_after(&c.text, "Avenge ("),
+                    activate_at: number_after(&c.text, "Activate ("),
                 }
             })
             .collect();
         CardDb {
-            client_version: raw.meta.client_version,
-            server_patch: raw.meta.server_patch,
+            rules: raw.meta.rules,
+            live: raw.meta.live.to_string(),
             cards,
             by_id,
         }
@@ -445,6 +503,23 @@ impl CardDb {
     pub fn iter(&self) -> impl Iterator<Item = &CardDef> {
         self.cards.iter()
     }
+    /// The `k`-th number (from 0) in the card's own English text; 0 when it has fewer.
+    #[inline]
+    pub fn num(&self, c: CardId, k: usize) -> i32 {
+        #[cfg(feature = "watch")]
+        if WATCHED.get().0 == Some(self.normal_of(c)) {
+            WATCHED.set((WATCHED.get().0, WATCHED.get().1 | 1 << k));
+        }
+        self.get(c).nums.get(k).copied().unwrap_or(0)
+    }
+    /// After how many friendly deaths the card's Avenge goes off.
+    pub fn avenge(&self, c: CardId) -> i32 {
+        self.get(c).avenge_at.map_or(0, |k| self.num(c, k.into()))
+    }
+    /// The Gold its Activate costs.
+    pub fn activate_cost(&self, c: CardId) -> i32 {
+        self.get(c).activate_at.map_or(0, |k| self.num(c, k.into()))
+    }
     /// Golden form of a card if it has one (identity otherwise).
     pub fn golden_of(&self, c: CardId) -> CardId {
         self.get(c).golden.unwrap_or(c)
@@ -453,6 +528,34 @@ impl CardDb {
     pub fn normal_of(&self, c: CardId) -> CardId {
         self.get(c).normal.unwrap_or(c)
     }
+}
+
+/// The numbers of a text, in order.
+pub fn numbers(text: &str) -> Vec<i32> {
+    let digits = text.split(|c: char| !c.is_ascii_digit());
+    digits.filter_map(|n| n.parse().ok()).collect()
+}
+
+/// Which of the text's numbers follows `word`.
+fn number_after(text: &str, word: &str) -> Option<u8> {
+    text.find(word).map(|i| numbers(&text[..i]).len() as u8)
+}
+
+#[cfg(feature = "watch")]
+thread_local! {
+    static WATCHED: std::cell::Cell<(Option<CardId>, u32)> = const { std::cell::Cell::new((None, 0)) };
+}
+
+/// From now on, note which numbers of this card's text (normal form or golden) this thread reads.
+#[cfg(feature = "watch")]
+pub fn watch(card: CardId) {
+    WATCHED.set((Some(card), 0));
+}
+
+/// Whether the `k`-th was read since.
+#[cfg(feature = "watch")]
+pub fn was_read(k: usize) -> bool {
+    WATCHED.get().1 >> k & 1 == 1
 }
 
 /// Convenience: `cid("BG25_001")`.
@@ -468,9 +571,6 @@ mod tests {
     fn loads_and_links_golden() {
         let d = db();
         assert!(d.len() > 3000);
-        // 版本由数据 meta 驱动（见 lib.rs::game_version）；换了数据文件这里仍然成立。
-        assert_eq!(d.client_version, crate::game_version());
-        assert_eq!(d.server_patch, crate::server_rules_version());
         let rider = d.id("BG25_001");
         let def = d.get(rider);
         assert_eq!((def.tier, def.atk, def.hp), (1, 2, 1));
@@ -486,7 +586,7 @@ mod tests {
     #[test]
     fn pool_counts_match_current_ruleset() {
         let d = db();
-        // 37.2.0.258741：minion 252（含 NAGA 池 tag；真实对局里没出现的不算，见 tools/engine_cards.py）、hero 120、spell 78、trinket 234。
+        // 37.2.0.258741：minion 252（含 NAGA 池 tag；真实对局里没出现的不算，见 cards.json 的 `meta.not_offered`）、hero 120、spell 78、trinket 234。
         assert_eq!(d.iter().filter(|c| c.pools.minion).count(), 252);
         assert_eq!(d.iter().filter(|c| c.pools.hero).count(), 120);
         assert_eq!(d.iter().filter(|c| c.pools.spell).count(), 78);

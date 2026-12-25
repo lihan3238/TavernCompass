@@ -1,4 +1,3 @@
-import gzip
 import tempfile
 import threading
 import time
@@ -6,9 +5,8 @@ import unittest
 from pathlib import Path
 
 from taverncompass import events as ev
-from taverncompass.gamelog import Keeper
+from taverncompass.gamelog import Keeper, lobby_id, open_log
 from taverncompass.session import Session
-from taverncompass.share import lobby_id
 from taverncompass.stats import JsonFileStats
 from taverncompass.store import Store
 
@@ -34,10 +32,10 @@ class KeeperTest(unittest.TestCase):
                 s.close()
                 settle()
                 store.close()
-                kept = sorted(Path(d, "logs").glob("*.log.gz"))
-                self.assertEqual([p.name for p in kept], sorted(f"{lobby_id(g.game_seed)}.log.gz" for g in games))
+                kept = sorted(Path(d, "logs").glob("*.log.xz"))
+                self.assertEqual([p.name for p in kept], sorted(f"{lobby_id(g.game_seed)}.log.xz" for g in games))
             for g in games:
-                with gzip.open(Path(d, "logs", f"{lobby_id(g.game_seed)}.log.gz"), "rt", encoding="utf-8") as f:
+                with open_log(Path(d, "logs", f"{lobby_id(g.game_seed)}.log.xz")) as f:
                     again = [e.game for e in replay(f.read().splitlines())[1] if isinstance(e, ev.GameEnded)]
                 self.assertEqual([(x.game_seed, x.placement, x.hero_card) for x in again][-1:],
                                  [(g.game_seed, g.placement, g.hero_card)])

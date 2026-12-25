@@ -21,6 +21,7 @@ fn game(seed: u64) -> Game {
     }
     for p in 0..8 {
         g.players[p].hero = Some(cid("TB_BaconShop_HERO_34"));
+        g.leave_visit(p); // Eternus's
         g.players[p].pending.clear();
         g.players[p].hand.clear();
         g.players[p].stats = Default::default();
@@ -192,7 +193,7 @@ fn t20_yshaarj_lobby_bans() {
     assert!(yshaarj > 5 && cthun > 5);
 }
 
-/// What the client lists as a pool card and what games offer differ (tools/engine_cards.py): the three
+/// What the client lists as a pool card and what games offer differ (cards.json `meta.not_offered`): the three
 /// Elementals of the first line were left out here though 21 of 76 real games had them, Dark Paradox and
 /// Crafty Chameleon were offered though none had.
 #[test]

@@ -11,8 +11,9 @@
   python -m compassnode forget URL               stop following it and drop what came only from it
   python -m compassnode versions                 overlay versions that asked for updates in the last 14
                                                  days: day, version, times (checks, not players)
-  python -m compassnode export FILE              write every item to a bundle (.jsonl or .jsonl.gz)
+  python -m compassnode export FILE              write every item to a bundle
   python -m compassnode load FILE                add the items of a bundle
+  python -m compassnode convert OLD NEW          the database of the format before, written anew (run.py does it)
 """
 import os
 import sys
@@ -20,15 +21,19 @@ from pathlib import Path
 
 from taverncompass.commons.sync import export_bundle, import_bundle, sync_with
 
+from .convert import convert
 from .db import Db
 
 
 def main(argv):
+    if argv[:1] == ["convert"] and len(argv) == 3:
+        print("refused:", convert(*argv[1:]))
+        return 0
     db = Db(os.environ.get("COMPASSNODE_DB", "compassnode.sqlite"))
     cmd, args = (argv[0], argv[1:]) if argv else ("", [])
     if cmd == "list" and not args:
         for g in db.guides():
-            print(g["id"], g["key"][:8], g["author"], g["name"], sep="\t")
+            print(g["id"], g["key"][:16], g["author"], g["name"], sep="\t")
     elif cmd in ("hide", "show") and len(args) == 1:
         print(f"{db.hide_guide(args[0], cmd == 'hide')} copies")
     elif cmd in ("block", "unblock") and len(args) == 1:

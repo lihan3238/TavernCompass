@@ -190,10 +190,10 @@ fn golden_maw_caster_with_golden_brann_discovers_only_for_one_destroy() {
 }
 
 #[test]
-fn embalmer_counts_magnetic_plays_once_and_respects_existing_reborn() {
+fn embalmer_counts_a_magnetic_play_as_one_summon() {
     let mut g = game(17009);
     set_board(&mut g, 0, &["BG31_177", "BG34_Giant_332_G"]);
-    for expected in [1, 1] {
+    for expected in [1, 2] {
         give(&mut g, 0, "BG26_146");
         g.apply(0, Action::Magnetize { hand: 0, board: 0 }).unwrap();
         assert!(g.players[0].board[0].has(Kw::REBORN));
@@ -201,7 +201,7 @@ fn embalmer_counts_magnetic_plays_once_and_respects_existing_reborn() {
     }
     give(&mut g, 0, "BG31_177");
     play_last(&mut g, 0);
-    assert!(g.players[0].board[2].has(Kw::REBORN));
+    assert!(!g.players[0].board[2].has(Kw::REBORN), "both of the turn are used");
     assert_eq!(g.players[0].board[1].counter, 2);
 }
 
@@ -616,7 +616,6 @@ fn battlecry_transformation_preserves_the_played_identity_across_a_snapshot() {
     let choice = options.iter().position(|eid| *eid == target).unwrap();
     g.apply(0, Action::Choose(choice)).unwrap();
     assert_eq!(g.players[0].board[1].card, cid("BG31_859_G"));
-    assert_eq!(g.players[0].stats.cards_played, 1);
     assert_eq!(g.players[0].stats.elementals_played, 0);
     assert_eq!(g.players[0].stats.golden_played, 0);
     assert_eq!(g.players[0].stats.battlecries_triggered, 1);

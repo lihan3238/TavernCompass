@@ -29,7 +29,7 @@ pub use gifts::{
     slotted_gift_options, window_gifts,
 };
 mod hero_powers;
-mod heroes;
+pub(crate) mod heroes;
 mod heroes_active;
 mod heroes_combat;
 mod heroes_eco;
@@ -79,6 +79,7 @@ mod p3_batch_a;
 mod p3_batch_b;
 mod p3_systems;
 mod putricide;
+pub use putricide::creation;
 mod quilboar;
 mod quilboar_p1;
 mod spells;
@@ -104,7 +105,6 @@ mod upg372_tw;
 mod upg372_tw2;
 mod upg372_tw3;
 mod upg372_tw4;
-mod upg372_heroes;
 mod upg372_sys;
 
 pub use spells::make_golden;
@@ -126,12 +126,15 @@ pub const GOLEM: &str = "BG30_MagicItem_442t";
 pub const BLOOD_GEM: &str = "BG20_GEM";
 
 /// Client TavernSpell also includes generated special spells and StarCraft Upgrades.
-/// Real Tavern spells have a Tavern Tier; a tier-zero Goldenizer/exit token does not.
+/// Real Tavern spells have a Tavern Tier; a tier-zero Goldenizer/exit token does not. Those of the Timewarp are
+/// spells and no Tavern spells: the client never counted one of the 52 played in 99 games, and an Evolution
+/// set its minion to 40/40 with an extra +1/+1 on the player's Tavern spells.
 pub fn is_tavern_spell(card: CardId) -> bool {
     let def = db().get(card);
     def.kind == crate::cards::CardKind::TavernSpell
         && def.tier > 0
-        && !def.id.starts_with("BG31_HERO_801pt")
+        && !def.pools.timewarp
+        && !["BG31_HERO_801pt", "BG34_Treasure_"].iter().any(|x| def.id.starts_with(x))
 }
 
 /// Bloodbinder's special Blood Gems explicitly also count as Tavern spells.
@@ -216,7 +219,6 @@ pub fn all_scripts() -> Vec<(&'static str, Script)> {
     v.extend(upg372_tw2::scripts());
     v.extend(upg372_tw3::scripts());
     v.extend(upg372_tw4::scripts());
-    v.extend(upg372_heroes::scripts());
     v.extend(upg372_sys::scripts());
     v.extend(putricide::scripts());
     v.extend(trinkets::scripts());
@@ -499,8 +501,13 @@ pub fn hand_start_of_turn(c: &mut Ctx, side: Side) {
 /// `Script::shown` of a Tavern spell that gives "+atk/+hp" through `Ctx::spell_buff`: the
 /// two numbers with the "your Tavern spells give an extra" bonus.
 pub fn shown_spell_stats(c: &Ctx, sh: &crate::script::Shown, atk: i32, hp: i32) -> Vec<i32> {
-    let (a, h) = c.spell_extra(sh.side);
+    let (a, h) = shown_spell_extra(c, sh);
     vec![atk + a, hp + h]
+}
+
+/// What the player's Tavern spells give more, for a card that is one (one of the Timewarp is not).
+pub fn shown_spell_extra(c: &Ctx, sh: &crate::script::Shown) -> (i32, i32) {
+    if is_tavern_spell_instance(sh.card, sh.data) { c.spell_extra(sh.side) } else { (0, 0) }
 }
 
 /// Which announcement of a cast (`bit` = SPELL_CAST) or of a minion play (PLAYED / CARD_PLAYED) a
@@ -527,6 +534,13 @@ pub fn acts_whenever(bit: u32, card: CardId) -> bool {
     } else {
         flags & 2 != 0
     }
+}
+
+/// Whether `card`'s text is about the cards you play ("Whenever / After you play ..."), and not
+/// about being played itself (the Volumizers' "The first time this is played").
+pub fn hears_your_plays(card: CardId) -> bool {
+    let text = &db().get(db().normal_of(card)).text;
+    text.contains("you play") || text.contains("you use")
 }
 
 /// The targets an effect may pick when it casts `spell` for you: the spell's own, except that
@@ -646,6 +660,19 @@ pub fn hero_power_unlock_tier(hp: CardId) -> u8 {
     hp_limits(hp).tier
 }
 
+/// The power a hero starts with that `power` is a form of (the same power transformed keeps its hero's
+/// Buddy); any other power is its own.
+pub fn base_power(power: CardId) -> CardId {
+    let power = db().normal_of(power);
+    match db().get(power).id.as_str() {
+        "TB_BaconShop_HP_087t" => cid("TB_BaconShop_HP_087"),
+        "TB_BaconShop_HP_036t" => cid("TB_BaconShop_HP_036"),
+        "BG26_HERO_102p2" => cid("BG26_HERO_102p"),
+        _ if heroes_active::is_rat_king(power) => cid("TB_BaconShop_HP_041"),
+        _ => power,
+    }
+}
+
 /// Whether "Discover a Hero Power" can still offer this power on `turn`: not when its moment has
 /// passed. Start-of-game powers (A. F. Kay, N'Zoth, Sneed, The Curator, Patchwerk...) are only
 /// offered before the first turn; "On Turn N" powers (Marin, Buttons, Genn, Morchie, Murozond) only
@@ -653,6 +680,11 @@ pub fn hero_power_unlock_tier(hp: CardId) -> u8 {
 pub fn hero_power_in_time(hp: CardId, turn: u32) -> bool {
     let l = hp_limits(hp);
     !(l.start_only && turn >= 1) && !(l.on_turn > 0 && turn >= l.on_turn)
+}
+
+/// "(Once per game.)"
+pub fn once_per_game(hp: CardId) -> bool {
+    hp_limits(hp).once
 }
 
 /// Extra availability rules for hero powers (unlocks, once per game...).
@@ -711,12 +743,13 @@ pub fn hero_power_available(g: &Game, p: PlayerId, hp: CardId) -> bool {
 
 /// Remove a hand card that only stood for a choice; its pool copies go back. "Whenever you cast a
 /// spell on this": `e` is a spell that `me`'s side played from hand with `me` as the target it
-/// chose - and each time that play is cast (Balinda, Temporal Tampering). A cast an effect makes
+/// chose - and each time that play is cast (Balinda, Temporal Tampering) - or one that a minion casts
+/// on the target chosen for it (`you_cast_on`). A cast an effect makes
 /// for you with a target of its own (Victorious Geomant's Blood Gems that do not fit, a random
 /// spell's random target, a trinket's Repair Job) is your cast for the spell counters, but you did
 /// not aim it.
 pub fn aimed_at_me(c: &Ctx, me: Me, e: &Event) -> bool {
-    c.cast_from_hand
+    c.cast_aimed
         && matches!(e, Event::SpellCast { side, target, .. }
             if *side == me.side && *target == me.eid)
 }
@@ -832,9 +865,11 @@ pub fn consume_discover_choice(
             c.take_pool_copy(m);
             c.apply_tavern_buffs(side, m);
         }
-        let pos = c
-            .power_mut(side, source)
-            .map_or(0, |h| h.counter.max(0) as usize);
+        let old = take_transform_target(c, side, source);
+        let pos = c.player_ref(side).and_then(|p| p.shop.iter().position(|s| Some(s.sid) == old)).unwrap_or(usize::MAX);
+        if let Some(m) = old.and_then(|t| c.take_from_shop(side, t)) {
+            c.g.pool.return_minion(&m);
+        }
         let sid = item.as_minion().map_or_else(|| c.g.alloc_eid(), |m| m.eid);
         if let Some(p) = c.player(side) {
             p.shop.insert(
@@ -844,7 +879,8 @@ pub fn consume_discover_choice(
         }
         return None;
     }
-    let virtual_pick = matches!(id, putricide::STEP1 | putricide::STEP2 | "BG23_HERO_303p2")
+    let virtual_pick = matches!(id, putricide::STEP1 | putricide::STEP2 | "BG23_HERO_303p2" | "TB_BaconShop_HP_081" | "BG22_HERO_001p")
+        || starcraft::is_zerg(source)
         || (id == "BG20_HERO_283p"
             && matches!(
                 db().get(card).id.as_str(),
@@ -931,27 +967,6 @@ pub fn after_discover(
         "BG32_MagicItem_361" | "BG32_MagicItem_361t" => {
             c.set_card_data(side, source, card.0 as i32);
         }
-        // Galakrond: the Discovered minion replaces the chosen one in the Tavern.
-        "TB_BaconShop_HP_011" => {
-            let pos = c
-                .power_mut(side, source)
-                .map_or(0, |h| h.counter.max(0) as usize);
-            if let Some(h) = last(c)
-                && let Some(pl) = c.player(side)
-                && let Some(i) = pl.hand.iter().position(|x| x.hid == h)
-            {
-                let mut x = pl.hand.remove(i);
-                // It arrives as a Tavern minion: Tavern buffs apply (like Malygos / Toki).
-                if let Item::Minion(m) = &mut x.item {
-                    c.apply_tavern_buffs(side, m);
-                }
-                if let Some(pl) = c.player(side) {
-                    let pos = pos.min(pl.shop.len());
-                    pl.shop
-                        .insert(pos, crate::state::ShopSlot::new(x.hid, x.item));
-                }
-            }
-        }
         // Bru'kan: the chosen Element is remembered (not kept in hand).
         "BG22_HERO_001p" => {
             take(c);
@@ -971,8 +986,9 @@ pub fn after_discover(
         // Murloc Holmes: the pick is a guess, not a card; right = a Tavern Coin.
         "BG23_HERO_303p2" => {
             take(c);
+            // Neither known (a state read from a log): one of the two is right.
             let right = c.power_mut(side, source).and_then(|h| h.memory.pop());
-            if right == Some(card) {
+            if right.map_or_else(|| c.g.rng.below(2) == 0, |r| r == card) {
                 give_n(c, side, TAVERN_COIN, 1);
                 // Watfin: get a plain copy (golden: 2) of the minion.
                 if db().get(card).id != "BG23_HERO_303pt" {
@@ -1035,6 +1051,12 @@ pub fn after_discover(
                 f(c, me);
                 c.src = prev_src;
             }
+        }
+        // Timewarped Mycologist: after the spell, a 1/1 Murloc that knows it.
+        "BG37_Giant_805" | "BG37_Giant_805_G" => {
+            let mut m = c.new_minion(side, cid("BG33_890t"));
+            m.counter = card.0 as i32 + 1;
+            c.add_to_hand(side, Item::Minion(m));
         }
         // Magicfin Relic: the Discovered spell is taught to the newest untaught Apprentice.
         "BG33_Reward_011" => {
@@ -1148,11 +1170,10 @@ pub fn after_discover(
             }
         }
         // Kerrigan: the pick is the form a Zerg on the board morphs into.
-        "BG31_HERO_811p" | "BG31_HERO_811p2" | "BG31_HERO_811p3" => {
+        _ if starcraft::is_zerg(source) => {
             take(c);
-            let eid = c.power_mut(side, source).and_then(|h| h.values.pop());
-            if let Some(eid) = eid {
-                starcraft::morph(c, eid as EntityId, db().normal_of(card));
+            if let Some(eid) = take_transform_target(c, side, source) {
+                starcraft::morph(c, eid, db().normal_of(card));
             }
         }
         // Tomb Turning: it dies if you play it this turn.
@@ -1335,12 +1356,21 @@ pub const fn refresh_effect(f: crate::script::FxE) -> Script {
 // ---------------------------------------------------------------------------- counters
 
 /// "Whenever / After you spend N Gold": accumulate on the minion's counter and fire once per
-/// completed N (a single large spend can fire several times).
+/// completed N (a single large spend can fire several times); "After" does when the action is done
+/// (`Ctx::after_spending`, which announces 0 Gold).
 pub fn gold_counter(c: &mut Ctx, me: Me, e: &Event, every: i32, fx: fn(&mut Ctx, Me)) {
     let Event::GoldSpent { side, amount } = e else {
         return;
     };
     if *side != me.side {
+        return;
+    }
+    if *amount == 0 {
+        let Some(p) = c.player(me.side) else { return };
+        let Some(i) = p.spend_due.iter().position(|d| (d.0, d.1) == (me.eid, me.card)) else { return };
+        for _ in 0..p.spend_due.remove(i).2 {
+            fx(c, me);
+        }
         return;
     }
     // Player-level cards (trinkets, rewards) keep the progress in their card data.
@@ -1356,7 +1386,14 @@ pub fn gold_counter(c: &mut Ctx, me: Me, e: &Event, every: i32, fx: fn(&mut Ctx,
         m.counter = total % every;
         total
     };
-    for _ in 0..(total / every) {
+    let times = total / every;
+    if times > 0 && db().get(db().normal_of(me.card)).text.contains("fter you spend") {
+        if let Some(p) = c.player(me.side) {
+            p.spend_due.push((me.eid, me.card, times));
+        }
+        return;
+    }
+    for _ in 0..times {
         fx(c, me);
     }
 }
@@ -1474,15 +1511,17 @@ pub fn give_random_spellcraft(c: &mut Ctx, side: Side, n: i32) {
     static IDS: std::sync::OnceLock<Vec<CardId>> = std::sync::OnceLock::new();
     let ids = IDS.get_or_init(|| {
         // The Spellcraft spells of pool minions (normal forms): no reward / trinket / Duos /
-        // Timewarp / rotated spells, no golden variants.
-        let mut v: Vec<CardId> = db()
-            .iter()
-            .filter(|d| d.pools.minion || d.pools.tier7)
-            .filter_map(|d| d.spellcraft)
-            .collect();
-        v.sort_unstable();
-        v.dedup();
-        v
+        // Timewarp / rotated spells, no golden variants. In a season without any (37.2), those of
+        // the minions that were in the pool.
+        let of = |f: fn(&crate::cards::CardDef) -> bool| {
+            let minions = db().iter().filter(|d| d.is_minion() && !d.is_golden() && f(d));
+            let mut v: Vec<CardId> = minions.filter_map(|d| d.spellcraft).collect();
+            v.sort_unstable();
+            v.dedup();
+            v
+        };
+        let now = of(|d| d.pools.minion || d.pools.tier7);
+        if now.is_empty() { of(|d| !d.pools.timewarp && !d.id.starts_with("BGDUO")) } else { now }
     });
     for _ in 0..n {
         if let Some(&s) = c.g.rng.pick(ids) {
@@ -1495,6 +1534,9 @@ pub fn give_random_spellcraft(c: &mut Ctx, side: Side, n: i32) {
 /// turn": Sunken Persistence / Thaumaturgist Portrait / Weary Portrait on the source minion,
 /// or a Lava Lurker use (spells played from hand only).
 fn sc_permanent(c: &mut Ctx, side: Side, target: EntityId) -> bool {
+    if c.sc_forever {
+        return true;
+    }
     let src = c.cast_src;
     if let Some(m) = c.minion(src) {
         let nid = db().get(db().normal_of(m.card)).id.as_str();

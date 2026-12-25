@@ -19,7 +19,7 @@ import numpy as np
 import tcarena
 import torch
 
-from .lobbies import LIVE_RULES, REAL_MIN, TACTICS, bend_of, book_of, met, met_boards, power, real_boards
+from .lobbies import HUMAN, LIVE_RULES, REAL_MIN, TACTICS, bend_of, book_of, met, met_boards, power, real_boards
 from .model import net_of
 from .play import finish, player
 
@@ -51,7 +51,7 @@ def play(net, fn, L, opponents, games, seed, book):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("net")
-    ap.add_argument("--human", default=str(Path.home() / ".local/share/taverncompass/human"))
+    ap.add_argument("--human", default=str(HUMAN))
     ap.add_argument("--guides", default="../guides")
     ap.add_argument("--text", default="runs/cardtext.npy")
     ap.add_argument("--games", type=int, default=384)

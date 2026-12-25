@@ -1,31 +1,9 @@
-//! 37.2 Timewarp 卡脚本 B：旧 Timewarped 池缺口（49 张普通 id）。
-//!
-//! 名单来自 `upg372_pool_guard --ignored` 的 `missing timewarp:`，扣除
-//! `runs/upgrade_372/engine/card_map.json::timewarped.cards`（另一 agent 的 81 张）
-//! 后剩余的 49 个普通 id。金色由脚本表自动解析普通 id。
-//!
+//! 37.2: Timewarped cards of the earlier pool that came back.
 
-#![allow(unused_imports)]
 
 use super::*;
 
 /// `TAG_SCRIPT_DATA_NUM_i`（1-based）。
-fn sdn(card: CardId, i: usize) -> i32 {
-    db().get(card).script_data.get(i - 1).copied().unwrap_or(0)
-}
-
-/// 从全卡表按条件随机一张（用于 "get a random Dragon / Spellcraft spell"）。
-fn random_card(c: &mut Ctx, f: impl Fn(&crate::cards::CardDef) -> bool) -> Option<CardId> {
-    let cards: Vec<CardId> = db().iter().filter(|d| f(d)).map(|d| d.cid).collect();
-    c.g.rng.pick(&cards).copied()
-}
-
-fn give_random_spellcraft(c: &mut Ctx, side: Side) {
-    if let Some(s) = random_card(c, |d| d.spellcraft_spell) {
-        c.give_card(side, s);
-    }
-}
-
 fn give_random_tavern_spell(c: &mut Ctx, side: Side) {
     let tier = c.tier(side);
     if let Some(s) = c.random_spell(|d| d.kind == crate::cards::CardKind::TavernSpell && d.tier <= tier) {
@@ -41,12 +19,12 @@ fn buff_race(c: &mut Ctx, side: Side, race: Races, a: i32, h: i32) {
 
 fn spell_210(c: &mut Ctx, me: Me, t: EntityId) {
     let n = c.friendly_where(me.side, |m| m.is(Races::NAGA)).len() as i32;
-    let (a, h) = (sdn(me.card, 1) * n, sdn(me.card, 2) * n);
+    let (a, h) = (me.own(0) * n, me.own(1) * n);
     spell_buff(c, me, t, a, h);
 }
 
 fn spell_212(c: &mut Ctx, me: Me, t: EntityId) {
-    spell_buff(c, me, t, sdn(me.card, 1), 0);
+    spell_buff(c, me, t, me.own(0), 0);
 }
 
 fn spell_324(c: &mut Ctx, me: Me, t: EntityId) {
@@ -79,7 +57,7 @@ fn spell_324(c: &mut Ctx, me: Me, t: EntityId) {
 
 fn spell_deep_blues(c: &mut Ctx, me: Me, t: EntityId) {
     let imp = c.card_data(me.side, me.card).max(0);
-    c.buff_temp(t, sdn(me.card, 1) + imp, sdn(me.card, 2) + imp);
+    c.buff_temp(t, me.own(0) + imp, me.own(1) + imp);
     c.set_card_data(me.side, me.card, imp + 2);
 }
 
@@ -95,7 +73,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         && db().get(*card).races.intersects(Races::QUILBOAR)
                         && let Some(t) = c.random_friendly(me.side, |_| true)
                     {
-                        for _ in 0..sdn(me.card, 1).max(0) {
+                        for _ in 0..me.own(0).max(0) {
                             c.play_gem_perm(me.side, t);
                         }
                     }
@@ -124,7 +102,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG34_Giant_021",
             Script {
                 end_of_turn: Some(|c, me| {
-                    let (a, h) = (sdn(me.card, 1), sdn(me.card, 2));
+                    let (a, h) = (me.own(0), me.own(1));
                     let reps = 1 + c
                         .friendly_where(me.side, |m| m.golden)
                         .len() as i32;
@@ -145,7 +123,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if let Event::Reborn { side, .. } = e
                         && *side == me.side
                     {
-                        let (a, h) = (sdn(me.card, 1), sdn(me.card, 2));
+                        let (a, h) = (me.own(0), me.own(1));
                         for t in c.friendly(me.side) {
                             c.buff_perm(me.side, t, a, h);
                         }
@@ -163,7 +141,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if let Event::Attacks { defender, .. } = e
                         && c.locate(*defender).is_some_and(|(s, _)| s == me.side)
                     {
-                        let a = sdn(me.card, 1);
+                        let a = me.own(0);
                         c.buff_perm(me.side, *defender, a, 0);
                     }
                 }),
@@ -179,12 +157,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if let Some(t) = c.random_friendly(me.side, |m| {
                         m.eid != me.eid && m.is(Races::BEAST)
                     }) {
-                        c.buff(t, me.g(), me.g());
+                        c.buff(t, me.num(0) * me.g(), me.num(1) * me.g());
+                        // "This Deathrattle": a Golden's is the +2/+2 one.
                         if let Some(m) = c.minion_mut(t) {
-                            let card = db().normal_of(me.card);
-                            if !m.gained_dr.contains(&card) {
-                                m.gained_dr.push(card);
-                            }
+                            m.gained_dr.push(me.card);
                         }
                     }
                 }),
@@ -196,7 +172,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG34_Giant_065",
             Script {
                 end_of_turn: Some(|c, me| {
-                    let a = sdn(me.card, 1);
+                    let a = me.own(0);
                     let Some(m) = c.minion(me.eid) else { return };
                     let (atk, hp) = (m.atk, m.max_hp);
                     let less_atk = c.friendly_where(me.side, |x| x.eid != me.eid && x.atk < atk);
@@ -241,13 +217,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG34_Giant_104",
             Script {
                 deathrattle: Some(|c, me| {
-                    let (a, h) = c.gem_stats(me.side);
+                    let gems = c.minion(me.eid).map(|m| (m.gem_atk, m.gem_hp));
+                    let gems = gems.or(c.dead_record(me.side, me.eid).map(|d| (d.gem_atk, d.gem_hp)));
+                    let Some((a, h)) = gems.filter(|&(a, h)| a > 0 || h > 0) else { return };
                     let mut qs = c.friendly_where(me.side, |m| m.eid != me.eid && m.is(Races::QUILBOAR));
-                    c.g.rng.shuffle(&mut qs);
                     for _ in 0..me.g() {
                         c.g.rng.shuffle(&mut qs);
-                        for t in qs.iter().copied().take(2) {
-                            c.play_gem_sized(me.side, t, a, h, true);
+                        for t in qs.iter().copied().take(me.num(0) as usize) {
+                            c.play_gem_sized(me.side, t, a, h, false);
                         }
                     }
                 }),
@@ -296,16 +273,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_Giant_211",
             Script {
-                avenge: Some((
-                    3,
-                    3,
-                    |c, me| {
+                avenge: Some(|c, me| {
+                        give_random_spellcraft(c, me.side, me.g());
                         for _ in 0..me.g() {
-                            give_random_spellcraft(c, me.side);
                             give_random_tavern_spell(c, me.side);
                         }
-                    },
-                )),
+                    }),
                 ..E
             },
         ),
@@ -322,7 +295,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG34_Giant_310",
             Script {
                 end_of_turn: Some(|c, me| {
-                    let (a, h) = (sdn(me.card, 1), sdn(me.card, 2));
+                    let (a, h) = (me.own(0), me.own(1));
                     for (hid, _, _) in c.hand_minions(me.side) {
                         c.buff(hid, a, h);
                     }
@@ -348,34 +321,18 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // Two Tavern spells each turn cost (2) less. (2 left!) — engine helper
-        // `Ctx::arm_spell_discount(side, amount, uses)`; golden uses 4.
+        // Two Tavern spells each turn cost (2) less. (2 left!) The uses left are the minion's
+        // (golden 4), so they go with it; the price is `Game::spell_price`'s.
         (
             "BG34_Giant_008",
             Script {
+                on_create: Some(|m| m.counter = db().num(m.card, 1)),
                 start_of_turn: Some(|c, me| {
-                    c.arm_spell_discount(me.side, 2, sdn(me.card, 1));
-                    c.add_turn_data(me.side, me.card, 1);
-                }),
-                on_event: Some(|c, me, e| {
-                    if let Event::Played { side, eid, .. } = e
-                        && *side == me.side
-                        && *eid == me.eid
-                    {
-                        c.arm_spell_discount(me.side, 2, sdn(me.card, 1));
-                        c.add_turn_data(me.side, me.card, 1);
+                    if let Some(m) = c.minion_mut(me.eid) {
+                        m.counter = me.own(1);
                     }
                 }),
-                listens: ev::PLAYED,
-                shown: Some(|c, sh| {
-                    let base = sdn(sh.card, 1);
-                    let armed = c.turn_data(sh.side, sh.card) > 0;
-                    let uses = c
-                        .player_ref(sh.side)
-                        .map_or(base, |p| p.stats.spell_discount_uses);
-                    // Fresh card (not armed yet this turn) shows its printed countdown.
-                    vec![2, if armed { uses } else { base }]
-                }),
+                shown: Some(|_, sh| vec![sh.num(0), sh.minion.map_or(sh.own(1), |m| m.counter).max(0)]),
                 ..E
             },
         ),
@@ -387,16 +344,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if let Event::Refreshed { side, auto } = e
                         && *side == me.side
                         && !*auto
-                        && c.tick_counter(me.side, me.card, 3)
+                        && c.count_on(me.eid, me.own(0))
                     {
-                        for _ in 0..me.g() {
-                            give_random_spellcraft(c, me.side);
-                        }
+                        give_random_spellcraft(c, me.side, me.g());
                     }
                 }),
-                shown: Some(|c, sh| {
-                    let goal = sdn(sh.card, 1);
-                    vec![goal, (goal - c.card_data(sh.side, sh.card)).max(0)]
+                shown: Some(|_, sh| {
+                    let goal = sh.own(0);
+                    vec![goal, (goal - sh.counter()).max(0)]
                 }),
                 listens: ev::REFRESHED,
                 ..E
@@ -410,16 +365,16 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if let Event::SpellCast { side, card, .. } = e
                         && *side == me.side
                         && db().get(*card).spellcraft_spell
-                        && c.tick_counter(me.side, me.card, 2)
+                        && c.count_on(me.eid, me.own(0))
                     {
                         for _ in 0..me.g() {
                             give_random_tavern_spell(c, me.side);
                         }
                     }
                 }),
-                shown: Some(|c, sh| {
-                    let goal = sdn(sh.card, 1);
-                    vec![goal, (goal - c.card_data(sh.side, sh.card)).max(0)]
+                shown: Some(|_, sh| {
+                    let goal = sh.own(0);
+                    vec![goal, (goal - sh.counter()).max(0)]
                 }),
                 listens: ev::SPELL_CAST,
                 ..E
@@ -452,22 +407,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         && *side == me.side
                         && played.races.is_none()
                     {
-                        let (a, h) = (sdn(me.card, 1), sdn(me.card, 2));
-                        let races: Vec<Races> = c
-                            .friendly(me.side)
-                            .into_iter()
-                            .filter_map(|x| c.minion(x).map(|m| m.races))
-                            .flat_map(|r| r.iter())
-                            .collect();
-                        let mut seen = Races::NONE;
-                        for race in races {
-                            if seen.intersects(race) {
-                                continue;
-                            }
-                            seen = seen.union(race);
-                            if let Some(t) = c.random_friendly(me.side, |m| m.is(race)) {
-                                c.buff(t, a, h);
-                            }
+                        let (a, h) = (me.own(0), me.own(1));
+                        for (t, _) in one_minion_per_type(c, me.side, |_| true) {
+                            c.buff(t, a, h);
                         }
                     }
                 }),
@@ -482,14 +424,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_event: Some(|c, me, e| {
                     if let Event::Played { side, played, .. } = e
                         && *side == me.side
+                        && !played.races.is_none()
                     {
-                        let (a, h) = (sdn(me.card, 1), sdn(me.card, 2));
-                        for race in played.races.iter() {
-                            for _ in 0..me.g() {
-                                c.bump_player_stat(me.side, |st| {
-                                    st.tavern_race.push((race.0, a, h));
-                                });
+                        let (a, h, r) = (me.own(0), me.own(1), played.races);
+                        for _ in 0..me.g() {
+                            if let Some(p) = c.player(me.side) {
+                                p.stats.tavern_race.push((r.0, a, h));
                             }
+                            c.buff_tavern(me.side, a, h, r);
                         }
                     }
                 }),
@@ -518,7 +460,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // Your Battlecries and Deathrattles trigger twice. (Rally double is BLOCKED: no API.)
+        // Your Battlecries and Deathrattles trigger twice.
         (
             "BG34_Giant_376",
             Script {
@@ -557,11 +499,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG34_Giant_592",
             Script {
                 deathrattle: Some(|c, me| {
-                    for _ in 0..me.g() {
-                        if let Some(t) = c.random_friendly(me.side, |m| m.eid != me.eid) {
-                            c.give_kw(t, Kw::WINDFURY);
-                            c.give_kw(t, Kw::DIVINE_SHIELD);
-                            c.give_kw(t, Kw::TAUNT);
+                    let mut f = c.friendly_where(me.side, |m| m.eid != me.eid);
+                    c.g.rng.shuffle(&mut f);
+                    for t in f.into_iter().take(me.g() as usize) {
+                        for k in [Kw::WINDFURY, Kw::DIVINE_SHIELD, Kw::TAUNT] {
+                            c.give_kw(t, k);
                         }
                     }
                 }),
@@ -573,7 +515,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG34_Giant_681",
             Script {
                 end_of_turn: Some(|c, me| {
-                    let n = sdn(me.card, 1).max(0) as usize;
+                    let n = me.own(0).max(0) as usize;
                     let mut stats: Vec<(i32, i32)> = c
                         .tavern_minions(me.side)
                         .into_iter()
@@ -598,7 +540,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if let Event::SpellCast { side, .. } = e
                         && *side == me.side
                     {
-                        let (a, h) = (sdn(me.card, 1), sdn(me.card, 2));
+                        let (a, h) = (me.own(0), me.own(1));
                         buff_race(c, me.side, Races::BEAST, a, h);
                     }
                 }),
@@ -639,7 +581,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         && *side == me.side
                         && played.races.intersects(Races::NAGA)
                     {
-                        let (a, h) = (sdn(me.card, 1), sdn(me.card, 2));
+                        let (a, h) = (me.own(0), me.own(1));
                         buff_race(c, me.side, Races::NAGA, a, h);
                     }
                 }),
@@ -652,14 +594,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG34_PreMadeChamp_090",
             Script {
                 end_of_turn: Some(|c, me| {
-                    let (a, h) = (sdn(me.card, 1), sdn(me.card, 2));
+                    let (a, h) = (me.own(0), me.own(1));
                     for _ in 0..3 * me.g() {
                         let beasts = c.friendly_where(me.side, |m| m.is(Races::BEAST));
                         for t in &beasts {
                             c.buff(*t, a, h);
                         }
                         for t in beasts {
-                            c.damage(me.eid, t, 1);
+                            c.damage(me.eid, t, me.num(2));
                         }
                     }
                 }),
@@ -670,12 +612,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_Treasure_950",
             sp(|c, me, _| {
-                while c.player_ref(me.side).is_some_and(|p| p.hand.len() < 10) {
-                    let Some(s) = random_card(c, |d| d.spellcraft_spell) else { break };
-                    if c.give_card(me.side, s).is_none() {
-                        break;
-                    }
-                }
+                let space = c.player_ref(me.side).map_or(0, |p| c.g.cfg.hand_size.saturating_sub(p.hand.len()));
+                give_random_spellcraft(c, me.side, space as i32);
             }),
         ),
         // Venomous. Immune while attacking.
@@ -701,33 +639,30 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // After you cast a Spellcraft spell from hand on a minion, also cast a permanent copy on
-        // this. (Twice per turn.) Event has no "from hand" bit; approximate by skipping self-casts
-        // (the copy's target is self) and limiting via turn_data.
+        // After you cast a Spellcraft spell from hand on a minion, also cast a permanent copy (golden
+        // 2) on this. (Twice per turn: the counter holds what is left; a card cast an extra time
+        // counts once.)
         (
             "BG34_Giant_678",
             Script {
+                on_create: Some(|m| m.counter = 2),
+                start_of_turn: Some(|c, me| {
+                    if let Some(m) = c.minion_mut(me.eid) {
+                        m.counter = 2;
+                    }
+                }),
                 on_event: Some(|c, me, e| {
-                    if let Event::SpellCast {
-                        side,
-                        card,
-                        target,
-                        data,
-                        opt,
-                        ..
-                    } = e
+                    if let Event::SpellCast { side, card, target, data, opt, .. } = e
                         && *side == me.side
                         && db().get(*card).spellcraft_spell
                         && *target != 0
-                        && *target != me.eid
-                        && c.on_board(me.eid)
-                        && c.turn_data(me.side, me.card) < 2
+                        && c.use_physical_spell_allowance(me.eid)
                     {
-                        let (card, data, opt) = (*card, *data, *opt);
-                        c.add_turn_data(me.side, me.card, 1);
+                        let prev = std::mem::replace(&mut c.sc_forever, true);
                         for _ in 0..me.g() {
-                            c.you_cast(me.side, card, data, me.eid, opt);
+                            c.you_cast(me.side, *card, *data, me.eid, *opt);
                         }
+                        c.sc_forever = prev;
                     }
                 }),
                 listens: ev::SPELL_CAST,
@@ -752,8 +687,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let sources = c.friendly_where(me.side, |m| {
                         m.eid != me.eid && db().normal_of(m.card) != stoneshell
                     });
-                    for src in sources {
-                        c.copy_rally_from(me.eid, src);
+                    for _ in 0..me.g() {
+                        for &src in &sources {
+                            c.copy_rally_from(me.eid, src);
+                        }
                     }
                 }),
                 ..E

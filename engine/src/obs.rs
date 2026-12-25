@@ -155,13 +155,14 @@ fn pending_kind(top: Option<&Pending>) -> usize {
 /// A hand card's five flags for `push_item`: temporary, Choose-One-combined, dies if played this
 /// turn (Tomb Turning's Undead, engine `Minion::doomed_turn`, client enchantment BG34_888e — a
 /// hand card is never frozen, the slot says it dies instead), kept (Tavern only: false here),
-/// marked (hand: linked group).
-fn hand_flags(g: &Game, h: &crate::state::HandCard) -> [bool; 5] {
+/// marked (hand: playing it discards cards it is linked to that are still there).
+fn hand_flags(g: &Game, p: PlayerId, h: &crate::state::HandCard) -> [bool; 5] {
     let doomed = h
         .item
         .as_minion()
         .is_some_and(|m| m.doomed_turn != 0 && m.doomed_turn == g.turn);
-    [h.temporary, h.combined, doomed, false, h.group != 0]
+    let linked = |x: &crate::state::HandCard| x.hid != h.hid && (x.hid == h.link || h.group != 0 && x.group == h.group);
+    [h.temporary, h.combined, doomed, false, g.players[p].hand.iter().any(linked)]
 }
 
 pub struct Observation {
@@ -189,7 +190,11 @@ pub fn observe_view(g: &Game, p: PlayerId, all: bool) -> Observation {
         pl.alive as u8 as f32,
         pl.health as f32 / 40.0,
         pl.armor as f32 / 20.0,
-        pl.gold as f32 / 10.0,
+        match pl.pending.iter().find(|_| pl.turn_due) {
+            Some(Pending::Timewarp { chronum, .. }) => *chronum, // all the client shows of money there
+            _ => pl.gold,
+        } as f32
+            / 10.0,
         pl.max_gold_bonus as f32 / 5.0,
         pl.gold_next_turn as f32 / 5.0,
         pl.tier as f32 / 6.0,
@@ -279,7 +284,7 @@ pub fn observe_view(g: &Game, p: PlayerId, all: bool) -> Observation {
             h.map(|h| &h.item),
             0,
             h.map(|h| h.locked).unwrap_or(0),
-            h.map(|h| hand_flags(g, h)).unwrap_or_default(),
+            h.map(|h| hand_flags(g, p, h)).unwrap_or_default(),
         );
         c.push(h.map(|h| card_index(h.item.card())).unwrap_or(0));
     }
@@ -287,7 +292,7 @@ pub fn observe_view(g: &Game, p: PlayerId, all: bool) -> Observation {
     let silas = crate::cardid!("TB_BaconShop_HP_101");
     let tickets: &[i32] = pl.power_of(silas).map_or(&[], |h| &h.values);
     for i in 0..N_SHOP {
-        let s = pl.shop.get(i);
+        let s = pl.tavern().get(i);
         // The price this card would cost now (per-card overrides and discounts included).
         let cost = g.slot_price(p, i).map_or(0, |x| x.0);
         let flags = s.map_or([false; 5], |s| {

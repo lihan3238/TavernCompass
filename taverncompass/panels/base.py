@@ -24,7 +24,6 @@ class Panel:
     rows: list = field(default_factory=list)  # list of rows; a row is a list of Cells
     footer: list = field(default_factory=list)  # small notes (Cells)
     tabs: list = field(default_factory=list)  # clickable Cells above the table
-    tabs_per_row: int = 8
     compact: bool = False  # a smaller font: for the windows in the narrow strips beside the play area
 
     def to_dict(self):
@@ -55,20 +54,6 @@ def fmt_pct(v):
     return "—" if v is None else f"{v * 100:.0f}%"
 
 
-def fmt_delta(d) -> str:
-    return "" if d is None else f"{d:+.0f}"
-
-
-SPARK = "▁▂▃▄▅▆▇█"
-
-
-def sparkline(values) -> str:
-    if len(values) < 2:
-        return ""
-    lo, hi = min(values), max(values)
-    return "".join(SPARK[0 if hi == lo else round((v - lo) / (hi - lo) * (len(SPARK) - 1))] for v in values)
-
-
 TIER_MARK = "①②③④⑤⑥⑦"
 
 
@@ -94,41 +79,6 @@ def card_rows(label: str, names, style: str = "", lit=(), lit_style: str = "hot"
 
 def watched(title: str, game: BgGame) -> str:
     return f"观战 {title}" if game.spectated else title
-
-
-def races_text(game: BgGame) -> str:
-    """Confirmed tribes first; inferred ones get a question mark until a card confirms them."""
-    known = game.confirmed_races | game.declared_races
-    conf = sorted(known, key=lambda r: RACE_ZH.get(r, r))
-    rest = [r for r in game.lobby_races if r not in known]
-    return " ".join([RACE_ZH.get(r, r) for r in conf] + [RACE_ZH.get(r, r) + "?" for r in rest])
-
-
-def race_tabs(game: BgGame, choosing: bool = False) -> list[Cell]:
-    """Every tribe a lobby can have, to click in the five the hero choice screen shows: gold
-    for known ones (confirmed by a card, or clicked), plain with "?" for guessed ones. Always at
-    the hero choice; in the game (which shows the five itself) only to complete or correct them:
-    on turn 1 after a click (to compare with the game's list), and while some are unknown or a
-    click is ruled out by a card, to turn 3. A ruled-out click is red. None once all five are
-    confirmed (by cards, or read from the game's memory)."""
-    known = game.confirmed_races | game.declared_races
-    wrong = game.wrong_clicks
-    if game.finished or len(game.confirmed_races) >= 5 or not (choosing or (game.turn <= 1 and game.declared_races)
-                             or (game.turn <= 3 and (len(known) < 5 or wrong))):
-        return []
-    lobby = set(game.lobby_races)
-    tabs = []
-    for r in cards.lobby_tribes():
-        name = RACE_ZH.get(r, r)
-        if r in game.confirmed_races:
-            tabs.append(Cell(name, "gold"))  # a card proved it: not to be clicked away
-        elif r in wrong:
-            tabs.append(Cell(name, "bad", f"race:{r}"))  # click it away
-        elif r in game.declared_races:
-            tabs.append(Cell(name, "gold", f"race:{r}"))
-        else:
-            tabs.append(Cell(name + ("?" if r in lobby else ""), "" if r in lobby else "dim", f"race:{r}"))
-    return tabs
 
 
 def board_summary(board, tribes_shown: int = 3) -> str:

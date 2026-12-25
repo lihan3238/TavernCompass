@@ -188,14 +188,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG30_MagicItem_410",
             Script {
-                avenge: Some((3, 3, |c, me| gem_bonus(c, me.side, 0, 1))),
+                avenge: Some(|c, me| gem_bonus(c, me.side, 0, me.num(1))),
                 ..E
             },
         ),
         (
             "BG30_MagicItem_410t2",
             Script {
-                avenge: Some((4, 4, |c, me| gem_bonus(c, me.side, 1, 1))),
+                avenge: Some(|c, me| gem_bonus(c, me.side, me.num(1), me.num(2))),
                 ..E
             },
         ),
@@ -213,7 +213,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         }
                     }
                 }),
-                deathrattle: Some(|c, me| give_n(c, me.side, BLOOD_GEM, 2)),
+                deathrattle: Some(|c, me| give_n(c, me.side, BLOOD_GEM, me.num(0) as usize)),
                 ..E
             },
         ),
@@ -271,25 +271,26 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // Jar o' Gems: after every 2 friendly attacks in a combat, a Blood Gem on each Quilboar.
+        // Jar o' Gems: after a friendly Quilboar attacks, a Blood Gem on each Quilboar.
         (
             "BG30_MagicItem_546",
             Script {
                 on_event: Some(|c, me, e| {
-                    let Event::Attacks { side, attacker, .. } = e else {
+                    let Event::AttackDone { side, attacker, .. } = e else {
                         return;
                     };
-                    if !c.combat
-                        || *side != me.side
-                        || !c.minion(*attacker).is_some_and(|m| m.is(Races::QUILBOAR))
-                    {
+                    let races = c
+                        .minion(*attacker)
+                        .map(|m| m.races)
+                        .or(c.dead_record(me.side, *attacker).map(|d| d.races));
+                    if !c.combat || *side != me.side || !races.is_some_and(|r| r.intersects(Races::QUILBOAR)) {
                         return;
                     }
                     for q in c.friendly_where(me.side, |m| m.is(Races::QUILBOAR)) {
                         c.play_gem(me.side, q);
                     }
                 }),
-                listens: ev::ATTACKS,
+                listens: ev::ATTACK_DONE,
                 ..E
             },
         ),
@@ -298,7 +299,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG30_MagicItem_988",
             Script {
                 on_attach: Some(|c, me| {
-                    give_n(c, me.side, BLOOD_GEM, 3);
+                    give_n(c, me.side, BLOOD_GEM, me.num(0) as usize);
                     // The held bonus is computed by gem_stats, not permanent growth.
                 }),
                 ..E
@@ -308,7 +309,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG30_MagicItem_988t",
             Script {
                 on_attach: Some(|c, me| {
-                    give_n(c, me.side, BLOOD_GEM, 5);
+                    give_n(c, me.side, BLOOD_GEM, me.num(0) as usize);
                     // The held bonus is computed by gem_stats, not permanent growth.
                 }),
                 ..E
@@ -321,7 +322,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 end_of_turn: Some(|c, me| {
                     for (e, _) in one_minion_per_type(c, me.side, |_| true) {
-                        gems_on(c, me.side, e, 7);
+                        gems_on(c, me.side, e, me.num(0));
                     }
                 }),
                 ..E
@@ -332,22 +333,22 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG32_MagicItem_808",
             Script {
-                on_event: Some(|c, me, e| earrings(c, me, e, 4, 1)),
+                on_event: Some(|c, me, e| earrings(c, me, e, me.num(0), 1)),
                 listens: ev::SPELL_CAST,
                 // "After you cast 4 spells, this plays a Blood Gem on all your minions.
                 // (4 left!)"
-                shown: Some(|c, sh| shown_left(c, sh, 4)),
+                shown: Some(|c, sh| shown_left(c, sh, sh.num(0))),
                 ..E
             },
         ),
         (
             "BG32_MagicItem_808t",
             Script {
-                on_event: Some(|c, me, e| earrings(c, me, e, 5, 2)),
+                on_event: Some(|c, me, e| earrings(c, me, e, me.num(0), 2)),
                 listens: ev::SPELL_CAST,
                 // "After you cast 5 spells, this plays two Blood Gems on all your minions.
                 // (5 left!)"
-                shown: Some(|c, sh| shown_left(c, sh, 5)),
+                shown: Some(|c, sh| shown_left(c, sh, sh.num(0))),
                 ..E
             },
         ),
@@ -385,7 +386,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG35_MagicItem_733t",
             Script {
-                spell: Some(|c, me, t| jailer(c, me.side, t, 2)),
+                spell: Some(|c, me, t| jailer(c, me.side, t, me.num(0) as usize)),
                 spell_target: TargetSpec::FriendlyRace(Races::UNDEAD),
                 ..E
             },
@@ -480,7 +481,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 // "After you discard your first minion each turn, get a copy of it with double
                 // stats. (1 left!)"
-                shown: Some(|c, sh| vec![(1 - c.turn_data(sh.side, sh.card)).max(0)]),
+                shown: Some(|c, sh| vec![(sh.num(0) - c.turn_data(sh.side, sh.card)).max(0)]),
                 ..E
             },
         ),

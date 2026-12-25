@@ -12,21 +12,18 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use hsbg_engine::cards::{CardId, CardKind, db};
+use hsbg_engine::content::{base_power, once_per_game};
 use hsbg_engine::engine::{Phase, Place};
+use hsbg_engine::event::Event;
 use hsbg_engine::rng::Rng;
-use hsbg_engine::script::{flag, script};
-use hsbg_engine::state::{DeityState, HandCard, Item, Minion, Pending, Scouted, ShopSlot};
+use hsbg_engine::script::{Me, Shown, flag, is_stat_spell, script};
+use hsbg_engine::state::{Cast, Continuation, DeityState, HandCard, Item, Minion, Pending, Rest, Scouted, ShopSlot, Waiting};
 use hsbg_engine::types::Races;
 use hsbg_engine::{Game, RulesConfig};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::side::{MinionIn, SideIn, build_minion, find_whole, recheck, set_side};
-
-/// The rules of the live game (37.2: the Timewarped Tavern on, no trinkets, no Dark Gifts), as the
-/// network is trained under them (ai/tcai/lobbies.py LIVE_RULES).
-pub const LIVE_RULES: &str =
-    r#"{"timewarp_enabled": true, "lesser_trinket_turn": 0, "greater_trinket_turn": 999, "dark_gift_unlock_turn": 999}"#;
+use crate::side::{FLIGHT, MinionIn, SideIn, build_minion, find_whole, recheck, set_side, shows_uses};
 
 #[derive(Deserialize)]
 pub struct OppIn {
@@ -55,8 +52,9 @@ fn one() -> u8 {
     1
 }
 
-/// An open choice: "discover" (a Discover, a Triple Reward, a Hero Power's pick) or "timewarp" (the
-/// Timewarped Tavern: options with their Chronum costs).
+/// An open choice: "discover" (a Discover, a Triple Reward, a Hero Power's pick), "timewarp" (the
+/// Timewarped Tavern: options with their Chronum costs), "trinket" (with what each costs) or "quest" (with
+/// the Reward of each).
 #[derive(Deserialize)]
 pub struct ChoiceIn {
     pub kind: String,
@@ -65,6 +63,33 @@ pub struct ChoiceIn {
     pub options: Vec<Value>,
     #[serde(default)]
     pub costs: Vec<i32>,
+    #[serde(default)]
+    pub rewards: Vec<String>,
+    /// The player's action that opened it (game.py `_opened_by`): the rest of it waits for the pick.
+    #[serde(default)]
+    pub by: Option<By>,
+    /// How many the same card had asked before it ("Discover two Tier 7 minions": 1 at the second).
+    #[serde(default)]
+    pub nth: usize,
+}
+
+#[derive(Deserialize)]
+pub struct By {
+    /// "play", "buy", "sell", "activate", "power", "refresh" or "upgrade".
+    pub k: String,
+    pub card: String,
+    /// Where the minion is on the board.
+    #[serde(default)]
+    pub i: Option<usize>,
+    #[serde(default)]
+    pub target: Option<At>,
+}
+
+/// A place: "board" or "shop", from the left.
+#[derive(Deserialize)]
+pub struct At {
+    pub z: String,
+    pub i: usize,
 }
 
 #[derive(Deserialize)]
@@ -79,7 +104,9 @@ pub struct Snapshot {
     /// Our side as a combat takes it (sim.side_input), without the hand.
     pub me: SideIn,
     /// Hand and Tavern, left to right: a minion as `MinionIn`, a spell {"card", "spell": true,
-    /// "data"}; Tavern cards also "frozen" and "cost" (the price shown).
+    /// "data"}; Tavern cards also "frozen" and "cost" (the price shown), hand cards "locked" (1: not
+    /// playable this turn) and "linked" (the same number: playing one, or the "plays" it says, discards the
+    /// rest); Tavern cards "kept" (by a Freeze, from the turn before).
     #[serde(default)]
     pub hand: Vec<Value>,
     #[serde(default)]
@@ -90,9 +117,6 @@ pub struct Snapshot {
     pub upgrade: Option<i32>,
     #[serde(default)]
     pub free_refreshes: i32,
-    /// Fodders the next Refresh brings.
-    #[serde(default)]
-    pub fodder: u8,
     #[serde(default)]
     pub gold_next: i32,
     /// The Gold refill cap, when something raised it.
@@ -103,9 +127,12 @@ pub struct Snapshot {
     pub power_uses: BTreeMap<String, u32>,
     #[serde(default)]
     pub power_cost: BTreeMap<String, i32>,
-    /// Hero Power uses this game (all powers together).
+    /// The uses this game of each of `me.powers`.
     #[serde(default)]
-    pub power_games: u32,
+    pub power_games: Vec<u32>,
+    /// The places in `me.powers` of those that work once per game and have; None: the trace has no such list.
+    #[serde(default)]
+    pub power_off: Option<Vec<usize>>,
     /// Chronum left in an open Timewarped Tavern (none is saved between visits).
     #[serde(default)]
     pub chronum: i32,
@@ -119,6 +146,9 @@ pub struct Snapshot {
     /// The last combat: "W", "L", "T" or "".
     #[serde(default)]
     pub result: String,
+    /// The last Tavern spell cast.
+    #[serde(default)]
+    pub last_spell: Option<String>,
     #[serde(default)]
     pub choice: Option<ChoiceIn>,
 }
@@ -139,18 +169,48 @@ pub struct Built {
 
 /// The enchantment of a card locked in hand; its data is the turns left.
 const LOCK: &str = "TB_BaconShop_HP_068e3";
+const SILAS: &str = "TB_BaconShop_HP_101";
 
 /// A hand or Tavern card. None: the engine does not have it.
 fn item_of(g: &mut Game, p: usize, v: &Value, place: Place, unknown: &mut Vec<String>, unmatched: &mut Vec<String>) -> Option<Item> {
     let card = v["card"].as_str().unwrap_or("");
+    if let Some(c) = no_card(card) {
+        return Some(Item::spell(c));
+    }
     if v["spell"].as_bool().unwrap_or(false) {
         let c = find_whole(card, unknown)?;
         return matches!(db().get(c).kind, CardKind::Spell | CardKind::TavernSpell)
-            .then(|| Item::Spell { card: c, data: v["data"].as_i64().unwrap_or(0) as i32 });
+            .then(|| {
+                // The number a Blood Gem shows is its Attack; the engine's says which keyword one carries.
+                let shows = v["data"].as_i64().unwrap_or(0) as i32;
+                Item::Spell { card: c, data: if db().get(c).id == "BG20_GEM" { 0 } else { shows } }
+            });
     }
     let m: MinionIn = serde_json::from_value(v.clone()).ok()?;
     build_minion(g, p, &m, place, unknown, unmatched).map(Item::Minion)
 }
+
+/// What can be chosen but never held: a hero (Friendly Wager, in any skin), a Hero Power, a flightpath, an Element.
+fn no_card(id: &str) -> Option<CardId> {
+    let c = db().find(id.split("_SKIN_").next()?)?;
+    match db().get(c).kind {
+        CardKind::HeroPower if id.starts_with("BG22_HERO_001p_t") => db().find(&format!("{id}_s")),
+        CardKind::Hero | CardKind::HeroPower => Some(c),
+        _ => None,
+    }
+}
+
+/// Where the Hero Power chosen now goes: in the place of the one that offers it (Power of the Storm does so as
+/// the spell "BG20_HERO_202pt"), Genn's first and Reinvigorating Light's beside the one there is, a spell's in
+/// the first.
+fn power_slot(powers: &[String], source: &str) -> u8 {
+    let at = powers.iter().position(|p| source.starts_with(p.as_str()));
+    let second = source == "BG36_MagicItem_411" || source == GENN && powers.len() == 1;
+    if second { 1 } else { at.unwrap_or(0) as u8 }
+}
+const GENN: &str = "BG35_HERO_001p";
+/// "Guess which one your next opponent had last combat for a Tavern Coin."
+const DETECTIVE: &str = "BG23_HERO_303p2";
 
 fn hand_card(hid: u32, item: Item) -> HandCard {
     HandCard { hid, item, locked: 0, link: 0, group: 0, group_left: 0, temporary: false, src: 0, combined: false, held: false, held_gold: 0 }
@@ -181,19 +241,38 @@ fn stand_ins(g: &mut Game, seed: u64) {
         crate::plan::pair_now(g, &mut rng);
     }
     if let Some(i) = g.players[0].powers.iter().position(|h| db().get(h.card).id == "BG23_HERO_306p") {
-        let mut fought: Vec<CardId> = g.players[0].board.iter().map(|m| db().normal_of(m.card)).collect();
+        // Both sides' minions count (Reclaimed Souls offered the opponent's in 3 logged games).
+        let last = g.players[0].scouted.iter().filter(|x| x.turn + 1 == g.turn).flat_map(|x| x.board.iter());
+        let mut fought: Vec<CardId> = g.players[0].board.iter().chain(last).map(|m| db().normal_of(m.card)).collect();
         fought.sort_unstable_by_key(|c| c.0);
         fought.dedup();
         g.players[0].powers[i].memory = fought;
     }
 }
 
+/// A spell in hand that prints more than the engine knows of gives that much extra (Squirky's Activate).
+fn printed_extra(g: &mut Game) {
+    for i in 0..g.players[0].hand.len() {
+        let h = &g.players[0].hand[i];
+        let (hid, Item::Spell { card, data }) = (h.hid, &h.item) else { continue };
+        let (card, data) = (*card, *data);
+        let Some(f) = script(card).and_then(|s| s.shown).filter(|_| data > 0 && is_stat_spell(card)) else { continue };
+        g.with_recruit(0, |c| {
+            let known = f(c, &Shown { side: 0, card, golden: false, minion: None, data: 0 }).first().copied().unwrap_or(0);
+            if known > 0 && data > known {
+                c.boost_hand_spell(0, hid, data - known, data - known);
+            }
+        });
+    }
+}
+
 pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
     let (mut unknown, mut unmatched) = (vec![], vec![]);
-    let mut cfg = RulesConfig::from_json(LIVE_RULES)?;
+    let mut cfg = RulesConfig::live();
     cfg.lobby_types = s.tribes.iter().filter(|t| Races::NAMES.contains(&t.as_str())).cloned().collect();
     let mut g = Game::new(seed, cfg);
     g.phase = Phase::Recruit;
+    g.ending_turn = true; // until the whole state is there: nothing triples, and the Tavern makes up for nothing
     g.turn = s.turn.max(1);
     if let Some(d) = s.deity.as_deref().and_then(|d| db().find(d)) {
         g.deity = Some(d);
@@ -204,13 +283,23 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
 
     // Us.
     set_side(&mut g, 0, &s.me, &mut unknown, &mut unmatched);
+    g.players[0].pending.clear(); // a power put there offers what the state itself says
     // The hero's own power in the first slot (the snapshot lists them by id).
+    // Its uses this game: from its text, else spent or not for one that works once per game, else all uses there were.
     let own = g.players[0].hero.and_then(|h| db().get(h).hero_power);
-    if let Some(i) = g.players[0].powers.iter().position(|h| Some(h.card) == own) {
-        g.players[0].powers.swap(0, i);
+    let first = g.players[0].powers.iter().position(|h| Some(base_power(h.card)) == own).unwrap_or(0);
+    for i in 0..g.players[0].powers.len() {
+        let card = g.players[0].powers[i].card;
+        let read = s.me.power_data.contains_key(&db().get(card).id) && shows_uses(&mut g, 0, card);
+        let uses = match &s.power_off {
+            _ if read => continue,
+            Some(off) if once_per_game(card) => off.contains(&i) as u32,
+            _ => s.power_games.get(i).copied().unwrap_or(0),
+        };
+        g.players[0].powers[i].uses_game = uses;
     }
-    if let Some(h) = g.players[0].powers.first_mut() {
-        h.uses_game = s.power_games;
+    if first > 0 {
+        g.players[0].powers.swap(0, first);
     }
     let board_ix: Vec<usize> = (0..s.me.minions.len()).filter(|&i| db().find(&s.me.minions[i].card).is_some()).take(7).collect();
     let (mut hand_ix, mut shop_ix) = (vec![], vec![]);
@@ -219,6 +308,11 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
     g.players[0].board = board;
     for (i, v) in s.hand.iter().enumerate() {
         if let Some(mut item) = item_of(&mut g, 0, v, Place::Hand, &mut unknown, &mut unmatched) {
+            // A card bought at the Timewarp comes to a full hand as the eleventh; the engine has it wait.
+            if g.players[0].hand.len() >= g.cfg.hand_size {
+                g.players[0].hand_queue.push(item);
+                continue;
+            }
             hand_ix.push(i);
             let hid = match &mut item {
                 Item::Minion(m) => {
@@ -233,9 +327,18 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
             let never = script(h.item.card()).is_some_and(|s| s.has_flag(flag::UNPLAYABLE));
             let lock = v["ench"].as_array().and_then(|e| e.iter().position(|x| x == LOCK)).map(|i| v["ench_data"][i].as_u64().unwrap_or(1).clamp(1, 9) as u8);
             h.locked = lock.unwrap_or(u8::from(!never && v["locked"].as_u64().unwrap_or(0) > 0));
+            h.group = v["linked"].as_u64().unwrap_or(0) as u32;
+            h.group_left = if h.group == 0 { 0 } else { v["plays"].as_u64().unwrap_or(1) as u8 };
+            // Spellcraft spells are gone by the next turn.
+            h.temporary = db().get(h.item.card()).spellcraft_spell;
+            // Tomb Turning's Undead dies if played this turn.
+            if v["ench"].as_array().is_some_and(|e| e.iter().any(|x| x == DOOMED)) && let Item::Minion(m) = &mut h.item {
+                m.doomed_turn = g.turn;
+            }
             g.players[0].hand.push(h);
         }
     }
+    printed_extra(&mut g);
     // What only others hold hides no advice; a Tavern card without its effect is left out of it.
     let mut others = vec![];
     for (i, v) in s.shop.iter().enumerate().take(g.cfg.shop_max_cards) {
@@ -252,6 +355,10 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
             };
             let mut slot = ShopSlot::new(sid, item);
             slot.frozen = v["frozen"].as_bool().unwrap_or(false);
+            slot.kept = v["kept"].as_bool().unwrap_or(false);
+            if let Some(h) = g.players[0].power_of_mut(db().id(SILAS)).filter(|_| v["ticket"].is_number()) {
+                h.values.push(sid as i32);
+            }
             g.players[0].shop.push(slot);
             // The price the game shows, where the engine's differs (discounts it does not know of).
             // Its own discounts apply on top of an override: offset them.
@@ -274,10 +381,10 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
         let pl = &mut g.players[0];
         pl.gold = s.gold.max(0);
         pl.free_refreshes = s.free_refreshes.max(0);
-        pl.fodder_queue = if s.fodder > 0 { vec![s.fodder] } else { Vec::new() };
         pl.gold_next_turn = s.gold_next.max(0);
         pl.max_gold_bonus = (s.max_gold - refill_cap).max(0);
         (pl.stats.won_last, pl.stats.lost_last, pl.stats.tied_last) = (s.result == "W", s.result == "L", s.result == "T");
+        pl.stats.last_spell_cast = s.last_spell.as_deref().and_then(|c| db().find(c));
     }
     // The Tavern Elementals' bonus is in their logged stats too.
     g.adopt_bonuses(0);
@@ -288,7 +395,8 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
     }
     for slot in 0..g.players[0].powers.len() {
         let id = db().get(g.players[0].powers[slot].card).id.clone();
-        g.players[0].powers[slot].uses_turn = s.power_uses.get(&id).copied().unwrap_or(0);
+        let h = &mut g.players[0].powers[slot];
+        h.uses_turn = h.uses_turn.max(s.power_uses.get(&id).copied().unwrap_or(0));
         if let (Some(&cost), Some(now)) = (s.power_cost.get(&id), g.hero_power_price(0, slot)) {
             g.players[0].powers[slot].cost_mod += cost - now;
         }
@@ -346,7 +454,22 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
 
     stand_ins(&mut g, seed);
 
-    if let Some(c) = &s.choice {
+    let named = |id: &str| db().find(id).ok_or_else(|| format!("choice option {id} unknown"));
+    let offered = |c: &ChoiceIn| c.options.iter().map(|v| named(v["card"].as_str().unwrap_or(""))).collect::<Result<Vec<_>, _>>();
+    if let Some(c) = s.choice.as_ref().filter(|c| c.kind == "trinket") {
+        let options = offered(c)?;
+        // The game shows the price; the engine lowers it for the ones that suit the warband.
+        let lower = options.iter().zip(&c.costs).filter(|(t, cost)| **cost < db().get(**t).cost).map(|(t, _)| *t);
+        g.players[0].trinket_pivots = lower.collect();
+        g.players[0].pending.push(Pending::Trinket { options, free: false, replace: None });
+        if c.by.is_none() {
+            turn_start(&mut g, None);
+        }
+    } else if let Some(c) = s.choice.as_ref().filter(|c| c.kind == "quest") {
+        let rewards = c.rewards.iter().map(|r| named(r)).collect::<Result<Vec<_>, _>>()?;
+        let options: Vec<_> = offered(c)?.into_iter().zip(rewards).collect();
+        g.players[0].pending.push(Pending::Quest { types: vec![(0, 0); options.len()], options });
+    } else if let Some(c) = &s.choice {
         let mut items = vec![];
         for v in &c.options {
             items.push(item_of(&mut g, 0, v, Place::Hand, &mut unknown, &mut unmatched).ok_or_else(|| format!("choice option {} unknown", v["card"]))?);
@@ -357,12 +480,284 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
                 chronum: s.chronum.max(0),
                 major: s.turn >= g.cfg.timewarp_turns[1],
             },
+            _ if c.source != FLIGHT.0 && items.iter().all(|i| db().get(i.card()).kind == CardKind::HeroPower) => {
+                Pending::HeroPowerChoice { options: items.iter().map(|i| i.card()).collect(), slot: power_slot(&s.me.powers, &c.source) }
+            }
             _ => Pending::Discover {
                 source: db().find(&c.source).or_else(|| items.first().map(|i| i.card())).ok_or("empty choice")?,
                 options: items,
             },
         };
+        // The Timewarp's visit comes before the turn's Gold, Tavern and "at the start of your turn".
+        g.players[0].turn_due = matches!(pending, Pending::Timewarp { .. });
+        let source = if let Pending::Discover { source, .. } = &pending { Some(*source) } else { db().find(&c.source) };
+        if let Some(source) = source.filter(|_| !matches!(pending, Pending::Timewarp { .. })) {
+            let tier = items_tier(&pending);
+            if c.source == DETECTIVE {
+                // The one that fought us is right; when we saw neither, or both, the engine draws.
+                let theirs = g.players[0].next_opponent.map_or(vec![], |o| g.fought_board(o).iter().map(|m| m.card).collect());
+                let seen: Vec<CardId> = match &pending {
+                    Pending::Discover { options, .. } => options.iter().map(|x| x.card()).filter(|x| theirs.contains(x)).collect(),
+                    _ => vec![],
+                };
+                let right = if seen.len() == 1 { seen } else { vec![] };
+                if let Some(h) = g.players[0].power_of_mut(source) {
+                    h.memory = right;
+                }
+            }
+            let (rest, casts) = later(&g, source, c.by.as_ref(), c.nth, tier);
+            if c.source == GENN {
+                g.players[0].turn_data.push((db().id(GENN), 1 + rest.len() as i32)); // each acts on this turn's start
+            }
+            let asks = 1 + rest.len();
+            g.next_eid += 64; // the copy gave ids to what it offers
+            g.players[0].pending.extend(rest);
+            if let Some(by) = &c.by {
+                let doomed = by.i.and_then(|i| s.me.minions.get(i)).is_some_and(|m| m.ench.iter().any(|e| e == DOOMED));
+                opened(&mut g, source, by, doomed, asks, casts);
+            } else {
+                // Nothing the player did: a minion asks at the start of the turn (a Zerg, what to morph into).
+                let pl = &mut *g.players[0];
+                let eid = pl.board.iter().find(|m| m.card == source).map(|m| m.eid);
+                pl.discover_targets.extend(eid.into_iter().flat_map(|e| std::iter::repeat_n((source, e), asks)));
+                turn_start(&mut g, eid);
+            }
+        }
+        // [left, due, N, 0]: "After you spend N Gold" came due, and the choice holds it up.
+        let pl = &mut g.players[0];
+        pl.spend_due = (pl.board.iter().zip(&board_ix).filter_map(|(x, &i)| {
+            let due = s.me.minions[i].data.get(1).copied().unwrap_or(0);
+            (due > 0 && db().get(db().normal_of(x.card)).text.contains("fter you spend")).then_some((x.eid, x.card, due))
+        }))
+        .collect();
         g.players[0].pending.push(pending);
     }
+    g.ending_turn = false;
     Ok(Built { game: g, unknown, unmatched, seats, board_ix, hand_ix, shop_ix, board_len: s.me.minions.len() })
+}
+
+/// A choice at the start of the turn holds up the rest of it: the minions right of `asks`, all of them when a
+/// Hero Power or a trinket asks.
+fn turn_start(g: &mut Game, asks: Option<u32>) {
+    let pl = &mut *g.players[0];
+    let from = asks.and_then(|e| pl.board.iter().position(|m| m.eid == e)).map_or(0, |i| i + 1);
+    let eids = pl.board[from..].iter().map(|m| m.eid).collect();
+    pl.waiting.push(Waiting { open: 0, then: Rest::TurnStart { eids } });
+}
+
+/// Tomb Turning's mark: the Undead dies when all of its play is done.
+const DOOMED: &str = "BG34_888e";
+
+/// The rest of the action that opened a Discover: the target the pick goes to (Clunker Junker), and what comes
+/// after the pick ("after you cast", "after you play").
+/// `asks`: how many picks are open now; `casts`: how often the spell is cast again after them.
+fn opened(g: &mut Game, source: CardId, by: &By, doomed: bool, asks: usize, casts: u32) {
+    let pl = &g.players[0];
+    let actor = by.i.and_then(|i| pl.board.get(i)).map(|m| m.eid);
+    let target = by.target.as_ref().and_then(|t| match t.z.as_str() {
+        "board" => pl.board.get(t.i).map(|m| m.eid),
+        _ => pl.shop.get(t.i).map(|s| s.sid),
+    });
+    let spell = |c: CardId| db().get(c).kind.is_spell();
+    let cast = |card, hand| {
+        let cast = Cast { card, data: 0, target: target.unwrap_or(0), opt: 0, hand, aimed: hand.is_some() };
+        Rest::AfterCast { cast, on_friendly: by.target.as_ref().is_some_and(|t| t.z == "board") }
+    };
+    let card = db().find(&by.card);
+    let mut rest = vec![];
+    if spell(source) && card != Some(source) {
+        rest.push(cast(source, None)); // another card had it cast
+    }
+    match (by.k.as_str(), card) {
+        ("play", Some(c)) if spell(c) => {
+            rest.push(cast(c, Some((0, 0))));
+            if casts > 0 {
+                let again = Cast { card: c, data: 0, target: target.unwrap_or(0), opt: 0, hand: Some((0, 0)), aimed: true };
+                rest.push(Rest::Recast { cast: again, left: casts });
+            }
+            rest.push(Rest::AfterCard { card: c, hid: 0 });
+        }
+        ("buy", Some(c)) if spell(c) => rest.push(cast(c, None)),
+        ("play", _) => {
+            if let Some(eid) = actor {
+                if doomed {
+                    g.with_recruit(0, |c| {
+                        let turn = c.g.turn;
+                        c.minion_mut(eid).into_iter().for_each(|m| m.doomed_turn = turn);
+                    });
+                }
+                let played = g.with_recruit(0, |c| c.minion(eid).cloned().map(|m| c.play_info(0, &m)));
+                rest.extend(played.map(|played| Rest::AfterPlay { eid, played }));
+            }
+        }
+        _ => {}
+    }
+    let pl = &mut g.players[0];
+    pl.waiting.extend(rest.into_iter().map(|then| Waiting { open: 0, then }));
+    pl.discover_targets.extend(target.or(actor).into_iter().flat_map(|t| std::iter::repeat_n((source, t), asks)));
+}
+
+/// The Tier all options of a Discover share, 0 if they do not.
+fn items_tier(p: &Pending) -> u8 {
+    let Pending::Discover { options, .. } = p else { return 0 };
+    let tier = |i: &Item| db().get(i.card()).tier;
+    options.first().map(tier).filter(|t| options.iter().all(|i| tier(i) == *t)).unwrap_or(0)
+}
+
+/// What comes after the open choice: the choices under it, the first asked last, and how often the spell is cast
+/// again. What opened it runs again in a copy of the game, and of the choices it opens there `nth` were answered
+/// and one is the open one (a golden card asks twice, Brann's Battlecries again, "Discover 3 Magnetic Mechs"
+/// three times: until 2026-12-25 each looked like the last, 34 of our logged picks).
+fn later(g: &Game, source: CardId, by: Option<&By>, nth: usize, tier: u8) -> (Vec<Pending>, u32) {
+    let mut copy = g.clone();
+    let pl = &copy.players[0];
+    let actor = by.and_then(|b| b.i).and_then(|i| pl.board.get(i)).map(|m| m.eid);
+    let target = by.and_then(|b| b.target.as_ref()).and_then(|t| match t.z.as_str() {
+        "board" => pl.board.get(t.i).map(|m| m.eid),
+        _ => pl.shop.get(t.i).map(|s| s.sid),
+    });
+    let target = target.unwrap_or(0);
+    let asking = pl.board.iter().find(|m| m.card == source).map(|m| (m.eid, m.golden));
+    let slot = pl.powers.iter().position(|h| h.card == source);
+    let card = by.and_then(|b| db().find(&b.card));
+    let turn = g.turn;
+    let mut times = 1u32;
+    copy.with_recruit(0, |c| {
+        let me = |(eid, golden), data| Me { side: 0, eid, card: source, golden, opt: 0, pos: 0, data };
+        match (by.map(|b| b.k.as_str()), card, actor) {
+            (Some("activate"), _, Some(eid)) => c.run_continuation(0, Continuation::Activate { eid }, target),
+            (Some("power"), ..) => c.run_continuation(0, Continuation::HeroPower { opt: 0, slot: slot.unwrap_or(0) as u8 }, target),
+            (Some("play"), Some(card), _) if db().get(card).kind.is_spell() => {
+                times = c.spell_cast_times(0, card, 0, target, true);
+                c.cast_spell(0, card, 0, target, 0);
+            }
+            (Some("play"), _, Some(eid)) => c.trigger_battlecry(0, eid, target, 0),
+            (Some("sell"), Some(card), _) => {
+                if let Some(f) = script(card).and_then(|s| s.on_sell) {
+                    // What a Patient Scout has grown to is the Tier it offers.
+                    f(c, me((0, db().get(card).is_golden()), i32::from(tier) - 1));
+                }
+            }
+            (Some("buy"), Some(bought), _) => {
+                // The last step of a Mission.
+                if let (Some(asking), Some(f)) = (asking, script(source).and_then(|s| s.on_event)) {
+                    let goal = c.mission_goal_of(source);
+                    if let Some(m) = c.minion_mut(asking.0) {
+                        (m.mission_done, m.mission_progress) = (false, goal - 1);
+                    }
+                    f(c, me(asking, 0), &Event::Bought { side: 0, card: bought, eid: 0, sid: 0, price: 0 });
+                }
+            }
+            (None, ..) => {
+                let s = script(source);
+                let f = s.and_then(|s| s.on_attach.filter(|_| turn == 1).or(s.start_of_turn));
+                if let (Some(f), true) = (f, asking.is_some() || slot.is_some()) {
+                    f(c, me(asking.unwrap_or((0, false)), 0));
+                }
+            }
+            _ => {}
+        }
+    });
+    let mut asked = std::mem::take(&mut copy.players[0].pending);
+    asked.retain(|p| matches!(p, Pending::Discover { .. } | Pending::HeroPowerChoice { .. }));
+    let each = asked.len().max(1);
+    asked.truncate(each - 1 - nth % each);
+    (asked, times.saturating_sub(1 + (nth / each) as u32))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hsbg_engine::actions::Action;
+
+    fn load(hand: Value) -> Game {
+        let me = serde_json::json!({"hero": "TB_BaconShop_HERO_34", "tier": 3, "minions": [{"card": "BG25_011", "atk": 1, "hp": 4}]});
+        let s: Snapshot = serde_json::from_value(serde_json::json!({"turn": 6, "me": me, "hand": hand, "gold": 10})).unwrap();
+        build(&s, 1).unwrap().game
+    }
+
+    #[test]
+    fn what_the_log_says_of_a_hand_card_holds() {
+        let ooze = |n: u32| serde_json::json!({"card": "BG36_305", "atk": 2, "hp": 1, "linked": n});
+        let mut g = load(serde_json::json!([ooze(1), {"card": "BG36_305", "atk": 2, "hp": 1}, ooze(1)]));
+        g.apply(0, Action::Play { hand: 0, pos: 0 }).unwrap();
+        assert_eq!(g.players[0].hand.len(), 1, "playing one of the linked two discards the other");
+        let doomed = serde_json::json!([{"card": "BG25_011", "atk": 1, "hp": 4, "ench": ["BG34_888e"], "ench_data": [0]}]);
+        let mut g = load(doomed);
+        g.apply(0, Action::Play { hand: 0, pos: 0 }).unwrap();
+        assert_eq!(g.players[0].board.len(), 1, "Tomb Turning's Undead dies when played this turn");
+        let mut g = load(serde_json::json!([{"card": "BG28_897", "spell": true, "data": 5}]));
+        g.apply(0, Action::Play { hand: 0, pos: 0 }).unwrap();
+        let _ = g.apply(0, Action::Choose(0));
+        assert_eq!(g.players[0].board[0].atk, 6, "a Banana that prints +5/+5 gives it");
+    }
+
+    /// Cards given together: how many can be played before the rest are discarded, and that a card is marked
+    /// only while another it goes with is there.
+    #[test]
+    fn linked_cards_go_when_as_many_were_played() {
+        let ooze = |linked: u32, plays: u32| serde_json::json!({"card": "BG36_305", "atk": 2, "hp": 1, "linked": linked, "plays": plays});
+        let load = |hand: Vec<Value>| {
+            let s = serde_json::json!({"turn": 6, "gold": 0, "hand": hand, "me": {"hero": "", "tier": 3, "minions": []}});
+            build(&serde_json::from_value::<Snapshot>(s).unwrap(), 1).unwrap().game
+        };
+        // A Golden's four, and a pair of another gift.
+        let mut g = load(vec![ooze(1, 2), ooze(1, 2), ooze(1, 2), ooze(1, 2), ooze(5, 1), ooze(5, 1)]);
+        g.players[0].hand.iter_mut().for_each(|h| h.item.as_minion_mut().unwrap().card = db().id("BGS_004")); // no triples: they are told apart by place
+        let held = |g: &Game| g.players[0].hand.iter().map(|h| h.group).collect::<Vec<_>>();
+        g.ending_turn = true;
+        g.apply(0, Action::Play { hand: 0, pos: 0 }).unwrap();
+        assert_eq!(held(&g), [1, 1, 1, 5, 5], "one of two played");
+        g.apply(0, Action::Play { hand: 0, pos: 0 }).unwrap();
+        assert_eq!(held(&g), [5, 5], "the rest of the four go, the other gift stays");
+    }
+
+    /// What a logged power has counted: the numbers are those of real games (2026-12-25).
+    #[test]
+    fn what_the_log_says_of_a_power_holds() {
+        let with = |power: &str, data: &[i32], more: Value| {
+            let mut s = serde_json::json!({"turn": 6, "gold": 10, "power_games": [2], "power_off": [], "hand": [],
+                "me": {"hero": "", "tier": 3, "minions": [], "powers": [power], "power_data": {power: data}}});
+            for (k, v) in more.as_object().unwrap() {
+                match k.as_str() {
+                    "power_memory" => s["me"][k] = v.clone(),
+                    _ => s[k] = v.clone(),
+                }
+            }
+            build(&serde_json::from_value::<Snapshot>(s).unwrap(), 1).unwrap().game
+        };
+        let none = serde_json::json!({});
+        for (power, data, counter) in [
+            ("BG20_HERO_242p", vec![17], 3),        // 17 left of 20
+            ("BG27_HERO_801p2", vec![45, 1], 15),   // 45 Gold left of 60
+            ("BG33_HERO_001p_ALT", vec![8, 15], 7), // 8 attacks left of 15
+            ("TB_BaconShop_HP_065", vec![6], 8),
+            ("TB_BaconShop_HP_036", vec![94], 56),
+            ("TB_BaconShop_HP_048", vec![1], 3),
+            ("TB_BaconShop_HP_066", vec![2], 2),
+            ("BG28_HERO_800p", vec![1], 1),
+        ] {
+            assert_eq!(with(power, &data, none.clone()).players[0].powers[0].counter, counter, "{power}");
+        }
+        let g = with("TB_BaconShop_HP_085t", &[1, 4], none.clone());
+        assert_eq!((g.players[0].powers[0].counter, g.players[0].powers[0].level), (2, 3));
+        assert_eq!(with("TB_BaconShop_HP_102", &[1], none.clone()).players[0].powers[0].uses_game, 2, "2 of 3 Wishes used");
+        assert_eq!(with("BG28_HERO_400p2", &[3], none.clone()).players[0].powers[0].cooldown, 3);
+
+        let pot = serde_json::json!({"power_memory": {"BG21_HERO_020p": ["BG36_345", "BG25_011"]}});
+        assert_eq!(with("BG21_HERO_020p", &[1], pot).players[0].powers[0].memory.len(), 2);
+
+        // Once per game: used before (`power_games`), but Shark Bait readied it.
+        assert!(with("TB_BaconShop_HP_076", &[8], none.clone()).can_hero_power(0, 0));
+        assert!(!with("TB_BaconShop_HP_076", &[8], serde_json::json!({"power_off": [0]})).can_hero_power(0, 0));
+
+        // The Rat King's form of the turn, and Silas's second ticket.
+        assert!(with("TB_BaconShop_HP_041k", &[], none).can_hero_power(0, 0));
+        let shop = serde_json::json!({"shop": [{"card": "BG25_011", "atk": 1, "hp": 4, "ticket": 1}, {"card": "BG25_011", "atk": 1, "hp": 4}]});
+        let mut g = with("TB_BaconShop_HP_101", &[2], shop);
+        g.apply(0, Action::Buy(1)).unwrap();
+        assert_eq!(g.players[0].hand.len(), 1);
+        g.apply(0, Action::Buy(0)).unwrap();
+        assert_eq!(g.players[0].hand.len(), 3, "the third ticket gives the prize");
+    }
 }

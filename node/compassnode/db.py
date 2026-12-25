@@ -15,7 +15,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from taverncompass.commons import items as it
-from taverncompass.commons.store import GAME_DAYS, SEATS, ItemStore
+from taverncompass.commons.store import GAME_DAYS, ItemStore
 from taverncompass.guides import parse as parse_guide
 from taverncompass.guides import split as split_guides
 
@@ -105,26 +105,11 @@ class Db(ItemStore):
         return new
 
     # --- what only the pages show ------------------------------------------------------------------
-    def hero_places(self, builds: list[str]) -> dict[str, list[int]]:
-        """Per base hero, its games by final place 1..8 (the games hero_stats counts)."""
-        def make():
-            out: dict[str, list[int]] = {}
-            if not builds:
-                return out
-            q = ",".join("?" * len(builds))
-            for hero, place, n in self.db.execute(
-                    f"SELECT hero, place, COUNT(*) FROM games WHERE mode = 'solo' AND build IN ({q})"
-                    f" AND id IN ({SEATS}) GROUP BY hero, place", builds):
-                if 1 <= place <= 8:
-                    out.setdefault(hero, [0] * 8)[place - 1] = n
-            return out
-        return self._cached("hero_places:" + ",".join(builds), make)
-
     def card_places(self) -> dict[str, list[int]]:
         """Per pool card, the final boards it was on by place 1..8 (the boards card_usage counts)."""
         def make():
             out: dict[str, list[int]] = {}
-            for names, place in self._boards(self.builds_for_stats()):
+            for names, place in self.boards():
                 for n in names:
                     out.setdefault(n, [0] * 8)[place - 1] += 1
             return out

@@ -83,21 +83,10 @@ fn summon_copy(c: &mut Ctx, me: Me, t: EntityId) {
     c.summon(me.side, pos, m);
 }
 
-/// Timewarped New Recruit: top the Tavern up to its 7 cards with minions.
-fn top_up_tavern(c: &mut Ctx, side: Side) {
-    let max = c.g.cfg.shop_max_cards;
-    let tier = c.tier(side);
-    while c.player_ref(side).is_some_and(|p| p.shop.len() < max) {
-        if c.add_shop_minion(side, 1, tier, Races::NONE).is_none() {
-            break;
-        }
-    }
-}
-
 const BIG_WINNER_TURNS: u32 = 3;
 
 fn big_winner(c: &mut Ctx, me: Me) {
-    darkmoon::discover_prize(c, me.side, me.card, 3);
+    darkmoon::discover_prize(c, me.side, me.card, me.num(0) as u8);
     schedule(
         c,
         me.side,
@@ -137,7 +126,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_Treasure_607",
             sp(|c, me, _| {
-                for t in 1..=3 {
+                for t in [0, 1, 2].map(|k| me.num(k) as u8) {
                     if let Some(x) = c.random_minion(|d| d.tier == t) {
                         c.give_card(me.side, x);
                     }
@@ -199,7 +188,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG34_Treasure_903",
             sp(|c, me, _| {
                 let tier = c.tier(me.side);
-                for _ in 0..3 {
+                for _ in 0..me.num(0) {
                     c.discover_minion(me.side, me.card, 3, |d| d.tier == tier);
                 }
             }),
@@ -210,9 +199,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG34_Treasure_905",
             Script {
                 // "Give a minion +2/+2, then double its stats."
-                shown: Some(|c, sh| shown_spell_stats(c, sh, 2, 2)),
+                shown: Some(|c, sh| shown_spell_stats(c, sh, sh.num(0), sh.num(1))),
                 ..tsp(ANY, |c, me, t| {
-                    spell_buff(c, me, t, 2, 2);
+                    spell_buff(c, me, t, me.num(0), me.num(1));
                     if let Some((a, h)) = c.find_any(t).map(|m| (m.atk, m.hp)) {
                         c.buff(t, a, h);
                     }
@@ -231,43 +220,35 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                 }
                 if let Some(p) = c.player(me.side) {
-                    p.stats.spell_atk = p.stats.spell_atk.saturating_add(3);
-                    p.stats.spell_hp = p.stats.spell_hp.saturating_add(3);
+                    p.stats.spell_atk = p.stats.spell_atk.saturating_add(me.num(0));
+                    p.stats.spell_hp = p.stats.spell_hp.saturating_add(me.num(1));
                 }
             }),
         ),
         // Timewarped New Recruit: give minions in the Tavern +2/+2 this game (with the Tavern-spell
-        // extra). The Tavern always has 7 cards this game: topped up with minions on cast and after
-        // every Refresh, not after a purchase.
+        // extra). The Tavern always has 7 cards this game (`Ctx::keep_tavern_full`).
         (
             "BG34_Treasure_917",
             Script {
                 spell: Some(|c, me, _| {
-                    let (ea, eh) = c.spell_extra(me.side);
+                    let (ea, eh) = c.spell_stats_extra(me);
                     if let Some(p) = c.player(me.side) {
                         p.stats.tavern_atk =
-                            p.stats.tavern_atk.saturating_add(ea.saturating_add(2));
-                        p.stats.tavern_hp = p.stats.tavern_hp.saturating_add(eh.saturating_add(2));
+                            p.stats.tavern_atk.saturating_add(ea.saturating_add(me.num(0)));
+                        p.stats.tavern_hp = p.stats.tavern_hp.saturating_add(eh.saturating_add(me.num(1)));
                     }
                     c.buff_tavern(
                         me.side,
-                        ea.saturating_add(2),
-                        eh.saturating_add(2),
+                        ea.saturating_add(me.num(0)),
+                        eh.saturating_add(me.num(1)),
                         Races::NONE,
                     );
                     c.add_player_effect(me.side, me.card, 1);
-                    top_up_tavern(c, me.side);
                 }),
-                on_fill_shop: Some(|c, me| top_up_tavern(c, me.side)),
                 // "Give minions in the Tavern +2/+2 this game. The Tavern always has 7 cards
                 // this game."
                 shown: Some(|c, sh| {
-                    let (ea, eh) = c.spell_extra(sh.side);
-                    vec![
-                        ea.saturating_add(2),
-                        eh.saturating_add(2),
-                        c.g.cfg.shop_max_cards as i32,
-                    ]
+                    vec![sh.num(0), sh.num(1), c.g.cfg.shop_max_cards as i32]
                 }),
                 ..E
             },
@@ -285,8 +266,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_Treasure_932",
             sp(|c, me, _| {
-                c.add_max_gold(me.side, 4);
-                c.gain_gold(me.side, 4);
+                c.add_max_gold(me.side, me.num(0));
+                c.gain_gold(me.side, me.num(1));
             }),
         ),
         // Timewarped Evolution: choose a minion. Discover a Tier 6 minion to transform it
@@ -295,15 +276,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG34_Treasure_933",
             Script {
                 spell: Some(|c, me, t| {
-                    offer_targeted_transform(c, me.side, me.card, t, 3, |d| d.tier == 6);
+                    offer_targeted_transform(c, me.side, me.card, t, 3, |d| d.tier == (me.num(0) as u8));
                 }),
                 spell_target: ANY,
                 // The pick replaces the chosen minion; it never enters the hand.
                 discover_pick: Some(|c, side, source, item| {
                     if let Some(t) = take_transform_target(c, side, source) {
                         trinkets_p8::transform_any(c, side, t, db().normal_of(item.card()));
-                        let (a, h) = c.spell_extra(side);
-                        c.set_stats(t, 40i32.saturating_add(a), 40i32.saturating_add(h));
+                        c.set_stats(t, db().num(source, 1), db().num(source, 2));
                     }
                     None
                 }),
@@ -316,7 +296,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 spell: Some(|c, me, _| {
                     if let Some(p) = c.player(me.side) {
-                        p.armor += 10;
+                        p.armor += me.num(0);
                     }
                 }),
                 flags: flag::CAST_ON_BUY,
@@ -327,19 +307,24 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         // (Tier 7 only in a Tier 7 Tavern)
         (
             "BG34_Treasure_937",
-            sp(|c, me, _| {
-                let tier = c.tier(me.side);
-                discover_made(
-                    c,
-                    me,
-                    |d| d.mech.has(Mech::DEATHRATTLE) && d.tier >= 5 && (d.tier <= 6 || tier >= 7),
-                    |c, x| {
-                        let mut m = c.new_minion(me.side, x);
-                        m.give(Kw::REBORN);
-                        m
-                    },
-                );
-            }),
+            Script {
+                // The pick gains it in your hand.
+                discover_pick: Some(|c, side, _, item| {
+                    if let Some(hid) = c.add_to_hand(side, item) {
+                        c.give_kw(hid, Kw::REBORN);
+                    }
+                    None
+                }),
+                ..sp(|c, me, _| {
+                    let tier = c.tier(me.side);
+                    discover_made(
+                        c,
+                        me,
+                        |d| d.mech.has(Mech::DEATHRATTLE) && i32::from(d.tier) >= me.num(0) && (d.tier <= 6 || tier >= 7),
+                        |c, x| c.new_minion(me.side, x),
+                    );
+                })
+            },
         ),
         // Timewarped Chef's Choice: choose a minion. Get a random minion of the same type from
         // Tiers 4, 5 and 6 (one each; unlike Chef's Choice it may be the same minion).
@@ -353,7 +338,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 if r.is_none() {
                     return;
                 }
-                for tier in 4..=6 {
+                for tier in [0, 1, 2].map(|k| me.num(k) as u8) {
                     if let Some(x) = c.random_minion(|d| d.races.intersects(r) && d.tier == tier) {
                         c.give_card(me.side, x);
                     }
@@ -370,7 +355,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_Treasure_953",
             sp(|c, me, _| {
-                for cost in [2, 1] {
+                for cost in [me.num(1), me.num(0)] {
                     discover_timewarp(c, me, 3, cost, true);
                 }
             }),
@@ -391,7 +376,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 spell: Some(|c, me, _| {
                     if let Some(p) = c.player(me.side) {
-                        p.chronum_saved += 1;
+                        p.chronum_saved += me.num(0);
                     }
                 }),
                 flags: flag::CAST_ON_BUY,

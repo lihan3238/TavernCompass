@@ -6,7 +6,8 @@
 //!           "minions": [{"card": "BG37_180_G", "atk": 11, "hp": 7, "max_hp": 7, "golden": true,
 //!                        "kw": {"DIVINE_SHIELD": 1}, "data": [5, 5, 0, 0], "ench": ["BG32_172e"], "tier": 4}],
 //!           "player": {"BACON_BLOODGEMBUFFATKVALUE": 1}, "deity": ["BGFYM_009", 13, 10],
-//!           "power_data": {"BG22_HERO_305p": [9, 0, 8, 0]}, "secrets": ["TB_Bacon_Secrets_15"]}
+//!           "power_data": {"BG22_HERO_305p": [9, 0, 8, 0]}, "extra_data": {"BG30_MagicItem_434": [2, 0, 0]},
+//!           "secrets": ["TB_Bacon_Secrets_15"]}
 //! `turn` is the game turn of the combat (hero powers that unlock on a turn check it). `deity` is
 //! the side's Deity and its stats as the combat starts: it joins the fight when it awakens.
 //! `data` is the minion's TAG_SCRIPT_DATA_NUM_1..4: the numbers its text shows now. A card that
@@ -15,9 +16,11 @@
 //! minion or a Dark Gift become attachments, whose effects (a Deathrattle...) the engine runs, and
 //! so do Battlecruiser Upgrades, by `ench_data` (each enchantment's TAG_SCRIPT_DATA_NUM_1).
 //! `ench_data2` are their TAG_SCRIPT_DATA_NUM_2: with the first, a Magnetic minion's stats, of
-//! every copy magnetized onto this one (`stacked`).
+//! every copy magnetized onto this one (`stacked`). `parts` are the client numbers of the two cards an
+//! assembled Creation is made of.
 //! Stats are not derived from either: `atk`/`hp` already contain everything. `power_data` is a
-//! hero power's TAG_SCRIPT_DATA_NUM_1..4, read where the engine keeps that state (`POWER_DATA`).
+//! hero power's TAG_SCRIPT_DATA_NUM_1..4, read where the engine keeps that state (`POWER_DATA`), `extra_data`
+//! a Reward's or a trinket's NUM_1..3 (`held_counter`).
 //! Answer: {"n", "win", "tie", "loss", "dmg_win": [count per damage], "dmg_loss": [...],
 //!          "truncated", "unknown": [card ids the engine lacks or has no effect for],
 //!          "unmatched": [cards whose shown numbers no counter reproduces]}. Damage is uncapped

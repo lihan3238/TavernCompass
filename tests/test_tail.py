@@ -172,7 +172,7 @@ class InterruptedGameTest(unittest.TestCase):
             self.assertIs(s.tracker.game, g)  # resumed, not a new game
             self.assertFalse(g.interrupted)
             self.assertTrue(g.completed)
-            self.assertEqual(store.totals().placements, [g.placement])
+            self.assertEqual(store.placements(), [g.placement])
             store.close()
 
     def test_a_new_game_ends_the_interrupted_one(self):
@@ -190,7 +190,7 @@ class InterruptedGameTest(unittest.TestCase):
             s.feed(lines[g2:])
             s.close()
             self.assertTrue(g1.finished and not g1.completed)  # no result: not recorded
-            self.assertEqual(store.totals().placements, [1])  # only game 2
+            self.assertEqual(store.placements(), [1])  # only game 2
             store.close()
 
 

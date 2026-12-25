@@ -27,7 +27,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 battlecry: Some(|c, me, _| {
                     if let Some(p) = c.player(me.side) {
                         p.stats.spell_discount_next =
-                            p.stats.spell_discount_next.saturating_add(me.g());
+                            p.stats.spell_discount_next.saturating_add(me.num(0) * me.g());
                     }
                 }),
                 ..E
@@ -42,11 +42,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         c.rewind_hero_damage(me.side);
                         // Rewinder Portrait: Soul Rewinders also gain Attack.
                         let a = if has_trinket(c, me.side, "BG30_MagicItem_868") {
-                            2 * me.g()
+                            me.num(0) * me.g()
                         } else {
                             0
                         };
-                        c.buff(me.eid, a, 2 * me.g());
+                        c.buff(me.eid, a, me.num(0) * me.g());
                     }
                 }),
                 listens: ev::HERO_DAMAGED,
@@ -65,7 +65,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                 }),
                 // "Two Refreshes each turn cost Health instead of Gold. (2 left!)"
-                shown: Some(|_, sh| vec![sh.minion.map_or(2 * sh.g(), |m| m.counter).max(0)]),
+                shown: Some(|_, sh| vec![sh.minion.map_or(sh.num(0) * sh.g(), |m| m.counter).max(0)]),
                 ..E
             },
         ),
@@ -87,7 +87,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         .iter()
                         .any(|m| m.eid == *source && m.is(Races::DEMON));
                     if friendly_demon {
-                        c.buff_perm(me.side, me.eid, 2 * me.g(), 2 * me.g());
+                        c.buff_perm(me.side, me.eid, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 listens: ev::DAMAGED,
@@ -120,7 +120,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_event: Some(|c, me, e| {
                     if hero_hit(me, e).is_some() {
                         c.rewind_hero_damage(me.side);
-                        c.add_tavern_turn_bonus(me.side, me.g(), me.g());
+                        c.add_tavern_turn_bonus(me.side, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 listens: ev::HERO_DAMAGED,
@@ -140,9 +140,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         None => c.dead_record(me.side, me.eid).map_or(0, |d| d.counter),
                     };
                     let k = me.g().saturating_add(n);
-                    tavern_this_game(c, me.side, 2i32.saturating_mul(k), k);
+                    tavern_this_game(c, me.side, me.num(0).saturating_mul(k), k);
                 }),
-                activate: Some((1, TargetSpec::None, |c, me, _| {
+                activate: Some((TargetSpec::None, |c, me, _| {
                     if let Some(m) = c.minion_mut(me.eid) {
                         m.counter += me.g();
                     }
@@ -152,7 +152,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // Improve this."
                 shown: Some(|_, sh| {
                     let k = sh.g().saturating_add(sh.counter());
-                    vec![2i32.saturating_mul(k), k, 1]
+                    vec![sh.num(0).saturating_mul(k), k, sh.num(2)]
                 }),
                 ..E
             },
@@ -176,7 +176,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                             .g()
                             .saturating_add(c.minion(me.eid).map_or(0, |m| m.counter));
                         for t in c.friendly_where(me.side, |m| m.is(Races::DEMON)) {
-                            c.buff(t, 2 * k, 2 * k);
+                            c.buff(t, me.num(0) * k, me.num(1) * k);
                         }
                     }
                 }),
@@ -189,7 +189,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // turn, improve this."
                 shown: Some(|_, sh| {
                     let k = sh.g().saturating_add(sh.counter());
-                    vec![2 * k, 2 * k]
+                    vec![sh.num(0) * k, sh.num(1) * k]
                 }),
                 ..E
             },
@@ -199,9 +199,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_621",
             Script {
-                activate: Some((1, TargetSpec::None, |c, me, _| {
+                activate: Some((TargetSpec::None, |c, me, _| {
                     for sid in c.tavern_minions(me.side) {
-                        c.buff(sid, 8 * me.g(), 8 * me.g());
+                        c.buff(sid, me.num(1) * me.g(), me.num(2) * me.g());
                         let k = [Kw::TAUNT, Kw::DIVINE_SHIELD, Kw::WINDFURY][c.g.rng.below(3)];
                         c.give_kw(sid, k);
                     }
@@ -216,7 +216,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_event: Some(|c, me, e| {
                     if aimed_at_me(c, me, e) {
-                        tavern_this_game(c, me.side, me.g(), 2 * me.g());
+                        tavern_this_game(c, me.side, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 listens: ev::SPELL_CAST,
@@ -230,16 +230,16 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_event: Some(|c, me, e| {
                     let Some(n) = hero_hit(me, e) else { return };
                     let total = c.counter_perm(me.side, me.eid, n);
-                    let fired = total / 5;
+                    let fired = total / me.num(0);
                     if fired > 0 {
-                        c.counter_perm(me.side, me.eid, -5 * fired);
+                        c.counter_perm(me.side, me.eid, -me.num(0) * fired);
                         give_n(c, me.side, "BG28_607", (fired * me.g()) as usize);
                     }
                 }),
                 listens: ev::HERO_DAMAGED,
                 // "After your hero takes 5 damage, get a copy of Corrupted Cupcakes.
                 // (5 left!)"
-                shown: Some(|_, sh| vec![5, (5 - sh.counter()).max(0)]),
+                shown: Some(|_, sh| vec![sh.num(0), (sh.num(1) - sh.counter()).max(0)]),
                 ..E
             },
         ),

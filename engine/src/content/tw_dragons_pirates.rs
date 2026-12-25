@@ -16,8 +16,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_Giant_001",
             Script {
-                battlecry: Some(|c, me, _| c.gold_next_turn(me.side, me.g())),
-                deathrattle: Some(|c, me| c.gold_next_turn(me.side, me.g())),
+                battlecry: Some(|c, me, _| c.gold_next_turn(me.side, me.num(0) * me.g())),
+                deathrattle: Some(|c, me| c.gold_next_turn(me.side, me.num(0) * me.g())),
                 ..E
             },
         ),
@@ -34,7 +34,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     {
                         for _ in 0..me.g() {
                             for t in c.friendly(me.side) {
-                                c.buff(t, 3, 3);
+                                c.buff(t, me.num(0), me.num(1));
                             }
                         }
                     }
@@ -84,12 +84,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG34_Giant_088",
             Script {
                 start_of_combat: Some(|c, me| {
-                    let k = 5i32.saturating_mul(
-                        me.g()
-                            .saturating_add(c.minion(me.eid).map_or(0, |m| m.counter)),
-                    );
+                    let k = me.g().saturating_add(c.minion(me.eid).map_or(0, |m| m.counter));
                     for t in c.friendly(me.side) {
-                        c.buff(t, k, k);
+                        c.buff(t, me.num(0).saturating_mul(k), me.num(1).saturating_mul(k));
                     }
                 }),
                 end_of_turn: Some(|c, me| {
@@ -98,8 +95,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "Start of Combat: Give your minions +5/+5. At the end of your turn, improve
                 // this."
                 shown: Some(|_, sh| {
-                    let k = 5i32.saturating_mul(sh.g().saturating_add(sh.counter()));
-                    vec![k, k]
+                    let k = sh.g().saturating_add(sh.counter());
+                    vec![sh.num(0).saturating_mul(k), sh.num(1).saturating_mul(k)]
                 }),
                 flags: flag::IMPROVES,
                 ..E
@@ -112,7 +109,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG34_Giant_091",
             Script {
                 start_of_combat: Some(|c, me| {
-                    let (base, n): (i32, usize) = if me.golden { (2, 4) } else { (3, 2) };
+                    let (base, n): (i32, usize) = (me.own(0), if me.golden { 4 } else { 2 });
                     let dmg = base.saturating_add(c.minion(me.eid).map_or(0, |m| m.counter));
                     let mut foes = c.friendly(1 - me.side);
                     c.g.rng.shuffle(&mut foes);
@@ -127,15 +124,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         && played.source != me.eid
                         && played.races.intersects(Races::DRAGON)
                     {
-                        c.counter_perm(me.side, me.eid, if me.golden { 2 } else { 3 });
+                        c.counter_perm(me.side, me.eid, me.own(0));
                     }
                 }),
                 listens: ev::PLAYED,
                 // "Start of Combat: Deal 3 damage to two random enemy minions." (golden:
                 // "Deal 2 damage to four")
                 shown: Some(|_, sh| {
-                    let base: i32 = if sh.golden { 2 } else { 3 };
-                    vec![base.saturating_add(sh.counter())]
+                    vec![sh.own(0).saturating_add(sh.counter())]
                 }),
                 flags: flag::IMPROVES,
                 ..E
@@ -163,7 +159,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::CardAdded { side, .. } if *side == me.side) {
                         for _ in 0..me.g() {
-                            buff_pirates(c, me.side, 2, 3);
+                            buff_pirates(c, me.side, me.num(0), me.num(1));
                         }
                     }
                 }),
@@ -206,11 +202,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_PreMadeChamp_020",
             Script {
-                avenge: Some((1, 1, |c, me| {
+                avenge: Some(|c, me| {
                     for t in c.friendly_where(me.side, |m| m.is(Races::DRAGON)) {
-                        c.buff(t, 6 * me.g(), 4 * me.g());
+                        c.buff(t, me.num(1) * me.g(), me.num(2) * me.g());
                     }
-                })),
+                }),
                 ..E
             },
         ),
@@ -237,10 +233,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if let Event::CardPlayed { side, card, eid } = e
                         && *side == me.side
                         && *eid != me.eid
-                        && db().get(*card).tier >= 4
+                        && i32::from(db().get(*card).tier) >= me.num(0)
                     {
                         for _ in 0..me.g() {
-                            buff_pirates(c, me.side, 5, 4);
+                            buff_pirates(c, me.side, me.num(1), me.num(2));
                         }
                     }
                 }),
@@ -252,7 +248,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_PreMadeChamp_067",
             Script {
-                deathrattle: Some(|c, me| c.add_max_gold(me.side, 2 * me.g())),
+                deathrattle: Some(|c, me| c.add_max_gold(me.side, me.num(0) * me.g())),
                 ..E
             },
         ),
@@ -274,7 +270,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     else {
                         return;
                     };
-                    if *side != me.side || c.minion(me.eid).is_none_or(|m| m.counter >= 3) {
+                    if *side != me.side || c.minion(me.eid).is_none_or(|m| m.counter >= me.num(0)) {
                         return;
                     }
                     c.counter_perm(me.side, me.eid, 1);
@@ -297,7 +293,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "(3 times per turn.)" counts down the triggers left this turn, as the game's
                 // TAG_SCRIPT_DATA_NUM_1 does (golden: "get 2 extra copies ... (3 times ...)").
                 shown: Some(|_, sh| {
-                    let left = (3 - sh.counter()).max(0);
+                    let left = (sh.num(0) - sh.counter()).max(0);
                     if sh.golden { vec![2, left] } else { vec![left] }
                 }),
                 // A fresh golden starts with a full allowance.

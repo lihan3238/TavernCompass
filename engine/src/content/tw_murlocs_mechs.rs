@@ -40,10 +40,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG34_Giant_072",
             Script {
                 on_event: Some(|c, me, e| {
-                    if matches!(e, Event::Sold { side, card, .. } if *side == me.side && db().get(*card).tier == 2)
+                    if matches!(e, Event::Sold { side, card, .. } if *side == me.side && db().get(*card).tier == (me.num(0) as u8))
                     {
                         for _ in 0..me.g() {
-                            if let Some(card) = c.random_minion(|d| d.tier == 1) {
+                            if let Some(card) = c.random_minion(|d| d.tier == (me.num(1) as u8)) {
                                 c.give_card(me.side, card);
                             }
                         }
@@ -87,7 +87,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 deathrattle: Some(|c, me| {
                     let hand = hand_stats(c, me.side);
                     if let Some(&(hid, _, _)) = c.g.rng.pick(&hand) {
-                        c.buff(hid, 10 * me.g(), 10 * me.g());
+                        c.buff(hid, me.num(0) * me.g(), me.num(1) * me.g());
                         c.summon_from_hand(me.side, hid, me.pos);
                     }
                 }),
@@ -134,7 +134,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     };
                     if hit {
                         for t in c.friendly_where(me.side, |m| m.is(Races::MECH)) {
-                            c.buff(t, 6 * me.g(), 6 * me.g());
+                            c.buff(t, me.num(0) * me.g(), me.num(1) * me.g());
                         }
                     }
                 }),
@@ -151,7 +151,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let k = 1 + c
                         .player_ref(me.side)
                         .map_or(0, |p| p.stats.battlecries_triggered);
-                    c.buff(me.eid, 2 * me.g() * k, 2 * me.g() * k);
+                    c.buff(me.eid, me.num(0) * me.g() * k, me.num(1) * me.g() * k);
                 }),
                 // "At the end of your turn, gain +2/+2. (Improved by each Battlecry you've
                 // triggered this game!)"
@@ -159,7 +159,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let k = 1 + c
                         .player_ref(sh.side)
                         .map_or(0, |p| p.stats.battlecries_triggered);
-                    vec![2 * sh.g() * k, 2 * sh.g() * k]
+                    vec![sh.num(0) * sh.g() * k, sh.num(1) * sh.g() * k]
                 }),
                 ..E
             },
@@ -175,7 +175,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         && *killer == me.eid
                         && let Some(&(hid, _, _)) = hand_stats(c, me.side).first()
                     {
-                        c.buff(hid, 6 * me.g(), 6 * me.g());
+                        c.buff(hid, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 listens: ev::KILLED,
@@ -203,7 +203,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_Giant_302",
             Script {
-                avenge: Some((3, 3, |c, me| {
+                avenge: Some(|c, me| {
                     let tier = c.tier(me.side);
                     for _ in 0..me.g() {
                         if let Some(m) =
@@ -212,7 +212,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                             c.give_card(me.side, m);
                         }
                     }
-                })),
+                }),
                 ..E
             },
         ),
@@ -227,14 +227,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         .g()
                         .saturating_add(c.minion(me.eid).map_or(0, |m| m.counter));
                     for t in c.friendly(me.side) {
-                        c.buff(t, k, k);
+                        c.buff(t, me.num(0) * k, me.num(1) * k);
                     }
                 }),
                 on_event: Some(|c, me, e| {
                     if let Event::CardPlayed { side, card, eid } = e
                         && *side == me.side
                         && *eid != me.eid
-                        && (1..=3).contains(&db().get(*card).tier)
+                        && (1..=me.num(2) as u8).contains(&db().get(*card).tier)
                     {
                         c.counter_perm(me.side, me.eid, me.g());
                     }
@@ -244,7 +244,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // Tier 3 or below, improve this."
                 shown: Some(|_, sh| {
                     let k = sh.g().saturating_add(sh.counter());
-                    vec![k, k, 3]
+                    vec![sh.num(0) * k, sh.num(1) * k, sh.num(2)]
                 }),
                 flags: flag::IMPROVES,
                 ..E
@@ -260,19 +260,19 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if let Event::Sold { side, card, .. } = e
                         && *side == me.side
                         && db().get(*card).races.intersects(Races::MURLOC)
-                        && c.counter_perm(me.side, me.eid, 1) >= 3
+                        && c.counter_perm(me.side, me.eid, 1) >= me.num(0)
                     {
-                        c.counter_perm(me.side, me.eid, -3);
+                        c.counter_perm(me.side, me.eid, -me.num(0));
                         if let Some(p) = c.player(me.side) {
-                            p.stats.spell_atk = p.stats.spell_atk.saturating_add(2 * me.g());
-                            p.stats.spell_hp = p.stats.spell_hp.saturating_add(me.g());
+                            p.stats.spell_atk = p.stats.spell_atk.saturating_add(me.num(1) * me.g());
+                            p.stats.spell_hp = p.stats.spell_hp.saturating_add(me.num(2) * me.g());
                         }
                     }
                 }),
                 listens: ev::SOLD,
                 // "After you sell 3 Murlocs, your Tavern spells give an extra +2/+1 this game.
                 // (3 left!)"
-                shown: Some(|_, sh| vec![3, 2 * sh.g(), sh.g(), (3 - sh.counter()).max(0)]),
+                shown: Some(|_, sh| vec![sh.num(0), sh.num(1) * sh.g(), sh.num(2) * sh.g(), (sh.num(3) - sh.counter()).max(0)]),
                 ..E
             },
         ),
@@ -328,7 +328,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_Giant_598",
             Script {
-                avenge: Some((4, 4, |c, me| give_random_of(c, me.side, &PROTOSS, me.g()))),
+                avenge: Some(|c, me| give_random_of(c, me.side, &PROTOSS, me.g())),
                 ..E
             },
         ),
@@ -362,7 +362,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         let mut all = c.friendly(me.side);
                         all.extend(hand_stats(c, me.side).into_iter().map(|x| x.0));
                         for t in all {
-                            c.buff(t, 3 * me.g(), 2 * me.g());
+                            c.buff(t, me.num(0) * me.g(), me.num(1) * me.g());
                         }
                     }
                 }),

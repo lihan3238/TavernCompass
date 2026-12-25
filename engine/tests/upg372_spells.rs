@@ -17,6 +17,7 @@ fn game(seed: u64) -> Game {
             g.apply(p, Action::Choose(0)).unwrap();
         }
     }
+    (0..g.players.len()).for_each(|p| g.leave_visit(p)); // Eternus's
     for p in 0..g.players.len() {
         let pl = &mut g.players[p];
         pl.hero = Some(cid("TB_BaconShop_HERO_34"));
@@ -224,7 +225,7 @@ fn tumultuous_growth_casts_random_tavern_spells() {
     let target = board(&mut g, &["BGS_115t"])[0];
     let before = g.players[0].stats.tavern_spells_cast;
     cast(&mut g, "BG37_901", target);
-    // 本体 1 次 + script_data 的 2 次随机酒馆法术（至少 1 次能抽到 Tier<=1 的法术）。
+    // 本体 1 次 + 卡面的 2 次随机酒馆法术（至少 1 次能抽到 Tier<=1 的法术）。
     let after = g.players[0].stats.tavern_spells_cast;
     assert!(after >= before + 2, "own + random casts: {before} -> {after}");
 }

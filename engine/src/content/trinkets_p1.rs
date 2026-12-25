@@ -208,7 +208,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_attach: Some(|c, me| give_n(c, me.side, "BG32_340", 1)),
                 on_event: Some(|c, me, e| {
                     if !c.combat && died(me, e).is_some() {
-                        c.gain_gold(me.side, 1);
+                        c.gain_gold(me.side, me.num(0));
                     }
                 }),
                 listens: ev::DIED,
@@ -267,13 +267,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_attach: Some(|c, me| give_n(c, me.side, "BG28_601", 1)),
                 start_of_turn: Some(|c, me| {
-                    if c.tick_counter(me.side, me.card, 2) {
+                    if c.tick_counter(me.side, me.card, me.num(0)) {
                         give_n(c, me.side, "BG28_601", 1);
                     }
                 }),
                 // "Get a Cloning Conch. At the start of every 2 turns, repeat this. (2 turns
                 // left!)"
-                shown: Some(|c, sh| vec![2, shown_left(c, sh, 2)]),
+                shown: Some(|c, sh| vec![sh.num(0), shown_left(c, sh, sh.num(1))]),
                 ..E
             },
         ),
@@ -295,7 +295,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 }),
                 deathrattle: Some(|c, me| {
                     for e in c.friendly(me.side) {
-                        c.buff_perm(me.side, e, 3, 3);
+                        c.buff_perm(me.side, e, me.num(0), me.num(1));
                     }
                 }),
                 ..E
@@ -334,14 +334,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if let Event::Played { side, played, .. } = e
                         && *side == me.side
                         && played.races.intersects(Races::ELEMENTAL)
-                        && c.tick_counter(me.side, me.card, 11)
+                        && c.tick_counter(me.side, me.card, me.num(0))
                     {
                         give_n(c, me.side, "BG31_819", 1);
                     }
                 }),
                 listens: ev::PLAYED,
                 // "Get a Temperature Shift. After you play 11 Elementals, repeat this. (11 left!)"
-                shown: Some(|c, sh| vec![11, shown_left(c, sh, 11)]),
+                shown: Some(|c, sh| vec![sh.num(0), shown_left(c, sh, sh.num(1))]),
                 ..E
             },
         ),
@@ -356,7 +356,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         && *side == me.side
                         && c.minion(*attacker).is_some_and(|m| m.is(Races::BEAST))
                     {
-                        c.buff(*attacker, 4, 2);
+                        c.buff(*attacker, me.num(0), me.num(1));
                     }
                 }),
                 listens: ev::ATTACKS,
@@ -397,8 +397,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_MagicItem_301",
             Script {
-                on_attach: Some(|c, me| lockbox_or_hasten(c, me.side, 2)),
-                start_of_turn: Some(|c, me| lockbox_or_hasten(c, me.side, 2)),
+                on_attach: Some(|c, me| lockbox_or_hasten(c, me.side, me.num(0))),
+                start_of_turn: Some(|c, me| lockbox_or_hasten(c, me.side, me.num(0))),
                 ..E
             },
         ),
@@ -446,7 +446,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_MagicItem_400",
             Script {
-                on_attach: Some(|c, me| give_n(c, me.side, "BG36_303", 2)),
+                on_attach: Some(|c, me| give_n(c, me.side, "BG36_303", me.num(0) as usize)),
                 ..E
             },
         ),
@@ -474,13 +474,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_MagicItem_450",
             Script {
-                on_attach: Some(|c, me| give_n(c, me.side, "BG36_206", 2)),
+                on_attach: Some(|c, me| give_n(c, me.side, "BG36_206", me.num(0) as usize)),
                 on_event: Some(|c, me, e| {
                     let Event::Died { card, .. } = e else { return };
                     if db().normal_of(*card) != cid(super::beasts::FISHBAIT) {
                         return;
                     }
-                    let k = 4 * (1 + c.card_level(me.side, me.card));
+                    let k = me.num(1) * (1 + c.card_level(me.side, me.card));
                     for b in c.friendly_where(me.side, |m| m.is(Races::BEAST)) {
                         c.buff(b, k, k);
                     }
@@ -490,8 +490,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "Get 2 Snarky Sharks. Whenever a Fishbait dies, give your Beasts +4/+4 and
                 // improve this."
                 shown: Some(|c, sh| {
-                    let k = 4 * (1 + c.card_level(sh.side, sh.card));
-                    vec![2, k, k]
+                    let k = sh.num(1) * (1 + c.card_level(sh.side, sh.card));
+                    vec![sh.num(0), k, k]
                 }),
                 ..E
             },
@@ -527,7 +527,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         }));
                     }
                     for x in ids {
-                        c.buff(x, 3, 3);
+                        c.buff(x, me.num(0), me.num(1));
                     }
                 }),
                 listens: ev::SPELL_CAST,

@@ -176,12 +176,12 @@ def _turns(raw):
 
 
 def rated_part(record: dict) -> dict:
-    """The fields of a game record that seats_of reads: what a store keeps in memory for the ratings
+    """The fields of a game record that the ratings and statistics read: what a store keeps in memory
     (a record's turn log, picks and the boards of other turns are most of it)."""
     if not isinstance(record, dict):
         return record
-    out = {k: record[k] for k in ("mode", "lobby", "place", "hero", "final_board", "build", "day", "turns")
-           if k in record}
+    out = {k: record[k] for k in ("mode", "lobby", "place", "hero", "final_board", "build", "day", "turns",
+                                  "hero_options", "hero_locked") if k in record}
     if "my_boards" in record:
         out["my_boards"] = _turns(record["my_boards"])
     lobby = record.get("lobby_heroes")
@@ -252,6 +252,52 @@ def merge(records) -> list[Seat]:
         if ok and len(set(settled)) == len(settled):
             out += seen.values()
     return out
+
+
+def heroes(records) -> dict[str, dict]:
+    """Per base hero, over every player of the solo games: games, average place, top-4 and first rates,
+    games by place, and of the uploaders how many of those offered it (and allowed it) picked it.
+    Who was still playing when the uploader left has one of the places left over: a share of each, so
+    every lobby adds up to one player on each place."""
+    lobbies: dict[str, list] = defaultdict(list)
+    for s in merge(records):
+        lobbies[s.lobby].append(s)
+    places: dict[str, list] = defaultdict(lambda: [0.0] * 8)
+    for seats in lobbies.values():
+        left = set(range(1, 9)) - {s.place for s in seats if s.settled}
+        for s in seats:
+            for p in (s.place,) if s.settled else left:
+                places[s.hero][p - 1] += 1 if s.settled else 1 / len(left)
+    offers = {}  # one choice of a lobby, whatever copies of it there are
+    for r in records:
+        if r.get("mode") == "solo" and r.get("hero_options"):
+            offers[r["lobby"], base_hero_id(r["hero"])] = r
+    offered, picked = Counter(), Counter()
+    for (_, hero), r in offers.items():
+        for o in {base_hero_id(o) for o in set(r["hero_options"]) - set(r.get("hero_locked") or ())}:
+            offered[o] += 1
+            picked[o] += o == hero
+    out = {}
+    for hero in sorted({*places, *offered}):
+        row = out[hero] = {"games": 0}
+        if hero in places:
+            by = places[hero]
+            n = sum(by)
+            row |= {"games": round(n), "avg_place": round(sum(p * k for p, k in enumerate(by, 1)) / n, 3),
+                    "top4": round(sum(by[:4]) / n, 3), "first": round(by[0] / n, 3), "places": [round(k, 1) for k in by]}
+        if offered[hero]:
+            row |= {"offered": offered[hero], "pick_rate": round(picked[hero] / offered[hero], 3)}
+    return out
+
+
+def boards(records) -> list[tuple[frozenset, int]]:
+    """(card names, place) of the uploaders' final boards in the solo games, one of each lobby and hero."""
+    out = {}
+    for r in records:
+        if r.get("mode") == "solo":
+            out[r["lobby"], base_hero_id(r["hero"])] = (_names(m[0] for m in r.get("final_board") or []
+                                                               if isinstance(m, list) and m), r["place"])
+    return list(out.values())
 
 
 def _day(s: str):

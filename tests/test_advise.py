@@ -103,7 +103,7 @@ class PanelTest(unittest.TestCase):
 
     def test_effects_for_the_simulator(self):
         """What lasts this game or waits for the next purchase, by its enchantment: on the player or the hero, added up
-        where each copy counts; the types of Eonar's Favor from the Tavern's minions that carry it."""
+        where each copy counts; Eonar's Favor cast by cast, or as the Tavern's minions carry its sum."""
         from taverncompass.logparse import Entity
         from taverncompass.sim import side_input
         t = turn7()
@@ -120,17 +120,88 @@ class PanelTest(unittest.TestCase):
                                ("BG34_854pe", me, 26, 26), ("BG34_Treasure_917e", me, 0, 0), ("BG_ShopBuff_Elemental", me, 2, 3)):
             attach(card, to, a, b)
         me.tags["1853"] = "9"
-        attach("BG_ShopBuff_MultiRace_Ench", host, 3, 4)
-        attach("BG_ShopBuff_MultiRace_Ench", host, creator="8")  # another cast, its numbers not in the log yet
         race = cards.races_of(host.card_id)[0]
+        attach("BG_ShopBuff_MultiRace_Ench", host, 3, 4)  # cast before the overlay ran
+        g.entities[9001] = Entity(9001, "BG35_912", tags={"CONTROLLER": str(g.local_player_id), "TAG_SCRIPT_DATA_NUM_1": "3", "TAG_SCRIPT_DATA_NUM_2": "3"})
+        g.entities[9002] = Entity(9002, next(c for c, r in cards._table()[0].items() if r.get("races") == ["ALL"]))
+        t.recruit_snapshot()
+        t.on_block(g, "PLAY", g.entities[9001], host.id)  # each cast is one POWER block
+        for target in (host.id, 9002):
+            t.on_block(g, "POWER", g.entities[9001], target)
         got = side_input(t.recruit_snapshot()["me"])["player"]
         for k, v in {"BATTLECRY_OFF": 4,  # one was there
                       "SPELL_OFF": 1, "TURN_TAVERN": 8, "REFRESH_ATK": 26, "BG34_Treasure_917": 1, "ELEMENTAL_ATK": 2,
-                     "ELEMENTAL_HP": 3, "1853": 9, f"{race}_TAVERN_ATK": 6, f"{race}_TAVERN_HP": 7}.items():
+                     "ELEMENTAL_HP": 3, "1853": 9, f"{race}_TAVERN_ATK": 6, f"{race}_TAVERN_HP": 7,
+                     "ALL_TAVERN_ATK": 3, "ALL_TAVERN_HP": 3}.items():
             self.assertEqual(got.get(k), v, k)
         hero.tags["PLAYER_TECH_LEVEL"] = "6"  # a client started again brings the Tier with the hero
         t.on_tag(g, me, "RESOURCES", "9", "9")
         self.assertEqual((t.game.tier, t.recruit_snapshot()["me"]["tier"]), (6, 6))
+
+    def test_a_trinket_and_a_quest_offer(self):
+        """The options with what a trinket costs now and the Reward of each Quest; what the same card asked before."""
+        from taverncompass.events import Offer
+        from taverncompass.logparse import Entity
+        t = turn7()
+        g = t.parser.game
+        g.entities[9001] = Entity(9001, "BG32_MagicItem_926", tags={"COST": "0"})
+        g.entities[9002] = Entity(9002, "BG27_Quest_801", tags={"TAG_SCRIPT_DATA_ENT_1": "9003"})
+        g.entities[9003] = Entity(9003, "BG28_Reward_509")
+
+        def see(category, source, *ids):
+            t.game.offers.append(Offer("choice", 1, [], list(ids), source_card=source, category=category, turn=t.game.turn))
+            return {k: v for k, v in t.recruit_snapshot()["choice"].items() if k != "by"}
+        self.assertEqual(see("trinket", "BG32_HERO_002p", 9001),
+                         {"kind": "trinket", "source": "BG32_HERO_002p", "options": [{"card": "BG32_MagicItem_926"}], "costs": [0]})
+        self.assertEqual(see("quest", "BG24_QuestsPlayerEnch_t", 9002),
+                         {"kind": "quest", "source": "BG24_QuestsPlayerEnch_t", "options": [{"card": "BG27_Quest_801"}],
+                          "rewards": ["BG28_Reward_509"]})
+        got = []
+        for _ in range(2):
+            got.append(see("discover", "BG28_521", 9001).get("nth"))
+            t.game.offers[-1].picked = [("BG32_MagicItem_926", "")]
+        self.assertEqual(got, [None, 1])
+
+    def test_what_a_power_has_counted(self):
+        """The progress of the powers that have it in tags of their own, or in no tag at all (2026-12-25)."""
+        from taverncompass.logparse import Entity
+        t = turn7()
+        g = t.parser.game
+        me = str(g.local_player_id)
+        power = next(e for e in g.in_play.values() if e.tag("CARDTYPE") == "HERO_POWER" and e.tag("CONTROLLER") == me)
+        shop = [e for e in t._minions.values() if e.tag("ZONE") == "PLAY" and e.tag("CONTROLLER") != me and e.tag("CARDTYPE") == "MINION"]
+
+        def see(card, **tags):
+            power.card_id = card
+            for i in "1234":
+                power.tags.pop(f"TAG_SCRIPT_DATA_NUM_{i}", None)
+            power.tags.update(tags)
+            return t.recruit_snapshot()
+        kael = "TB_BaconShop_HP_066"
+        self.assertEqual(see(kael, BACON_VERDANTSPHERES="2")["me"]["power_data"][kael], [2, 0, 0, 0])
+        shop[0].tags["DARKMOON_TICKET"] = "1"
+        s = see("TB_BaconShop_HP_101", BACON_COMEONECOMEALL="1")
+        self.assertEqual((s["me"]["power_data"]["TB_BaconShop_HP_101"][0], sum(c.get("ticket", 0) for c in s["shop"])), (1, 1))
+
+        buy = Entity(9001, "TB_BaconShop_DragBuy", tags={"CONTROLLER": me, "ZONE": "PLAY"})
+        for e in shop[:3]:
+            t.on_block(g, "PLAY", buy, e.id)
+        kurtrus, pot, galewing = "BG20_HERO_280p5", "BG21_HERO_020p", "BG20_HERO_283p"
+        self.assertEqual(see(kurtrus, TAG_SCRIPT_DATA_NUM_1="1")["me"]["power_memory"], {kurtrus: [e.card_id for e in shop[1:3]]})
+        self.assertNotIn("power_memory", see(kurtrus, TAG_SCRIPT_DATA_NUM_1="3")["me"])
+        power.card_id = pot
+        t.on_block(g, "PLAY", power, shop[0].id)
+        self.assertEqual(see(pot, TAG_SCRIPT_DATA_NUM_1="2")["me"]["power_memory"], {pot: [shop[0].card_id]})
+        see(galewing + "_t2", TAG_SCRIPT_DATA_NUM_1="1")
+        self.assertEqual(see(galewing)["me"]["power_memory"], {galewing: [galewing + "_t2"]})
+
+        def off(card, **tags):
+            s = see(card, **tags)
+            return s["me"]["powers"].index(card) in s["power_off"]
+        kragg, brann = "TB_BaconShop_HP_076", "TB_BaconShop_HP_048"
+        self.assertEqual([off(kragg, HERO_POWER_DISABLED=v) for v in "10"], [True, False])  # Shark Bait: 0 again
+        self.assertEqual([off(brann), off(brann, USE_ALTERNATE_CARD_TEXT="1", TAG_SCRIPT_DATA_NUM_1="1"), off(brann)],
+                         [False, False, True])
 
     def test_free_refreshes_kept_for_the_next_turn(self):
         """In the Timewarped Tavern the Refresh button has no count yet: the enchantment says it."""

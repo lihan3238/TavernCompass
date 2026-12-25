@@ -222,14 +222,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG30_MagicItem_425",
             Script {
                 start_of_turn: Some(|c, me| {
-                    if c.tick_counter(me.side, me.card, 2) {
-                        c.gain_gold(me.side, 2);
-                        c.discover_minion(me.side, me.card, 3, |d| d.tier == 6);
+                    if c.tick_counter(me.side, me.card, me.num(0)) {
+                        c.gain_gold(me.side, me.num(0));
+                        c.discover_minion(me.side, me.card, 3, |d| d.tier == (me.num(1) as u8));
                     }
                 }),
                 // "At the start of every two turns, gain 2 Gold and Discover a Tier 6 minion. (2
                 // turns left!)"
-                shown: Some(|c, sh| vec![2, 6, shown_left(c, sh, 2)]),
+                shown: Some(|c, sh| vec![sh.num(0), sh.num(1), shown_left(c, sh, sh.num(2))]),
                 ..E
             },
         ),
@@ -261,12 +261,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG30_MagicItem_435",
             Script {
                 end_of_turn: Some(|c, me| {
-                    if c.turn_cycle(me.side, me.card, |c| c.tick_counter(me.side, me.card, 3)) {
+                    if c.turn_cycle(me.side, me.card, |c| c.tick_counter(me.side, me.card, me.num(0))) {
                         give_n(c, me.side, "BG26_813t", 1);
                     }
                 }),
                 // "At the end of every 3 turns, get a Goldenizer. (3 turns left!)"
-                shown: Some(|c, sh| vec![3, shown_left(c, sh, 3)]),
+                shown: Some(|c, sh| vec![sh.num(0), shown_left(c, sh, sh.num(1))]),
                 ..E
             },
         ),
@@ -299,35 +299,35 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG30_MagicItem_707",
             Script {
-                on_attach: Some(|c, me| super::darkmoon::discover_prize(c, me.side, me.card, 3)),
+                on_attach: Some(|c, me| super::darkmoon::discover_prize(c, me.side, me.card, me.num(0) as u8)),
                 start_of_turn: Some(|c, me| {
-                    if c.tick_counter(me.side, me.card, 3) {
-                        super::darkmoon::discover_prize(c, me.side, me.card, 3);
+                    if c.tick_counter(me.side, me.card, me.num(0)) {
+                        super::darkmoon::discover_prize(c, me.side, me.card, me.num(0) as u8);
                     }
                 }),
                 // "Discover a Tier 3 Darkmoon Prize. At the start of every three turns, repeat
                 // this. (3 turns left!)"
-                shown: Some(|c, sh| vec![3, shown_left(c, sh, 3)]),
+                shown: Some(|c, sh| vec![sh.num(0), shown_left(c, sh, sh.num(1))]),
                 ..E
             },
         ),
         (
             "BG30_MagicItem_713",
             Script {
-                on_event: Some(|c, me, e| deaths_then(c, me, e, 8, Races::UNDEAD)),
+                on_event: Some(|c, me, e| deaths_then(c, me, e, me.num(0), Races::UNDEAD)),
                 listens: ev::DIED,
                 // "After 8 friendly minions die, get a random Undead. (8 left!)"
-                shown: Some(|c, sh| vec![8, shown_left(c, sh, 8)]),
+                shown: Some(|c, sh| vec![sh.num(0), shown_left(c, sh, sh.num(1))]),
                 ..E
             },
         ),
         (
             "BG30_MagicItem_931",
             Script {
-                on_event: Some(|c, me, e| deaths_then(c, me, e, 6, Races::BEAST)),
+                on_event: Some(|c, me, e| deaths_then(c, me, e, me.num(0), Races::BEAST)),
                 listens: ev::DIED,
                 // "After 6 friendly minions die, get a random Beast. (6 left!)"
-                shown: Some(|c, sh| vec![6, shown_left(c, sh, 6)]),
+                shown: Some(|c, sh| vec![sh.num(0), shown_left(c, sh, sh.num(1))]),
                 ..E
             },
         ),
@@ -346,14 +346,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::Sold { side, .. } if *side == me.side)
-                        && c.tick_counter(me.side, me.card, 6)
+                        && c.tick_counter(me.side, me.card, me.num(0))
                     {
                         get_random(c, me.side, |d| d.races.intersects(Races::ELEMENTAL));
                     }
                 }),
                 listens: ev::SOLD,
                 // "After you sell 6 minions, get a random Elemental. (6 left!)"
-                shown: Some(|c, sh| vec![6, shown_left(c, sh, 6)]),
+                shown: Some(|c, sh| vec![sh.num(0), shown_left(c, sh, sh.num(1))]),
                 ..E
             },
         ),
@@ -380,7 +380,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 spell: Some(|c, me, _| {
                     let wb = cid(KNOCKOFF_WISDOMBALL);
                     let n = c.card_data(me.side, wb);
-                    c.set_card_data(me.side, wb, n + 2);
+                    c.set_card_data(me.side, wb, n + me.num(0));
                 }),
                 ..E
             },
@@ -391,13 +391,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_attach: Some(|c, me| super::heroes_special::putricide_craft(c, me.side)),
                 start_of_turn: Some(|c, me| {
-                    if c.tick_counter(me.side, me.card, 2) {
+                    if c.tick_counter(me.side, me.card, me.num(0)) {
                         super::heroes_special::putricide_craft(c, me.side);
                     }
                 }),
                 // "Craft a custom Undead. At the start of every 2 turns, repeat this. (2 turns
                 // left!)"
-                shown: Some(|c, sh| vec![2, shown_left(c, sh, 2)]),
+                shown: Some(|c, sh| vec![sh.num(0), shown_left(c, sh, sh.num(1))]),
                 ..E
             },
         ),
@@ -420,7 +420,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG32_MagicItem_361",
             Script {
                 on_attach: Some(|c, me| {
-                    c.discover_minion(me.side, me.card, 3, |d| d.tier == 4 && !d.races.is_none())
+                    c.discover_minion(me.side, me.card, 3, |d| d.tier == (me.num(0) as u8) && !d.races.is_none())
                 }),
                 start_of_turn: Some(factory_copy),
                 ..E
@@ -430,7 +430,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG32_MagicItem_361t",
             Script {
                 on_attach: Some(|c, me| {
-                    c.discover_minion(me.side, me.card, 3, |d| d.tier == 6 && !d.races.is_none())
+                    c.discover_minion(me.side, me.card, 3, |d| d.tier == (me.num(0) as u8) && !d.races.is_none())
                 }),
                 start_of_turn: Some(factory_copy),
                 ..E
@@ -443,7 +443,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_attach: Some(|c, me| {
                     give_n(c, me.side, "TB_BaconShop_HERO_33_Buddy_G", 1);
                     let mut m = c.new_minion(me.side, cid("TB_BaconShop_HP_033t"));
-                    m.set_base_stats(10, 10);
+                    m.set_base_stats(me.num(0), me.num(1));
                     m.give(Kw::VENOMOUS);
                     c.add_to_hand(me.side, Item::Minion(m));
                 }),
@@ -470,10 +470,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG35_MagicItem_302",
             Script {
-                on_event: Some(|c, me, e| deaths_then(c, me, e, 5, Races::MECH)),
+                on_event: Some(|c, me, e| deaths_then(c, me, e, me.num(0), Races::MECH)),
                 listens: ev::DIED,
                 // "After 5 friendly minions die, get a random Mech. (5 left!)"
-                shown: Some(|c, sh| vec![5, shown_left(c, sh, 5)]),
+                shown: Some(|c, sh| vec![sh.num(0), shown_left(c, sh, sh.num(1))]),
                 ..E
             },
         ),
@@ -485,14 +485,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if let Event::Summoned { side, eid } = e
                         && *side == me.side
                         && c.minion(*eid).is_some_and(|m| m.is(Races::BEAST))
-                        && c.tick_counter(me.side, me.card, 6)
+                        && c.tick_counter(me.side, me.card, me.num(0))
                     {
                         get_random(c, me.side, |d| d.races.intersects(Races::BEAST));
                     }
                 }),
                 listens: ev::SUMMONED,
                 // "After you summon 6 Beasts, get a random Beast. (6 left!)"
-                shown: Some(|c, sh| vec![6, shown_left(c, sh, 6)]),
+                shown: Some(|c, sh| vec![sh.num(0), shown_left(c, sh, sh.num(1))]),
                 ..E
             },
         ),
@@ -502,13 +502,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_attach: Some(|c, me| give_n(c, me.side, "BG35_MagicItem_817t", 1)),
                 start_of_turn: Some(|c, me| {
-                    if c.tick_counter(me.side, me.card, 2) {
+                    if c.tick_counter(me.side, me.card, me.num(0)) {
                         give_n(c, me.side, "BG35_MagicItem_817t", 1);
                     }
                 }),
                 // "Get a Duplicating Lens. At the start of every 2 turns, repeat this. (2 turns
                 // left!)"
-                shown: Some(|c, sh| vec![2, shown_left(c, sh, 2)]),
+                shown: Some(|c, sh| vec![sh.num(0), shown_left(c, sh, sh.num(1))]),
                 ..E
             },
         ),
@@ -533,7 +533,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_attach: Some(|c, me| {
                     c.you_cast(me.side, cid("TB_Bacon_Secrets_12"), 0, 0, 0);
-                    c.gain_gold(me.side, 5);
+                    c.gain_gold(me.side, me.num(0));
                 }),
                 ..E
             },
@@ -584,7 +584,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_attach: Some(|c, me| {
                     let r = most_common(c, me.side);
                     let cands =
-                        pool_where(c, |d| d.tier == 4 && (r.is_none() || d.races.intersects(r)));
+                        pool_where(c, |d| d.tier == (me.num(0) as u8) && (r.is_none() || d.races.intersects(r)));
                     discover_gifted(c, me.side, me.card, cands, false);
                 }),
                 ..E
@@ -595,7 +595,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG36_MagicItem_309",
             Script {
                 on_attach: Some(|c, me| {
-                    let cands = pool_where(c, |d| d.tier == 7);
+                    let cands = pool_where(c, |d| d.tier == (me.num(0) as u8));
                     discover_gifted(c, me.side, me.card, cands, false);
                 }),
                 ..E
@@ -608,13 +608,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_attach: Some(maldraxxus_dagger),
                 start_of_turn: Some(|c, me| {
-                    if c.tick_counter(me.side, me.card, 2) {
+                    if c.tick_counter(me.side, me.card, me.num(0)) {
                         maldraxxus_dagger(c, me);
                     }
                 }),
                 // "Discover a plain copy of a friendly minion with a Dark Gift. Repeat at the start
                 // of every 2 turns. (2 turns left!)"
-                shown: Some(|c, sh| vec![2, shown_left(c, sh, 2)]),
+                shown: Some(|c, sh| vec![sh.num(0), shown_left(c, sh, sh.num(1))]),
                 ..E
             },
         ),
@@ -646,7 +646,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if let Event::Played { side, played, .. } = e
                         && *side == me.side
                         && played.races.intersects(Races::MURLOC)
-                        && c.tick_counter(me.side, me.card, 5)
+                        && c.tick_counter(me.side, me.card, me.num(0))
                     {
                         get_random_spell(c, me.side);
                         get_random_spell(c, me.side);
@@ -654,7 +654,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 }),
                 listens: ev::PLAYED,
                 // "After you play 5 Murlocs, get two random Tavern spells. (5 left!)"
-                shown: Some(|c, sh| vec![5, shown_left(c, sh, 5)]),
+                shown: Some(|c, sh| vec![sh.num(0), shown_left(c, sh, sh.num(1))]),
                 ..E
             },
         ),
@@ -669,7 +669,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         && db().get(*card).kind == crate::cards::CardKind::Minion
                     {
                         let tier = c.tier(me.side);
-                        if let Some(s) = c.random_spell(|d| d.tier <= tier && d.cost >= 2) {
+                        if let Some(s) = c.random_spell(|d| d.tier <= tier && d.cost >= me.num(0)) {
                             c.give_card(me.side, s);
                         }
                     }
@@ -682,9 +682,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG30_MagicItem_545",
             Script {
-                avenge: Some((3, 3, |c, me| {
+                avenge: Some(|c, me| {
                     get_random(c, me.side, |d| d.mech.has(Mech::MAGNETIC))
-                })),
+                }),
                 ..E
             },
         ),
@@ -728,7 +728,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if let Event::Discovered { side, hid, .. } = e
                         && *side == me.side
                         && *hid != 0
-                        && c.turn_data(me.side, me.card) < 2
+                        && c.turn_data(me.side, me.card) < me.num(0)
                     {
                         c.add_turn_data(me.side, me.card, 1);
                         // A full copy of the Discovered card; of one waiting for hand space too
@@ -739,7 +739,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 listens: ev::DISCOVERED,
                 // "The first 2 times you Discover a card each turn, get an extra copy of it. (2
                 // left!)"
-                shown: Some(|c, sh| vec![2, shown_turn_left(c, sh, 2)]),
+                shown: Some(|c, sh| vec![sh.num(0), shown_turn_left(c, sh, sh.num(1))]),
                 ..E
             },
         ),

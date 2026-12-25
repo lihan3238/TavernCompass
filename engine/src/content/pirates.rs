@@ -11,17 +11,17 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG26_810",
             Script {
                 on_event: Some(|c, me, e| {
-                    gold_counter(c, me, e, 5, |c, me| {
+                    gold_counter(c, me, e, me.num(0), |c, me| {
                         for _ in 0..me.g() {
                             for p in c.friendly_where(me.side, |m| m.is(Races::PIRATE)) {
-                                c.buff(p, 3, 1);
+                                c.buff(p, me.num(1), me.num(2));
                             }
                         }
                     })
                 }),
                 listens: ev::GOLD_SPENT,
                 // "Whenever you spend 5 Gold, give your Pirates +3/+1. (6 Gold left!)"
-                shown: Some(|_, sh| vec![5, 3, 1, (5 - sh.counter()).max(0)]),
+                shown: Some(|_, sh| vec![sh.num(0), sh.num(1), sh.num(2), sh.num(3) - sh.counter() % sh.num(3).max(1)]),
                 ..E
             },
         ),
@@ -34,9 +34,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     for _ in 0..me.g() {
                         for t in c.friendly(me.side) {
                             if c.minion(t).is_some_and(|m| m.golden) {
-                                c.buff_perm(me.side, t, 8, 8);
+                                c.buff_perm(me.side, t, me.num(0), me.num(1));
                             } else {
-                                c.buff(t, 8, 8);
+                                c.buff(t, me.num(0), me.num(1));
                             }
                         }
                     }
@@ -50,12 +50,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG36_523",
             Script {
                 on_event: Some(|c, me, e| {
-                    gold_counter(c, me, e, 5, |c, me| lockbox_or_hasten(c, me.side, me.g()))
+                    gold_counter(c, me, e, me.num(0), |c, me| lockbox_or_hasten(c, me.side, me.g()))
                 }),
                 listens: ev::GOLD_SPENT,
                 // "After you spend 5 Gold, get a Lockbox. If you already have one, it opens 1
                 // turns sooner instead. (5 Gold left!)"
-                shown: Some(|_, sh| vec![5, sh.g(), (5 - sh.counter()).max(0)]),
+                shown: Some(|_, sh| vec![sh.num(0), sh.g(), (sh.num(2) - sh.counter()).max(0)]),
                 ..E
             },
         ),
@@ -64,13 +64,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG33_823",
             Script {
                 on_event: Some(|c, me, e| {
-                    gold_counter(c, me, e, 10, |c, me| {
+                    gold_counter(c, me, e, me.num(0), |c, me| {
                         give_random_of(c, me.side, &BOUNTIES, me.g())
                     })
                 }),
                 listens: ev::GOLD_SPENT,
                 // "After you spend 10 Gold, get a random Bounty. (10 Gold left!)"
-                shown: Some(|_, sh| vec![10, (10 - sh.counter()).max(0)]),
+                shown: Some(|_, sh| vec![sh.num(0), (sh.num(1) - sh.counter()).max(0)]),
                 ..E
             },
         ),
@@ -88,7 +88,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         .map(|p| p.stats.gold_spent_turn)
                         .unwrap_or(0);
                     for _ in 0..me.g() {
-                        c.buff(t, 0, 2 * (1 + spent));
+                        c.buff(t, 0, me.num(0) * (1 + spent));
                     }
                 }),
                 battlecry_target: TargetSpec::FriendlyRaceOther(Races::PIRATE),
@@ -96,7 +96,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // turn!)"; golden: "+2 Health twice."
                 shown: Some(|c, sh| {
                     let spent = c.player_ref(sh.side).map_or(0, |p| p.stats.gold_spent_turn);
-                    vec![2 * (1 + spent)]
+                    vec![sh.num(0) * (1 + spent)]
                 }),
                 ..E
             },
@@ -105,7 +105,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_520",
             Script {
-                battlecry: Some(|c, me, _| lockbox_or_hasten(c, me.side, me.g())),
+                battlecry: Some(|c, me, _| lockbox_or_hasten(c, me.side, me.num(0) * me.g())),
                 ..E
             },
         ),
@@ -113,7 +113,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_521",
             Script {
-                deathrattle: Some(|c, me| lockbox_or_hasten(c, me.side, me.g())),
+                deathrattle: Some(|c, me| lockbox_or_hasten(c, me.side, me.num(0) * me.g())),
                 ..E
             },
         ),
@@ -150,14 +150,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                                 .and_then(|h| h.item.as_minion())
                                 .is_some_and(|m| m.is(Races::PIRATE))
                         });
-                    if pirate && c.counter_perm(me.side, me.eid, 1) >= 4 {
-                        c.counter_perm(me.side, me.eid, -4);
+                    if pirate && c.counter_perm(me.side, me.eid, 1) >= me.num(0) {
+                        c.counter_perm(me.side, me.eid, -me.num(0));
                         c.add_max_gold(me.side, me.g());
                     }
                 }),
                 listens: ev::CARD_ADDED,
                 // "Whenever you get 4 Pirates, increase your maximum Gold by 1. (4 left!)"
-                shown: Some(|_, sh| vec![4, sh.g(), (4 - sh.counter()).max(0)]),
+                shown: Some(|_, sh| vec![sh.num(0), sh.g(), (sh.num(2) - sh.counter()).max(0)]),
                 ..E
             },
         ),

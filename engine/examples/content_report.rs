@@ -7,11 +7,7 @@ use hsbg_engine::script::{implemented, script};
 fn main() {
     let d = db();
     println!("# Implemented content\n");
-    println!(
-        "Client **{}**, server rules **{}**.\n",
-        hsbg_engine::GAME_VERSION,
-        hsbg_engine::SERVER_RULES_VERSION
-    );
+    println!("Rules **{}**.\n", d.rules);
     println!(
         "\"Scripted\" = behaviour implemented in `src/content`; \"keyword-only\" = the"
     );

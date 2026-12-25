@@ -45,25 +45,6 @@ fn give_random_elementals(c: &mut Ctx, side: Side, n: i32) {
     }
 }
 
-/// The player's first Stone Drake (warband left to right, then hand): the one that keeps
-/// the "sold this turn" tally, so that several Drakes don't count a sale more than once.
-fn first_stone_drake(c: &Ctx, side: Side) -> Option<EntityId> {
-    let drake = cid(STONE_DRAKE);
-    let is = |m: &Minion| db().normal_of(m.card) == drake;
-    c.boards[side]
-        .iter()
-        .find(|m| is(m))
-        .map(|m| m.eid)
-        .or_else(|| {
-            c.player_ref(side)?
-                .hand
-                .iter()
-                .filter_map(|h| h.item.as_minion())
-                .find(|m| is(m))
-                .map(|m| m.eid)
-        })
-}
-
 pub fn scripts() -> Vec<(&'static str, Script)> {
     vec![
         // Timewarped Molten Rock: after you play an Elemental, gain +1/+1 (+2/+2) and improve
@@ -81,7 +62,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     };
                     let k = me.g().saturating_add(n);
-                    c.buff(me.eid, k, k);
+                    c.buff(me.eid, me.num(0) * k, me.num(1) * k);
                     if let Some(m) = c.minion_mut(me.eid) {
                         m.counter = m.counter.saturating_add(me.g());
                     }
@@ -90,7 +71,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "After you play an Elemental, gain +1/+1 and improve this."
                 shown: Some(|_, sh| {
                     let k = sh.g().saturating_add(sh.counter());
-                    vec![k, k]
+                    vec![sh.num(0) * k, sh.num(1) * k]
                 }),
                 flags: flag::IMPROVES,
                 ..E
@@ -119,7 +100,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG34_Giant_066",
             Script {
                 on_fill_shop: Some(|c, me| {
-                    for _ in 0..me.g() {
+                    for _ in 0..me.num(0) * me.g() {
                         add_shop_spell(c, me.side);
                     }
                 }),
@@ -134,10 +115,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::Played { side, played, .. } if *side == me.side && played.source == me.eid)
                     {
-                        let k = 3 * me.g();
+                        let (a, h) = (me.num(0) * me.g(), me.num(1) * me.g());
                         c.bump_player_stat(me.side, |st| {
-                            st.elem_give_atk += k;
-                            st.elem_give_hp += k;
+                            st.elem_give_atk += a;
+                            st.elem_give_hp += h;
                         });
                     }
                 }),
@@ -154,7 +135,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let Some(m) = c.minion_mut(me.eid) else {
                         return;
                     };
-                    if m.counter >= 2 {
+                    if m.counter >= me.num(0) {
                         return;
                     }
                     m.counter += 1;
@@ -214,25 +195,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // Timewarped Stone Drake: Start of Combat: gain the stats (double) of all the minions
-        // you sold this turn. The tally is per player (`turn_data`: Attack under the normal
-        // card id, Health under the golden one) and only counts sales made while a Drake is
-        // in the warband or in hand.
+        // you sold this turn (`Ctx::sell_effects` keeps the tally: Attack under the normal card id,
+        // Health under the golden one).
         (
             "BG34_Giant_675",
             Script {
-                on_event: Some(|c, me, e| {
-                    let Event::Sold { side, atk, hp, .. } = e else {
-                        return;
-                    };
-                    if *side != me.side || first_stone_drake(c, me.side) != Some(me.eid) {
-                        return;
-                    }
-                    let n = cid(STONE_DRAKE);
-                    c.add_turn_data(me.side, n, (*atk).max(0));
-                    c.add_turn_data(me.side, db().golden_of(n), (*hp).max(0));
-                }),
-                listens: ev::SOLD,
-                listens_in_hand: true,
                 start_of_combat: Some(|c, me| {
                     let n = cid(STONE_DRAKE);
                     let a = c.turn_data(me.side, n);
@@ -269,7 +236,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     };
                     m.counter += 1;
-                    if m.counter < 5 {
+                    if m.counter < me.num(0) {
                         return;
                     }
                     m.counter = 0;
@@ -277,7 +244,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 }),
                 listens: ev::SOLD,
                 // "After you sell 5 Elementals, get a random Elemental. (5 left!)"
-                shown: Some(|_, sh| vec![5, (5 - sh.counter()).max(0)]),
+                shown: Some(|_, sh| vec![sh.num(0), (sh.num(1) - sh.counter()).max(0)]),
                 ..E
             },
         ),
@@ -313,9 +280,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG34_PreMadeChamp_031",
             Script {
                 deathrattle: Some(|c, me| give_n(c, me.side, TAVERN_TEMPEST, me.g() as usize)),
-                avenge: Some((3, 3, |c, me| {
+                avenge: Some(|c, me| {
                     give_n(c, me.side, TAVERN_TEMPEST, me.g() as usize)
-                })),
+                }),
                 ..E
             },
         ),

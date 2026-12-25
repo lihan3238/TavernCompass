@@ -19,6 +19,7 @@ fn game(seed: u64) -> Game {
     for p in 0..8 {
         g.apply(p, Action::Choose(0)).unwrap();
     }
+    (0..g.players.len()).for_each(|p| g.leave_visit(p)); // Eternus's
     for p in &mut g.players {
         p.pending.clear();
         p.board.clear();
@@ -336,7 +337,7 @@ fn two_same_source_transform_discovers_retain_separate_targets_after_save() {
 }
 
 #[test]
-fn timewarped_evolution_takes_spell_bonus_as_well_as_target_context() {
+fn timewarped_evolution_takes_no_bonus_of_tavern_spells() {
     let mut g = game(61012);
     let eid = add(&mut g, "BG26_146");
     g.players[0].stats.spell_atk = 3;
@@ -345,7 +346,7 @@ fn timewarped_evolution_takes_spell_bonus_as_well_as_target_context() {
     g.apply(0, Action::Choose(0)).unwrap();
     assert_eq!(
         (g.players[0].board[0].atk, g.players[0].board[0].max_hp),
-        (43, 44)
+        (40, 40)
     );
 }
 
@@ -599,7 +600,7 @@ fn bassgill_ranks_only_unlocked_and_not_previously_summoned_cards() {
 }
 
 #[test]
-fn the_last_timewarp_purchase_still_pauses_board_card_added_listeners() {
+fn a_timewarp_purchase_is_a_card_added_to_the_hand() {
     for timewarp in [false, true] {
         let mut g = game(61023);
         add(&mut g, "BG34_Giant_327");
@@ -630,9 +631,8 @@ fn the_last_timewarp_purchase_still_pauses_board_card_added_listeners() {
             g.apply(0, Action::Buy(0)).unwrap();
         }
         // Peggy: +2/+3 to Pirates.
-        let expected = if timewarp { (0, 0) } else { (2, 3) };
         for (m, (a, h)) in g.players[0].board.iter().zip(before) {
-            assert_eq!((m.atk - a, m.max_hp - h), expected);
+            assert_eq!((m.atk - a, m.max_hp - h), (2, 3));
         }
     }
 }

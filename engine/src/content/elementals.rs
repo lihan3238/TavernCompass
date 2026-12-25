@@ -48,7 +48,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                             * (1 + c
                                 .player_ref(me.side)
                                 .map_or(0, |p| p.stats.minions_played_turn));
-                        c.buff(t, 2 * k, k);
+                        c.buff(t, me.num(0) * k, k);
                     }
                 }),
                 listens: ev::PLAYED,
@@ -101,7 +101,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_180",
             Script {
-                activate: Some((1, TargetSpec::None, |c, me, _| {
+                activate: Some((TargetSpec::None, |c, me, _| {
                     if let Some(m) = c.minion_mut(me.eid) {
                         m.counter += 1;
                     }
@@ -149,10 +149,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_sell: Some(|c, me| {
                     let bonus = c.player_ref(me.side).map_or(0, |p| p.stats.baller_bonus);
-                    let v = 2 * me.g() * (1 + bonus);
+                    let k = me.g() * (1 + bonus);
                     for e in c.friendly(me.side) {
                         if e != me.eid {
-                            c.buff(e, v, v);
+                            c.buff(e, me.num(0) * k, me.num(1) * k);
                         }
                     }
                     if let Some(p) = c.player(me.side) {
@@ -162,8 +162,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "When you sell this, give your minions +2/+2. Improve your future Ballers."
                 shown: Some(|c, sh| {
                     let bonus = c.player_ref(sh.side).map_or(0, |p| p.stats.baller_bonus);
-                    let v = 2 * sh.g() * (1 + bonus);
-                    vec![v, v]
+                    let k = sh.g() * (1 + bonus);
+                    vec![sh.num(0) * k, sh.num(1) * k]
                 }),
                 ..E
             },
@@ -179,11 +179,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if matches!(e, Event::SpellCast { side, tavern: true, .. } if *side == me.side)
                     {
                         for _ in 0..me.g() {
-                            tavern_elementals(c, me.side, 3, 3);
+                            tavern_elementals(c, me.side, me.num(0), me.num(1));
                             // Azerite Portrait: friendly Elementals get the stats too.
                             if has_trinket(c, me.side, "BG30_MagicItem_431") {
                                 for t in c.friendly_where(me.side, |m| m.is(Races::ELEMENTAL)) {
-                                    c.buff(t, 3, 3);
+                                    c.buff(t, me.num(0), me.num(1));
                                 }
                             }
                         }
@@ -198,7 +198,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG34_858",
             Script {
                 on_event: Some(|c, me, e| {
-                    gold_counter(c, me, e, 7, |c, me| {
+                    gold_counter(c, me, e, me.num(0), |c, me| {
                         for _ in 0..me.g() {
                             c.you_cast(me.side, cid("BG34_444"), 0, 0, 0);
                         }
@@ -206,7 +206,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 }),
                 listens: ev::GOLD_SPENT,
                 // "After you spend 7 Gold, cast Easterly Winds. (7 left!)"
-                shown: Some(|_, sh| vec![7, (7 - sh.counter()).max(0)]),
+                shown: Some(|_, sh| vec![sh.num(0), (sh.num(1) - sh.counter()).max(0)]),
                 ..E
             },
         ),
@@ -227,7 +227,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let n = c
                         .player_ref(me.side)
                         .map_or(0, |p| p.stats.elementals_played_turn);
-                    let k = 4 * (1 + n);
+                    let k = me.num(0) * (1 + n);
                     spell_buff(c, me, t, k, k);
                 }),
                 spell_target: TargetSpec::Friendly,
@@ -236,7 +236,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let n = c
                         .player_ref(sh.side)
                         .map_or(0, |p| p.stats.elementals_played_turn);
-                    let k = 4 * (1 + n);
+                    let k = sh.num(0) * (1 + n);
                     shown_spell_stats(c, sh, k, k)
                 }),
                 ..E
@@ -256,7 +256,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     for t in
                         c.friendly_where(me.side, |m| m.is(Races::ELEMENTAL) && m.eid != me.eid)
                     {
-                        c.buff(t, 4i32.saturating_mul(k), 4i32.saturating_mul(k));
+                        c.buff(t, me.num(0).saturating_mul(k), me.num(1).saturating_mul(k));
                     }
                 }),
                 on_event: Some(|c, me, e| {
@@ -271,7 +271,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "Start of Combat: Give your other Elementals +4/+4. (Improves after you play
                 // an Elemental!)"
                 shown: Some(|_, sh| {
-                    let k = 4i32.saturating_mul(sh.g().saturating_add(sh.counter()));
+                    let k = sh.num(0).saturating_mul(sh.g().saturating_add(sh.counter()));
                     vec![k, k]
                 }),
                 ..E
@@ -290,7 +290,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     };
                     m.counter += 1;
-                    if m.counter < 3 {
+                    if m.counter < me.num(0) {
                         return;
                     }
                     m.counter = 0;
@@ -301,7 +301,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 listens: ev::PLAYED,
                 // "After you play 3 Elementals, gain the stats of the highest-Health minion in
                 // the Tavern. (3 left!)"
-                shown: Some(|_, sh| vec![3, (3 - sh.counter()).max(0)]),
+                shown: Some(|_, sh| vec![sh.num(0), (sh.num(1) - sh.counter()).max(0)]),
                 ..E
             },
         ),

@@ -52,7 +52,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         _ => mech_played(c, me, e),
                     };
                     if let Some(t) = t {
-                        c.buff(t, 3 * me.g(), me.g());
+                        c.buff(t, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 listens: ev::PLAYED | ev::MAGNETIZED,
@@ -75,9 +75,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_506",
             Script {
-                activate: Some((1, TargetSpec::None, |c, me, _| {
+                activate: Some((TargetSpec::None, |c, me, _| {
                     if let Some(m) = c.minion_mut(me.eid) {
-                        m.counter = me.g();
+                        m.counter += me.g();
                     }
                 })),
                 start_of_turn: Some(|c, me| {
@@ -95,7 +95,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 end_of_turn: Some(|c, me| {
                     let tier = c.tier(me.side);
                     for _ in 0..2 * me.g() {
-                        if let Some(s) = c.random_spell(|d| d.cost == 1 && d.tier <= tier) {
+                        if let Some(s) = c.random_spell(|d| d.cost == me.num(0) && d.tier <= tier) {
                             c.give_card(me.side, s);
                         }
                     }
@@ -118,7 +118,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         m.is(Races::MECH) && c.locate(m.eid).map(|l| l.0) == Some(me.side)
                     }) {
                         for _ in 0..me.g() {
-                            satellite(c, me.side, *target, 5, 5);
+                            satellite(c, me.side, *target, me.num(0), me.num(1));
                         }
                     }
                 }),
@@ -136,12 +136,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     {
                         // Czarina Portrait: they also give Health.
                         let h = if has_trinket(c, me.side, "BG32_MagicItem_283") {
-                            4 * me.g()
+                            me.num(0) * me.g()
                         } else {
                             0
                         };
                         for t in c.friendly_where(me.side, |m| m.has(Kw::DIVINE_SHIELD)) {
-                            c.buff(t, 4 * me.g(), h);
+                            c.buff(t, me.num(0) * me.g(), h);
                         }
                     }
                 }),
@@ -166,14 +166,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         // of the host. The client puts the Satellite's stats into that
                         // Magnetization, no Satellite of its own (client 2026-10-22, 20 cases:
                         // the host's attached cards and Utility Drone's count).
-                        fold_into_magnet(c, t, 2i32.saturating_mul(k), 2i32.saturating_mul(k));
+                        fold_into_magnet(c, t, me.num(0).saturating_mul(k), me.num(1).saturating_mul(k));
                     } else {
                         satellite(
                             c,
                             me.side,
                             t,
-                            2i32.saturating_mul(k),
-                            2i32.saturating_mul(k),
+                            me.num(0).saturating_mul(k),
+                            me.num(1).saturating_mul(k),
                         );
                     }
                     c.counter_perm(me.side, me.eid, me.g());
@@ -183,7 +183,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "Whenever you play a Mech, Magnetize a 2/2 Satellite to it and improve this."
                 shown: Some(|_, sh| {
                     let k = sh.g().saturating_add(sh.counter());
-                    vec![2i32.saturating_mul(k), 2i32.saturating_mul(k)]
+                    vec![sh.num(0).saturating_mul(k), sh.num(1).saturating_mul(k)]
                 }),
                 ..E
             },
@@ -201,12 +201,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                                 .iter()
                                 .filter(|a| db().get(**a).kind == crate::cards::CardKind::Minion)
                                 .count() as i32;
+                            // A Creation's two cards are what it is, not Magnetized to it.
+                            let n = if m.is_card_id(cid(super::putricide::CREATION)) { n - 2 } else { n };
                             (m.eid, n)
                         })
                         .collect();
                     for (t, n) in targets {
                         if n > 0 {
-                            c.buff(t, 4 * me.g() * n, 5 * me.g() * n);
+                            c.buff(t, me.num(0) * me.g() * n, me.num(1) * me.g() * n);
                         }
                     }
                 }),

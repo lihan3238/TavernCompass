@@ -531,7 +531,7 @@ pub fn minion_json(m: &Minion) -> Value {
     let d = db().get(m.card);
     let activate = script(m.card)
         .and_then(|s| s.activate)
-        .map(|(cost, _, _)| cost);
+        .map(|_| db().activate_cost(m.card));
     json!({
         "eid": m.eid,
         "cid": m.card.0,
@@ -603,20 +603,15 @@ fn combat_json(r: &CombatRecord) -> Value {
 
 /// Everything the UI needs from player `p`'s seat (debug: opponents' current boards too).
 pub fn view(g: &Game, p: PlayerId) -> Value {
-    view_for(g, p, false, true)
+    view_for(g, p, false)
 }
 
 /// Skip materialising other players' private boards and unrelated combat replays.
 pub fn public_view(g: &Game, p: PlayerId) -> Value {
-    view_for(g, p, true, true)
+    view_for(g, p, true)
 }
 
-/// A public view without the combat replays (for a front end that already has them).
-pub fn public_view_without_combats(g: &Game, p: PlayerId) -> Value {
-    view_for(g, p, true, false)
-}
-
-fn view_for(g: &Game, p: PlayerId, public: bool, combats: bool) -> Value {
+fn view_for(g: &Game, p: PlayerId, public: bool) -> Value {
     let pl = &g.players[p];
     let power_json = |slot: usize| {
         pl.powers.get(slot).map(|h| {
@@ -763,7 +758,7 @@ fn view_for(g: &Game, p: PlayerId, public: bool, combats: bool) -> Value {
         "seed": g.seed,
         "turn": g.turn,
         "phase": match g.phase { Phase::HeroSelect => "hero_select", Phase::Recruit => "recruit", Phase::GameOver => "game_over" },
-        "version": crate::game_version(),
+        "rules": db().rules,
         "lobby_races": race_names(g.lobby_races),
         "has_aberrations": g.lobby_races.intersects(crate::types::Races::ABERRATION),
         "deity": g.deity.map(card_json),
@@ -892,7 +887,7 @@ fn view_for(g: &Game, p: PlayerId, public: bool, combats: bool) -> Value {
             "ACTIVATE": A_ACTIVATE, "CHOOSE": A_CHOOSE, "PLAY": A_PLAY,
             "MAGNETIZE": A_MAGNETIZE, "MOVE": A_MOVE, "N_POS": N_POS, "N_BOARD": N_BOARD,
         },
-        "combats": g.last_combats.iter().filter(|c| combats && (!public || c.a == p || c.b == Some(p))).map(combat_json).collect::<Vec<_>>(),
+        "combats": g.last_combats.iter().filter(|c| !public || c.a == p || c.b == Some(p)).map(combat_json).collect::<Vec<_>>(),
         "config": serde_json::to_value(&g.cfg).unwrap_or(Value::Null),
     });
     // Card texts with their current numbers.

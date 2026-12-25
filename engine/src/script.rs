@@ -35,6 +35,15 @@ impl Me {
     pub fn g(&self) -> i32 {
         if self.golden { 2 } else { 1 }
     }
+    /// The `k`-th number (from 0) in the text of the card's normal form: for effects that double it
+    /// themselves when golden (`g`).
+    pub fn num(&self, k: usize) -> i32 {
+        db().num(db().normal_of(self.card), k)
+    }
+    /// The `k`-th number in this very card's text: a golden card prints its own.
+    pub fn own(&self, k: usize) -> i32 {
+        db().num(self.card, k)
+    }
     pub fn opt_a(&self) -> bool {
         self.opt == 0 || self.opt == 2
     }
@@ -56,8 +65,8 @@ pub enum TargetSpec {
     FriendlyRaceOther(Races),
     /// Friendly board minion of tier <= n, non-golden.
     FriendlyNonGoldenMaxTier(u8),
-    /// Non-Golden Pirate from Tier 4 or below, excluding the source.
-    FriendlyEligiblePirate,
+    /// A friendly minion with a type, from that Tier or below, that can become Golden; not the source.
+    FriendlyGildable(Races, u8),
     /// A minion in the tavern.
     Tavern,
     /// A friendly minion whose Rally an effect can trigger (Sky-hatch Runaway).
@@ -120,8 +129,8 @@ fn widen_targets(mut s: Script, text: &str) -> Script {
     s.battlecry_target = s.battlecry_target.widened();
     s.spell_target = s.spell_target.widened();
     s.hero_power_target = s.hero_power_target.widened();
-    if let Some((cost, spec, fx)) = s.activate {
-        s.activate = Some((cost, spec.widened(), fx));
+    if let Some((spec, fx)) = s.activate {
+        s.activate = Some((spec.widened(), fx));
     }
     s
 }
@@ -223,6 +232,13 @@ impl Shown<'_> {
     pub fn g(&self) -> i32 {
         if self.golden { 2 } else { 1 }
     }
+    /// As `Me::num` and `Me::own`.
+    pub fn num(&self, k: usize) -> i32 {
+        db().num(db().normal_of(self.card), k)
+    }
+    pub fn own(&self, k: usize) -> i32 {
+        db().num(self.card, k)
+    }
     /// The instance's script counter (0 without an instance).
     pub fn counter(&self) -> i32 {
         self.minion.map_or(0, |m| m.counter)
@@ -244,15 +260,15 @@ pub struct Script {
     pub start_of_combat: Option<Fx>,
     /// Rally: fires when this minion attacks; gets the defender.
     pub rally: Option<FxT>,
-    /// Avenge (threshold normal, threshold golden, effect).
-    pub avenge: Option<(u16, u16, Fx)>,
+    /// Avenge: the text says after how many deaths (`CardDb::avenge`).
+    pub avenge: Option<Fx>,
     pub on_sell: Option<Fx>,
     /// Start of Combat while this card is in hand (`me.eid` = hand id).
     pub hand_start_of_combat: Option<Fx>,
     pub start_of_turn: Option<Fx>,
     pub end_of_turn: Option<Fx>,
-    /// Activate (gold cost, target, effect).
-    pub activate: Option<(i32, TargetSpec, FxT)>,
+    /// Activate (target, effect); the text says the cost (`CardDb::activate_cost`).
+    pub activate: Option<(TargetSpec, FxT)>,
     /// Behaviour of this card's persistent player effect (`Player::effects`), with its mask.
     pub persistent_event: Option<FxE>,
     pub persistent_listens: u32,
@@ -494,18 +510,27 @@ pub fn script(c: CardId) -> Option<&'static Script> {
     registry().by_card.get(c.idx()).copied().flatten()
 }
 
-/// Whether `card` is a spell whose text gives stats ("+a/+h", "+a Attack"): the hand-spell
-/// target of Squirky (BG37_862). A text heuristic; the content helper `STAT_SPELLS` remains the
-/// authoritative list for generation effects.
+/// The Tavern spells "that give stats": those the client marks (tag 4254, on the cards the logs show).
+#[rustfmt::skip]
+const STAT_SPELLS: [&str; 42] = [
+    "BG28_168", "BG28_169", "BG28_503", "BG28_520", "BG28_814", "BG28_825",
+    "BG28_838", "BG28_845", "BG28_886", "BG28_888", "BG28_897", "BG28_966",
+    "BG31_880", "BG31_881", "BG31_886", "BG32_337", "BG32_815", "BG33_811",
+    "BG33_812", "BG33_813", "BG33_817", "BG34_272", "BG34_444", "BG34_990",
+    "BG35_149", "BG35_911", "BG35_912", "BG35_922", "BG35_951", "BG36_246",
+    "BG36_301t", "BG36_371", "BG36_624", "BG36_883", "BG37_311", "BG37_320",
+    "BG37_890", "BG37_891", "BG37_892", "BG37_893", "EBG_Spell_014", "EBG_Spell_032",
+];
+
+/// Whether `card` is one of the Tavern spells "that give stats" (Squirky, Lantern Tender, Concierge).
 pub fn is_stat_spell(card: CardId) -> bool {
-    let d = db().get(db().normal_of(card));
-    d.kind.is_spell()
-        && d.text.contains('+')
-        && (d.text.contains("Attack") || d.text.contains("Health") || d.text.contains('/'))
+    static T: OnceLock<Vec<bool>> = OnceLock::new();
+    let t = T.get_or_init(|| db().iter().map(|d| STAT_SPELLS.contains(&d.id.as_str())).collect());
+    t.get(card.idx()).copied().unwrap_or(false)
 }
 
-/// Whether a card's behaviour is fully supported by the engine: it has a script, or its
-/// text is fully expressed by keywords (vanilla / keyword-only bodies). Cached per card:
+/// Whether a card's behaviour is fully supported by the engine: it has a script that was written for
+/// the text it has now, or its text is fully expressed by keywords (vanilla / keyword-only bodies). Cached per card:
 /// lobby setup asks this for every card of the database.
 pub fn implemented(c: CardId) -> bool {
     static CACHE: OnceLock<Vec<bool>> = OnceLock::new();
@@ -518,6 +543,9 @@ pub fn implemented(c: CardId) -> bool {
 }
 
 fn implemented_uncached(c: CardId) -> bool {
+    if db().get(c).stale {
+        return false;
+    }
     if script(c).is_some() {
         return true;
     }

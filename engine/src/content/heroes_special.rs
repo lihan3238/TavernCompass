@@ -15,12 +15,9 @@ const CARIEL_UPGRADES: [&str; 3] = [
     "BG21_HERO_000_Buddyt2",
 ];
 
-/// Discovers whose picks carry a Dark Gift (their gift's on-gain effect runs).
+/// Discovers whose picks carry a Dark Gift (their gift's on-gain effect runs): the source's text says so.
 pub fn gift_discover_source(source: CardId) -> bool {
-    matches!(
-        db().get(source).id.as_str(),
-        "BG36_HERO_101p" | "BG36_HERO_105p"
-    )
+    db().get(source).text.contains("Dark Gift")
 }
 
 /// Discover a minion (tiers `min..=max`, from the pool) with a fitting Dark Gift. Tras'tath's
@@ -87,8 +84,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     // The count for "(60 left!)". The card in the hand unlocks by its own
                     // condition (`release_ready_held`); what is still in `memory` here is
                     // a pick that found no room in the hand and is given now.
-                    h.counter = h.counter.saturating_add(*amount).min(60);
-                    if h.counter >= 60 {
+                    h.counter = h.counter.saturating_add(*amount).min(me.num(1));
+                    if h.counter >= me.num(1) {
                         let got = std::mem::take(&mut h.memory);
                         for x in got {
                             super::release_held(c, me.side, x);
@@ -98,7 +95,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 listens: ev::GOLD_SPENT,
                 // "Passive. At the start of the game, Discover a Tier 7 minion to get after you
                 // spend 60 Gold. (60 left!)"
-                shown: Some(|c, sh| vec![7, 60, super::heroes::shown_left(c, sh, 60)]),
+                shown: Some(|c, sh| vec![sh.num(0), sh.num(1), super::heroes::shown_left(c, sh, sh.num(2))]),
                 ..E
             }),
         ),
@@ -107,10 +104,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_HERO_101p",
             passive(Script {
-                on_attach: Some(|c, me| discover_with_gift(c, me.side, me.card, 5, 5)),
+                on_attach: Some(|c, me| discover_with_gift(c, me.side, me.card, me.num(0) as u8, me.num(0) as u8)),
                 // "At the start of the game, Discover a Tier 5 minion with a Dark Gift. It
                 // unlocks on Turn 7. (6 turns left!)"
-                shown: Some(|c, _| vec![5, 7, super::heroes::shown_turns_left(c, 7)]),
+                shown: Some(|c, sh| vec![sh.num(0), sh.num(1), super::heroes::shown_turns_left(c, sh.num(1) as u32)]),
                 ..E
             }),
         ),
@@ -121,14 +118,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG36_HERO_105p",
             passive(Script {
                 start_of_turn: Some(|c, me| {
-                    if c.period_turn(me.side, me.card, 4) {
+                    if c.period_turn(me.side, me.card, me.num(0)) {
                         let options = c.dark_gift_options(me.side);
                         c.offer_discover(me.side, me.card, options);
                     }
                 }),
                 // "Every 4 turns, Discover a minion with a Dark Gift. (4 turns left!)": on the
                 // game's Turns 4, 8... (`period_turn`; the player's card data).
-                shown: Some(|c, sh| vec![4, (4 - c.card_data(sh.side, sh.card)).max(0)]),
+                shown: Some(|c, sh| vec![sh.num(0), (sh.num(1) - c.card_data(sh.side, sh.card)).max(0)]),
                 ..E
             }),
         ),
@@ -243,7 +240,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         .player_ref(sh.side)
                         .and_then(|p| p.power_of(sh.card))
                         .map_or(0, |h| h.uses_game as i32);
-                    vec![(3 - used).max(0)]
+                    vec![(sh.num(0) - used).max(0)]
                 }),
                 ..E
             },
@@ -267,9 +264,9 @@ pub fn cariel(c: &Ctx, me: Me) -> (i32, i32, i32) {
         .unwrap_or_default();
     let get = |i: usize| v.get(i).copied().unwrap_or(0);
     (
-        get(0).saturating_add(1),
-        get(1).saturating_add(1),
-        get(2).saturating_add(1),
+        get(0).saturating_add(me.num(0)),
+        get(1).saturating_add(me.num(1)),
+        get(2).saturating_add(me.num(2)),
     )
 }
 

@@ -3,7 +3,7 @@ import type { Site } from '#lib/types.ts';
 import type { LayoutLoad } from './$types';
 
 // A single-page app: the node serves the same shell for every page path and the data from
-// /api/v2/web/.
+// /api/v3/web/.
 export const ssr = false;
 export const prerender = false;
 

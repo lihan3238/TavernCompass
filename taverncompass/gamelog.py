@@ -1,4 +1,4 @@
-"""Each finished game's log, kept on this machine (APP_DIR/logs/<lobby id>.log.gz) and anonymized:
+"""Each finished game's log, kept on this machine (APP_DIR/logs/<lobby id>.log.xz) and anonymized:
 GameState lines only (PowerTaskList repeats them), every player name and account id replaced.
 taverncompass.trace turns them into the decision traces the network in ai/ learns from, and turns
 them again whenever a newer trace.py arrives by update. tools/make_fixture.py uses the same
@@ -6,6 +6,8 @@ anonymizer for test fixtures."""
 from __future__ import annotations
 
 import gzip
+import hashlib
+import lzma
 import os
 import re
 import threading
@@ -19,7 +21,18 @@ NAME_POS = [
                r"(.+?)( (?:TaskList|EntitiesCount|ChoiceType)=)"),
     re.compile(r"(DebugPrintOptions\(\) - id=\d+ Player=)(.+?)$"),
 ]
+LOBBY_SALT = "taverncompass-lobby-v1:"  # same for everyone: records of one lobby share an id
 ACCOUNT = re.compile(r"GameAccountId=\[hi=(\d+) lo=\d+\]")
+
+
+def lobby_id(seed: str) -> str:
+    return hashlib.sha256((LOBBY_SALT + seed).encode()).hexdigest()[:16]
+
+
+def open_log(path):
+    """A log to read as text: plain, .gz or .xz."""
+    opener = {".gz": gzip.open, ".xz": lzma.open}.get(Path(path).suffix, open)
+    return opener(path, "rt", encoding="utf-8", errors="replace")
 
 
 class Anonymizer:
@@ -42,10 +55,12 @@ class Anonymizer:
 
 
 def write(lines, out: Path) -> int:
-    """GameState lines of `lines`, anonymized, gzipped to `out` (written whole or not at all)."""
+    """GameState lines of `lines`, anonymized, to `out`, .xz or .gz (written whole or not at all)."""
     a, n = Anonymizer(), 0
     tmp = Path(out).with_name(Path(out).name + ".tmp")
-    with gzip.open(tmp, "wt", encoding="utf-8") as w:
+    # Preset 3: of a log's 30 MB it leaves 0.54 MB in 0.24 s (gzip: 0.93 MB in 0.16 s; preset 6: 0.59 MB in 1.3 s)
+    with lzma.open(tmp, "wt", preset=3, encoding="utf-8") if Path(out).suffix == ".xz" \
+            else gzip.open(tmp, "wt", encoding="utf-8") as w:
         for line in lines:
             if " GameState." in line:
                 w.write(a.scrub(line.rstrip("\n")) + "\n")
@@ -59,7 +74,7 @@ class Keeper:
     writes the parts up to that game's last one (a reconnect's earlier part included) in a
     background thread. Events come after a whole batch is read, so the next game may have begun."""
 
-    CAP = 300 * 1024 * 1024  # bytes of kept logs; the oldest go first (about 600 games)
+    CAP = 300 * 1024 * 1024  # bytes of kept logs; the oldest go first (about 500 games)
     MAX_LINES = 3_000_000  # a game is about 150 000; more means no game has ended for a long time
 
     def __init__(self, folder: Path):
@@ -86,7 +101,7 @@ class Keeper:
             return
         done, self.parts = self.parts[:last + 1], self.parts[last + 1:] or [[]]
         self.n = sum(map(len, self.parts))
-        path = self.folder / f"{lobby}.log.gz"
+        path = self.folder / f"{lobby}.log.xz"
         if not path.exists():  # read again at start: already kept
             lines = [x for p in done for x in p]
             threading.Thread(target=self._write, args=(lines, path), daemon=True, name="taverncompass-gamelog").start()
@@ -94,7 +109,7 @@ class Keeper:
     def _write(self, lines, path: Path) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)
         write(lines, path)
-        logs = sorted(self.folder.glob("*.log.gz"), key=lambda p: p.stat().st_mtime)
+        logs = sorted(self.folder.glob("*.log.?z"), key=lambda p: p.stat().st_mtime)
         total = sum(p.stat().st_size for p in logs)
         for p in logs[:-1]:
             if total <= self.CAP:

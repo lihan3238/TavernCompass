@@ -312,8 +312,8 @@ fn upgrade_to_greater(c: &mut Ctx, me: Me, r: Races) {
         }
         return;
     }
-    let mut cands = eligible(c, me.side, CardKind::TrinketGreater, |d| {
-        d.assoc.intersects(r)
+    let mut cands = c.board_home(me.side, |c| {
+        eligible(c, me.side, CardKind::TrinketGreater, |d| d.assoc.intersects(r))
     });
     if cands.is_empty() {
         cands = db()
@@ -386,7 +386,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if let Some(p) = c.player(me.side) {
                         p.cube_sources.push(me.card);
                     }
-                    offer_swap(c, me.side, me.card, CardKind::TrinketLesser, 2, true)
+                    offer_swap(c, me.side, me.card, CardKind::TrinketLesser, me.num(0) as usize, true)
                 }),
                 ..E
             },
@@ -398,14 +398,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG30_MagicItem_891",
             Script {
                 start_of_turn: Some(|c, me| {
-                    if c.tick_counter(me.side, me.card, 2) {
+                    if c.tick_counter(me.side, me.card, me.num(0)) {
                         let n = c.g.cfg.trinket_choices;
                         offer_swap(c, me.side, me.card, CardKind::TrinketGreater, n, false);
                     }
                 }),
                 // "In 2 turns, choose a Greater Trinket to buy and replace this. (2 turns
                 // left!)"
-                shown: Some(|c, sh| shown_left(c, sh, 2)),
+                shown: Some(|c, sh| shown_left(c, sh, sh.num(0))),
                 ..E
             },
         ),
@@ -414,7 +414,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG32_MagicItem_271",
             Script {
                 on_attach: Some(|c, me| {
-                    c.gain_gold(me.side, 2);
+                    c.gain_gold(me.side, me.num(0));
                     let next = c.g.turn + 1;
                     if let Some(p) = c.player(me.side)
                         && !p.greater_offered
@@ -431,7 +431,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG35_MagicItem_816",
             Script {
                 on_attach: Some(|c, me| {
-                    let cands = eligible(c, me.side, CardKind::TrinketLesser, |_| true);
+                    let cands = c.board_home(me.side, |c| eligible(c, me.side, CardKind::TrinketLesser, |_| true));
                     if let Some(&t) = c.g.rng.pick(&cands) {
                         grant_trinket(c, me.side, t);
                     }
@@ -444,7 +444,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG35_MagicItem_818",
             Script {
                 on_attach: Some(|c, me| {
-                    c.gain_gold(me.side, 10);
+                    c.gain_gold(me.side, me.num(0));
                     if let Some(p) = c.player(me.side) {
                         p.next_trinket_lesser = true;
                     }
@@ -465,7 +465,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG35_MagicItem_812t",
             Script {
-                spell: Some(|c, me, _| super::darkmoon::discover_prize(c, me.side, me.card, 3)),
+                spell: Some(|c, me, _| super::darkmoon::discover_prize(c, me.side, me.card, me.num(0) as u8)),
                 ..E
             },
         ),
@@ -476,7 +476,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::Attacks { side, .. } if *side == me.side)
-                        && c.tick_counter(me.side, me.card, 11)
+                        && c.tick_counter(me.side, me.card, me.num(0))
                     {
                         upgrade_to_greater(c, me, Races::DRAGON);
                     }
@@ -491,9 +491,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // Trinket. (11 left!)"
                 shown: Some(|c, sh| {
                     if c.card_level(sh.side, sh.card) > 0 {
-                        vec![11, 0]
+                        vec![sh.num(0), 0]
                     } else {
-                        shown_left(c, sh, 11)
+                        shown_left(c, sh, sh.num(0))
                     }
                 }),
                 ..E
@@ -504,14 +504,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG36_MagicItem_408",
             Script {
                 on_event: Some(|c, me, e| {
-                    gold_counter(c, me, e, 40, |c, me| {
+                    gold_counter(c, me, e, me.num(0), |c, me| {
                         upgrade_to_greater(c, me, Races::PIRATE)
                     })
                 }),
                 listens: ev::GOLD_SPENT,
                 // "After you spend 40 Gold, replace this with a random Greater Pirate Trinket.
                 // (40 Gold left!)"
-                shown: Some(|c, sh| shown_left(c, sh, 40)),
+                shown: Some(|c, sh| shown_left(c, sh, sh.num(0))),
                 ..E
             },
         ),
@@ -523,7 +523,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if matches!(e, Event::GemPlayed { side, .. } if *side == me.side)
                         && c.cast_from_hand
                         && c.cast_card == Some(cid("BG20_GEM"))
-                        && c.tick_counter(me.side, me.card, 10)
+                        && c.tick_counter(me.side, me.card, me.num(0))
                     {
                         upgrade_to_greater(c, me, Races::QUILBOAR);
                     }
@@ -531,7 +531,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 listens: ev::GEM_PLAYED,
                 // "After you play 10 Blood Gems from hand, replace this with a random Greater
                 // Quilboar Trinket. (10 left!)"
-                shown: Some(|c, sh| shown_left(c, sh, 10)),
+                shown: Some(|c, sh| shown_left(c, sh, sh.num(0))),
                 ..E
             },
         ),
@@ -541,7 +541,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_event: Some(|c, me, e| {
                     if matches!(e, Event::Summoned { side, .. } if *side == me.side)
-                        && c.tick_counter(me.side, me.card, 25)
+                        && c.tick_counter(me.side, me.card, me.num(0))
                     {
                         upgrade_to_greater(c, me, Races::UNDEAD);
                     }
@@ -556,9 +556,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // Trinket. (25 left!)"
                 shown: Some(|c, sh| {
                     if c.card_level(sh.side, sh.card) > 0 {
-                        vec![25, 0]
+                        vec![sh.num(0), 0]
                     } else {
-                        shown_left(c, sh, 25)
+                        shown_left(c, sh, sh.num(0))
                     }
                 }),
                 ..E

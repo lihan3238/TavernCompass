@@ -608,7 +608,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG24_Quest_Bob",
             Script {
                 start_of_turn: Some(|c, me| {
-                    if c.tick_counter(me.side, me.card, 3) {
+                    if c.tick_counter(me.side, me.card, me.num(0)) {
                         if let Some(p) = c.player(me.side) {
                             p.quests.retain(|q| q.card != me.card);
                         }
@@ -627,7 +627,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         crate::script::minion_has(m, crate::script::Hook::Battlecry)
                     });
                     c.g.rng.shuffle(&mut bc);
-                    for e in bc.into_iter().take(2) {
+                    for e in bc.into_iter().take(me.num(0) as usize) {
                         c.trigger_battlecry_ext(me.side, e);
                     }
                 }),
@@ -691,7 +691,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 if let Some(p) = c.owner[me.side]
                     && let Some(m) = c.g.players[p].board.iter_mut().find(|m| m.eid == *eid)
                 {
-                    m.add_stats(5, 5);
+                    m.add_stats(me.num(0), me.num(1));
                 }
             }),
         ),
@@ -703,7 +703,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 end_of_turn: Some(|c, me| {
                     if let Some(t) = c.rightmost(me.side) {
                         c.give_kw_temp(t, Kw::STEALTH);
-                        c.buff(t, 0, 8);
+                        c.buff(t, 0, me.num(0));
                     }
                 }),
                 ..E
@@ -717,7 +717,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 start_of_combat: Some(|c, me| {
                     for t in c.friendly(me.side) {
-                        c.buff(t, 4, 0);
+                        c.buff(t, me.num(0), 0);
                     }
                 }),
                 ..E
@@ -731,7 +731,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 if mine(me, e) {
                     let t = c.tavern_minions(me.side);
                     if let Some(&sid) = c.g.rng.pick(&t) {
-                        c.buff(sid, 6, 6);
+                        c.buff(sid, me.num(0), me.num(1));
                         c.give_kw(sid, Kw::DIVINE_SHIELD);
                     }
                 }
@@ -772,7 +772,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         })
                         .unwrap_or_default();
                     if let Some(&h) = c.g.rng.pick(&hand) {
-                        c.buff(h, 12, 12);
+                        c.buff(h, me.num(0), me.num(1));
                     }
                 }),
                 ..E
@@ -822,7 +822,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let mut f = c.friendly_where(me.side, |m| m.tier <= 3);
                     c.g.rng.shuffle(&mut f);
                     for t in f.into_iter().take(3) {
-                        c.buff(t, 3, 3);
+                        c.buff(t, me.num(0), me.num(1));
                     }
                 }),
                 ..E
@@ -875,7 +875,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let k = c
                         .card_data(sh.side, sh.card)
                         .saturating_add(1)
-                        .saturating_mul(2);
+                        .saturating_mul(sh.num(0));
                     vec![k, k]
                 }),
                 ..quest(ev::BOUGHT, |c, me, e| {
@@ -888,7 +888,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         let k = c
                             .card_data(me.side, me.card)
                             .saturating_add(1)
-                            .saturating_mul(2);
+                            .saturating_mul(me.num(0));
                         c.buff(*eid, k, k);
                         let n = c.card_data(me.side, me.card).saturating_add(1);
                         c.set_card_data(me.side, me.card, n);
@@ -960,7 +960,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 start_of_combat: Some(|c, me| {
                     for t in c.friendly(me.side) {
-                        c.buff(t, 12, 12);
+                        c.buff(t, me.num(0), me.num(1));
                     }
                 }),
                 ..E
@@ -981,7 +981,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     for sid in c.tavern_minions(me.side) {
                         let even_tier = c.find_any(sid).is_some_and(|m| m.tier % 2 == 0);
                         if even_tier != odd {
-                            c.buff(sid, 7, 7);
+                            c.buff(sid, me.num(0), me.num(1));
                         }
                     }
                 }),
@@ -1059,7 +1059,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         .collect();
                     let pool = pool.into_iter().map(|r| (r, reward_weight(r))).collect();
                     let options = c
-                        .weighted_distinct(pool, 2)
+                        .weighted_distinct(pool, me.num(0) as usize)
                         .into_iter()
                         .map(|card| Item::Spell {
                             card,
@@ -1078,7 +1078,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 start_of_combat: Some(|c, me| {
                     for t in c.friendly(me.side) {
-                        c.buff(t, 7, 7);
+                        c.buff(t, me.num(0), me.num(1));
                     }
                 }),
                 on_event: Some(|c, me, e| {
@@ -1123,8 +1123,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 };
                 let mut f = c.friendly_where(me.side, |m| m.eid != *eid && m.tier == tier);
                 c.g.rng.shuffle(&mut f);
-                for t in f.into_iter().take(2) {
-                    c.buff(t, 4, 4);
+                for t in f.into_iter().take(me.num(0) as usize) {
+                    c.buff(t, me.num(1), me.num(2));
                 }
             }),
         ),
@@ -1221,7 +1221,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                             .collect();
                         let t = c.pick_max(keyed);
                         if let Some(t) = t {
-                            c.damage(0, t, 10);
+                            c.damage(0, t, me.num(1));
                         }
                     }
                 }),
@@ -1292,7 +1292,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         .count() as i32;
                     if n > 0 {
                         for t in c.friendly_where(me.side, |m| !m.has(Kw::TAUNT)) {
-                            c.buff(t, n, 2 * n);
+                            c.buff(t, n, me.num(1) * n);
                         }
                     }
                 }),
@@ -1352,7 +1352,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     return;
                 }
                 for (t, _) in one_minion_per_type(c, me.side, |_| true) {
-                    c.buff(t, 2, 2);
+                    c.buff(t, me.num(0), me.num(1));
                 }
             }),
         ),
@@ -1386,7 +1386,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG27_Reward_815",
             Script {
-                on_attach: Some(|c, me| gem_bonus(c, me.side, 1, 1)),
+                on_attach: Some(|c, me| gem_bonus(c, me.side, me.num(0), me.num(1))),
                 start_of_turn: Some(|c, me| give_n(c, me.side, BLOOD_GEM, 2)),
                 ..E
             },
@@ -1401,7 +1401,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 if let Event::Bought { side, card, .. } = e
                     && *side == me.side
                     && is_tavern_spell(*card)
-                    && db().get(*card).cost >= 3
+                    && db().get(*card).cost >= me.num(0)
                 {
                     c.give_card(me.side, *card);
                 }
@@ -1482,9 +1482,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 // "After you Refresh 5 times, make the highest-Tier minion in the Tavern
                 // Golden. (5 left!)"
-                shown: Some(|c, sh| shown_left(c, sh, 5)),
+                shown: Some(|c, sh| shown_left(c, sh, sh.num(0))),
                 ..quest(ev::REFRESHED, |c, me, e| {
-                    if counted_refresh(me, e) && c.tick_counter(me.side, me.card, 5) {
+                    if counted_refresh(me, e) && c.tick_counter(me.side, me.card, me.num(0)) {
                         golden_forge(c, me.side);
                     }
                 })
@@ -1633,7 +1633,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         c.set_card_data(me.side, me.card, 0);
                         let (max, costs) = (c.cfg().max_regular_tier, c.cfg().upgrade_costs);
                         if let Some(p) = c.player(me.side)
-                            && p.tier < 7
+                            && p.tier < (me.num(0) as u8)
                         {
                             p.tier += 1;
                             let tier = p.tier;
@@ -1681,7 +1681,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG33_Reward_012t",
             Script {
-                spell: Some(|c, me, _| c.gain_gold(me.side, 5)),
+                spell: Some(|c, me, _| c.gain_gold(me.side, me.num(0))),
                 ..E
             },
         ),
@@ -1713,8 +1713,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_attach: Some(|c, me| {
                     if let Some(p) = c.player(me.side) {
-                        p.stats.spell_atk = p.stats.spell_atk.saturating_add(2);
-                        p.stats.spell_hp = p.stats.spell_hp.saturating_add(1);
+                        p.stats.spell_atk = p.stats.spell_atk.saturating_add(me.num(0));
+                        p.stats.spell_hp = p.stats.spell_hp.saturating_add(me.num(1));
                     }
                     let n = c.card_data(me.side, me.card);
                     c.set_card_data(me.side, me.card, n.saturating_add(1));
@@ -1722,7 +1722,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "Your Tavern spells give an extra +2/+1. (+2/+1 can be earned endlessly!)"
                 shown: Some(|c, sh| {
                     let n = c.card_data(sh.side, sh.card).max(1);
-                    vec![n.saturating_mul(2), n, 2, 1]
+                    vec![n.saturating_mul(sh.num(0)), n, sh.num(2), sh.num(3)]
                 }),
                 ..E
             },

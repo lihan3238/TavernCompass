@@ -8,7 +8,6 @@ Per fight: turn, P(win/tie/loss), what happened, P(what happened). Summary: hit 
 most likely outcome, mean probability given to what happened, Brier score, calibration.
 """
 import argparse
-import gzip
 import math
 import sys
 from collections import Counter
@@ -18,14 +17,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from taverncompass import events as ev  # noqa: E402
 from taverncompass.game import Tracker  # noqa: E402
+from taverncompass.gamelog import open_log  # noqa: E402
 from taverncompass.sim import Simulator  # noqa: E402
 
 
 def games_of(path: Path):
-    data = gzip.open(path).read() if path.suffix == ".gz" else path.read_bytes()
     t = Tracker()
     t.set_log_path(path.parent.name if path.parent.name.startswith("Hearthstone_") else "Hearthstone_2026_12_14_00_00_00")
-    events = t.feed_lines(data.decode("utf-8", "replace").splitlines(keepends=True)) + t.close()
+    with open_log(path) as f:
+        events = t.feed_lines(f) + t.close()
     return [e.game for e in events if isinstance(e, ev.GameEnded)]
 
 

@@ -53,14 +53,63 @@ fn inge() -> Script {
     }
 }
 
+/// The Rat King's power and its forms, one per minion type (`assoc`).
+const RAT_KING: [&str; 12] = [
+    "TB_BaconShop_HP_041",
+    "TB_BaconShop_HP_041a",
+    "TB_BaconShop_HP_041b",
+    "TB_BaconShop_HP_041c",
+    "TB_BaconShop_HP_041d",
+    "TB_BaconShop_HP_041f",
+    "TB_BaconShop_HP_041g",
+    "TB_BaconShop_HP_041h",
+    "TB_BaconShop_HP_041i",
+    "TB_BaconShop_HP_041j",
+    "TB_BaconShop_HP_041k",
+    "TB_BaconShop_HP_041l",
+];
+
+/// Whether `card` is the Rat King's power in one of its forms.
+pub(super) fn is_rat_king(card: CardId) -> bool {
+    RAT_KING.iter().any(|k| cid(k) == card)
+}
+
+/// "Swaps type each turn": the power becomes the form of another type of the lobby, a random one that
+/// is never the one it had (7 logged games, 2026-12-24: a l h d k a h; k g k h d k i d h;
+/// c f a c f c a c; ...).
+fn rat_king_form(c: &mut Ctx, me: Me) {
+    let forms: Vec<CardId> = RAT_KING[1..]
+        .iter()
+        .map(|k| cid(k))
+        .filter(|f| *f != me.card && db().get(*f).assoc.intersects(c.g.lobby_races))
+        .collect();
+    let Some(&form) = c.g.rng.pick(&forms) else { return };
+    if let Some(hp) = c.power_mut(me.side, me.card) {
+        hp.card = form;
+    }
+}
+
+/// The Rat King: Discover a minion of the form's type.
+fn rat_king() -> Script {
+    Script {
+        on_attach: Some(rat_king_form),
+        start_of_turn: Some(rat_king_form),
+        ..active(TargetSpec::None, |c, me, _| {
+            let (r, tier) = (db().get(me.card).assoc, c.tier(me.side));
+            c.discover_minion(me.side, me.card, 3, |d| d.races.intersects(r) && d.tier <= tier);
+        })
+    }
+}
+
 pub fn scripts() -> Vec<(&'static str, Script)> {
-    vec![
+    let mut v = RAT_KING.map(|k| (k, rat_king())).to_vec();
+    v.extend(vec![
         // Xyrella: choose a minion in the Tavern; set its stats to 2 and add it to your hand.
         (
             "BG20_HERO_101p",
             active(TargetSpec::Tavern, |c, me, t| {
                 if let Some(mut m) = c.take_from_shop(me.side, t) {
-                    m.set_base_stats(2, 2);
+                    m.set_base_stats(me.num(0), me.num(0));
                     c.add_to_hand(me.side, Item::Minion(m));
                 }
             }),
@@ -138,22 +187,16 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             }),
         ),
         // Galakrond: choose a Tavern minion; Discover a higher-Tier minion to replace it
-        // (`after_discover` puts the pick back in the Tavern at the same slot).
+        // (`consume_discover_choice` puts the pick in its place).
         (
             "TB_BaconShop_HP_011",
             active(TargetSpec::Tavern, |c, me, t| {
-                let Some(pos) = slot_in_shop(c, me.side, t) else {
+                // It stays in the Tavern until the pick takes its place.
+                let shop = c.player_ref(me.side).map_or(&[][..], |p| &p.shop);
+                let Some(tier) = shop.iter().find(|s| s.sid == t).and_then(|s| s.item.as_minion()).map(|m| (m.tier + 1).min(6)) else {
                     return;
                 };
-                let Some(m) = c.take_from_shop(me.side, t) else {
-                    return;
-                };
-                let tier = (m.tier + 1).min(6);
-                c.g.pool.return_minion(&m);
-                if let Some(h) = c.power_mut(me.side, me.card) {
-                    h.counter = pos as i32;
-                }
-                c.discover_minion(me.side, me.card, 3, |d| d.tier == tier);
+                super::offer_targeted_transform(c, me.side, me.card, t, 3, |d| d.tier == tier);
             }),
         ),
         // Millificent Manastorm: Discover a Magnetic Mech (unlocks at Tier 4).
@@ -246,7 +289,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         .map(|m| if m.golden { 2 } else { 1 })
                         .max()
                         .unwrap_or(0);
-                    let tier = (tier + up).min(6);
+                    let tier = (tier + up).min(6.max(tier));
                     let Some(new) =
                         c.random_minion(|d| d.tier == tier && d.cid != db().normal_of(card))
                     else {
@@ -327,17 +370,6 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 c.discover_minion(me.side, me.card, 3, |d| d.tier == tier);
             }),
         ),
-        // The Rat King: Discover a minion of a specific type; the type changes each turn.
-        (
-            "TB_BaconShop_HP_041",
-            active(TargetSpec::None, |c, me, _| {
-                let Some(r) = c.g.rat_king_type() else { return };
-                let tier = c.tier(me.side);
-                c.discover_minion(me.side, me.card, 3, |d| {
-                    d.races.intersects(r) && d.tier <= tier
-                });
-            }),
-        ),
         // Sylvanas Windrunner (Reclaimed Souls): Discover a plain copy of a minion that died last
         // combat (unlocks on Turn 3: parsed from the text). The text doesn't say "friendly":
         // minions of both sides count. `memory` = the distinct minions that died in the last
@@ -403,7 +435,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let pos = c.g.players[p].shop.len();
                     shop_insert(c, me.side, pos, m);
                 }
-                // The opponent's warband is the whole Refresh: no other minion or spell is added.
+                // The places it leaves are filled as ever, and a spell comes with it (4 logged uses: 2 of
+                // them and 2 others on Tier 2, all 6 of them on Tier 4).
+                let cap = c.shop_fill_cap.replace(c.g.cfg.shop_max_cards);
+                c.fill_shop(me.side);
+                c.shop_fill_cap = cap;
                 c.finish_refresh(me.side, false);
             }),
         ),
@@ -433,5 +469,6 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 c.refresh_shop_with(me.side, Races::NONE, true)
             }),
         ),
-    ]
+    ]);
+    v
 }

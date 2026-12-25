@@ -1,15 +1,17 @@
 """How well a network plays: its first choices, one seat among seven that hold real players' boards.
 
-  python -m tcai.exam NET... --human DIR [--kinds fair giant start] [--games 2048] [--seeds 32 33 34 35]
+  python -m tcai.exam NET... --human DIR [--kinds fair unseen giant start] [--games 2048] [--seeds 32 33 34 35]
 
 - fair: opponents as strong, turn by turn, as those real games met (lobbies.met, bent by tcai.calibrate); the
   network by the guides, as the overlay plays;
+- unseen: as fair, the opponents made only of boards of lobbies no training met: a network that learnt its opponents
+  by heart does better in fair alone. They are weaker, for they are few: compare networks, not the two exams;
 - giant: held-out players, two of the seven with the strongest real boards from turn 8 on (lobbies.giant_players);
 - start: it takes over a held-out player's side of a turn from 5 to 10 and plays at a player's pace, by no guide.
 
 Two networks meet the same lobbies under one seed. 2048 games tell places 0.022 apart by one standard error,
 four seeds of them 0.011: what is smaller is luck. Each plays with the bonuses it was trained with
-(tcai.ppo --tactics; those of lobbies.TACTICS otherwise). A training run sits all three every few iterations (tcai.ppo).
+(tcai.ppo --tactics; those of lobbies.TACTICS otherwise). A training run sits all of them every few iterations (tcai.ppo).
 """
 from __future__ import annotations
 
@@ -23,11 +25,11 @@ import torch
 import torch.nn.functional as F
 
 import tcarena
-from .lobbies import LIVE_RULES, REAL_MIN, TACTICS, bend_of, book_of, carried_on, met, on_turns, real_boards, with_giants
+from .lobbies import HUMAN, LIVE_RULES, REAL_MIN, TACTICS, bend_of, book_of, carried_on, met, on_turns, real_boards, with_giants
 from .model import net_of
 from .play import finish, finite, player
 
-KINDS = ("fair", "giant", "start")
+KINDS = ("fair", "unseen", "giant", "start")
 MARKS = [6, 8, 10, 12, 14]
 
 
@@ -38,7 +40,9 @@ class Exams:
         self.train, self.held, everyone = real_boards(human)
         self.book = book_of(guides)
         grown = carried_on(self.held, everyone)
-        self.opponents = {"fair": met(everyone, seed=2, bend=bend_of(human)), "giant": with_giants(grown, self.held, everyone, 2 / 7), "start": grown}
+        bend = bend_of(human)
+        self.opponents = {"fair": met(everyone, seed=2, bend=bend), "unseen": met(self.held, seed=7, bend=bend, least=4),
+                          "giant": with_giants(grown, self.held, everyone, 2 / 7), "start": grown}
 
     def arena(self, kind, games, seed, threads=0):
         a = tcarena.Arena(games, seed, LIVE_RULES, threads=threads)
@@ -73,21 +77,11 @@ def summary(places, marks, name=""):
 def as_players(net, human):
     """On the decisions of held-out real games (tcai.human): how often its first choice is the player's, and how
     well it foretells their placement (cross entropy)."""
-    files, newest = sorted(Path(human).glob("*.npz")), {}
-    for f in files:  # a game can come from several sources and trace versions: once, from the newest
+    parts = []
+    for f in sorted(Path(human).glob("*.npz")):
         with np.load(f) as z:
-            for g, v in zip(zip(z["lobby"].tolist(), z["hero"].tolist()), z["v"].tolist()):
-                newest[g] = max(v, newest.get(g, v))
-    parts, seen = [], set()
-    for f in files:
-        with np.load(f) as z:
-            games = list(zip(z["lobby"].tolist(), z["hero"].tolist()))
-            new = np.array([g not in seen and v == newest[g] for g, v in zip(games, z["v"].tolist())], bool)
-            if not len(z["action"]):
-                continue
-            seen.update(g for g, n in zip(games, new) if n)
-            keep = (new & z["held"].astype(bool))[z["game"]]
-            parts.append([z[k][keep] for k in ("floats", "cards", "masks", "action", "place")])
+            if z["held"] and len(z["action"]):
+                parts.append([z[k] for k in ("floats", "cards", "masks", "action")] + [np.full(len(z["action"]), z["place"])])
     if not parts:
         return {}
     hits = loss = n = 0
@@ -105,7 +99,7 @@ def as_players(net, human):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("nets", nargs="+")
-    ap.add_argument("--human", default=str(Path.home() / ".local/share/taverncompass/human"))
+    ap.add_argument("--human", default=str(HUMAN))
     ap.add_argument("--guides", default="../guides")
     ap.add_argument("--text", default="runs/cardtext.npy")
     ap.add_argument("--kinds", nargs="+", default=KINDS, choices=KINDS)
