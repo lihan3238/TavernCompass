@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from .model import Net, expected_utility, net_of
+from .model import Net, expected_utility, net_of, size_of
 
 DTYPES = {torch.float16: "F16", torch.float32: "F32"}
 
@@ -83,11 +83,9 @@ def read(path: Path) -> tuple[dict, dict]:
 
 
 def export(sd: dict, args: dict, out: Path, f32: bool = False):
-    d = sd["card.weight"].shape[1]
-    layers = 1 + max(int(k.split(".")[1]) for k in sd if k.startswith("blocks."))
-    meta = {"format": "tcnet-1", "d": d, "layers": layers, "heads": args.get("heads", 8), "iteration": args.get("iteration", 0)}
+    meta = {"format": "tcnet-1", **size_of(sd), "iteration": args.get("iteration", 0)}
     write(out, fold(sd), meta, torch.float32 if f32 else torch.float16)
-    print(f"{out}: {out.stat().st_size / 1e6:.1f} MB, d={d}, {layers} layers, iteration {meta['iteration']}")
+    print(f"{out}: {out.stat().st_size / 1e6:.1f} MB, d={meta['d']}, {meta['layers']} layers, iteration {meta['iteration']}")
 
 
 def reference(path: Path, L: dict) -> Net:

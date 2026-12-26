@@ -1,8 +1,10 @@
 """A larger network that plays as a trained one does: the start of a training run at another size.
 
-  python3 -m tcai.grow OUT.pt --init OLD.pt [--d 384] [--layers 8]
+  python3 -m tcai.grow OUT.pt --init OLD.pt [--d 384] [--layers 8] --exact     the old weights inside the new ones (`enlarged`)
+  python3 -m tcai.grow OUT.pt --init OLD.pt [--d 384] [--layers 8]             taught by the old network, from nothing
 
-The old network plays the lobbies tcai.ppo learns in; the new one learns its move probabilities and its forecasts of the placement and the
+`--exact` plays the same to the last digits, at once. In SpireNet (2612.14299) it stayed ahead of teaching after both had
+learnt on. Teaching: the old network plays the lobbies tcai.ppo learns in; the new one learns its move probabilities and its forecasts of the placement and the
 damage, each decision seen once. Not the game's own outcome: a game gives a hundred decisions with one
 placement, and a fresh network learns to tell the games apart instead (its placement loss fell to 0.4 on the games it
 learned from and was 2.8 on new ones, worse than knowing nothing: 2026-12-24). Goes on from OUT.pt when it is there.
@@ -21,8 +23,64 @@ import torch.nn.functional as F
 
 import tcarena
 from .lobbies import HUMAN, arenas, bend_of, book_of, real_boards
-from .model import Net, net_of
+from .model import Net, net_of, size_of
 from .play import Rows, Turns, compiled, finite, player
+
+
+@torch.no_grad()
+def enlarged(sd, L, text, d, layers):
+    """The weights `sd` inside a larger network that answers just as theirs does. What writes to the new dimensions, and what the
+    new heads and hidden units write, is zero; what reads them is not, so all of it learns from the start. Heads stay as wide as
+    they were, there are more of them; the layers added come last."""
+    was = size_of(sd)
+    d0, dh = was["d"], was["d"] // was["heads"]
+    if d < d0 or d % dh or layers < was["layers"]:
+        raise SystemExit(f"from {was} to d={d}, {layers} layers: neither may shrink, and d must be a multiple of {dh}")
+    net = Net(L, d=d, layers=layers, heads=d // dh, text=text, knows="known.weight" in sd)
+    hid0, hid = len(sd["blocks.0.up.weight"]) // 2, 8 * d // 3
+    thin = (d0 / d) ** 0.5  # the mean square of a vector that is zero in the new dimensions is less by this, squared
+    reads = {"fixed", "buy", "board_act", "choose", "play"}
+    for name, new in net.state_dict().items():
+        old, part = sd.get(name), name.rsplit(".", 1)[0]
+        if old is None:  # a layer added: nothing comes of it yet
+            if part.endswith((".out", ".down")):
+                new.zero_()
+            continue
+        spread = old.std() if old.ndim == 2 else 0.0
+        if old.shape == new.shape:
+            new.copy_(old)
+        elif part == "norm" or part.endswith((".n1", ".n2")):
+            new.fill_(old.mean() * thin)
+            new[:d0] = old * thin
+        elif part.endswith(".qkv"):
+            new.normal_(0, spread)
+            new.view(3, -1, dh, d)[:, :was["heads"], :, :d0] = old.view(3, was["heads"], dh, d0)
+        elif part.endswith(".up"):
+            new.normal_(0, spread)
+            new.view(2, hid, d)[:, :hid0, :d0] = old.view(2, hid0, d0)
+        elif part in reads:
+            new.normal_(0, spread)
+            new[:, :d0] = old
+        elif part in ("mag_h", "value.0", "damage.0", "opp_board.0") and old.ndim == 2:
+            new.normal_(0, spread)
+            new[:d0, :old.shape[1]] = old / thin if part == "mag_h" else old  # its product is divided by the root of d
+        elif part == "mag_b":
+            new.normal_(0, spread)
+            new[d0:] = 0
+            new[:d0, :d0] = old
+        else:  # it writes: to the new dimensions nothing, and nothing from the new units
+            new.zero_()
+            new[tuple(slice(n) for n in old.shape)] = old
+    return net
+
+
+def check(old, net, L, rows=64):
+    """The largest difference of two networks' answers to made-up positions."""
+    rng = torch.Generator().manual_seed(0)
+    f = torch.randn(rows, L["NET_FLOATS"], generator=rng) * 3
+    c = torch.randint(1, L["N_CARDS"], (rows, L["OBS_CARDS"]), generator=rng) * (torch.rand(rows, L["OBS_CARDS"], generator=rng) < 0.6)
+    with torch.no_grad():
+        return max(float((a - b).abs().max()) for a, b in zip(old.eval()(f, c), net.eval()(f, c)))
 
 
 def main():
@@ -34,6 +92,7 @@ def main():
     ap.add_argument("--text", default="runs/cardtext.npy")
     ap.add_argument("--d", type=int, default=384)
     ap.add_argument("--layers", type=int, default=8)
+    ap.add_argument("--exact", action="store_true", help="put the old weights into the new network instead of teaching it")
     ap.add_argument("--decisions", type=float, default=12e6)
     ap.add_argument("--round", type=int, default=131_072)
     ap.add_argument("--batch", type=int, default=2048)
@@ -42,6 +101,19 @@ def main():
     ap.add_argument("--gpu-mem", type=float, default=0.8)
     ap.add_argument("--threads", type=int, default=0)
     args = ap.parse_args()
+    if args.exact:
+        L, text = tcarena.layout(), np.load(args.text)
+        state = torch.load(args.init, map_location="cpu", weights_only=False)
+        sd = state.get("raw", state["net"])
+        net = enlarged(sd, L, text, args.d, args.layers)
+        off = check(net_of(sd, L, text), net, L)
+        if not off < 1e-2:
+            raise SystemExit(f"it answers otherwise than the old network: by up to {off:.3g}")
+        if Path(args.out).exists():
+            raise SystemExit(f"{args.out} is there already")
+        torch.save({"net": net.state_dict(), "args": vars(args)}, args.out)
+        print(f"{args.out}: {sum(p.numel() for p in net.parameters()) / 1e6:.2f}M parameters, answers differ by at most {off:.2g}")
+        return
     torch.cuda.set_per_process_memory_fraction(args.gpu_mem)
     torch.backends.cuda.matmul.allow_tf32 = True
     L, text, out = tcarena.layout(), np.load(args.text), Path(args.out)

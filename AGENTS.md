@@ -17,7 +17,7 @@
 | 日志解析、对局状态、读内存、模拟的输入 | `docs/log-rules.md`（已验证的规律） |
 | 规则引擎 `engine/`、`sim/` | `engine/README.md` |
 | 官方出了补丁；规则版本、旧对局按哪版重放 | `docs/patches.md` |
-| 训练 `ai/` | `ai/README.md`；**提新想法之前先搜 `ai/EXPERIMENTS.md`**：试过的、正在试的、想到还没试的都在那里 |
+| 训练 `ai/` | `ai/README.md`；**提新想法之前先搜 `ai/EXPERIMENTS.md`**：试过的、正在试的、想到还没试的都在那里；**开练之前**过它的“开练之前”四关 |
 | 社区条目、节点接口、上传的字段 | `docs/protocol.md`；取舍在 `docs/decentralization.md`；开站和网页在 `node/README.md` |
 | 攻略：格式；来源、检查、去留；评级 | `docs/guide-format.md`；`docs/guide-research.md`；`docs/comp-rating.md` |
 | 发布、自动更新、随炉石启动 | `docs/release.md` |

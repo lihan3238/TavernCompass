@@ -16,6 +16,7 @@
 | `tcai/human.py`、`calibrate.py` | 真实对局变成样本和阵容（`boards.jsonl`）；按真实遇到的强弱校准对手 |
 | `tcai/grow.py`、`cardtext.py`、`export.py` | 换网络大小；卡名和描述的向量；导出给 `bgsim` |
 | `tcai/run.py`、`same.py` | 一个名字只归一次训练；证明提速没改变对局 |
+| `tcai/aim.py` | 不用练就能量：价值网络分不分得清同一回合里的先后两步（`--values`，很准）；每种 λ、每种挑样本的办法算出的更新方向有多准（要很多数据，还分不出高下） |
 | `tcai/mine.py`、`audit.py` | 攻略用 |
 
 ## 流程

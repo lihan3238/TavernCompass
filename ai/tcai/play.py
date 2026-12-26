@@ -201,7 +201,7 @@ class Rows:
 
     def __init__(self, room, L):
         self.n = 0
-        one = {"action": np.uint8, "logp": np.float32, "value": np.float32, "ret": np.float32, "place": np.uint8, "damage": np.uint8, "stray": np.uint8, "tried": np.uint8}
+        one = {"action": np.uint8, "logp": np.float32, "value": np.float32, "adv": np.float32, "ret": np.float32, "place": np.uint8, "damage": np.uint8, "stray": np.uint8, "tried": np.uint8}
         self.at = {"floats": np.empty((room, L["OBS_FLOATS"]), np.float16), "cards": np.empty((room, L["OBS_CARDS"]), np.int16),
                    "mask": np.empty((room, L["N_ACTIONS"]), bool), "bias": np.empty((room, L["N_ACTIONS"]), np.float16),
                    **{k: np.empty(room, t) for k, t in one.items()}}

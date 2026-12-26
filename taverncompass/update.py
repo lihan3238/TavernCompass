@@ -227,6 +227,9 @@ def install_runtime(data: bytes, rel: dict, root: Path) -> Path:
             time.sleep(wait)
 
 
+ASK = 8  # seconds a source has to say what is newest: GitHub often does not answer in China, and an overlay may wait for this
+
+
 def sources(nodes) -> list[tuple[str, str]]:
     """(manifest URL, base for the zips): the community nodes first (closer, and they mirror releases),
     then the GitHub release."""
@@ -235,9 +238,9 @@ def sources(nodes) -> list[tuple[str, str]]:
     return out
 
 
-def fetch(url: str, limit: int, version: str) -> bytes:
+def fetch(url: str, limit: int, version: str, timeout: float = 30) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": f"TavernCompass/{version}"})
-    with urllib.request.urlopen(req, timeout=30) as r:
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         data = r.read(limit + 1)
     if len(data) > limit:
         raise ValueError("too large")
@@ -321,7 +324,7 @@ class Updater:
         bad = self._bad()
         for murl, base in sources(nodes(self.cfg)):
             try:
-                rel = manifest_body(json.loads(fetch(murl, 1 << 16, self.version)))
+                rel = manifest_body(json.loads(fetch(murl, 1 << 16, self.version, ASK)))
             except Exception as e:
                 if getattr(e, "code", None) != 404:  # a node without releases says 404
                     self._log(f"{murl}: {e!r}")

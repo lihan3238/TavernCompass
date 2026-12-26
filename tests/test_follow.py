@@ -131,6 +131,14 @@ class WaiterTest(unittest.TestCase):
         self.look()
         self.assertEqual(len(self.started()), 1)
 
+    def test_a_double_click_beside_hearthstone_shows_the_overlay_at_once(self):
+        self.pids = {100}
+        self.look()
+        self.assertEqual((self.checks, len(self.started())), ([], 1))  # no check to wait for: the overlay makes its own
+        self.overlay = True
+        self.look(self.launcher.CHECK_EVERY)
+        self.assertEqual((self.checks, self.started()), ([], []))
+
     def test_a_recent_check_does_for_hearthstone(self):
         self.look()
         self.pids = {100}

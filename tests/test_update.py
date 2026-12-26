@@ -124,7 +124,7 @@ class UnpackTest(unittest.TestCase):
             u = update.Updater({}, root=root)
             fetched = []
 
-            def fetch(url, limit, version):
+            def fetch(url, limit, version, timeout=30):
                 fetched.append(url)
                 return m if url.endswith("latest.json") else data
             with mock.patch.object(update, "fetch", fetch), mock.patch.object(update, "RELEASE_KEYS", (KEY,)):
@@ -158,7 +158,7 @@ class RuntimeUpdateTest(unittest.TestCase):
         self.dir.cleanup()
 
     def check(self, smoke=None, runtimes=True):
-        def fetch(url, limit, version):
+        def fetch(url, limit, version, timeout=30):
             self.fetched.append(url.rsplit("/", 1)[1])
             return self.serve[url.rsplit("/", 1)[1]]
 

@@ -181,9 +181,14 @@ class Net(nn.Module):
         return logits, self.value(g), self.damage(g)
 
 
+def size_of(sd):
+    d = sd["card.weight"].shape[1]
+    return {"d": d, "layers": 1 + max(int(k.split(".")[1]) for k in sd if k.startswith("blocks.")), "heads": d // len(sd["blocks.0.qn.weight"])}
+
+
 def net_of(sd, L, text):
     """The network of a checkpoint's weights, of whatever size."""
-    net = Net(L, d=sd["card.weight"].shape[1], layers=1 + max(int(k.split(".")[1]) for k in sd if k.startswith("blocks.")), text=text, knows="known.weight" in sd)
+    net = Net(L, **size_of(sd), text=text, knows="known.weight" in sd)
     net.load_state_dict(sd)
     return net
 

@@ -320,7 +320,7 @@ GAME = "hearthstone.exe"
 POLL = 3  # seconds between looks
 CHECK_EVERY = 6 * 3600  # seconds between update checks while no overlay runs (update.EVERY)
 FRESH = 600  # a check this recent does for a Hearthstone that starts; an older one is made again then
-HOLD = 60  # seconds a new Hearthstone's overlay waits for the update check under way
+HOLD = 60  # seconds a new Hearthstone's overlay waits for the update check under way: the game itself is still loading
 COVER = 30  # an overlay that ran this long beside a Hearthstone serves it (it outlives a quick restart of the game)
 OPTIONS = ("--trace", "--hs-dir")  # taverncompass.app's options for the overlay, each with a value: a start
 # with anything else (a command-line mode such as --stats) runs it at once
@@ -505,7 +505,8 @@ def check_updates():
 class Waiter:
     """Starts the overlay for each Hearthstone process once, when no overlay runs. Checks for
     updates when it starts, every CHECK_EVERY and when Hearthstone starts (the overlay waits up to
-    HOLD for that check), only while no overlay runs: the overlay checks for itself."""
+    HOLD for that check), only while no overlay runs: the overlay checks for itself. Started beside a
+    Hearthstone that runs already, by a double-click, it starts the overlay at once: the player is looking."""
 
     def __init__(self, args: list[str], config: Path, games=hearthstone_pids, overlay=lambda: mutex_exists(OVERLAY),
                  run_key=None, clock=time.monotonic, checker=check_updates):
@@ -517,6 +518,7 @@ class Waiter:
         self.since: dict[int, float] = {}  # when each Hearthstone process was first seen
         self.files = self.last = program_stamp()
         self.follow = True
+        self.first = True  # no look yet
         self._cfg = None  # config.json's size and time when last read
         self._read = False
         self._said: set[str] = set()
@@ -569,6 +571,11 @@ class Waiter:
                 return "moved"
             overlay, now = self.overlay(), self.clock()
             new = self.look(self.games(), overlay, now)
+            first, self.first = self.first, False
+            if new and first:
+                start(["--now", *self.args], pythonw())
+                self.served |= new
+                return None
             busy = self.checking is not None and self.checking.poll() is None
             age = None if self.checked is None else now - self.checked
             if not overlay and not busy and (age is None or age >= CHECK_EVERY or (new and age >= FRESH)):

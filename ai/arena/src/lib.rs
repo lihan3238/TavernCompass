@@ -10,7 +10,7 @@
 //!
 //! With `learn` every decision with more than one legal action is kept until its game ends, with what
 //! policy gradients need: the action, its log-probability and the value of the position when it was made,
-//! and then the seat's placement, a TD(lambda) return of those values and the damage it took that turn.
+//! and then the seat's placement, its advantage, a TD(lambda) return of those values and the damage it took that turn.
 //! `finished()` of them wait for `take()`. A game that ends starts again with a new seed; with `once`, for exams,
 //! it does not: two networks then have played the same games, slot by slot.
 //!
@@ -415,9 +415,15 @@ struct Done {
     rec: Rec,
     placement: u8,
     damage: u8,
-    /// TD(lambda) return: the values of the seat's next decisions, then its placement.
+    /// How much better than its value the position turned out, and what the value is to be: the values of the seat's next
+    /// decisions, then its placement, each weighed by a lambda of its own (`Lambda`).
+    adv: f32,
     ret: f32,
 }
+
+/// How far ahead a sample looks: what the surprises of the seat's later decisions count, times this for every decision between
+/// that is of the same turn, and for every one that is of the next.
+type Lambda = (f32, f32);
 
 /// What each placement is worth, unless `set_utility` says otherwise: 1 for first evenly down to -1
 /// for eighth (tcai.model.UTILITY).
@@ -437,7 +443,8 @@ struct Arena {
     marks: Vec<u32>,
     learn: bool,
     once: bool,
-    lam: f32,
+    lam: Lambda,
+    value_lam: Lambda,
     stray: f32,
     utility: [f32; SEATS],
     pool: Arc<rayon::ThreadPool>,
@@ -632,34 +639,38 @@ fn put_real(g: &mut Game, p: usize, s: &side::SideIn, health: bool) {
     pl.last_board = pl.board.clone();
 }
 
-/// The samples of a finished game's decisions: TD(lambda) returns, backwards per seat: G = (1-l) v' + l G',
-/// the last G being the placement's utility. What comes of a stray action is laid to it alone: the decisions before it look
-/// as far as the value there.
-fn learned(recs: Vec<Rec>, hp: &[(u32, [i32; SEATS])], last: [i32; SEATS], place: [u8; SEATS], lam: f32, utility: &[f32; SEATS]) -> Vec<Done> {
-    let mut ret = vec![0f32; recs.len()];
-    let mut next: [Option<(f32, f32)>; SEATS] = [None; SEATS];
+/// The samples of a finished game's decisions, backwards per seat: with v' the value at its next decision (after the last, the
+/// placement's utility) and a' what is surprising from there on, a = v' - v + l a', and the return is v' + l a'. What comes of
+/// a stray action is laid to it alone: the decisions before it look as far as the value there.
+fn learned(recs: Vec<Rec>, hp: &[(u32, [i32; SEATS])], last: [i32; SEATS], place: [u8; SEATS], lam: [Lambda; 2], utility: &[f32; SEATS]) -> Vec<Done> {
+    let mut to = vec![[0f32; 2]; recs.len()];
+    let mut next: [Option<(u16, f32, [f32; 2])>; SEATS] = [None; SEATS];
     for (i, rec) in recs.iter().enumerate().rev() {
         let p = rec.seat as usize;
-        ret[i] = next[p].map_or(utility[place[p].max(1) as usize - 1], |(g, v)| (1.0 - lam) * v + lam * g);
-        next[p] = Some((if rec.stray { rec.value } else { ret[i] }, rec.value));
+        let (v, a) = next[p].map_or((utility[place[p].max(1) as usize - 1], [0.0; 2]), |(turn, v, a)| {
+            (v, std::array::from_fn(|k| a[k] * if turn == rec.turn { lam[k].0 } else { lam[k].1 }))
+        });
+        to[i] = [v - rec.value + a[0], v + a[1]];
+        next[p] = Some((rec.turn, rec.value, if rec.stray { [0.0; 2] } else { [to[i][0], to[i][1] - rec.value] }));
     }
-    let sample = |(rec, ret): (Rec, f32)| {
+    let sample = |(rec, [adv, ret]): (Rec, [f32; 2])| {
         let p = rec.seat as usize;
         let i = hp.iter().position(|x| x.0 == rec.turn as u32);
         let before = i.map_or(last[p], |i| hp[i].1[p]);
         let after = i.and_then(|i| hp.get(i + 1)).map_or(last[p], |x| x.1[p]);
-        Done { rec, placement: place[p], damage: damage_bin(before - after), ret }
+        Done { rec, placement: place[p], damage: damage_bin(before - after), adv, ret }
     };
-    recs.into_iter().zip(ret).map(sample).collect()
+    recs.into_iter().zip(to).map(sample).collect()
 }
 
 #[pymethods]
 impl Arena {
     /// `n_games` lobbies under the rules `config_json`; `learn`: draw the actions from the policy, and keep the
-    /// decisions to learn from, with TD(`lam`) returns; `once`: each lobby plays one game.
+    /// decisions to learn from, their advantages looking ahead by `lam`, their returns by `value_lam`; `once`: each lobby plays
+    /// one game.
     #[new]
-    #[pyo3(signature = (n_games, seed, config_json, learn=false, once=false, lam=0.99, threads=0))]
-    fn new(n_games: usize, seed: u64, config_json: &str, learn: bool, once: bool, lam: f32, threads: usize) -> PyResult<Self> {
+    #[pyo3(signature = (n_games, seed, config_json, learn=false, once=false, lam=(0.99, 0.99), value_lam=(0.99, 0.99), threads=0))]
+    fn new(n_games: usize, seed: u64, config_json: &str, learn: bool, once: bool, lam: Lambda, value_lam: Lambda, threads: usize) -> PyResult<Self> {
         let mut a = Arena {
             cfg: RulesConfig::from_json(config_json).map_err(PyValueError::new_err)?,
             seed,
@@ -670,6 +681,7 @@ impl Arena {
             learn,
             once,
             lam,
+            value_lam,
             stray: 0.0,
             utility: by_place(),
             pool: self::threads(threads)?,
@@ -799,7 +811,7 @@ impl Arena {
             return Err(PyValueError::new_err("the answers do not match who was asked"));
         }
         let (rows, logits, values, learn) = (&*rows, &*logits, &*values, learn.as_deref());
-        let (seed, lam, keep, once, utility) = (self.seed, self.lam, self.learn, self.once, self.utility);
+        let (seed, lam, keep, once, utility) = (self.seed, [self.lam, self.value_lam], self.learn, self.once, self.utility);
         let stray = if keep { self.stray } else { 0.0 };
         let rules = Rules { tracks: &self.tracks, starts: &self.starts, deals: &self.deals, deal_at: self.deal_at, marks: &self.marks };
         let slots = &mut self.slots;
@@ -878,7 +890,7 @@ impl Arena {
     }
 
     /// Those decisions, into rows `at`.. of arrays (as bytes): floats f16 [OBS_FLOATS], cards i16 [OBS_CARDS],
-    /// mask u8 and bias f16 [N_ACTIONS], action u8, logp f32, value f32, ret f32, place u8 (1 to 8), damage u8
+    /// mask u8 and bias f16 [N_ACTIONS], action u8, logp f32, value f32, adv f32, ret f32, place u8 (1 to 8), damage u8
     /// (damage_bin), stray u8 (`set_stray`), tried u8 (`set_tried`).
     fn take(&mut self, py: Python<'_>, into: BTreeMap<String, PyBuffer<u8>>, at: usize) -> PyResult<()> {
         let done = std::mem::take(&mut self.done);
@@ -896,6 +908,7 @@ impl Arena {
         column!("action", u8, |d| d.rec.action);
         column!("logp", f32, |d| d.rec.logp);
         column!("value", f32, |d| d.rec.value);
+        column!("adv", f32, |d| d.adv);
         column!("ret", f32, |d| d.ret);
         column!("place", u8, |d| d.placement);
         column!("damage", u8, |d| d.damage);

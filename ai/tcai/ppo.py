@@ -57,13 +57,13 @@ class Batch:
 
     def __init__(self, rows, net):
         self.n = rows.n
-        self.of = {k: rows[k] for k in self.COLUMNS if k != "adv"}
+        self.of = {k: rows[k] for k in self.COLUMNS}
         self.of.update({k: self.of[k].astype(bool) for k in ("stray", "tried")})
         self.value = rows["value"]
         self.tokens = np.empty(self.n, np.uint8)
         for i in range(0, self.n, 65536):
             self.tokens[i:i + 65536] = net.present(rows["cards"][i:i + 65536]).sum(1)
-        adv = rows["ret"] - self.value  # how much better than foretold it turned out
+        adv = rows["adv"]  # how much better than foretold it turned out
         self.of["adv"] = (adv - adv.mean()) / (adv.std() + 1e-6)
 
     def by_tokens(self, idx):
@@ -170,8 +170,9 @@ def main():
                                                                  "they start from zero, and at --lr stayed near it")
     ap.add_argument("--target-kl", type=float, default=0.003, help="KL an iteration should move the policy (0: --lr stays)")
     ap.add_argument("--clip", type=float, default=0.2)
-    ap.add_argument("--lam", type=float, default=0.99, help="how far advantages and the value's targets look: looking only at the next decision (0) "
-                                                            "learned faster at first, then went astray with the value's errors")
+    ap.add_argument("--lam", type=float, nargs=2, default=(0.99, 0.99), metavar=("INSIDE", "ACROSS"),
+                    help="how far advantages look: a later decision's surprise counts this times for every decision between of the same turn, and of a next one")
+    ap.add_argument("--value-lam", type=float, nargs=2, default=(0.99, 0.99), metavar=("INSIDE", "ACROSS"), help="the same for the value's targets")
     ap.add_argument("--critic", action="store_true", help="measure what is learnt against a critic that knows the opponents' coming boards, a network of its own (model.critic_of)")
     ap.add_argument("--critic-lr", type=float, default=1e-4)
     ap.add_argument("--critic-first", type=int, default=8, help="iterations a new critic learns alone")
@@ -182,7 +183,8 @@ def main():
     ap.add_argument("--entropy", type=float, default=0.002)
     ap.add_argument("--magnet", type=float, default=0.02, help="weight of KL(policy || average network)")
     ap.add_argument("--ema", type=float, default=0.995, help="the average network's decay per update")
-    ap.add_argument("--value", type=float, default=0.5, help="weight of the placement and return losses")
+    ap.add_argument("--value", type=float, nargs=2, default=(0.5, 0.5), metavar=("PLACE", "RETURN"), help="weights of the value's two losses: against the "
+                                                                                          "placement, and against the return (--value-lam)")
     ap.add_argument("--aux", type=float, default=0.1, help="weight of the damage loss")
     ap.add_argument("--place-smoothing", type=float, default=0.1,
                     help="label smoothing of the placement targets: without it the value head grew ever surer of itself (on real "
@@ -231,7 +233,7 @@ def main():
     UTILITY.copy_(UTILITY * (1 - args.win) + args.win * torch.tensor([1.0] + [-1.0] * 7))  # expected_utility's too
     exams = Exams(args.human, args.guides)
     kinds = arenas(exams.train, bend_of(args.human), exams.book, args.games, args.real_games, args.groups, args.gifts,
-                   args.starts, args.starts_top, args.starts_turns, args.lam, args.seed + 1000 * it, args.threads, args.players, args.vary, args.hard)
+                   args.starts, args.starts_top, args.starts_turns, args.lam, args.value_lam, args.seed + 1000 * it, args.threads, args.players, args.vary, args.hard)
     for a in kinds["self"] + kinds["real"]:
         a.set_marks(TIER_TURNS)
         a.set_utility(UTILITY.tolist())
@@ -268,7 +270,7 @@ def main():
         foretold = lambda name, v, d: {  # noqa: E731
             f"{name}vl": F.cross_entropy(v.float(), place[h:], label_smoothing=args.place_smoothing),
             f"{name}tl": F.mse_loss(expected_utility(v.float()), ret[h:]), f"{name}dl": F.cross_entropy(d.float(), dmg[h:])}
-        weigh = lambda s, name: args.value * (s[f"{name}vl"] + s[f"{name}tl"]) + args.aux * s[f"{name}dl"]  # noqa: E731
+        weigh = lambda s, name: args.value[0] * s[f"{name}vl"] + args.value[1] * s[f"{name}tl"] + args.aux * s[f"{name}dl"]  # noqa: E731
         loss, s = 0.0, {}
         with torch.autocast("cuda", torch.bfloat16):
             if critic:

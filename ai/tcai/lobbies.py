@@ -138,7 +138,7 @@ def on_turns(lines, first, last):
 
 
 def arenas(lines, bend, book, games=72, real_games=576, groups=2, gifts=0.2, starts=0.5, starts_top=0.5,
-           starts_turns=(5, 10), lam=0.99, seed=1, threads=0, players=400, vary=0.0, hard=1.0):
+           starts_turns=(5, 10), lam=(0.99, 0.99), value_lam=(0.99, 0.99), seed=1, threads=0, players=400, vary=0.0, hard=1.0):
     """The lobbies a network learns in, one arena of each kind for every group: {"self": of networks alone,
     "real": all seats but the first follow `players` players made of `lines` (`met`)}. `gifts`, `starts`: the shares of the
     network's seats given tavern tiers for free, and going on from the strongest `starts_top` of real boards of
@@ -148,7 +148,7 @@ def arenas(lines, bend, book, games=72, real_games=576, groups=2, gifts=0.2, sta
     for j in range(groups):
         for k, (name, n) in enumerate((("self", games // groups), ("real", real_games // groups))):
             if n:
-                a = tcarena.Arena(n, seed + k + 100 * j, LIVE_RULES, learn=True, lam=lam, threads=threads)
+                a = tcarena.Arena(n, seed + k + 100 * j, LIVE_RULES, learn=True, lam=tuple(lam), value_lam=tuple(value_lam), threads=threads)
                 if name == "real":
                     a.set_real_seats(opponents, list(range(1, 8)), REAL_MIN)
                 a.set_book(*book)
