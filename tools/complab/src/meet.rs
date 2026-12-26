@@ -1,6 +1,7 @@
 //! Real boards against real boards, as they stood: how strong a comp is once players have it, with
 //! nobody's play in between, and what its minions keep from a fight.
 
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use super::*;
@@ -27,14 +28,14 @@ fn four() -> u64 {
 
 fn one(x: &Meet, fights: u64) -> Value {
     let (mut won, mut n) = (0.0, 0u32);
-    let mut gains: Vec<Vec<(i32, i32)>> = vec![];
+    let mut gains: Vec<BTreeMap<(i32, i32), u32>> = vec![];
     let mut blank = Game::new(1, RulesConfig::live());
     wipe(&mut blank, 0);
     wipe(&mut blank, 1);
     blank.turn = x.turn;
     side::set_side(&mut blank, 0, &x.side, &mut vec![], &mut vec![]);
     let mine: Vec<_> = blank.players[0].board.iter().map(|m| (m.eid, m.atk, m.hp)).collect();
-    gains.resize(mine.len(), vec![]);
+    gains.resize(mine.len(), BTreeMap::new());
     for (k, o) in x.opps.iter().enumerate() {
         let mut g = blank.clone();
         side::set_side(&mut g, 1, o, &mut vec![], &mut vec![]);
@@ -49,16 +50,13 @@ fn one(x: &Meet, fights: u64) -> Value {
             n += 1;
             for (got, b) in gains.iter_mut().zip(&mine) {
                 if let Some(m) = c.players[0].board.iter().find(|m| m.eid == b.0) {
-                    got.push((m.atk - b.1, m.hp - b.2));
+                    *got.entry((m.atk - b.1, m.hp - b.2)).or_default() += 1;
                 }
             }
         }
     }
-    let mid = |v: &mut Vec<(i32, i32)>| {
-        v.sort();
-        v.get(v.len() / 2).copied().unwrap_or((0, 0))
-    };
-    json!({"share": won / f64::from(n.max(1)), "gains": gains.iter_mut().map(mid).collect::<Vec<_>>()})
+    let list = |v: &BTreeMap<(i32, i32), u32>| v.iter().map(|(x, n)| (x.0, x.1, *n)).collect::<Vec<_>>();
+    json!({"share": won / f64::from(n.max(1)), "gains": gains.iter().map(list).collect::<Vec<_>>()})
 }
 
 pub fn run_job(job: Job) {

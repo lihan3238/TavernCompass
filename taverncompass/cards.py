@@ -1,4 +1,4 @@
-"""Battlegrounds card table (zhCN), built by tools/make_cards.py from HearthstoneJSON.
+"""Battlegrounds card table (zhCN), built by tools/patch.py from HearthstoneJSON.
 
 The log names most entities itself; this table covers what it gives only as ids (the
 anomaly and deity dbfIds) and what it leaves out (second tribes of dual-tribe minions).

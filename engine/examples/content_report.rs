@@ -16,7 +16,7 @@ fn main() {
     );
     println!("script with the golden numbers from the bundle text.\n");
 
-    // Shop pool = current candidates without a non-standard IS_BACON_POOL_MINION tag (RulesConfig::strict_pool_tag).
+    // Shop pool = current candidates without a non-standard IS_BACON_POOL_MINION tag.
     let pool: Vec<_> = d
         .iter()
         .filter(|c| c.pools.minion && c.pool_tag <= 1)

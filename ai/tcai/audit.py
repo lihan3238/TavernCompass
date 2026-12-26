@@ -78,7 +78,7 @@ def play(net, fn, L, comp, minions, games: int, seed: int, rows: str) -> dict:
     import tcarena
 
     from .lobbies import LIVE_RULES, REAL_MIN
-    from .play import Turns
+    from .play import finish
     rng, ids = random.Random(seed), cards.ids_by_name()
     req = comp_request(comp)
     real = dict(req, core=[ids[n] for n in comp.core])
@@ -87,23 +87,14 @@ def play(net, fn, L, comp, minions, games: int, seed: int, rows: str) -> dict:
     rules = json.loads(LIVE_RULES)
     far = {t for n in outside(comp) for t in list(minions[n][1])[:1]}
     rules["lobby_types"] = sorted({t for t in comp.tribes if t != "ALL"} | far)[:5]
-    a = tcarena.Arena(games, seed, json.dumps(rules))
+    a = tcarena.Arena(games, seed, json.dumps(rules), once=True)
     a.set_real_seats(rows, list(range(1, 8)), REAL_MIN)
     a.set_book("[]", json.dumps(comp_request(None)))
     unknown = a.set_deals(json.dumps(deals), TURN, TIER)
-    got = defaultdict(list)
-
-    def done(_):
-        for p, d in zip(a.take_placements(), a.take_dealt()):
-            if d is not None:
-                got[d].append(p[0])
-        return sum(map(len, got.values())) >= games
-
-    turns = Turns([[(a, 0)]], net, L)
-    while turns.queue:
-        turns.step((fn, None), done=done)
-    mine = np.array([x for d, v in got.items() if d % 2 == 0 for x in v], float)
-    sets = np.array([np.mean(v) for d, v in got.items() if d % 2])
+    (places, _), = finish([(a, 0)], net, (fn, None), L)
+    of = np.arange(games) % len(deals)  # the lobbies take the deals in turn
+    mine = places[of % 2 == 0, 0].astype(float)
+    sets = np.array([places[of == d, 0].mean() for d in range(1, len(deals), 2)])
     return {"place": round(float(mine.mean()), 2), "decoys": round(float(sets.mean()), 2),
             "gain": round(float(sets.mean() - mine.mean()), 2),
             "se": round(float(np.hypot(mine.std() / len(mine) ** 0.5, sets.std() / len(sets) ** 0.5)), 2),

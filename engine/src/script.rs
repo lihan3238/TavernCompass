@@ -443,10 +443,6 @@ impl Registry {
     pub fn persistent_listens(&self, c: CardId) -> u32 {
         self.persistent_listens[c.idx()]
     }
-    #[inline]
-    pub fn script(&self, c: CardId) -> Option<&'static Script> {
-        self.by_card.get(c.idx()).copied().flatten()
-    }
 }
 
 static REGISTRY: OnceLock<Registry> = OnceLock::new();

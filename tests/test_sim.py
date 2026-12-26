@@ -57,7 +57,7 @@ class FakeWorker:
         self.asked = []
         self.done = None
 
-    def want(self, key, us, them, cap, ghost, turn=0, slot="next"):
+    def want(self, key, us, them, cap, ghost, turn=0, tribes=(), slot="next"):
         self.asked.append((key, us, them, cap, ghost))
 
     def result(self, slot="next"):
@@ -92,9 +92,11 @@ class SessionOddsTest(unittest.TestCase):
             self.assertNotIn("模拟", s._in_game(g).text())
             g.shop, g.turn = ["x"], 7  # the board is 3 turns old now: no win rate from it
             self.assertNotIn("模拟", s._in_game(g).text())
-            self.assertEqual(len(w.asked), 2)  # asked again after the combat
-            self.assertIsNone(s.banner_panel)  # nor a kill share while the bound says no kill
+            self.assertEqual(len(w.asked), 1)  # nor a kill share while the bound says no kill: nothing to ask
+            self.assertIsNone(s.banner_panel)
             g.tier, g.my_board = 4, [ev.Minion("X", "甲", 5, 5, tier=3), ev.Minion("Y", "乙", 5, 5, tier=3)]
+            s._in_game(g)
+            self.assertEqual(len(w.asked), 2)
             w.done = (w.asked[-1][0], Odds(1000, .7, .1, .2, 0, .3, []))
             s.tick()  # 4 + 3 + 3 >= 9 health: a win can kill; the old board says how often
             self.assertEqual(s.banner_panel.text(), "[下一场] 赢了 43% 斩杀 按第 4 回合阵容")
@@ -239,7 +241,7 @@ class WorkerTest(unittest.TestCase):
         gate, seen = threading.Event(), []
 
         class Sim:
-            def run(self, us, them, n, seed=1, ghost=False, turn=0):
+            def run(self, us, them, n, seed=1, ghost=False, turn=0, tribes=()):
                 seen.append(us["tier"])
                 gate.wait(5)
                 if us["tier"] == 9:
@@ -290,7 +292,7 @@ class WorkerTest(unittest.TestCase):
         gate, seen = threading.Event(), []
 
         class Sim:
-            def run(self, us, them, n, seed=1, ghost=False, turn=0):
+            def run(self, us, them, n, seed=1, ghost=False, turn=0, tribes=()):
                 seen.append(us["tier"])
                 gate.wait(5)
                 return {"n": 10, "win": us["tier"], "tie": 0, "loss": 0, "dmg_win": [], "dmg_loss": []}

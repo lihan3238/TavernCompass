@@ -24,9 +24,9 @@ export const THIN = 5;
 export const tierText = (tier: string | null, firm: boolean): string =>
 	tier ? `${tier}${firm ? '' : '?'}` : '';
 
-export const SORTS: [key: string, label: string][] = [
-	['rank', '综合'],
-	['new', '最新'],
-	['likes', '点赞'],
-	['games', '对局数']
-];
+/** Rows a long table or list shows before it is opened up. */
+export const PAGE = 60;
+export const PAGE_PHONE = 20;
+
+/** Below this width tables become lists (the pages' CSS has the same number). */
+export const PHONE = '(max-width: 860px)';

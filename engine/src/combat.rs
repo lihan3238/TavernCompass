@@ -7,7 +7,7 @@
 //! Reborn, Avenge after every attack -> end when a side is empty or nobody can attack. Survivors'
 //! tiers + winner tier = hero damage.
 
-use crate::engine::{CombatRecord, Ctx, Game};
+use crate::engine::{Ctx, Game};
 use crate::event::Event;
 use crate::script::{Me, flag, script};
 use crate::state::Minion;
@@ -71,31 +71,6 @@ impl Game {
         b: Option<PlayerId>,
         ghost: Option<(Vec<Minion>, u8)>,
     ) -> CombatOutcome {
-        self.simulate_combat_mode(a, b, ghost, None)
-    }
-
-    /// Continue a visible snapshot immediately before the first normal attack.
-    /// Start-of-Combat changes are already in the imported stats and must not run
-    /// twice. `first` is the observed attack side, not a fresh random decision.
-    /// Hidden opening-death/queued-effect memories are not reconstructed here.
-    pub fn simulate_combat_after_start(
-        &mut self,
-        a: PlayerId,
-        b: Option<PlayerId>,
-        ghost: Option<(Vec<Minion>, u8)>,
-        first: Side,
-    ) -> CombatOutcome {
-        assert!(first < 2, "combat side must be 0 or 1");
-        self.simulate_combat_mode(a, b, ghost, Some(first))
-    }
-
-    fn simulate_combat_mode(
-        &mut self,
-        a: PlayerId,
-        b: Option<PlayerId>,
-        ghost: Option<(Vec<Minion>, u8)>,
-        observed_first: Option<Side>,
-    ) -> CombatOutcome {
         let board_a = prepare(self.players[a].board.clone());
         let (board_b, ghost_tier) = match (b, ghost) {
             (Some(pb), _) => (prepare(self.players[pb].board.clone()), 0),
@@ -112,14 +87,8 @@ impl Game {
         if b.is_none() {
             ctx.ghost_of[1] = ctx.g.ghost_player.take();
         }
-        ctx.first = match observed_first {
-            Some(side) => side,
-            None => first_attacker(&mut ctx),
-        };
-        if observed_first.is_some() {
-            restore_visible_combat_memory(&mut ctx);
-        }
-        let out = run(&mut ctx, observed_first.is_none());
+        ctx.first = first_attacker(&mut ctx);
+        let out = run(&mut ctx);
         let frames = std::mem::take(&mut ctx.frames);
         drop(ctx);
         self.last_frames = frames;
@@ -184,22 +153,6 @@ impl Game {
                 }
             }
         }
-        if self.cfg.experimental_mode {
-            self.discount_buddy(a, out.winner == 1);
-            if let Some(b) = b {
-                self.discount_buddy(b, out.winner == 0);
-            }
-        }
-        self.truncated_combats += out.truncated as u32;
-        self.last_combats.push(CombatRecord {
-            turn: self.turn,
-            a,
-            b,
-            winner: out.winner,
-            damage: if out.winner == 2 { 0 } else { dmg },
-            truncated: out.truncated,
-            frames: std::mem::take(&mut self.last_frames),
-        });
     }
 
     /// The loser's minions are all dead at this point: only player-level effects (hero
@@ -210,11 +163,9 @@ impl Game {
     }
 }
 
-fn run(ctx: &mut Ctx, initialize: bool) -> CombatOutcome {
-    if initialize {
-        start_of_combat(ctx);
-        ctx.flush_waiting();
-    }
+fn run(ctx: &mut Ctx) -> CombatOutcome {
+    start_of_combat(ctx);
+    ctx.flush_waiting();
     ctx.frame();
     // Decided once, before Start of Combat.
     let mut side = ctx.first;
@@ -286,29 +237,6 @@ fn run(ctx: &mut Ctx, initialize: bool) -> CombatOutcome {
         damage,
         truncated,
         stats,
-    }
-}
-
-/// Only memory implied directly by the still-visible board can be restored.
-/// Do not rerun buffs or invent minions that died during the opening effects.
-fn restore_visible_combat_memory(ctx: &mut Ctx) {
-    let bird = crate::cardid!("BG26_805");
-    for side in 0..2 {
-        ctx.cs[side].atk_aura = ctx.boards[side]
-            .iter()
-            .filter(|m| crate::cards::db().normal_of(m.card) == bird)
-            .map(|m| if m.golden { 2 } else { 1 })
-            .sum();
-        if let Some(deity) = ctx.player_ref(side).and_then(|p| p.deity.as_ref()) {
-            let normal = crate::cards::db().normal_of(deity.card);
-            if let Some(m) = ctx.boards[side]
-                .iter()
-                .find(|m| crate::cards::db().normal_of(m.card) == normal)
-            {
-                ctx.cs[side].deity_awakened = true;
-                ctx.cs[side].deity_eid = m.eid;
-            }
-        }
     }
 }
 

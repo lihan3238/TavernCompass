@@ -7,7 +7,7 @@ use crate::script::{Hook, minion_has};
 const SATELLITE: &str = "BG34_Giant_610t"; // 4/4 Magnetic Satellite
 const GOLDRINNS_BLESSING: &str = "BG37_320"; // Tavern spell: your Beasts +2/+2 this game
 
-/// "Get `n` random Tavern spells that give stats"（Tier <= 你的酒馆等级）。
+/// "Get `n` random Tavern spells that give stats" (Tier <= your Tavern Tier).
 fn get_stat_spells(c: &mut Ctx, side: Side, n: usize) {
     let tier = c.tier(side);
     for _ in 0..n {
@@ -20,7 +20,7 @@ fn get_stat_spells(c: &mut Ctx, side: Side, n: usize) {
 }
 
 /// Timewarped Magnetron: after you cast 2 Tavern spells, Magnetize a 4/4 Satellite to all your
-/// Mechs（金色：每条 Mech 两次）。
+/// Mechs (golden: twice on each Mech).
 fn magnetron(c: &mut Ctx, me: Me) {
     let Some(m) = c.minion_mut(me.eid) else { return };
     m.counter += 1;
@@ -40,7 +40,7 @@ fn magnetron(c: &mut Ctx, me: Me) {
 }
 
 /// Timewarped Doppelganger: Deathrattle: summon and get a minion from a random opponent's
-/// warband（金色：twice）。The warband is the opposing board in this combat; the copies are plain
+/// warband (golden: twice). The warband is the opposing board in this combat; the copies are plain
 /// cards (the text doesn't say they keep stats).
 fn doppelganger(c: &mut Ctx, me: Me) {
     let foes: Vec<EntityId> = c.boards[1 - me.side]
@@ -70,7 +70,7 @@ fn hologram(c: &mut Ctx, me: Me) {
 }
 
 /// Timewarped Raptor: whenever you play a Deathrattle or Rally minion, trigger its
-/// Deathrattles and Rallies（金色：twice）。
+/// Deathrattles and Rallies (golden: twice).
 fn raptor(c: &mut Ctx, me: Me, e: &Event) {
     let Event::CardPlayed { side, eid, .. } = e else {
         return;
@@ -98,7 +98,8 @@ fn mycologist(c: &mut Ctx, me: Me) {
 }
 
 /// Timewarped Recyclebot: when you sell this, get 2 Magnetic Satellites with this minion's Bonus
-/// Keywords and stats（金色：2 个金色卫星）。`Ctx::last_sold()` 是 sell_minion 在移出棋盘前留下的快照。
+/// Keywords and stats (golden: 2 golden Satellites). `Ctx::last_sold()` is the snapshot sell_minion takes before
+/// removing the minion from the board.
 fn recyclebot(c: &mut Ctx, me: Me) {
     let bonus = Kw::BONUS.iter().fold(Kw::NONE, |a, k| a.union(*k));
     let Some((atk, hp, kw)) = c

@@ -1,33 +1,28 @@
-//! HSBRSIM P3（P1-C + 系统项）：37.0.0 主英雄技能 + Dark Paradox 37 机制。
+//! 37.0.0 main hero powers.
 //!
-//! 1) `BG22_HERO_007p` Queen Azshara 主技能（“Azshara's Ambition → Naga Conquest”）：
-//!    hsrl2 参考 `hsrl2/scripts/batches/batch_hero_combat3.py::AzsharaScript /
-//!    NagaConquestScript`；37.0.0 卡面（`data/cards.json`）：
-//!    - `BG22_HERO_007p`  “When your warband reaches 30 total Attack, begin your Naga
-//!      Conquest.”（cost 0，passive）
-//!    - `BG22_HERO_007p2` “Discover a Naga.”（cost 1，active，每回合 1 次）
-//!    语义：己方战队（存活随从攻击力之和）首次达到 30 时，把主技能替换为 Naga Conquest；
-//!    之后可花 1 金 Discover 一张 Naga（池感知三选一）。
-//! 2) `BG36_360` Dark Paradox 的 37 重做：当前数据 schema 只提供 base 卡（tier 1/1/1 的
-//!    占位壳，不在池）+ 5 个 36.6.3 形态 token（tier/属性/效果各不同）；`flow.rs` 每局随机
-//!    抽出 1 个形态放进本局池。**评估结论：保持 5 形态机制**（37 卡面声明的“每局不同的
-//!    Dark Gift/属性/Tier”在可观察玩法上已被该机制覆盖；单卡 id 动态化的收益仅是表征，
-//!    成本要改 pool/shop/triple/obs/state_json 的 CardId 语义，属高风险），测试在 `tests/p3_systems.rs`。
-//! 3) 本文件只提供脚本注册；需要的系统原语（`Ctx::set_hero_power` / `discover_minion` /
-//!    `power_cards` 事件分发）复用现有引擎能力，未改引擎默认行为。
+//! 1) `BG22_HERO_007p`, Queen Azshara's main power ("Azshara's Ambition → Naga Conquest"); the card text
+//!    (`data/cards.json`):
+//!    - `BG22_HERO_007p`  "When your warband reaches 30 total Attack, begin your Naga
+//!      Conquest." (cost 0, passive)
+//!    - `BG22_HERO_007p2` "Discover a Naga." (cost 1, active, once per turn)
+//!    Meaning: when your warband (sum of the Attack of its living minions) first reaches 30, the main power is replaced
+//!    by Naga Conquest; then 1 Gold Discovers a Naga (one of three, from the pool).
+//! 2) This file only registers scripts; the system primitives it needs (`Ctx::set_hero_power` / `discover_minion` /
+//!    `power_cards` event dispatch) are the engine's own.
 
 use super::*;
 
-/// “Naga Conquest”（37.0.0 `BG22_HERO_007p2`，cost 1）。
+/// "Naga Conquest" (37.0.0 `BG22_HERO_007p2`, cost 1).
 const NAGA_CONQUEST: &str = "BG22_HERO_007p2";
 
-/// 主技能检查点：能改变“己方战队总攻”的引擎事件 + 回合开始/结束兜底。
+/// Checkpoints of the main power: the engine events that can change "your warband's total Attack", plus the start and
+/// end of the turn as a backstop.
 ///
-/// 覆盖论证（与 hsrl2 `AzsharaScript` 的检查点集同构）：总攻变化来源 = 新随从入板
-/// （`PLAYED`/`SUMMONED`/`BOUGHT`/`DISCOVERED` 后的入板）/ 离板（`SOLD`/`DIED`/`CONSUMED`）/
-/// 属性变化（`SPELL_CAST`、`BATTLECRY`、`GEM_PLAYED`、`MAGNETIZED`、英雄技能自身等）。
-/// 回合开始/结束兜底覆盖 EoT 增益与战斗内永久化（下一检查点收口；技能使用窗口是招募期，
-/// 时点差异不影响可用性）。重复触发无副作用（替换后旧技能的监听器随技能移除）。
+/// Coverage: total Attack changes when a minion joins the board (after `PLAYED`/`SUMMONED`/`BOUGHT`/`DISCOVERED`),
+/// leaves it (`SOLD`/`DIED`/`CONSUMED`) or changes stats (`SPELL_CAST`, `BATTLECRY`, `GEM_PLAYED`, `MAGNETIZED`, hero
+/// powers and so on). The start/end of turn backstop covers end-of-turn gains and stats made permanent in combat
+/// (caught at the next checkpoint; the power is used in recruit, so the timing does not affect its availability).
+/// Firing again does nothing (the old power's listener goes with the power when it is replaced).
 const AZSHARA_CHECKPOINTS: u32 = ev::PLAYED
     | ev::SUMMONED
     | ev::BOUGHT
@@ -41,11 +36,11 @@ const AZSHARA_CHECKPOINTS: u32 = ev::PLAYED
     | ev::CONSUMED
     | ev::BATTLECRY;
 
-/// 己方战队（存活随从）总攻击力。
+/// Total Attack of your warband (living minions).
 ///
-/// 必须读 `Ctx::boards[side]` 而不是 `Player::board`：招募期 `Game::with_recruit` 会把
-/// 行动方的战队本体挪进 Ctx 的 side 0（`Player::board` 暂时为空），战斗期两边是克隆
-/// 战场；`content::check_total_attack`（Pressure the Authorities 任务）同款口径。
+/// It must read `Ctx::boards[side]`, not `Player::board`: in recruit `Game::with_recruit` moves the acting player's
+/// warband into side 0 of the Ctx (`Player::board` is empty meanwhile), and in combat both sides are cloned boards;
+/// `content::check_total_attack` (the Pressure the Authorities quest) reads it the same way.
 fn warband_attack(c: &Ctx, side: Side) -> i32 {
     c.boards[side]
         .iter()
@@ -53,7 +48,8 @@ fn warband_attack(c: &Ctx, side: Side) -> i32 {
         .fold(0i32, |total, m| total.saturating_add(m.atk))
 }
 
-/// 达到 30 总攻 → 把该英雄技能槽替换成 Naga Conquest（一次性；旧技能移除后监听器失效）。
+/// 30 total Attack reached → replace this hero power slot with Naga Conquest (once; the old power's listener goes with
+/// it).
 fn azshara_check(c: &mut Ctx, me: Me) {
     if warband_attack(c, me.side) < me.num(0) {
         return;
@@ -81,7 +77,7 @@ fn azshara_ambition() -> Script {
         listens: AZSHARA_CHECKPOINTS,
         start_of_turn: Some(azshara_turn_hook),
         end_of_turn: Some(azshara_turn_hook),
-        // 被动技能：不可点击（hero_power hook 为空 → `hero_power_price` 返回 None）。
+        // A passive power cannot be clicked (no hero_power hook → `hero_power_price` returns None).
         flags: flag::PASSIVE,
         hero_power_uses: 0,
         ..E
@@ -91,9 +87,9 @@ fn azshara_ambition() -> Script {
 fn naga_conquest() -> Script {
     Script {
         hero_power: Some(|c, me, _| {
-            // “Discover a Naga”：池感知三选一。ALL 种族随从天然命中 `intersects(NAGA)`；
-            // 卡面无 tier 限定（同 hsrl2 `Discover(race=NAGA)` 口径：常规上限 Tier 6，
-            // 仅当该玩家已解锁 Tier 7 时把 Tier 7 Naga 纳入）。
+            // "Discover a Naga": one of three from the pool. Minions of ALL types match `intersects(NAGA)` by
+            // themselves; the card text sets no tier limit (the usual cap is Tier 6; Tier 7 Naga are included only if
+            // this player has unlocked Tier 7).
             let tier7 = c.player_ref(me.side).is_some_and(|p| p.tier7);
             let max_tier = if tier7 { 7 } else { c.g.cfg.max_regular_tier };
             c.discover_minion(me.side, me.card, 3, |d| {

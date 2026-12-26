@@ -10,7 +10,7 @@
 //! - `script`  card behaviour hooks; `content` the implemented cards
 //! - `actions` flat action space and legality masks; `obs` observation encoding
 //! - `bot`     a scripted player
-//! - `debug`   JSON views of a game, the card catalog and debug commands
+//! - `setup`   cards put into a game from outside the rules
 //! - `invariants` state checks for fuzzing (`examples/fuzz.rs`)
 //! - `guard`   notes entry points and stops a runaway recursion before the stack does
 
@@ -20,10 +20,8 @@ pub mod cards;
 pub mod combat;
 pub mod config;
 pub mod content;
-pub mod debug;
 pub mod engine;
 pub mod event;
-pub mod experimental;
 pub mod flow;
 pub mod guard;
 pub mod invariants;
@@ -31,6 +29,7 @@ pub mod obs;
 pub mod recruit;
 pub mod rng;
 pub mod script;
+pub mod setup;
 pub mod shared;
 pub mod state;
 pub mod types;

@@ -132,17 +132,6 @@ fn battlecry_refresh(c: &mut Ctx, side: Side) {
     c.finish_refresh(side, false);
 }
 
-/// Timeworn Candelabra: Discover a 2-Cost Timewarp minion of `tier` (Minor = 3, Major = 5),
-/// from the cards a visit would offer this player (`timewarp::discover_minions`).
-fn discover_timewarp(c: &mut Ctx, me: Me, tier: u8) {
-    let cands = super::timewarp::discover_minions(c, me.side, tier == 5, 2, 3);
-    let options = cands
-        .into_iter()
-        .map(|x| Item::Minion(c.new_minion(me.side, x)))
-        .collect();
-    c.offer_discover(me.side, me.card, options);
-}
-
 fn gem_all(c: &mut Ctx, side: Side, n: i32) {
     for e in c.friendly(side) {
         gems_on(c, side, e, n);
@@ -418,14 +407,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG35_MagicItem_823",
             Script {
-                on_attach: Some(|c, me| discover_timewarp(c, me, 3)),
+                on_attach: Some(|c, me| super::timewarp::discover(c, me, false, 2, true)),
                 ..E
             },
         ),
         (
             "BG35_MagicItem_823t",
             Script {
-                on_attach: Some(|c, me| discover_timewarp(c, me, 5)),
+                on_attach: Some(|c, me| super::timewarp::discover(c, me, true, 2, true)),
                 ..E
             },
         ),

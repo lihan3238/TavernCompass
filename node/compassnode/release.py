@@ -31,10 +31,14 @@ TOP = {"taverncompass", "node", "BUILD"}  # what the node's program may hold
 class Mirror:
     def __init__(self, folder: Path, nodes=()):
         self.dir, self.nodes = folder, nodes
+        self._read: tuple = (None, None)  # latest.json, and the release it signs
 
     def current(self) -> dict | None:
         try:
-            return update.manifest_body(json.loads((self.dir / "latest.json").read_bytes()))
+            raw = (self.dir / "latest.json").read_bytes()
+            if raw != self._read[0]:
+                self._read = raw, update.manifest_body(json.loads(raw))
+            return self._read[1]
         except (OSError, ValueError):
             return None
 
@@ -116,7 +120,7 @@ class Mirror:
         version, dest = rel["version"], programs / rel["version"]
         if version in update._read(programs / "bad").split():
             return None
-        if tuple(sys.version_info[:2]) < update.version_key(node.get("python", "3.12"))[:2]:
+        if tuple(sys.version_info[:2]) < update.version_key(node["python"])[:2]:
             print(f"release {version} needs Python {node['python']}: build the image again", file=sys.stderr)
             return None
         tmp = programs / f"{version}.tmp"

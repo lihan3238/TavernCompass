@@ -1,6 +1,6 @@
-//! The advisor's network (ai/tcai/model.py) evaluated on one CPU core: weights as
-//! ai/tcai/export.py writes them (safetensors, f16 or f32; the card table already holds the card
-//! text prior), the forward pass written out over one matrix kernel (matrixmultiply's sgemm).
+//! The advisor's network (ai/tcai/model.py) evaluated on the CPU: weights as ai/tcai/export.py writes
+//! them (safetensors, f16 or f32; the card table already holds the card text prior), the forward pass
+//! written out over one matrix kernel (kernel.rs), several observations on several threads.
 //!
 //! It computes what PyTorch computes, row for row, with one saving: a token that takes no part in
 //! attention (an empty slot) changes no other token, so it is left out unless an action is read
@@ -14,6 +14,7 @@ use hsbg_engine::obs::{GLOBAL_F, ITEM_F, MINION_F, N_OPP, N_QUESTS, N_SECRETS, O
 
 use crate::comp::{GOAL_C, GOAL_G, N_GIFT, N_MORE, NET_CARDS, NET_FLOATS};
 use crate::grown::{GROWN_F, TALLY_F, THEIRS_F};
+use crate::kernel::{AVX2, Panels};
 
 /// Token order: player, owned, board, hand, shop, choice options, opponents.
 pub const N_TOKENS: usize = 2 + N_BOARD + N_HAND + N_SHOP + N_CHOICE + N_OPP;
@@ -59,9 +60,9 @@ fn utility(k: usize) -> f32 {
     1.0 - 2.0 * k as f32 / 7.0
 }
 
-/// torch.nn.Linear: y = x wᵀ + b, w stored [out, in].
+/// torch.nn.Linear: y = x wᵀ + b.
 struct Lin {
-    w: Vec<f32>,
+    w: Panels,
     b: Option<Vec<f32>>,
     inp: usize,
     out: usize,
@@ -70,27 +71,15 @@ struct Lin {
 impl Lin {
     /// y[rows × out] = x[rows × inp] wᵀ + b, or added to y when `add`.
     fn apply(&self, x: &[f32], rows: usize, y: &mut [f32], add: bool) {
-        debug_assert!(x.len() >= rows * self.inp && y.len() >= rows * self.out);
-        if rows == 0 {
-            return;
-        }
-        // SAFETY: the slices hold rows × inp and rows × out floats, w holds out × inp.
-        unsafe {
-            matrixmultiply::sgemm(
-                rows, self.inp, self.out, 1.0,
-                x.as_ptr(), self.inp as isize, 1,
-                self.w.as_ptr(), 1, self.inp as isize,
-                if add { 1.0 } else { 0.0 },
-                y.as_mut_ptr(), self.out as isize, 1,
-            );
-        }
-        if let Some(b) = &self.b {
-            for row in y[..rows * self.out].chunks_exact_mut(self.out) {
-                for (v, bb) in row.iter_mut().zip(b) {
-                    *v += bb;
-                }
+        for row in y[..rows * self.out].chunks_exact_mut(self.out) {
+            match &self.b {
+                Some(b) if add => row.iter_mut().zip(b).for_each(|(v, b)| *v += b),
+                Some(b) => row.copy_from_slice(b),
+                None if add => {}
+                None => row.fill(0.0),
             }
         }
+        self.w.add(x, rows, y);
     }
 
     fn rows(&self, x: &[f32], rows: usize) -> Vec<f32> {
@@ -101,10 +90,11 @@ impl Lin {
 }
 
 /// torch.nn.RMSNorm with its default eps (the dtype's machine epsilon), row by row.
+#[inline(always)]
 fn rmsnorm(x: &[f32], w: &[f32], out: &mut [f32]) {
     let d = w.len();
     for (xr, yr) in x.chunks_exact(d).zip(out.chunks_exact_mut(d)) {
-        let ms = xr.iter().map(|v| v * v).sum::<f32>() / d as f32;
+        let ms = dot(xr, xr) / d as f32;
         let r = 1.0 / (ms + f32::EPSILON).sqrt();
         for ((y, v), g) in yr.iter_mut().zip(xr).zip(w) {
             *y = v * r * g;
@@ -112,8 +102,9 @@ fn rmsnorm(x: &[f32], w: &[f32], out: &mut [f32]) {
     }
 }
 
+#[inline(always)]
 fn rmsnorm_inplace(x: &mut [f32], w: &[f32]) {
-    let ms = x.iter().map(|v| v * v).sum::<f32>() / w.len() as f32;
+    let ms = dot(x, x) / w.len() as f32;
     let r = 1.0 / (ms + f32::EPSILON).sqrt();
     for (v, g) in x.iter_mut().zip(w) {
         *v *= r * g;
@@ -122,6 +113,7 @@ fn rmsnorm_inplace(x: &mut [f32], w: &[f32]) {
 
 /// A dot product in eight independent sums, which the compiler vectorizes (one running sum it
 /// may not reorder).
+#[inline(always)]
 fn dot(a: &[f32], b: &[f32]) -> f32 {
     let ((xa, ta), (xb, tb)) = (a.as_chunks::<8>(), b.as_chunks::<8>());
     let mut acc = [0.0f32; 8];
@@ -136,6 +128,7 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
 /// e^x, here rather than the C library's expf: the Windows build's (mingw) takes 15 times as long
 /// as glibc's, and was most of that build's forward pass. Reduced to e^r·2^k with |r| <= ln2/2
 /// (k rounded by adding 1.5·2^23), e^r by its Taylor series to r^6: within about an ulp.
+#[inline(always)]
 fn exp(x: f32) -> f32 {
     const ROUND: f32 = 12_582_912.0;
     let x = x.clamp(-87.0, 88.0);
@@ -146,12 +139,29 @@ fn exp(x: f32) -> f32 {
     f32::from_bits(((t.to_bits() as i32 - ROUND.to_bits() as i32 + 127) << 23) as u32) * p
 }
 
+#[inline(always)]
 fn silu(x: f32) -> f32 {
     x / (1.0 + exp(-x))
 }
 
+/// SwiGLU's gate: of each row's two halves, silu(first) times the second.
+#[inline(always)]
+fn swiglu(up: &[f32], gate: &mut [f32], hidden: usize) {
+    for (g, u) in gate.chunks_exact_mut(hidden).zip(up.chunks_exact(2 * hidden)) {
+        let (a, b) = u.split_at(hidden);
+        g.iter_mut().zip(a.iter().zip(b)).for_each(|(g, (a, b))| *g = silu(*a) * b);
+    }
+}
+
 fn symlog(x: f32) -> f32 {
     if x == 0.0 { 0.0 } else { x.signum() * x.abs().ln_1p() }
+}
+
+/// Threads for one request: half the cores, at most 4 (the game needs the rest).
+pub fn threads() -> usize {
+    static N: std::sync::LazyLock<usize> =
+        std::sync::LazyLock::new(|| std::thread::available_parallelism().map_or(1, |c| (c.get() / 2).clamp(1, 4)));
+    *N
 }
 
 struct Block {
@@ -262,7 +272,7 @@ impl Tensors {
 
     fn lin(&self, name: &str, out: usize, inp: usize, bias: bool) -> Result<Lin, String> {
         Ok(Lin {
-            w: self.get(&format!("{name}.weight"), &[out, inp])?,
+            w: Panels::new(&self.get(&format!("{name}.weight"), &[out, inp])?, inp, out),
             b: if bias { Some(self.get(&format!("{name}.bias"), &[out])?) } else { None },
             inp,
             out,
@@ -494,8 +504,33 @@ impl Net {
         }
     }
 
-    /// Evaluate observations together (their rows share each matrix product).
+    /// Evaluates observations together, split between `threads`: those of one thread share each matrix product.
     pub fn forward(&self, xs: &[Input], policy: bool) -> Vec<Output> {
+        let each = xs.len().div_ceil(threads()).max(1);
+        std::thread::scope(|sc| {
+            let mut parts = xs.chunks(each);
+            let first = parts.next().unwrap_or(&[]);
+            let others: Vec<_> = parts.map(|part| sc.spawn(move || self.here(part, policy))).collect();
+            let mut out = self.here(first, policy);
+            others.into_iter().for_each(|h| out.extend(h.join().expect("a thread of the network panicked")));
+            out
+        })
+    }
+
+    /// `forward`, on this thread alone.
+    pub fn here(&self, xs: &[Input], policy: bool) -> Vec<Output> {
+        // SAFETY: AVX2 says the CPU has what the function is compiled for.
+        if *AVX2 { unsafe { self.here_avx2(xs, policy) } } else { self.pass(xs, policy) }
+    }
+
+    /// `pass`, its loops compiled for AVX2.
+    #[target_feature(enable = "avx2,fma")]
+    fn here_avx2(&self, xs: &[Input], policy: bool) -> Vec<Output> {
+        self.pass(xs, policy)
+    }
+
+    #[inline(always)]
+    fn pass(&self, xs: &[Input], policy: bool) -> Vec<Output> {
         let (d, heads) = (self.d, self.heads);
         let dh = d / heads;
         let scale = 1.0 / (dh as f32).sqrt();
@@ -586,11 +621,7 @@ impl Net {
                 b.out.apply(&att, rows, &mut h, true);
                 rmsnorm(&h, &b.n2, &mut hn);
                 b.up.apply(&hn, rows, &mut up, false);
-                for r in 0..rows {
-                    for k in 0..hidden {
-                        gate[r * hidden + k] = silu(up[r * 2 * hidden + k]) * up[r * 2 * hidden + hidden + k];
-                    }
-                }
+                swiglu(&up, &mut gate, hidden);
                 b.down.apply(&gate, rows, &mut h, true);
             }
         }
@@ -619,16 +650,13 @@ impl Net {
         out
     }
 
+    #[inline(always)]
     fn mlp(&self, b: &Block, x: &mut [f32], rows: usize, hidden: usize) {
         let mut hn = vec![0.0f32; rows * self.d];
         rmsnorm(x, &b.n2, &mut hn);
         let up = b.up.rows(&hn, rows);
         let mut gate = vec![0.0f32; rows * hidden];
-        for r in 0..rows {
-            for k in 0..hidden {
-                gate[r * hidden + k] = silu(up[r * 2 * hidden + k]) * up[r * 2 * hidden + hidden + k];
-            }
-        }
+        swiglu(&up, &mut gate, hidden);
         b.down.apply(&gate, rows, x, true);
     }
 

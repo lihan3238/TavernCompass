@@ -42,13 +42,12 @@ const YSHAARJ_HERO_BANS: [&str; 4] = [
 ];
 /// Whether a hero belongs in a lobby with these types: not banned there, its minion types
 /// (`assoc`) and its subset (`lobby_req`) are present.
-fn hero_fits(cfg: &RulesConfig, lobby: Races, yshaarj: bool, c: &crate::cards::CardDef) -> bool {
-    hero_fits_from(cfg, lobby, yshaarj, c, HERO_BANNED_WITH.len())
+fn hero_fits(lobby: Races, yshaarj: bool, c: &crate::cards::CardDef) -> bool {
+    hero_fits_from(lobby, yshaarj, c, HERO_BANNED_WITH.len())
 }
 
 /// `hero_fits` with only the first `bans` entries of `HERO_BANNED_WITH`.
 fn hero_fits_from(
-    cfg: &RulesConfig,
     lobby: Races,
     yshaarj: bool,
     c: &crate::cards::CardDef,
@@ -60,8 +59,7 @@ fn hero_fits_from(
         .iter()
         .any(|(h, r)| *h == id && lobby.intersects(*r))
         && !(aberrations && yshaarj && YSHAARJ_HERO_BANS.contains(&id))
-        && !cfg.hero_bans.iter().any(|b| b == id)
-        && (!cfg.hero_type_filter || c.assoc.is_none() || c.assoc.intersects(lobby))
+        && (c.assoc.is_none() || c.assoc.intersects(lobby))
         && (c.lobby_req.is_none() || c.lobby_req.intersects(lobby))
 }
 
@@ -74,22 +72,17 @@ impl Game {
         let yshaarj = self.deity.is_some_and(|d| db().get(d).id == "BGFYM_011");
         db().iter()
             .filter(|c| c.pools.hero && c.kind == CardKind::Hero)
-            .filter(|c| !self.cfg.experimental_mode || crate::experimental::hero_allowed(c))
-            .filter(move |c| hero_fits(&self.cfg, self.lobby_races, yshaarj, c))
+            .filter(move |c| hero_fits(self.lobby_races, yshaarj, c))
     }
 
     /// Create a lobby: pick types and deity, build pools, deal hero
     /// offers. The game starts in `Phase::HeroSelect`.
-    pub fn new(seed: u64, mut cfg: RulesConfig) -> Game {
-        if cfg.experimental_mode {
-            cfg.timewarp_enabled = true;
-        }
+    pub fn new(seed: u64, cfg: RulesConfig) -> Game {
         let mut rng = Rng::new(seed);
         let d = db();
         let n = cfg.num_players;
 
-        // Lobby types: Aberration is mandatory while `aberration_forced`; the rest are drawn
-        // uniformly (weights unknown).
+        // Lobby types: those of the configuration, the rest drawn uniformly (weights unknown).
         let optional = [
             Races::BEAST,
             Races::DEMON,
@@ -100,19 +93,17 @@ impl Game {
             Races::PIRATE,
             Races::QUILBOAR,
             Races::UNDEAD,
+            Races::ABERRATION,
         ];
         let mut lobby = Races::NONE;
         let mut optional = optional.to_vec();
         let mut k = cfg.lobby_races;
-        optional.push(Races::ABERRATION);
         let forced = cfg.lobby_types.iter().filter_map(|t| {
-            // 37.0.2：NAGA 与其它类型一样按配置进入大厅（池内 2 张 Naga 卡）。
-            // 默认的随机大厅（lobby_types 为空）仍不主动抽 NAGA；只有显式配置才加入。
+            // (Naga come only so: no lobby has them now, though two of their cards are left.)
             let i = Races::NAMES.iter().position(|n| n == t)?;
             Some(Races(1 << i))
         });
-        let aberration = cfg.aberration_forced.then_some(Races::ABERRATION);
-        for r in aberration.into_iter().chain(forced) {
+        for r in forced {
             if !lobby.intersects(r) && k > 0 {
                 lobby = lobby.union(r);
                 k -= 1;
@@ -142,14 +133,12 @@ impl Game {
             })
             .filter(|c| c.tier >= 1 && (c.tier <= cfg.max_regular_tier || c.pools.tier7))
             .filter(|c| c.races.is_none() || c.races == Races::ALL || c.races.intersects(lobby))
-            // 37.0.0.255790：池内存在 DRAGON/NAGA 双种族卡（BG32_820）；按官方池数据保留，
-            // 但不把 NAGA 作为大厅种族开放。ALL 种族的聚合卡不在此过滤。
             // Typeless minions tied to a type (Nadina the Red: Dragons, Disguised
             // Graverobber: Undead; client subset tag) need that type in the lobby.
             .filter(|c| c.assoc.is_none() || c.assoc.intersects(lobby))
             .filter(|c| content_ok(c.cid))
-            .filter(|c| !cfg.strict_pool_tag || c.pool_tag <= 1)
-            .filter(|c| !cfg.excluded_cards.contains(&c.id))
+            // Rot Hide Gnoll alone has another value of IS_BACON_POOL_MINION (2), and is never seen.
+            .filter(|c| c.pool_tag <= 1)
             .map(|c| c.cid)
             .collect();
         // Sorted by tier (then id) so pool draws walk only the tiers they may offer.
@@ -168,8 +157,6 @@ impl Game {
             // Spells tied to a minion type (Bounties: Pirates, Cloning Conch: Murlocs...)
             // need that type in the lobby (client subset tags, `CardDef::lobby_req`).
             .filter(|c| c.lobby_req.is_none() || c.lobby_req.intersects(lobby))
-            // (`excluded_cards` is for every pool: a counterfactual lobby without a spell.)
-            .filter(|c| !cfg.excluded_cards.contains(&c.id))
             .map(|c| c.cid)
             .collect();
         let trinket_universe: Vec<CardId> = d
@@ -193,15 +180,7 @@ impl Game {
         let mut heroes: Vec<CardId> = d
             .iter()
             .filter(|c| c.kind == CardKind::Hero)
-            .filter(|c| !cfg.experimental_mode || crate::experimental::hero_allowed(c))
-            .filter(|c| {
-                if cfg.hero_pool.is_empty() {
-                    c.pools.hero
-                        && hero_fits_from(&cfg, lobby, yshaarj, c, HERO_BANS_BEFORE_SHUFFLE)
-                } else {
-                    cfg.hero_pool.contains(&c.id)
-                }
-            })
+            .filter(|c| c.pools.hero && hero_fits_from(lobby, yshaarj, c, HERO_BANS_BEFORE_SHUFFLE))
             .filter(|c| {
                 c.hero_power.is_some_and(|hp| {
                     script(hp).is_some() || cfg.content == ContentMode::AllVanilla
@@ -210,36 +189,7 @@ impl Game {
             .map(|c| c.cid)
             .collect();
         rng.shuffle(&mut heroes);
-        if cfg.hero_pool.is_empty() {
-            heroes.retain(|h| hero_fits(&cfg, lobby, yshaarj, d.get(*h)));
-        }
-        // New-hero guarantee: move each guaranteed hero into a distinct random player's
-        // offer (swapping with whatever was dealt there).
-        let per_seat = cfg.hero_choices.max(1);
-        let dealt = (n * per_seat).min(heroes.len());
-        let mut seats: Vec<usize> = (0..n).collect();
-        rng.shuffle(&mut seats);
-        let guaranteed = |h: CardId| cfg.guaranteed_heroes.contains(&d.get(h).id);
-        for id in &cfg.guaranteed_heroes {
-            let Some(pos) = heroes.iter().position(|h| d.get(*h).id == *id) else {
-                continue;
-            };
-            // (Already dealt to someone: keep it where it is.)
-            if pos < dealt {
-                continue;
-            }
-            // Swap it into the first option of a seat that has no guaranteed hero yet.
-            let slot = seats.iter().map(|seat| seat * per_seat).find(|slot| {
-                *slot < dealt
-                    && !heroes[*slot..(*slot + per_seat).min(heroes.len())]
-                        .iter()
-                        .any(|h| guaranteed(*h))
-            });
-            if let Some(slot) = slot {
-                heroes.swap(pos, slot);
-            }
-        }
-
+        heroes.retain(|h| hero_fits(lobby, yshaarj, d.get(*h)));
         let mut players: Vec<Player> = (0..n).map(Player::new).collect();
         let per = cfg.hero_choices.max(1);
         for (i, p) in players.iter_mut().enumerate() {
@@ -285,10 +235,8 @@ impl Game {
             eliminated: vec![],
             ghost_player: None,
             ending_turn: false,
-            last_combats: vec![],
             truncated_combats: 0,
             truncated_recruit_contexts: 0,
-            stopped_reason: None,
             turn_limit_end: false,
             pairs: vec![],
             turn_alive: 0,
@@ -309,12 +257,6 @@ impl Game {
         let d = db().get(hero);
         let pl = &mut self.players[p];
         pl.hero = Some(hero);
-        if self.cfg.experimental_mode {
-            pl.buddy_button = d
-                .buddy
-                .filter(|b| crate::experimental::buddy_allowed(*b))
-                .map(crate::experimental::BuddyButton::new);
-        }
         pl.powers.clear();
         pl.health = 30;
         pl.armor = d.armor;
@@ -355,7 +297,7 @@ impl Game {
     fn visit_first(&mut self, p: PlayerId) -> bool {
         let turn = self.turn;
         let ours = crate::content::heroes::own_visit(&self.players[p], turn);
-        let everyone = self.cfg.timewarp_enabled && !self.cfg.experimental_mode;
+        let everyone = self.cfg.timewarp_enabled;
         let due = self.cfg.timewarp_turns.iter().position(|t| everyone && *t == turn).map(|i| i == 1);
         let Some(major) = due.or(ours) else { return false };
         self.players[p].ended_turn = false;
@@ -369,7 +311,6 @@ impl Game {
         let turn = self.turn as i32;
         let base = (cfg.start_gold + cfg.gold_increment * (turn - 1)).min(cfg.gold_refill_cap);
         let discount = cfg.upgrade_discount_per_turn;
-        let gold_bonus = cfg.gold_bonus_at(turn as u32);
         let pl = &mut *self.players[p];
         pl.ended_turn = false;
         pl.actions_this_turn = 0;
@@ -379,7 +320,7 @@ impl Game {
         pl.tavern_turn_health = 0;
         // Refill: the natural amount plus max-Gold bonuses, capped at 99; Gold gained on top at the
         // start of the turn has no cap.
-        pl.gold = (base + pl.max_gold_bonus).min(99) + gold_bonus + pl.gold_next_turn;
+        pl.gold = (base + pl.max_gold_bonus).min(99) + pl.gold_next_turn;
         pl.gold_next_turn = 0;
         pl.upgrade_cost = (pl.upgrade_cost - discount).max(0);
         for h in pl.powers.iter_mut() {
@@ -503,17 +444,6 @@ impl Game {
                 ctx.go_on(0, rest);
             }
         });
-        if self.cfg.experimental_mode {
-            self.with_recruit(p, |ctx| {
-                if ctx.g.turn == 4 {
-                    ctx.offer_quests(0, 3);
-                }
-                let [minor, major] = ctx.g.cfg.timewarp_turns;
-                if turn == minor || turn == major {
-                    crate::content::timewarp::open(ctx, 0, turn == major);
-                }
-            });
-        }
         if self.cfg.record_log {
             self.players[p].turn_events = self.log[log_start..].to_vec();
         }
@@ -652,8 +582,6 @@ impl Game {
             .iter()
             .copied()
             .filter(|t| d.get(*t).kind == kind && self.trinket_eligible(p, *t))
-            .filter(|t| self.cfg.banned_trinkets.is_empty()
-                || !self.cfg.banned_trinkets.iter().any(|x| x == &d.get(*t).id))
             .map(|t| (t, typed(t) && !is_in(t)))
             // A typed trinket you're not in is only offered if it can be discounted.
             .filter(|(t, pivot)| !pivot || DISCOUNTABLE.contains(&d.get(*t).id.as_str()))
@@ -743,16 +671,6 @@ impl Game {
         {
             return false;
         }
-        // 全局 ban 必须覆盖所有获取路径（普通报价、随机 Orb、发现/替换等），
-        // 否则 `BG36_MagicItem_414` 会通过 Orb 绕过只过滤 offer 的旧逻辑。
-        if self
-            .cfg
-            .banned_trinkets
-            .iter()
-            .any(|x| x == &db().get(t).id)
-        {
-            return false;
-        }
         script(t)
             .and_then(|s| s.offer_ok)
             .is_none_or(|ok| ok(self, p))
@@ -778,8 +696,11 @@ impl Game {
                 ctx.player(0).unwrap().set_frozen(true);
             }
             let mult = ctx.end_of_turn_mult(0);
+            let outer = ctx.gather();
             ctx.run_player_hook_times(0, |s| s.end_of_turn, mult, "end of turn");
             ctx.run_board_hook(0, |s| s.end_of_turn, mult, "end of turn");
+            ctx.answer(outer);
+            crate::content::upg372_tw4::hand_end_of_turn(ctx, 0);
             ctx.resolve_deaths();
             if sindragosa {
                 ctx.player(0).unwrap().set_frozen(true);
@@ -804,13 +725,9 @@ impl Game {
         self.ending_turn = false;
         let pl = &mut self.players[p];
         pl.ended_turn = true;
-        pl.chronum_balance = 0;
         // Temporary cards (Spellcraft spells) leave the hand, and the queue of cards waiting
         // for space; this is not a discard.
         pl.drop_temporary_cards();
-        if self.cfg.experimental_mode {
-            pl.normalize_timewarp_hand_limit(self.cfg.hand_size);
-        }
         pl.last_board = pl.board.clone();
         self.fight_when_all_ended();
         Ok(())
@@ -820,8 +737,8 @@ impl Game {
     /// end-of-turn effects killed is eliminated first: it never fights as a living seat, whatever
     /// order the seats ended in. `recruit_deaths` starts the round itself when everyone is done.
     ///
-    /// `pub(crate)`：场面快照注入（`crate::snapshot`）在整批提交后也走这一条统一推进路径，
-    /// 避免每个快照各自推进。
+    /// `pub(crate)`: the board snapshot injection (`crate::snapshot`) takes this same path after committing its batch,
+    /// so that no snapshot advances the game by itself.
     pub(crate) fn fight_when_all_ended(&mut self) {
         if self.players.iter().any(|p| p.alive && p.health <= 0) {
             self.recruit_deaths();
@@ -843,11 +760,7 @@ impl Game {
         pl.spend_due.clear();
         pl.turn_due = false;
         pl.ended_turn = true;
-        pl.chronum_balance = 0;
         pl.drop_temporary_cards();
-        if self.cfg.experimental_mode {
-            pl.normalize_timewarp_hand_limit(self.cfg.hand_size);
-        }
         pl.last_board = pl.board.clone();
         self.fight_when_all_ended();
     }
@@ -916,31 +829,17 @@ impl Game {
         }
     }
 
-    pub fn known_board(&self, viewer: PlayerId, other: PlayerId) -> (&[Minion], u32) {
-        self.board_shown(viewer, other, self.players[viewer].sees_all_boards)
+    /// Whom `p` fights next: the last player out while it is their ghost's turn.
+    pub fn next_met(&self, p: PlayerId) -> Option<PlayerId> {
+        let pl = &self.players[p];
+        pl.next_opponent.or_else(|| self.eliminated.last().copied().filter(|_| pl.next_is_ghost))
     }
 
-    /// `known_board` in a given view: `all` = every warband of the last completed round (more
-    /// than the game shows; for diagnostics).
-    pub fn board_shown(&self, viewer: PlayerId, other: PlayerId, all: bool) -> (&[Minion], u32) {
-        if all {
-            let board = &self.players[other].seen_board;
-            let turn = if board.is_empty() {
-                0
-            } else {
-                self.turn.saturating_sub(1)
-            };
-            return (board, turn);
-        }
-        match self.players[viewer].scouted.get(other) {
-            Some(s) => (&s.board, s.turn),
-            None => (&[], 0),
-        }
+    pub fn known_board(&self, viewer: PlayerId, other: PlayerId) -> (&[Minion], u32) {
+        self.players[viewer].scouted.get(other).map_or((&[], 0), |s| (&s.board, s.turn))
     }
 
     pub fn combat_round(&mut self) {
-        // Records (and replay frames) describe only the most recent round.
-        self.last_combats.clear();
         self.players.iter_mut().for_each(|p| p.stats.combat_cards = 0);
         let alive: Vec<PlayerId> = (0..self.players.len())
             .filter(|p| self.players[*p].alive)

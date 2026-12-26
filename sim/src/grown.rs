@@ -10,7 +10,6 @@ use std::sync::LazyLock;
 use hsbg_engine::Game;
 use hsbg_engine::actions::{N_BOARD, N_CHOICE, N_HAND, N_POWERS, N_SHOP};
 use hsbg_engine::cards::{CardId, db};
-use hsbg_engine::debug::text_numbers;
 use hsbg_engine::engine::Ctx;
 use hsbg_engine::obs::N_OPP;
 use hsbg_engine::script::{Shown, script};
@@ -45,7 +44,7 @@ const MOST: f32 = 60000.0;
 
 /// The printed numbers of every card whose numbers change.
 static PRINTED: LazyLock<Vec<Vec<i32>>> = LazyLock::new(|| {
-    db().iter().map(|d| if changes(d.cid) { text_numbers(&d.text) } else { vec![] }).collect()
+    db().iter().map(|d| if changes(d.cid) { d.nums.clone() } else { vec![] }).collect()
 });
 
 fn changes(c: CardId) -> bool {
@@ -189,7 +188,7 @@ mod tests {
 
     /// What the network sees of a side as the log gives it.
     fn seen(side: serde_json::Value) -> (Game, Vec<f32>) {
-        let mut g = blank_game(1);
+        let mut g = blank_game(&[], 1);
         g.players[0].shop.clear();
         g.players[0].pending.clear();
         let s: SideIn = serde_json::from_value(side).unwrap();

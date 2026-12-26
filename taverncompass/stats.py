@@ -15,7 +15,6 @@ class HeroStat:
     pick_rate: float | None = None
     top4: float | None = None
     games: int | None = None
-    source: str = ""
 
 
 ENOUGH = 20  # games behind an average place, offers behind a pick rate: from fewer it is noise
@@ -33,18 +32,11 @@ class ChainStats:
             out.update(s.hero_stats(card_ids))
         return out
 
-    def status(self):
-        for s in self.sources:
-            s._load()
-            if s._data:
-                return s.status()
-        return self.sources[0].status()
-
 
 class JsonFileStats:
     """Hero stats from a local JSON file the user maintains or a fetcher writes.
 
-    Format: {"source": "...", "updated": "...", "heroes": {"<cardId>": {"avg_place": 4.1, "pick_rate": 0.2, "top4": 0.5, "games": 1234}}}
+    Format: docs/protocol.md, 英雄统计.
     """
 
     CHECK_EVERY = 5.0  # seconds between stats of the file
@@ -54,7 +46,6 @@ class JsonFileStats:
         self._checked = -1e9
         self._mtime = None
         self._data = {}
-        self._meta = {}
 
     def _load(self):
         now = time.monotonic()
@@ -70,11 +61,9 @@ class JsonFileStats:
             self._mtime = m
             try:
                 with open(self.path, encoding="utf-8-sig") as f:
-                    raw = json.load(f)
-                self._data = raw.get("heroes", {})
-                self._meta = {k: v for k, v in raw.items() if k != "heroes"}
+                    self._data = json.load(f).get("heroes", {})
             except (OSError, ValueError, AttributeError):
-                self._data, self._meta = {}, {"source": f"{self.path.name} 格式错误"}
+                self._data = {}
 
     def hero_stats(self, card_ids):
         self._load()
@@ -84,12 +73,6 @@ class JsonFileStats:
             place, top4 = (d.get("avg_place"), d.get("top4")) if d.get("games", ENOUGH) >= ENOUGH else (None, None)
             picked = d.get("pick_rate") if d.get("offered", ENOUGH) >= ENOUGH else None
             if (place, top4, picked) != (None, None, None):
-                out[c] = HeroStat(place, picked, top4, d.get("games"), self._meta.get("source", self.path.name))
+                out[c] = HeroStat(place, picked, top4, d.get("games"))
         return out
-
-    def status(self):
-        self._load()
-        if not self._data:  # nothing to say, unless the file is there but broken
-            return self._meta.get("source", "") if "格式错误" in self._meta.get("source", "") else ""
-        return f"{self._meta.get('source', '外部数据')}  {self._meta.get('updated', '')}".strip()
 

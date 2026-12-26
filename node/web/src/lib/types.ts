@@ -84,9 +84,11 @@ export interface GuideSummary extends GuideRating {
 	places: Places;
 }
 
+// In a list: also its place in the order they came in, and its supporting cards (names to search).
+export type GuideRow = GuideSummary & { seq: number; extra: Card[] };
+
 export interface GuideList {
-	guides: GuideSummary[];
-	tribes: Tribe[];
+	guides: GuideRow[]; // the best first
 }
 
 // A landmark turn's row: mean and interval only when players took the guide up then.

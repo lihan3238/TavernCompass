@@ -83,13 +83,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // Arcane Absorption: give a friendly Elemental half the stats of the highest-Health
-        // minion in the Tavern (rounded down).
+        // minion in the Tavern (rounded up: half of 5/10 is 3/5).
         (
             "BG35_911",
             Script {
                 spell: Some(|c, me, t| {
                     if let Some((a, h)) = highest_tavern_stats(c, me.side) {
-                        spell_buff(c, me, t, a / 2, h / 2);
+                        spell_buff(c, me, t, (a + 1) / 2, (h + 1) / 2);
                     }
                 }),
                 spell_target: TargetSpec::FriendlyRace(Races::ELEMENTAL),
@@ -107,22 +107,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                 })),
                 on_event: Some(|c, me, e| {
-                    let Event::Bought { side, eid, .. } = e else {
-                        return;
-                    };
-                    if *side != me.side {
+                    if !matches!(e, Event::Bought { side, .. } if *side == me.side) {
                         return;
                     }
                     let Some(armed) = c.minion(me.eid).map(|m| m.counter).filter(|n| *n > 0) else {
                         return;
                     };
-                    // The bought card is in hand now (`eid` = its hand id).
-                    let Some((a, h)) = c
-                        .player_ref(me.side)
-                        .and_then(|p| p.hand.iter().find(|h| h.hid == *eid))
-                        .and_then(|h| h.item.as_minion())
-                        .map(|m| (m.atk, m.hp))
-                    else {
+                    let Some((a, h)) = c.bought.as_ref().map(|m| (m.atk, m.hp)) else {
                         return;
                     };
                     if let Some(m) = c.minion_mut(me.eid) {

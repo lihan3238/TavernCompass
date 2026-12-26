@@ -1,14 +1,12 @@
 //! Small shared value types: races, keywords, mechanics, identifiers.
 
-use serde::{Deserialize, Serialize};
-
 /// Index of a player in the lobby (0..8).
 pub type PlayerId = usize;
 /// Unique id of a minion/card instance within one game. 0 = none.
 pub type EntityId = u32;
 
 /// Minion types as a bitmask. `ALL` sets every lobby type bit.
-#[derive(Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Races(pub u16);
 
 impl Races {
@@ -87,7 +85,7 @@ impl std::fmt::Debug for Races {
 }
 
 /// Combat keywords carried by a minion instance.
-#[derive(Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Kw(pub u32);
 
 impl Kw {
@@ -170,7 +168,7 @@ impl std::fmt::Debug for Kw {
 
 /// Printed mechanics (text features) of a card definition; informational for the engine
 /// (behaviour lives in scripts) but used for pool filters such as "a Battlecry minion".
-#[derive(Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Debug)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash, Debug)]
 pub struct Mech(pub u32);
 
 impl Mech {

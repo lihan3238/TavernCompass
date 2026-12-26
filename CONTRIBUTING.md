@@ -14,7 +14,7 @@
 
 动手前先读一遍 [AGENTS.md](AGENTS.md)：硬约束（只读、不注入、数据来源、隐私）、改哪里先读哪份文档、提交前跑哪些检查。它同时也是给 AI 编程助手看的说明。想加功能，先看 [docs/roadmap.md](docs/roadmap.md) 的待做和不做。
 
-- 至少要过：`python3 -m unittest discover -s tests -t .`。在任何装有 Python 3.12 的系统上都能跑；浮窗界面本身只在 Windows 上运行。
+- 提交前跑 `tools/check.sh`：它看你改了什么，挑该跑的检查。只装了 Python 3.12 时，至少要过 `python3 -m unittest discover -s tests -t .`，任何系统都能跑；浮窗界面本身只在 Windows 上运行。
 - 不需要开游戏也能看界面：`tools/preview.py 输出目录` 会把各个浮窗画成图片。
 - 进仓库的日志，必须先用 `tools/make_fixture.py` 去掉身份信息。
 

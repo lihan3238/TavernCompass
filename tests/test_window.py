@@ -48,7 +48,7 @@ class Root(mock.MagicMock):
 
 
 class WindowTest(unittest.TestCase):
-    def run_it(self, lines: list, cursor) -> tuple:
+    def run_it(self, lines: list, cursor, cfg: dict) -> tuple:
         """The windows by their key, what each drew, and what was printed as an error."""
         windows, drew, errors = {}, {}, []
 
@@ -82,12 +82,12 @@ class WindowTest(unittest.TestCase):
                 mock.patch("traceback.print_exc", lambda: errors.append(repr(sys.exc_info()[1]))):
             overlay.PopupMenu.return_value.shown.return_value = False
             session = Session(Store(Path(d) / "g.sqlite"), JsonFileStats(Path(d) / "none.json"), guides=GuideBook(GUIDES))
-            run_window(session, tail, {"show_lobby": True, "show_tiers": True})
+            run_window(session, tail, cfg)
             return session, windows, drew, errors
 
     def test_what_changes_is_drawn(self):
         lines = fixture_bytes().decode("utf-8").splitlines(keepends=True)
-        session, windows, drew, errors = self.run_it(lines, cursor=(300, 400))
+        session, windows, drew, errors = self.run_it(lines, (300, 400), {"show_lobby": True, "show_tiers": True})
         self.assertEqual(errors, [])
         self.assertEqual(set(windows), set(WINDOW_KEYS))
         kinds = {key: {p.kind for p in panels} for key, panels in drew.items()}
@@ -96,6 +96,13 @@ class WindowTest(unittest.TestCase):
         self.assertIs(drew[""][-1], session.panel)
         for key, panels in drew.items():  # once for each change
             self.assertTrue(all(a is not b for a, b in zip(panels, panels[1:])) or key == "hover_", key)
+
+    def test_closed_windows_are_not_drawn(self):
+        lines = fixture_bytes().decode("utf-8").splitlines(keepends=True)
+        _, _, drew, errors = self.run_it(lines, (300, 400), {})
+        self.assertEqual(errors, [])
+        self.assertNotIn("tiers_", drew)
+        self.assertEqual({p.kind for p in drew["lobby_"]}, {"review"})  # after a game it shows anyway
 
 
 if __name__ == "__main__":

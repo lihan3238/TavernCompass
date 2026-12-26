@@ -1,7 +1,7 @@
 //! complab: how far a comp grows, in whole simulated games, and how its boards fare against
 //! real ones.
 //!
-//! One seat follows a plan (a card list in priority order and a levelling curve); the engine's bot
+//! One seat follows a plan (a card list in priority order), levelling on even turns; the engine's bot
 //! plays the other seven. The plan's seat cannot die (its Health is set very high; the damage it
 //! takes is reported instead), so every game reaches the last snapshot turn. When it ends a turn
 //! listed in `snap`, its board is taken as it goes to combat and fought against every board of
@@ -9,20 +9,17 @@
 //!
 //! Reads one job (JSON) on stdin:
 //!   {"games": 40, "seed": 1, "snap": [8, 10, 12, 14], "fights": 20, "threads": 16,
-//!    "cfg": {RulesConfig fields},
-//!    "plans": [{"name": "星元机械", "tribes": ["MECHANICAL"], "cards": ["星元自动机", ...],
-//!               "curve": [1, 2, 2, 3, 3, 4, 4, 5, 5, 6], "start": {"turn": 9, "tier": 5}}],
+//!    "plans": [{"name": "Automaton Mechs", "tribes": ["MECHANICAL"], "cards": ["BG_TTN_401", ...],
+//!               "start": {"turn": 9, "tier": 5}}],
 //!    "panel": {"12": [SIDE, ...]}}         (or "panel_file": a path to that map, read on the turns in `snap`)
 //! `threads` defaults to 4: the game this is meant to help may be running on the same machine.
 //! A job with an "expert" object is played by a look-ahead pilot instead (expert.rs).
 //! A job {"meet": [{"turn": 13, "side": SIDE, "opps": [SIDE, ...]}, ...], "fights": 4, "threads": 8} plays
 //! no games: each side fights its opponents as they stand, one line each, in order:
-//!   {"share": win share, a tie half, "gains": [[atk, hp] a minion keeps after the fight, the median]}
-//! `cards` are Chinese card names (the engine's name_zh) or card ids. `curve[t - 1]` is the
-//! tier to reach on turn t (the last entry holds after). Writes one JSON line per game:
-//!   {"plan": 0, "game": 3, "seed": 4, "lobby": [...], "hero": "...", "taken": [damage per turn],
-//!    "snaps": {"12": {"tier": 5, "board": [[name, atk, hp, golden]], "stats": 812,
-//!                     "win": 230, "tie": 12, "n": 400}}, "unknown": [names not found]}
+//!   {"share": win share, a tie half, "gains": per minion [[atk, hp, in how many fights it kept that], ...]}
+//! `cards` are Chinese card names (the engine's name_zh) or card ids. Writes one JSON line per plan, its games'
+//! stats and fights added up by turn:
+//!   {"plan": 0, "name": "...", "snaps": {"12": {"stats": [812, ...], "win": 230, "tie": 12, "n": 400}}}
 
 #[path = "../../../sim/src/side.rs"]
 #[allow(dead_code)]
@@ -53,8 +50,6 @@ struct PlanIn {
     #[serde(default)]
     hold: Vec<String>,
     #[serde(default)]
-    curve: Vec<u8>,
-    #[serde(default)]
     start: Option<StartIn>,
 }
 
@@ -80,11 +75,6 @@ struct Job {
     fights: u32,
     #[serde(default)]
     threads: usize,
-    /// One line per plan instead of one per game: its games' stats and fight totals by turn.
-    #[serde(default)]
-    summary: bool,
-    #[serde(default)]
-    cfg: Value,
     plans: Vec<PlanIn>,
     #[serde(default)]
     panel: Panel,
@@ -101,17 +91,16 @@ fn twenty() -> u32 {
     20
 }
 
-/// A seat that cannot die: what it would have lost is in `taken`.
+/// A seat that cannot die.
 const UNDYING: i32 = 1_000_000;
 
-/// Tier to reach on each turn when a plan gives no curve: 2 on turn 2, 3 on 4, 4 on 6, 5 on 8,
+/// Tier to reach on each turn: 2 on turn 2, 3 on 4, 4 on 6, 5 on 8,
 /// 6 on 10 (the common "level on even turns" line).
 const CURVE: [u8; 10] = [1, 2, 2, 3, 3, 4, 4, 5, 5, 6];
 
 struct Plan {
     cards: Vec<CardId>, // normal (non-golden) ids, best first
     hold: Vec<CardId>,
-    curve: Vec<u8>,
     start: Option<(u32, u8, Vec<CardId>)>,
 }
 
@@ -141,10 +130,6 @@ impl Plan {
         pl.hand.iter().position(|h| matches!(&h.item, Item::Spell { card, .. } if self.hold.contains(&base(*card))))
     }
 
-    fn target_tier(&self, turn: u32) -> u8 {
-        let c = if self.curve.is_empty() { &CURVE[..] } else { &self.curve[..] };
-        c[(turn.max(1) as usize - 1).min(c.len() - 1)]
-    }
 }
 
 fn value(m: &Minion) -> i32 {
@@ -291,7 +276,7 @@ fn act(g: &mut Game, p: usize, plan: &Plan, refreshes: &mut u32) -> Action {
         }
     }
     // 2. Level on the curve.
-    if pl.tier < plan.target_tier(g.turn) && legal(Action::Upgrade) && pl.gold >= g.upgrade_price(p) {
+    if pl.tier < CURVE[(g.turn.max(1) as usize - 1).min(CURVE.len() - 1)] && legal(Action::Upgrade) && pl.gold >= g.upgrade_price(p) {
         return Action::Upgrade;
     }
     // 3. Buy: plan cards first, then pairs, then the best card while there is room.
@@ -313,7 +298,7 @@ fn act(g: &mut Game, p: usize, plan: &Plan, refreshes: &mut u32) -> Action {
             return Action::Buy(i);
         }
     }
-    // 3b. Activations ("发动"), before fillers and rolling; one that destroys a friendly minion
+    // 3b. Activations, before fillers and rolling; one that destroys a friendly minion
     // only when one the plan does not need is there.
     for i in 0..pl.board.len().min(N_BOARD) {
         if legal(Action::Activate(i)) {
@@ -365,17 +350,12 @@ fn act(g: &mut Game, p: usize, plan: &Plan, refreshes: &mut u32) -> Action {
 }
 
 fn assemble(g: &mut Game, p: usize, tier: u8, cards: &[CardId], hold: &[CardId]) {
-    use hsbg_engine::debug::{DebugCmd, run_debug};
-    let _ = run_debug(g, DebugCmd::ClearZone { p, zone: "board".into() });
-    let _ = run_debug(g, DebugCmd::ClearZone { p, zone: "hand".into() });
+    use hsbg_engine::setup::Zone;
+    g.clear(p, Zone::Board);
+    g.clear(p, Zone::Hand);
     g.players[p].tier = tier;
-    for c in hold {
-        let _ = run_debug(g, DebugCmd::AddSpell { p, zone: "hand".into(), card: db().get(*c).id.clone(), data: 0 });
-    }
-    for c in cards.iter().take(7) {
-        let id = db().get(*c).id.clone();
-        let _ = run_debug(g, DebugCmd::AddMinion { p, zone: "hand".into(), card: id, pos: None, golden: false, atk: None, hp: None });
-    }
+    hold.iter().for_each(|&c| g.put_spell(p, Zone::Hand, c));
+    cards.iter().take(7).for_each(|&c| g.put_minion(p, Zone::Hand, c, None));
 }
 
 fn wipe(g: &mut Game, p: usize) {
@@ -428,26 +408,21 @@ fn board_json(g: &Game, p: usize) -> Value {
     Value::Array(b)
 }
 
-/// What a game has recorded so far: snapshots, damage taken per turn, the turn it is on.
-#[derive(Clone)]
+/// By turn: a board's stats, and of its fights the ones won, tied and all of them.
+type Snaps = BTreeMap<u32, (i64, u64, u64, u64)>;
+
+/// What a game has recorded so far, and the turn it is on.
+#[derive(Clone, Default)]
 struct Track {
-    snaps: serde_json::Map<String, Value>,
-    taken: Vec<i32>,
-    health: i32,
+    snaps: Snaps,
     turn: u32,
 }
 
-/// A new turn began: the damage of the last combat is noted and the seat made undying again.
+/// A new turn began: the seat is made undying again.
 fn new_turn(g: &mut Game, me: usize, tr: &mut Track) {
     tr.turn = g.turn;
     if g.phase == Phase::Recruit {
-        if g.players[me].health < UNDYING / 2 {
-            g.players[me].health = UNDYING; // just after hero choice
-        } else {
-            tr.taken.push(tr.health - g.players[me].health);
-        }
         g.players[me].health = UNDYING;
-        tr.health = UNDYING;
     }
 }
 
@@ -463,7 +438,7 @@ fn new_game(job: &Job, cfg: &RulesConfig, tribes: &[String], seed: u64) -> Game 
 /// is the same whatever the plan, played once for all plans that start from a finished comp.
 fn prefix(mut g: Game, me: usize, stop: u32, tr: &mut Track) -> Game {
     let mut guard = 0;
-    while !g.is_over() && g.stopped_reason.is_none() && guard < 200_000 {
+    while !g.is_over() && guard < 200_000 {
         guard += 1;
         if g.turn != tr.turn {
             if g.phase == Phase::Recruit && g.turn >= stop {
@@ -484,12 +459,12 @@ fn prefix(mut g: Game, me: usize, stop: u32, tr: &mut Track) -> Game {
     g
 }
 
-fn finish(job: &Job, plan: &Plan, mut g: Game, seed: u64, mut tr: Track) -> Value {
+fn finish(job: &Job, plan: &Plan, mut g: Game, seed: u64, mut tr: Track) -> Snaps {
     let me = 0usize;
     let last = job.snap.iter().copied().max().unwrap_or(14);
     let mut refreshes = 0u32;
     let mut guard = 0u32;
-    while !g.is_over() && g.stopped_reason.is_none() && guard < 200_000 {
+    while !g.is_over() && guard < 200_000 {
         guard += 1;
         if g.turn != tr.turn {
             refreshes = 0;
@@ -507,14 +482,12 @@ fn finish(job: &Job, plan: &Plan, mut g: Game, seed: u64, mut tr: Track) -> Valu
         if g.needs_action(me) {
             let a = act(&mut g, me, plan, &mut refreshes);
             if a == Action::EndTurn && g.phase == Phase::Recruit && job.snap.contains(&g.turn) {
-                let key = g.turn.to_string();
                 let stats: i32 = g.players[me].board.iter().map(|m| m.atk + m.hp).sum();
-                let (win, tie, n) = match job.panel.get(&key) {
+                let (win, tie, n) = match job.panel.get(&g.turn.to_string()) {
                     Some(panel) if !panel.is_empty() => fight(&g, me, panel, job.fights, seed ^ g.turn as u64),
                     _ => (0, 0, 0),
                 };
-                tr.snaps.insert(key, json!({"tier": g.players[me].tier, "board": board_json(&g, me), "stats": stats,
-                                            "win": win, "tie": tie, "n": n}));
+                tr.snaps.insert(g.turn, (stats as i64, win as u64, tie as u64, n as u64));
             }
             if g.apply(me, a).is_err() {
                 let fallback = if g.players[me].pending.is_empty() {
@@ -540,15 +513,7 @@ fn finish(job: &Job, plan: &Plan, mut g: Game, seed: u64, mut tr: Track) -> Valu
             break;
         }
     }
-    let lobby: Vec<&str> = hsbg_engine::types::Races::NAMES
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| g.lobby_races.intersects(hsbg_engine::types::Races(1 << i)))
-        .map(|(_, n)| *n)
-        .collect();
-    let hero = g.players[me].hero.map(|h| db().get(h).name_zh.clone()).unwrap_or_default();
-    json!({"seed": seed, "lobby": lobby, "hero": hero, "taken": tr.taken, "snaps": tr.snaps,
-           "stopped": g.stopped_reason.map(|r| format!("{r:?}"))})
+    tr.snaps
 }
 
 /// `complab catalog`: the shop pool's minions and spells and the Timewarped Tavern's minions, one
@@ -611,17 +576,6 @@ fn read_panel(file: &str) -> Panel {
     serde_json::from_str(&std::fs::read_to_string(file).expect("panel file")).expect("bad panel file")
 }
 
-/// The live game's rules with the job's changes.
-fn rules(over: &Value) -> RulesConfig {
-    let mut cfg = serde_json::to_value(RulesConfig::live()).expect("config");
-    if let (Value::Object(base), Value::Object(over)) = (&mut cfg, over) {
-        for (k, v) in over {
-            base.insert(k.clone(), v.clone());
-        }
-    }
-    serde_json::from_value(cfg).expect("bad cfg")
-}
-
 /// The plans with their cards looked up, and the names nothing was found for.
 fn read_plans(plans: &[PlanIn]) -> (Vec<Plan>, Vec<String>) {
     let mut unknown = vec![];
@@ -644,7 +598,7 @@ fn read_plans(plans: &[PlanIn]) -> (Vec<Plan>, Vec<String>) {
                 let named = if st.cards.is_empty() { cards.iter().copied().filter(minion).collect() } else { ids(&st.cards) };
                 (st.turn, st.tier, named)
             });
-            Plan { cards, hold, curve: p.curve.clone(), start }
+            Plan { cards, hold, start }
         })
         .collect();
     (out, unknown)
@@ -654,7 +608,7 @@ fn run_job(mut job: Job) {
     if let Some(f) = &job.panel_file {
         job.panel = read_panel(f).into_iter().filter(|(t, _)| job.snap.iter().any(|s| s.to_string() == *t)).collect();
     }
-    let cfg = rules(&job.cfg);
+    let cfg = RulesConfig::live();
     let (plans, unknown) = read_plans(&job.plans);
     // Plans that start from a finished comp on the same turn, in the same kind of lobby, share
     // the game before it: played once per seed, then copied for each plan (the same lobby and
@@ -670,8 +624,8 @@ fn run_job(mut job: Job) {
     let tasks: Vec<(usize, u64)> = (0..groups.len()).flat_map(|gi| (0..job.games).map(move |k| (gi, k))).collect();
     let threads = if job.threads > 0 { job.threads } else { 4 }.min(tasks.len().max(1));
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let out = std::sync::Mutex::new(std::io::stdout());
-    let sums: std::sync::Mutex<BTreeMap<usize, BTreeMap<String, (Vec<i64>, u64, u64, u64)>>> = Default::default();
+    // Of each plan by turn: its boards' stats, and its fights won, tied and all of them.
+    let sums: std::sync::Mutex<Vec<BTreeMap<u32, (Vec<i64>, u64, u64, u64)>>> = std::sync::Mutex::new(vec![Default::default(); plans.len()]);
     std::thread::scope(|sc| {
         for _ in 0..threads {
             sc.spawn(|| {
@@ -680,54 +634,30 @@ fn run_job(mut job: Job) {
                     let Some(&(gi, k)) = tasks.get(t) else { break };
                     let ((tribes, from), members) = &groups[gi];
                     let seed = job.seed + k + 1;
-                    let mut tr = Track { snaps: serde_json::Map::new(), taken: vec![], health: UNDYING, turn: 0 };
+                    let mut tr = Track::default();
                     let start = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         let g = new_game(&job, &cfg, tribes, seed);
                         if *from > 1 { prefix(g, 0, *from, &mut tr) } else { g }
                     }));
+                    let Ok(g) = start else { continue };
                     for &i in members {
-                        let r = match &start {
-                            Ok(g) => {
-                                let (g, tr) = (g.clone(), tr.clone());
-                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| finish(&job, &plans[i], g, seed, tr)))
-                                    .unwrap_or_else(|_| json!({"seed": seed, "error": "engine panic"}))
-                            }
-                            Err(_) => json!({"seed": seed, "error": "engine panic"}),
-                        };
-                        let mut v = r;
-                        if job.summary {
-                            let mut sm = sums.lock().unwrap();
-                            let by = sm.entry(i).or_default();
-                            if let Some(snaps) = v["snaps"].as_object() {
-                                for (t, x) in snaps {
-                                    let e = by.entry(t.clone()).or_default();
-                                    e.0.push(x["stats"].as_i64().unwrap_or(0));
-                                    e.1 += x["win"].as_u64().unwrap_or(0);
-                                    e.2 += x["tie"].as_u64().unwrap_or(0);
-                                    e.3 += x["n"].as_u64().unwrap_or(0);
-                                }
-                            }
-                            continue;
+                        let (g, tr) = (g.clone(), tr.clone());
+                        let played = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| finish(&job, &plans[i], g, seed, tr)));
+                        let mut all = sums.lock().unwrap();
+                        for (t, (stats, win, tie, n)) in played.unwrap_or_default() {
+                            let e = all[i].entry(t).or_default();
+                            e.0.push(stats);
+                            (e.1, e.2, e.3) = (e.1 + win, e.2 + tie, e.3 + n);
                         }
-                        v["plan"] = json!(i);
-                        v["game"] = json!(k);
-                        v["name"] = json!(job.plans[i].name);
-                        let mut o = out.lock().unwrap();
-                        let _ = writeln!(o, "{v}");
                     }
                 }
             });
         }
     });
-    if job.summary {
-        let mut o = out.lock().unwrap();
-        for (i, by) in sums.into_inner().unwrap() {
-            let snaps: serde_json::Map<String, Value> = by
-                .into_iter()
-                .map(|(t, (stats, win, tie, n))| (t, json!({"stats": stats, "win": win, "tie": tie, "n": n})))
-                .collect();
-            let _ = writeln!(o, "{}", json!({"plan": i, "name": job.plans[i].name, "summary": true, "snaps": snaps}));
-        }
+    for (i, by) in sums.into_inner().unwrap().iter().enumerate() {
+        let snaps: serde_json::Map<String, Value> =
+            by.iter().map(|(t, (stats, win, tie, n))| (t.to_string(), json!({"stats": stats, "win": win, "tie": tie, "n": n}))).collect();
+        println!("{}", json!({"plan": i, "name": job.plans[i].name, "snaps": snaps}));
     }
     if !unknown.is_empty() {
         eprintln!("unknown cards: {unknown:?}");

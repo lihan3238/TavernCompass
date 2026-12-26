@@ -66,10 +66,11 @@ class Finder:
         if token in self._probes:
             self._probes[token] = True
 
-    def admit(self, url: str, spend=None) -> tuple[str, dict | None]:
+    def admit(self, url: str, spend=None, alias: bool = False) -> tuple[str, dict | None]:
         """Check an address and follow it: ("added", its /api/v3/node answer), or ("known", None)
         when it already is. `spend`: takes one check from the sender's allowance, False when it is
-        spent. Raises Refused, or Busy when no check is left."""
+        spent. A node that states an address of its own is followed there (`alias`: this is that one),
+        when it answers there too. Raises Refused, or Busy when no check is left."""
         url = sync.public_url(url)
         if url is None:
             raise Refused("not the https address of a host on a public network")
@@ -101,6 +102,14 @@ class Finder:
             raise Refused("that is this node")
         if not sync.compatible(info):
             raise Refused("not a TavernCompass node of this protocol")
+        name = sync.public_url(info.get("url"))
+        if name not in (None, url):
+            if alias:
+                raise Refused("a node that goes by another address")
+            try:
+                return self.admit(name, spend, alias=True)
+            except Refused:
+                pass
         self.db.add_peer(url, auto=True)
         return "added", info
 
@@ -168,6 +177,13 @@ class Finder:
                 pass
         try:
             info = peer.info()
+            listed, name = info.get("peers"), sync.public_url(info.get("url"))
         except Exception:
             return
-        self.learn(info.get("peers") if isinstance(info, dict) else None)
+        if peer.guarded and name not in (None, peer.url):  # found under another address of its
+            try:
+                self.admit(name, alias=True)
+                self.db.unfollow(peer.url)
+            except (Refused, Busy):
+                pass
+        self.learn(listed)

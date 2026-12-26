@@ -182,6 +182,10 @@ class Runner:
 
     def run(self) -> int:
         while True:
+            if not self.db.exists():  # stopped while a converted file was taking its place
+                for end in ("", "-wal", "-shm"):
+                    if Path(f"{self.before}{end}").exists():
+                        os.replace(f"{self.before}{end}", f"{self.db}{end}")
             program, had = self.candidates()[0], format_of(self.db)
             version = version_of(program)
             code = self.serve(program)

@@ -3,8 +3,7 @@
 //! (advise.rs, plan.rs), and ai/arena plays a guide with it to measure the guide.
 //!
 //! Buying a comp card, or taking one from a Discover or the Timewarped Tavern, adds `weight` to
-//! the action's logit (core) or half of it (support); selling one takes as much away. Golden
-//! copies count as the normal card. Early cards (the guide's 过渡) get half the weight until the
+//! copies count as the normal card. Early cards (the guide's early list) get half the weight until the
 //! turn the comp is together by, and selling them costs nothing; taking a trinket the guide names
 //! adds the full weight. A player following a guide also
 //! levels on its schedule and refreshes for the missing cards: levelling while below the tier for
@@ -16,9 +15,8 @@
 //! know how to use the higher tiers: one seat among seven real players' boards with late stats
 //! doubled (384 games, se 0.07), none / level 4 refresh 2 / 6, 2 / 8, 2 placed 2.35 / 2.61 / 2.66 /
 //! 2.85 (net b1) and 2.21 / 2.24 / 2.36 / 2.59 (f1); refresh 4 cost 0.6. With 6, 2 the advice levels
-//! 12% of the times it can and refreshes 11-15%: more has to be learnt, not added. Nothing else changes: the value still
-//! judges the placement, so a search leaves the comp where following it costs more than the bias
-//! is worth.
+//! 12% of the times it can and refreshes 11-15%: more has to be learnt, not added. Nothing else changes: the value
+//! still judges the placement, so a search leaves the comp where following it costs more than the bias
 
 use std::sync::LazyLock;
 

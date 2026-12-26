@@ -296,6 +296,17 @@ fn offers(item: &Value, seed: u64, seeds: u64) -> Value {
     let Some(b) = serde_json::from_value::<Snapshot>(item["state"].clone()).ok().and_then(|s| build(&s, seed).ok()) else {
         return json!({"drop": "state not buildable"});
     };
+    if item["action"]["k"] == "visit" {
+        // What the Timewarp the player stands in could have offered.
+        let major = item["action"]["major"].as_bool().unwrap_or(false);
+        let one = |k: u64| {
+            let mut g = b.game.clone();
+            g.rng = Rng::new(seed ^ (k * 7919 + 1));
+            let got = g.with_recruit(0, |c| hsbg_engine::content::timewarp::offer(c, 0, major));
+            json!({"choice": ["timewarp", got.iter().map(|x| id(x.0.card())).collect::<Vec<_>>()]})
+        };
+        return json!({"after": (0..seeds).map(one).collect::<Vec<_>>()});
+    }
     let firsts = match candidates(&b, &item["action"]) {
         Ok(c) => c,
         Err(r) => return json!({"drop": r}),
@@ -329,7 +340,9 @@ pub fn replay(v: &Value) -> Value {
         return json!(items.iter().map(|x| audit(x, seed)).collect::<Vec<_>>());
     }
     if let Some(n) = v["offers"].as_u64() {
-        return json!(items.iter().map(|x| offers(x, seed, n)).collect::<Vec<_>>());
+        // Each decision its own seeds: draws shared by all would lean their sum the same way.
+        let own = |i: usize| seed.wrapping_add(i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        return json!(items.iter().enumerate().map(|(i, x)| offers(x, own(i), n)).collect::<Vec<_>>());
     }
     json!(items.iter().map(|x| one(x, seed)).collect::<Vec<_>>())
 }

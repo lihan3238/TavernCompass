@@ -182,6 +182,7 @@ def main():
                 _, y = layout.spot(key, (0, 0, 1920, 1080), (0, 0), below)
                 w.set_max_height(int(layout.strip_bottom(key, (0, 0, 1920, 1080)) - y))
             w.render(panel)
+            w.root.lift()  # a window over it would leave a black hole in its picture
             root.update()
             root.after(150)
             root.update()

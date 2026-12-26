@@ -27,8 +27,9 @@ from __future__ import annotations
 import gc
 import math
 import re
+import sys
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import combinations
 from datetime import date
 
@@ -171,8 +172,11 @@ def _boards(raw) -> dict:
 
 
 def _turns(raw):
-    """The turns of a boards dict the ratings read."""
-    return {t: ids for t, ids in raw.items() if str(t).isdigit() and int(t) in TURNS} if isinstance(raw, dict) else raw
+    """The turns of a boards dict the ratings read, each card id kept once in memory."""
+    if not isinstance(raw, dict):
+        return raw
+    return {t: [sys.intern(c) if type(c) is str else c for c in ids] if isinstance(ids, list) else ids
+            for t, ids in raw.items() if str(t).isdigit() and int(t) in TURNS}
 
 
 def rated_part(record: dict) -> dict:
@@ -191,9 +195,10 @@ def rated_part(record: dict) -> dict:
     return out
 
 
-def seats_of(record: dict) -> list[Seat]:
+def seats_of(record: dict, boards: bool = True) -> list[Seat]:
     """The players of one solo game record: the uploader and the lobby around them. Empty when the
-    record is not plausible (two players on one settled place, more than 7 minions on a board)."""
+    record is not plausible (two players on one settled place, more than 7 minions on a board).
+    `boards` False: without what stood on their boards."""
     if not isinstance(record, dict) or record.get("mode") != "solo":
         return []
     lobby, place, hero = record.get("lobby"), record.get("place"), record.get("hero")
@@ -205,7 +210,7 @@ def seats_of(record: dict) -> list[Seat]:
     build, day = str(record.get("build", "")), str(record.get("day", ""))
     turns = record.get("turns") if isinstance(record.get("turns"), int) else None
     seats = [Seat(lobby, base_hero_id(hero), place, None if place == 1 else turns, True, build, day,
-                  _boards(record.get("my_boards")), _names(final))]
+                  _boards(record.get("my_boards")) if boards else {}, _names(final) if boards else None)]
     for o in record.get("lobby_heroes") or []:
         if not isinstance(o, dict):
             return []
@@ -214,19 +219,19 @@ def seats_of(record: dict) -> list[Seat]:
             continue  # not known: this seat says nothing
         dead = d if isinstance(d, int) else None
         seats.append(Seat(lobby, base_hero_id(h), p, dead, place == 1 or dead is not None, build, day,
-                          _boards(o.get("boards"))))
+                          _boards(o.get("boards")) if boards else {}))
     settled = [s.place for s in seats if s.settled]  # a living player's place is the leaderboard's, maybe stale
     if len(set(settled)) != len(settled) or len({s.hero for s in seats}) != len(seats):
         return []
     return seats
 
 
-def merge(records) -> list[Seat]:
+def merge(records, boards: bool = True) -> list[Seat]:
     """Every player of every lobby once. Records of one lobby (several uploaders, the overlay's own
     copy) are merged; when two settled places disagree the whole lobby is left out."""
     by_lobby: dict[str, list] = defaultdict(list)
     for r in records:
-        seats = seats_of(r)
+        seats = seats_of(r, boards)
         if seats:
             by_lobby[seats[0].lobby].append(seats)
     out = []
@@ -260,7 +265,7 @@ def heroes(records) -> dict[str, dict]:
     Who was still playing when the uploader left has one of the places left over: a share of each, so
     every lobby adds up to one player on each place."""
     lobbies: dict[str, list] = defaultdict(list)
-    for s in merge(records):
+    for s in merge(records, boards=False):
         lobbies[s.lobby].append(s)
     places: dict[str, list] = defaultdict(lambda: [0.0] * 8)
     for seats in lobbies.values():
@@ -407,20 +412,30 @@ def _mean(pairs) -> float:
 def rate(records, comps, pool=None) -> dict[str, Rating]:
     """Comp id -> its rating and status. `pool`: names of the shop pool cards (default: the card
     table's). What it costs grows with the records: ItemStore.records gives a bounded share."""
+    return with_status(*rate_all(records, comps, pool))
+
+
+def with_status(out: dict[str, Rating], g: Guides, newest: date | None, data: int) -> dict[str, Rating]:
+    """rate_all's ratings with their statuses, which also follow the likes: the ratings given stay as
+    they are, for the next time."""
+    out = {cid: replace(r, status="active", reason="", by="") for cid, r in out.items()}
+    statuses(g, out, newest, data)
+    return out
+
+
+def rate_all(records, comps, pool=None) -> tuple[dict[str, Rating], Guides, date | None, int]:
+    """(comp id -> rating without a status yet, the Guides, the newest day, players classified at
+    landmarks): what with_status takes. Nearly all the time goes here."""
     collecting = gc.isenabled()
     gc.disable()  # a full collection walks every record in memory, again and again: 4 times slower
     try:
-        out, g, newest, data = rate_all(records, comps, pool)
-        statuses(g, out, newest, data)
-        return out
+        return _rate_all(records, comps, pool)
     finally:
         if collecting:
             gc.enable()
 
 
-def rate_all(records, comps, pool):
-    """(comp id -> rating without a status yet, the Guides, the newest day, players classified at
-    landmarks): rate's parts, which statuses takes."""
+def _rate_all(records, comps, pool):
     g = Guides(comps, pool)
     seats = merge(records)
     ws = weights(seats)

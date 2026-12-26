@@ -2,37 +2,11 @@
 
 use std::sync::Arc;
 
-use serde::{Deserialize, Serialize};
-
 use crate::cards::{CardId, CardKind, db};
 use crate::types::{EntityId, Kw, PlayerId, Races};
 
-/// One recorded change to a minion's stats (only kept while `cfg.record_log`).
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct StatMod {
-    /// Card whose effect caused it (None = system: triple merge, tavern bonus...).
-    pub src: Option<CardId>,
-    pub kind: ModKind,
-    pub atk: i32,
-    pub hp: i32,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub enum ModKind {
-    /// +atk/+hp.
-    Add,
-    /// Stats set to atk/hp.
-    Set,
-    /// Stats carried over from the copies merged by a triple.
-    Merge,
-    /// Tavern-wide "minions in the Tavern have +X/+Y" when the minion appeared.
-    Tavern,
-    /// Magnetized minion's stats.
-    Magnetic,
-}
-
 /// A custom "Deathrattle: summon `n` copies of `card`" (no enchantment card id needed).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SummonDr {
     pub card: CardId,
     pub n: u8,
@@ -45,7 +19,7 @@ pub struct SummonDr {
 }
 
 /// A minion instance (on a board, in a hand, or in the tavern).
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Minion {
     pub eid: EntityId,
     pub card: CardId,
@@ -70,7 +44,6 @@ pub struct Minion {
     pub pool_copies: u8,
     /// Original pool species for heterogeneous triples (Elemental of Surprise). Empty
     /// means all `pool_copies` belong to this minion's normal card. Not enchantments.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pool_parts: Vec<(CardId, u8)>,
     /// Playing this (golden) minion from hand grants a Triple Reward.
     pub triple_reward: bool,
@@ -126,18 +99,12 @@ pub struct Minion {
     pub gained_dr: Vec<CardId>,
     /// Temporary Deathrattles ("copy its Deathrattle until next turn"), combined with
     /// `temp_dr_until` (the owner's turn at whose start they end; 0 = none).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub temp_dr: Vec<CardId>,
     pub temp_dr_until: u32,
     /// Custom "Deathrattle: summon N copies of card" attached without an enchantment id.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub summon_dr: Vec<SummonDr>,
     /// Rally abilities copied from other minions (BG34_Giant_601 Stoneshell).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gained_rally: Vec<CardId>,
-    /// Stat change history for debugging / the UI (empty unless logging).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub mods: Vec<StatMod>,
 }
 
 impl Minion {
@@ -197,7 +164,6 @@ impl Minion {
             temp_dr_until: 0,
             summon_dr: Vec::new(),
             gained_rally: Vec::new(),
-            mods: Vec::new(),
         }
     }
 
@@ -378,20 +344,6 @@ impl Minion {
         }
     }
 
-    /// Record a stat change (merging consecutive adds from the same source).
-    pub fn record(&mut self, src: Option<CardId>, kind: ModKind, atk: i32, hp: i32) {
-        if kind == ModKind::Add
-            && let Some(last) = self.mods.last_mut()
-            && last.kind == ModKind::Add
-            && last.src == src
-        {
-            last.atk = last.atk.saturating_add(atk);
-            last.hp = last.hp.saturating_add(hp);
-            return;
-        }
-        self.mods.push(StatMod { src, kind, atk, hp });
-    }
-
     pub fn has_attached(&self, id: &str) -> bool {
         self.attached.iter().any(|c| db().get(*c).id == id)
     }
@@ -401,7 +353,7 @@ impl Minion {
 /// Keep minions inline: boxing every hand/shop item would add an allocation to ordinary
 /// draws and clones just to shrink the spell variant.
 #[allow(clippy::large_enum_variant)]
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Item {
     Minion(Minion),
     /// A spell with an optional numeric parameter (Triple Reward tier, Lockbox turns...).
@@ -435,7 +387,7 @@ impl Item {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct HandCard {
     pub hid: EntityId,
     pub item: Item,
@@ -462,6 +414,8 @@ pub struct HandCard {
     /// unlocks (Thorim: 60 at the pick), or 0 for a card that unlocks when the Tavern reaches its
     /// Tier (Faelin).
     pub held_gold: i32,
+    /// Turns into another card each turn (Timewarped Scroll).
+    pub evolves: bool,
 }
 
 /// The most Secrets a player can have in play (a rule of the game; the observation has a
@@ -470,7 +424,7 @@ pub const MAX_SECRETS: usize = 5;
 
 /// What a card waiting in `Player::hand_queue` keeps until it reaches the hand (its link and its
 /// Dark Gifts).
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct QueueMark {
     /// The hand id reserved for the card (a linked partner names it).
     pub hid: EntityId,
@@ -485,7 +439,7 @@ pub struct QueueMark {
     pub src: EntityId,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ShopSlot {
     pub sid: EntityId,
     pub item: Item,
@@ -517,7 +471,7 @@ impl ShopSlot {
 }
 
 /// Per-player counters for "this game" effects and triggers.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct PlayerStats {
     /// You buffed a Tavern minion this game (trinket offer conditions).
     pub tavern_buffed: bool,
@@ -566,7 +520,6 @@ pub struct PlayerStats {
     /// Damage your hero has taken this game (armor included, rewound damage too).
     pub damage_taken_total: i32,
     /// "Your <type> have +a/+h this game (wherever they are)": (Races.0, atk, hp); stacks.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub race_bonus: Vec<(u16, i32, i32)>,
     /// Minions bought this turn (BG37_HERO_300p Strategic Edge).
     pub minions_bought_turn: i32,
@@ -612,7 +565,7 @@ pub struct PlayerStats {
     pub minions_played_turn: i32,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DeityState {
     pub card: CardId,
     pub atk: i32,
@@ -623,14 +576,14 @@ pub struct DeityState {
 
 /// A persistent "this game" effect owned by a player (e.g. "After the Tavern is Refreshed this
 /// game..."). Its behaviour is the source card's `Script::persistent_event`; each stack fires once.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PlayerEffect {
     pub card: CardId,
     pub stacks: i32,
 }
 
 /// Something scheduled for the start of a later turn.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Scheduled {
     pub turns_left: u32,
     pub script: CardId,
@@ -642,7 +595,7 @@ pub struct Scheduled {
 }
 
 /// A decision the player must make before doing anything else.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Pending {
     HeroSelect {
         options: Vec<CardId>,
@@ -730,7 +683,7 @@ impl Pending {
 }
 
 /// What to do once a pending target/mode is chosen.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Continuation {
     /// A played minion's Battlecry (the minion is already on the board).
     Battlecry {
@@ -773,14 +726,14 @@ pub enum Continuation {
 /// What follows from a card once the choice its effect opened is answered: the player picks first, then "after
 /// you cast" and "after you play" act and a repeated cast comes again (logged: the Dreadbane next to a
 /// Planar Telescope feeds after the pick; the second of Balinda's casts comes after the first one's Discover).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Waiting {
     /// How many choices were open before: it goes on when no more than these are left.
     pub open: usize,
     pub then: Rest,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Rest {
     /// Cast the spell again, `left` times.
     Recast { cast: Cast, left: u32 },
@@ -794,7 +747,7 @@ pub enum Rest {
 }
 
 /// A spell being cast; `hand`: the card played from hand (its creator, its id), None when an effect casts it.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cast {
     pub card: CardId,
     pub data: i32,
@@ -818,7 +771,7 @@ impl Continuation {
 }
 
 /// An active Quest: complete `goal` progress to get `reward`.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct QuestState {
     pub card: CardId,
     pub reward: CardId,
@@ -832,7 +785,7 @@ pub struct QuestState {
 }
 
 /// One Hero Power with its own use counts and progress counter.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct HeroPowerState {
     pub card: CardId,
     pub uses_turn: u32,
@@ -870,7 +823,7 @@ impl HeroPowerState {
 /// What a player has seen of another player's warband: the one the other took into the last
 /// combat between the two. The game shows no warband a player did not fight (the leaderboard
 /// has an opponent's Health, Tavern Tier, Trinkets, main minion type and recent results).
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Scouted {
     pub board: Arc<Vec<Minion>>,
     /// Turn of that combat (0 = the two have not met).
@@ -880,20 +833,7 @@ pub struct Scouted {
 /// (minion, Attack, maximum Health) as last looked at (`Ctx::mishmash_sync`).
 pub type SeenStats = Vec<(EntityId, i32, i32)>;
 
-/// 上一局对战结束时的战队条目（跨局状态）。
-///
-/// 引擎本身不产生「上一局」语义；由模拟环境在开局前通过 `Game.set_last_warband` 注入
-/// （训练默认空）。Timewarped Thief / Master Thief 用它实现「从上一局战队中发现」。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LastWarbandEntry {
-    pub card: CardId,
-    pub atk: i32,
-    pub hp: i32,
-    /// 关键词位（`Kw::0`；只保留随从实例上真实带有的关键词）。
-    pub kw: u32,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Player {
     pub id: PlayerId,
     pub hero: Option<CardId>,
@@ -934,7 +874,6 @@ pub struct Player {
     /// trinket rules 2026-04-06).
     pub hand_queue: Vec<Item>,
     /// Per-hand-spell extra stats (Squirky): (hand id, +atk, +hp) consumed by the cast.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hand_spell_bonus: Vec<(EntityId, i32, i32)>,
     /// "The next Battlecry minion you buy costs (1) less" stacks (Future Fighter).
     pub next_battlecry_discount: i32,
@@ -946,12 +885,6 @@ pub struct Player {
     pub hand_queue_marks: Vec<QueueMark>,
     /// Extra Chronum for the next Timewarp visit (Timewarped Investment).
     pub chronum_saved: i32,
-    /// Spendable until this recruit turn ends, including after leaving Timewarp.
-    pub chronum_balance: i32,
-    pub chronum_granted_turn: u32,
-    pub buddy_button: Option<crate::experimental::BuddyButton>,
-    /// Only direct Timewarp purchases may extend the hand.
-    pub timewarp_hand_limit: usize,
     /// Improvement levels of non-minion cards ("improve this" on Rewards...).
     pub levels: Vec<(CardId, i32)>,
     /// Secrets in play (Akazamzarak): one-shot combat triggers, removed when they fire.
@@ -969,7 +902,6 @@ pub struct Player {
     /// Targets of unresolved transforming Discovers, in pending-menu stack order.
     pub discover_targets: Vec<(CardId, EntityId)>,
     /// What waits for an open choice to be answered, oldest first (`Game::go_on`).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waiting: Vec<Waiting>,
     /// "After you spend N Gold" that came due, and how often: it acts when all of the action is done, the
     /// choice it opened too (`Ctx::after_spending`). The client counts at once and logs what is due.
@@ -979,7 +911,6 @@ pub struct Player {
     pub spell_uses: Vec<(EntityId, EntityId, bool)>,
     /// In the Timewarped Tavern before the turn has started: Gold, prices, the Tavern and "at the start of your
     /// turn" come once the visit is over (239 of 239 logged choices there: an empty Tavern, last turn's prices).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub turn_due: bool,
     /// The minions wearing hats of Asher the Haberdasher, one entry per +1/+1 hat: a hat
     /// passes to a friendly minion when its wearer is sold (`Ctx::pass_hats`).
@@ -995,8 +926,6 @@ pub struct Player {
     /// Opponent for this turn's combat, known during recruit (None with `next_is_ghost`).
     pub next_opponent: Option<PlayerId>,
     pub next_is_ghost: bool,
-    /// 上一局对战结束时的战队快照（跨局状态，由环境按座位注入；默认空）。
-    pub last_warband: Vec<LastWarbandEntry>,
     /// Board at the end of the last recruit phase (ghost snapshot / scouting).
     pub last_board: Vec<Minion>,
     /// The warband this player took into the most recent *completed* combat round.
@@ -1005,16 +934,9 @@ pub struct Player {
     pub seen_board: Vec<Minion>,
     /// What this player has seen of the others, by player id (`Game::known_board`).
     pub scouted: Vec<Scouted>,
-    /// Diagnostics only: this seat is shown every warband of the last completed round (more than
-    /// the game shows).
-    pub sees_all_boards: bool,
     pub actions_this_turn: u32,
     /// Presses of the Freeze button this turn (`RulesConfig::freeze_presses_per_turn`).
     pub freezes_this_turn: u32,
-    /// This seat is exempt from `RulesConfig::turn_action_caps` (e.g. a person's seat in a
-    /// game whose other seats are capped). Set by the host (`DebugCmd::ActionCap`); without
-    /// a cap table nobody is capped anyway.
-    pub uncapped: bool,
     /// This turn is skipped (Faelin / A. F. Kay): no Gold, only Freeze and End Turn.
     pub skipping: bool,
     /// Per-turn progress of non-minion cards ("the first Pirate you buy each turn..."),
@@ -1044,14 +966,6 @@ pub struct Player {
 }
 
 impl Player {
-    pub fn normalize_timewarp_hand_limit(&mut self, base: usize) {
-        self.timewarp_hand_limit = if self.hand.len() > base {
-            self.hand.len()
-        } else {
-            0
-        };
-    }
-
     /// The marks of the waiting cards, one per card (rebuilt empty when something else
     /// changed the queue without them).
     pub fn queue_marks(&mut self) -> &mut Vec<QueueMark> {
@@ -1129,22 +1043,15 @@ impl Player {
             next_battlecry_discount: 0,
             buy_lock_until_gold: 0,
             chronum_saved: 0,
-            chronum_balance: 0,
-            chronum_granted_turn: 0,
-            buddy_button: None,
-            timewarp_hand_limit: 0,
             triples_held: false,
             ended_turn: false,
             last_opponent: None,
             recent_opponents: Vec::new(),
             next_opponent: None,
             next_is_ghost: false,
-            last_warband: Vec::new(),
             last_board: Vec::new(),
             seen_board: Vec::new(),
             scouted: Vec::new(),
-            sees_all_boards: false,
-            uncapped: false,
             actions_this_turn: 0,
             freezes_this_turn: 0,
             skipping: false,
@@ -1245,7 +1152,7 @@ impl Player {
 }
 
 /// Shared finite minion pool: remaining copies per card (indexed by CardId).
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Pool {
     pub counts: Vec<u16>,
 }

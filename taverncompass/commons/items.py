@@ -210,6 +210,7 @@ class Checked:
     day: str
     item: dict
     subject: str
+    size: int  # bytes of its body, not compressed
 
     @property
     def short(self) -> str:
@@ -245,7 +246,7 @@ def check(item, today: date | None = None) -> Checked:
         raise Rejected("not enough work")
     if not ed25519.verify(bytes.fromhex(h["author"]), bytes.fromhex(iid), bytes.fromhex(s)):
         raise Rejected("bad signature")
-    return Checked(iid, kind, h["author"], h["day"], item, check_body(kind, b, h["day"]))
+    return Checked(iid, kind, h["author"], h["day"], item, check_body(kind, b, h["day"]), len(raw))
 
 
 # --- bodies ------------------------------------------------------------------------------------

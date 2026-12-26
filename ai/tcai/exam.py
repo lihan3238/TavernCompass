@@ -1,16 +1,17 @@
 """How well a network plays: its first choices, one seat among seven that hold real players' boards.
 
-  python -m tcai.exam NET... --human DIR [--kinds fair unseen giant start] [--games 2048] [--seeds 32 33 34 35]
+  python -m tcai.exam NET... --human DIR [--kinds fair unseen hard start] [--games 2048] [--seeds 32 33 34 35]
 
 - fair: opponents as strong, turn by turn, as those real games met (lobbies.met, bent by tcai.calibrate); the
   network by the guides, as the overlay plays;
 - unseen: as fair, the opponents made only of boards of lobbies no training met: a network that learnt its opponents
   by heart does better in fair alone. They are weaker, for they are few: compare networks, not the two exams;
-- giant: held-out players, two of the seven with the strongest real boards from turn 8 on (lobbies.giant_players);
+- hard: as fair, the opponents stronger than the ones met (HARD): first place is one game in five, where fair is
+  nearly won;
 - start: it takes over a held-out player's side of a turn from 5 to 10 and plays at a player's pace, by no guide.
 
-Two networks meet the same lobbies under one seed. 2048 games tell places 0.022 apart by one standard error,
-four seeds of them 0.011: what is smaller is luck. Each plays with the bonuses it was trained with
+Two networks play the same games under one seed, lobby by lobby, and `better` compares them so: that takes a third off
+the games needed in fair, and four in five in start. Each plays with the bonuses it was trained with
 (tcai.ppo --tactics; those of lobbies.TACTICS otherwise). A training run sits all of them every few iterations (tcai.ppo).
 """
 from __future__ import annotations
@@ -25,11 +26,12 @@ import torch
 import torch.nn.functional as F
 
 import tcarena
-from .lobbies import HUMAN, LIVE_RULES, REAL_MIN, TACTICS, bend_of, book_of, carried_on, met, on_turns, real_boards, with_giants
+from .lobbies import HUMAN, LIVE_RULES, REAL_MIN, TACTICS, bend_of, book_of, carried_on, met, on_turns, real_boards
 from .model import net_of
 from .play import finish, finite, player
 
-KINDS = ("fair", "unseen", "giant", "start")
+KINDS = ("fair", "unseen", "hard", "start")
+HARD = 0.35  # lobbies.met's `hard`: 0.6 is first place in two games of five, 0.2 in one of twelve (2026-12-26)
 MARKS = [6, 8, 10, 12, 14]
 
 
@@ -39,13 +41,12 @@ class Exams:
     def __init__(self, human, guides):
         self.train, self.held, everyone = real_boards(human)
         self.book = book_of(guides)
-        grown = carried_on(self.held, everyone)
         bend = bend_of(human)
         self.opponents = {"fair": met(everyone, seed=2, bend=bend), "unseen": met(self.held, seed=7, bend=bend, least=4),
-                          "giant": with_giants(grown, self.held, everyone, 2 / 7), "start": grown}
+                          "hard": met(everyone, seed=3, bend=bend, hard=HARD), "start": carried_on(self.held, everyone)}
 
     def arena(self, kind, games, seed, threads=0):
-        a = tcarena.Arena(games, seed, LIVE_RULES, threads=threads)
+        a = tcarena.Arena(games, seed, LIVE_RULES, once=True, threads=threads)
         a.set_real_seats(self.opponents[kind], list(range(1, 8)), REAL_MIN)
         a.set_marks(MARKS)
         a.set_book(*(("[]", self.book[1]) if kind == "start" else self.book))
@@ -55,9 +56,10 @@ class Exams:
         return a
 
     def sit(self, net, fn, L, kinds, seeds, games, threads=0):
-        """{kind: {seed: (places [games], take_marks)}}, all at once."""
+        """{kind: {seed: (places [games], the boards of MARKS)}}, all at once. The k-th game of a seed is the same for
+        every network: the same lobby and opponents."""
         rooms = [(k, s) for k in kinds for s in seeds]
-        done = finish([(self.arena(k, games, s, threads), 0) for k, s in rooms], net, (fn, None), L, games)
+        done = finish([(self.arena(k, games, s, threads), 0) for k, s in rooms], net, (fn, None), L)
         out = {k: {} for k in kinds}
         for (k, s), (places, marks) in zip(rooms, done):
             out[k][s] = (places[:, 0], marks)
@@ -105,6 +107,7 @@ def main():
     ap.add_argument("--kinds", nargs="+", default=KINDS, choices=KINDS)
     ap.add_argument("--games", type=int, default=2048)
     ap.add_argument("--seeds", type=int, nargs="+", default=[32, 33, 34, 35])
+    ap.add_argument("--tactics", type=json.loads, default={}, help="other weights for lobbies.TACTICS, for every network: '{\"target\": 0}' for what they know by themselves")
     ap.add_argument("--gpu-mem", type=float, default=0.4)
     ap.add_argument("--threads", type=int, default=0)
     args = ap.parse_args()
@@ -115,7 +118,7 @@ def main():
     for path in args.nets:
         state, t = torch.load(path, map_location="cpu", weights_only=False), time.time()
         net = net_of(state["net"], L, text).cuda().eval()
-        TACTICS.update({**live, **state.get("args", {}).get("tactics", {})})
+        TACTICS.update({**live, **state.get("args", {}).get("tactics", {}), **args.tactics})
         for kind in args.kinds:  # the seeds of a kind at once: more at a time only take more memory
             got = exams.sit(net, player(net), L, [kind], args.seeds, args.games, args.threads)[kind]
             out = summary([p for p, _ in got.values()], [m for _, m in got.values()])

@@ -5,7 +5,7 @@ use crate::types::{EntityId, Kw, Races, Side};
 
 /// Identity of the card actually played, captured before effects change its host.
 /// A Magnetic play delivers buffs to `Played::eid` but checks this card's types.
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlayInfo {
     pub source: EntityId,
     pub card: CardId,

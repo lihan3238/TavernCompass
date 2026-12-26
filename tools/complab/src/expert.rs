@@ -37,8 +37,6 @@ pub struct Job {
     #[serde(default)]
     threads: usize,
     snap: Vec<u32>,
-    #[serde(default)]
-    cfg: Value,
     plans: Vec<PlanIn>,
     /// The first this many plans are what the others are compared with (`vs`).
     refs: usize,
@@ -276,12 +274,12 @@ fn play(job: &Job, cfg: &RulesConfig, pi: usize, plan: &Plan, b: &Bench, seed: u
     cfg.lobby_types = job.plans[pi].tribes.clone();
     cfg.continue_until_turn = last + 1;
     let (start, tier, cards) = plan.start.clone().expect("an expert plan starts from its cards");
-    let mut tr = Track { snaps: Default::default(), taken: vec![], health: UNDYING, turn: 0 };
+    let mut tr = Track::default();
     let mut g = prefix(Game::new(seed, cfg), 0, start, &mut tr);
     let left = |g: &Game| g.players[0].health + g.players[0].armor;
     let (mut turn, mut refreshes, mut out, mut paid, mut had) = (0, 0, vec![], 0, 0);
     for step in 0..100_000u64 {
-        if g.is_over() || g.stopped_reason.is_some() {
+        if g.is_over() {
             break;
         }
         if g.turn != turn {
@@ -360,7 +358,7 @@ pub fn run_job(mut job: Job) {
     if let Some(f) = &job.test_file {
         job.test = read_panel(f);
     }
-    let cfg = rules(&job.cfg);
+    let cfg = RulesConfig::live();
     let (plans, unknown) = read_plans(&job.plans);
     if !unknown.is_empty() {
         eprintln!("unknown cards: {unknown:?}");

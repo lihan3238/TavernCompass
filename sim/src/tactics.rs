@@ -6,7 +6,8 @@
 //! is not here.
 
 use hsbg_engine::Game;
-use hsbg_engine::actions::{A_BUY, A_CHOOSE, A_PLAY, A_REFRESH, Action, N_BOARD, N_POS};
+use hsbg_engine::cards::db;
+use hsbg_engine::actions::{A_BUY, A_CHOOSE, A_MOVE, A_PLAY, A_REFRESH, Action, N_BOARD, N_POS};
 use hsbg_engine::rng::Rng;
 use hsbg_engine::state::{Item, Minion, Pending, Player};
 
@@ -25,31 +26,37 @@ pub struct Tactics {
     pub target: f32,
     /// Against spending a saved free Refresh with no Gold to buy what it shows.
     pub save: f32,
+    /// For the one of Holmes's two minions that the next opponent was seen with (`guess`).
+    pub guess: f32,
+    /// How many times each fight of `target` is fought again: more tell the targets apart better.
+    pub again: u32,
+    /// `target`: the share of the board's stats a smaller buff is raised to (`grown`).
+    pub raise: f32,
 }
 
 #[allow(dead_code)] // the overlay's; the arena sets its own
 impl Tactics {
     /// What the overlay plays with.
-    pub const LIVE: Tactics = Tactics { gold: 8.0, hand: 2.0, target: 100.0, save: 3.0 };
-
-    /// LIVE, with the weights `v` names in place of its own.
-    pub fn from_json(v: &serde_json::Value) -> Tactics {
-        let w = |k: &str, live: f32| v[k].as_f64().map_or(live, |x| x as f32);
-        let l = Tactics::LIVE;
-        Tactics {
-            gold: w("gold", l.gold),
-            hand: w("hand", l.hand),
-            target: w("target", l.target),
-            save: w("save", l.save),
-        }
-    }
+    pub const LIVE: Tactics = Tactics { gold: 8.0, hand: 2.0, target: 1000.0, save: 3.0, guess: 30.0, again: 11, raise: 0.12 };
 }
+
+/// What the network learnt with (tcai.lobbies TACTICS): where it plays on by itself, in the look-ahead of the advice and
+/// in the plan. Left alone it hardly tells one target from another: its first choice is the engine's in 27 of 100
+/// (2026-12-26).
+#[allow(dead_code)]
+pub const TRAINED: Tactics = Tactics { gold: 8.0, hand: 2.0, target: 100.0, save: 3.0, guess: 30.0, again: 0, raise: 0.25 };
 
 /// How many of the opponents' boards a board is measured against.
 const FOES: usize = 3;
 /// Each at the strength that makes an even fight, times these. The boards seen are turns old: at
 /// their own strength most fights are won or lost whatever the move.
 const SCALES: [f32; 5] = [0.6, 0.8, 1.0, 1.25, 1.65];
+/// `SCALES` in the order they are fought: every target meets the first of them, the `FINAL` best the others too.
+/// Over 1778 aims (2026-12-26) that takes a third off the time, and the target taken is behind the best one by
+/// 0.0078 of `strength` where all fights of all targets make it 0.0070; any target is by 0.050.
+const ORDER: [usize; 5] = [1, 3, 2, 0, 4];
+const FIRST: usize = 3;
+const FINAL: usize = 3;
 /// See `Foes::strength`.
 const SHARE: f32 = 0.87;
 
@@ -99,10 +106,16 @@ impl Foes {
             }
             (b, g.players[q].tier)
         };
+        let size = |b: &[Minion]| {
+            let sum = |f: fn(&Minion) -> i32| b.iter().map(|m| f(m).max(1) as f32).sum::<f32>();
+            (sum(|m| m.atk) * sum(|m| m.hp)).sqrt()
+        };
+        let own = size(&g.players[p].board);
         let even = pieces.work(seen.len(), || g.clone(), |x, i| {
-            // Up while the board wins, down while it loses, by smaller and smaller steps.
-            let (mut k, mut step) = (1.0f32, 4.0f32);
-            for j in 0..9 {
+            // As large as the board, then up while the board wins, down while it loses, by smaller and smaller steps.
+            let mut k = (own / size(g.known_board(p, seen[i].1).0)).clamp(0.05, 200.0);
+            let mut step = 1.6f32;
+            for j in 0..4 {
                 let won = fight(x, g, p, &at(seen[i].1, k), mix(seed, j)).0;
                 k = (k * step.powf(2.0 * won - 1.0)).clamp(0.05, 200.0);
                 step = step.powf(0.7);
@@ -112,19 +125,39 @@ impl Foes {
         Foes(seen.iter().zip(even).flat_map(|(&(_, q), k)| SCALES.map(|x| at(q, k * x))).collect())
     }
 
-    /// How much of seat `p`'s board outlasts them in each of `games`, less how much of theirs outlasts it,
-    /// one fight each: -1 to 1, `SHARE` of it a share of the fights won. On 920 real choices this told the
-    /// better target as well as twice the fights did when only who won counted (2026-12-24).
-    fn strength(&self, games: &[Option<Game>], p: usize, seed: u64, pieces: impl Pieces) -> Vec<f32> {
-        let n = self.0.len();
-        let left = pieces.work(games.len() * n, || None, |x: &mut Option<(usize, Game)>, i| {
-            let Some(g) = &games[i / n] else { return 0.0 };
-            if x.as_ref().is_none_or(|x| x.0 != i / n) {
-                *x = Some((i / n, g.clone()));
-            }
-            x.as_mut().map_or(0.0, |(_, x)| fight(x, g, p, &self.0[i % n], mix(seed, (i % n) as u64)).1)
-        });
-        left.chunks(n).map(|x| SHARE * x.iter().sum::<f32>() / n as f32).collect()
+    /// How much of seat `p`'s board outlasts them in each of `games`, less how much of theirs outlasts it:
+    /// -1 to 1, `SHARE` of it a share of the fights won. On 920 real choices this told the better target as
+    /// well as twice the fights did when only who won counted (2026-12-24). Only the best few fight them all
+    /// (`ORDER`); the others are as far behind those as they were when they dropped out.
+    fn strength(&self, games: &[Option<Game>], p: usize, seed: u64, again: usize, pieces: impl Pieces) -> Vec<f32> {
+        let foes = self.0.len() / SCALES.len();
+        // The mean of the fights of the games `who` at the scales `at`.
+        let left = |who: &[usize], at: &[usize]| -> Vec<f32> {
+            let n = foes * at.len() * (1 + again);
+            let one = |x: &mut Option<(usize, Game)>, i: usize| {
+                let Some(g) = &games[who[i / n]] else { return 0.0 };
+                if x.as_ref().is_none_or(|x| x.0 != i / n) {
+                    *x = Some((i / n, g.clone()));
+                }
+                let (j, foe) = (i % n, i % n % (foes * at.len()));
+                let k = foe / at.len() * SCALES.len() + at[foe % at.len()];
+                x.as_mut().map_or(0.0, |(_, x)| fight(x, g, p, &self.0[k], mix(seed, (at[0] * 1000 + j) as u64)).1)
+            };
+            pieces.work(who.len() * n, || None, one).chunks(n).map(|x| SHARE * x.iter().sum::<f32>() / n as f32).collect()
+        };
+        let mut by: Vec<usize> = (0..games.len()).collect();
+        let first = left(&by, &ORDER[..FIRST]);
+        by.sort_by(|&a, &b| first[b].total_cmp(&first[a]));
+        by.truncate(FINAL);
+        let then = left(&by, &ORDER[FIRST..]);
+        let share = FIRST as f32 / SCALES.len() as f32;
+        let mut all: Vec<f32> = by.iter().zip(then).map(|(&i, x)| share * first[i] + (1.0 - share) * x).collect();
+        let mean = |x: &mut dyn Iterator<Item = f32>| x.sum::<f32>() / by.len().max(1) as f32;
+        let ahead = mean(&mut all.iter().copied()) - mean(&mut by.iter().map(|&i| first[i]));
+        let worst = all.iter().copied().fold(f32::INFINITY, f32::min);
+        let mut out: Vec<f32> = first.iter().map(|x| (x + ahead).min(worst)).collect();
+        by.iter().zip(all.drain(..)).for_each(|(&i, x)| out[i] = x);
+        out
     }
 }
 
@@ -142,14 +175,64 @@ fn fight(x: &mut Game, g: &Game, p: usize, foe: &(Vec<Minion>, u8), seed: u64) -
     (won, share(out.stats[0].left, &g.players[p].board) - share(out.stats[1].left, &foe.0))
 }
 
-/// Seat `p`'s board of `now` with the stats it gained since `was` raised to a quarter of the whole
-/// board's: one buff hardly ever turns a fight, a turn's worth of them on the same minion does.
-fn grown(was: &Game, mut now: Game, p: usize) -> Game {
+/// Board order before a turn ends: moves minions while that wins more simulated fights (`fights` for each order tried)
+/// against the next opponent's board as this seat last saw it (what a player sees, not their board now). The moves made.
+pub fn order_board(g: &mut Game, p: usize, fights: u32, seed: u64, pieces: impl Pieces) -> Vec<usize> {
+    let Some(opp) = g.players[p].next_opponent else { return vec![] };
+    let n = g.players[p].board.len();
+    let known = g.known_board(p, opp).0.to_vec();
+    if opp == p || n < 2 || known.is_empty() {
+        return vec![];
+    }
+    let foe = (known, g.players[opp].tier);
+    let (all, more) = (fights as f32, fights as f32 / 16.0);
+    // Fights won, a tie a half; 0 as soon as the ones left cannot bring it above `beat`.
+    let score = |c: &Game, beat: f32| -> f32 {
+        let (mut won, mut x) = (0.0, c.clone());
+        for i in 0..fights {
+            if won + (fights - i) as f32 <= beat {
+                return 0.0;
+            }
+            x.back_to(c);
+            x.rng = Rng::new(mix(seed, i as u64));
+            won += [1.0, 0.0, 0.5][usize::from(x.simulate_combat(p, None, Some(foe.clone())).winner)];
+        }
+        won
+    };
+    let (mut best, mut made) = (score(g, -1.0), vec![]);
+    for _ in 0..2 {
+        if best + more >= all {
+            break;
+        }
+        // One place to the left is the same board as its neighbour one place to the right.
+        let moves: Vec<usize> = (0..n).flat_map(|from| (0..n).filter(move |&t| t != from && t + 1 != from).map(move |to| A_MOVE + from * N_BOARD + to)).collect();
+        let (now, at_least) = (&*g, best + more);
+        let scores = pieces.work(moves.len(), || (), |_, i| {
+            let mut c = now.clone();
+            c.apply_index(p, moves[i]).map_or(0.0, |_| score(&c, at_least))
+        });
+        let mut better = None;
+        for (&m, s) in moves.iter().zip(scores) {
+            if s > best + more {
+                (best, better) = (s, Some(m));
+            }
+        }
+        let Some(m) = better else { break };
+        let _ = g.apply_index(p, m);
+        made.push(m);
+    }
+    made
+}
+
+/// Seat `p`'s board of `now` with the stats it gained since `was` raised to the share `raise` of the whole
+/// board's: one buff hardly ever turns a fight, a turn's worth of them on the same minion does. Raised too far,
+/// one of the two lowest-Attack minions is none of them any more, and what doubles those passes it by.
+fn grown(was: &Game, mut now: Game, p: usize, raise: f32) -> Game {
     let old = &was.players[p].board;
     let sum = |b: &[Minion]| b.iter().map(|m| (m.atk + m.hp) as f32).sum::<f32>();
     let (all, gain) = (sum(old), sum(&now.players[p].board) - sum(old));
-    if gain > 0.0 && gain < all / 4.0 && now.players[p].board.len() == old.len() {
-        let k = all / 4.0 / gain;
+    if gain > 0.0 && gain < all * raise && now.players[p].board.len() == old.len() {
+        let k = all * raise / gain;
         for m in &mut now.players[p].board {
             if let Some(o) = old.iter().find(|o| o.eid == m.eid) {
                 m.atk = o.atk + ((m.atk - o.atk) as f32 * k) as i32;
@@ -220,6 +303,19 @@ pub fn aims(g: &Game, p: usize) -> bool {
     matches!(g.players[p].pending.last(), Some(Pending::Target { .. }))
 }
 
+/// Of each option seat `p` has open, whether it saw the next opponent with it, when it is to guess which of two they
+/// had last combat (Murloc Holmes, Timewarped Holmes). With one of them seen, up to seven turns ago, that one is
+/// right 96-99% of the time (2281 real boards); None when it is no guess.
+pub fn guess(g: &Game, p: usize, open: &Pending) -> Option<Vec<bool>> {
+    let Pending::Discover { source, options } = open else { return None };
+    if !matches!(db().get(db().normal_of(*source)).id.as_str(), "BG23_HERO_303p2" | "BG37_Giant_910") {
+        return None;
+    }
+    let theirs = g.next_met(p).map_or(&[][..], |o| g.known_board(p, o).0);
+    let had = |x: &Item| theirs.iter().any(|m| db().normal_of(m.card) == db().normal_of(x.card()));
+    Some(options.iter().map(had).collect())
+}
+
 /// Adds what the moves are worth to the legal actions' `logits`. `comp`: what the seat plays by (its
 /// cards are not to spare).
 #[allow(clippy::too_many_arguments)]
@@ -238,14 +334,18 @@ pub fn lean(t: &Tactics, g: &Game, p: usize, comp: Option<&Comp>, seed: u64, log
                 .iter()
                 .map(|&i| {
                     let mut c = g.clone();
-                    c.apply(p, Action::Choose(i)).ok().map(|_| grown(g, c, p))
+                    c.apply(p, Action::Choose(i)).ok().map(|_| grown(g, c, p, t.raise))
                 })
                 .collect();
-            let s = foes.strength(&games, p, seed, pieces);
+            let s = foes.strength(&games, p, seed, t.again as usize, pieces);
             let mean = s.iter().sum::<f32>() / s.len() as f32;
             own.iter().zip(&s).for_each(|(&i, x)| logits[A_CHOOSE + i] += t.target * (x - mean));
         }
-        Some(_) => {}
+        Some(open) => {
+            for (i, _) in guess(g, p, open).unwrap_or_default().iter().enumerate().filter(|x| *x.1) {
+                logits[A_CHOOSE + i] += t.guess;
+            }
+        }
         None => recruit(t, g, p, comp, logits, legal),
     }
 }
@@ -272,5 +372,36 @@ fn recruit(t: &Tactics, g: &Game, p: usize, comp: Option<&Comp>, logits: &mut [f
     }
     if t.save != 0.0 && legal[A_REFRESH] && pl.free_refreshes > 0 && pl.gold < 1 {
         logits[A_REFRESH] -= t.save;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hsbg_engine::RulesConfig;
+    use hsbg_engine::state::Scouted;
+
+    #[test]
+    fn a_guess_goes_to_the_minion_the_next_opponent_was_seen_with() {
+        let mut g = Game::new(1, RulesConfig::live());
+        let card = |x: &str| db().find(x).unwrap();
+        let mut minion = |x: &str| g.with_recruit(0, |c| c.new_minion(0, card(x)));
+        let (seen, other) = (minion("BG25_001"), minion("BG20_100"));
+        let options = vec![Item::Minion(other.clone()), Item::Minion(minion("BG25_001_G"))];
+        let pl = &mut g.players[0];
+        pl.next_opponent = Some(1);
+        pl.scouted.resize_with(8, Scouted::default);
+        let mut lean_of = |source: &str, board: Vec<Minion>| {
+            g.players[0].scouted[1] = Scouted { board: std::sync::Arc::new(board), turn: 3 };
+            g.players[0].pending = vec![Pending::Discover { source: card(source), options: options.clone() }].into();
+            let (mut logits, legal) = (vec![0.0; A_CHOOSE + 2], vec![true; A_CHOOSE + 2]);
+            lean(&Tactics::LIVE, &g, 0, None, 1, &mut logits, &legal, OneByOne);
+            logits[A_CHOOSE..].to_vec()
+        };
+        for source in ["BG23_HERO_303p2", "BG37_Giant_910", "BG37_Giant_910_G"] {
+            assert_eq!(lean_of(source, vec![seen.clone()]), [0.0, Tactics::LIVE.guess], "golden or not, it is the one");
+            assert_eq!(lean_of(source, vec![]), [0.0, 0.0], "never met");
+        }
+        assert_eq!(lean_of("BG25_001", vec![seen.clone()]), [0.0, 0.0], "a Discover is no guess");
     }
 }

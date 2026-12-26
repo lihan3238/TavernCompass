@@ -104,7 +104,7 @@ mod upg372_spells;
 mod upg372_tw;
 mod upg372_tw2;
 mod upg372_tw3;
-mod upg372_tw4;
+pub mod upg372_tw4;
 mod upg372_sys;
 
 pub use spells::make_golden;
@@ -468,6 +468,7 @@ pub fn hand_start_of_turn(c: &mut Ctx, side: Side) {
     for _ in 0..opened {
         open_lockbox(c, side);
     }
+    upg372_tw4::scrolls(c, side);
     // In-hand turn hooks.
     let cards: Vec<(EntityId, CardId, bool)> = c.g.players[p]
         .hand
@@ -1001,14 +1002,14 @@ pub fn after_discover(
         // Lord Barov: the pick is the guessed winner (a hero card).
         "TB_BaconShop_HP_081" => {
             take(c);
-            let guessed = c.g.players.iter().position(|pl| pl.hero == Some(card));
-            let alive = guessed.is_some_and(|q| c.g.players[q].alive);
+            let guessed = c.g.players.iter().position(|pl| pl.alive && pl.hero == Some(card));
+            let ghost = db().get(card).id == "TB_BaconShop_HERO_KelThuzad";
             if let Some(hp) = c.power_mut(side, source) {
-                // Picking the ghost (a dead hero) = guessing that its opponent loses.
-                hp.counter = match guessed {
-                    Some(q) if alive => q as i32 + 1,
-                    Some(_) => -(hp.values.first().copied().unwrap_or(0) + 1),
-                    None => 0,
+                hp.counter = match (guessed, hp.values.first()) {
+                    (Some(q), _) => q as i32 + 1,
+                    // The ghost wins: its opponent loses.
+                    (None, Some(q)) if ghost => -(q + 1),
+                    _ => 0,
                 };
             }
         }
@@ -1746,7 +1747,7 @@ pub fn buddy_power(c: &Ctx, side: Side, id: &str) -> i32 {
 }
 
 /// The Bonus Keywords.
-/// 37.2：Bonus Keywords 集合与 `Kw::BONUS` 保持一致（Stealth 换成 Resilient）。
+/// Same set as `Kw::BONUS`.
 pub const BONUS_KWS: [Kw; 6] = Kw::BONUS;
 
 /// Number of different Bonus Keywords in `side`'s warband.

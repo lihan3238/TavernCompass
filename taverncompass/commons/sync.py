@@ -4,8 +4,8 @@ Pulling compares buckets first (kind and day, games and traces also by the last 
 the id, with a hash of their ids), the way BitTorrent peers compare piece hashes: a bucket whose
 hash has not changed since the last visit is skipped, of a changed one the peer lists what came to it
 since, and the items this store has neither kept nor refused are fetched (of an overlay's games, only
-its sample: OverlayStore). Items travel as the bytes both sides keep (items.pack). Every fetched item is checked again here (items.check), so a peer can withhold items but never
-forge or alter them. Pushing sends a store's own items to a node, which checks them the same way.
+its sample: OverlayStore). Items travel as the bytes both sides keep (items.pack). Every fetched item
+is checked again here (items.check), so a peer can withhold items but never forge or alter them. Pushing sends a store's own items to a node, which checks them the same way.
 
 Nodes found automatically (peer exchange, announcements) are reached only at https addresses
 that resolve to public networks, without redirects; every response is bounded in size and time.
@@ -36,9 +36,10 @@ API = "/api/v3"
 IDS_PER_CALL = 50  # bucket keys per ids request, about (a node takes 100)
 IDS_PER_BATCH = 100_000  # ids per ids request, as the listing counts them (a busy day's bucket still fits)
 ITEMS_PER_CALL = 200  # items per get request
+TRACES_PER_CALL = 50  # traces: at most 1 MB each, and MAX_RESPONSE in one answer
 PUSH_PER_CALL = 50
 MAX_RESPONSE = 64 << 20  # bytes of one response, after decompression (a trace is about 8 KB, at most 1 MB)
-PEER_TIME = 900  # seconds all the calls to one peer may take together (one pull)
+PEER_TIME = 900  # seconds all the calls to one peer may take together (a pull goes on the next time)
 PACKED = "application/x-taverncompass"  # items.joined
 MAX_PEERS = 64  # nodes a store follows or tries that it found itself (peer exchange, announcements)
 ANNOUNCE_PEERS = 100  # addresses in one announcement (a node takes no more)
@@ -58,6 +59,10 @@ class Peer:
         self.until = time.monotonic() + budget
         self.gzip = False  # the node takes gzip request bodies: it says Accept-Encoding: gzip (RFC 7694)
         self.newest = None  # the newest day in its bucket listing (pull)
+
+    def spent(self) -> bool:
+        """Whether the time left is too short for another call."""
+        return self.until - time.monotonic() < self.timeout
 
     def _call(self, path: str, body=None):
         left = self.until - time.monotonic()
@@ -205,7 +210,8 @@ def _listed(key, kinds, store: ItemStore) -> tuple[str, str, str] | None:
 
 def pull(store: ItemStore, peer: Peer, kinds=it.KINDS, since: str | None = None) -> Counter:
     """Copy into `store` what `peer` serves of `kinds` and the store has not decided on yet (in
-    the buckets of `since` and later, when given)."""
+    the buckets of `since` and later, when given). When the peer's time runs out first, the next pull goes
+    on from there: what came is kept, and the buckets not finished are listed again."""
     got = Counter()
     store.add_peer(peer.url, auto=peer.guarded)
     listing = peer.buckets(since)
@@ -227,9 +233,13 @@ def pull(store: ItemStore, peer: Peer, kinds=it.KINDS, since: str | None = None)
             if seen.partition("|")[0] != h:
                 first[bucket_key(kind, day, ref)] = cursor
     for keys in _chunks(list(first), IDS_PER_CALL):
+        if peer.spent():
+            return got
         got += ask.fetch({k: first[k] for k in keys})
     batch, after, size = [], {}, 0
     for k in sorted(remote):
+        if peer.spent():
+            return got
         (kind, day, tail), n, h = remote[k]
         part = store.takes(kind, day, tail)
         mark = h if part is None else h + "|" + ",".join(part)  # what is taken of it, noted per peer
@@ -269,7 +279,10 @@ class _Asker:
             cursor, listed = peer.ids(after)
             self.cursor = cursor if self.cursor is None else self.cursor
             wanted = dict.fromkeys(x for k in after for x in listed.get(k, ()))
-            for chunk in _chunks(store.unknown(wanted), ITEMS_PER_CALL):
+            size = TRACES_PER_CALL if any(k.startswith("trace/") for k in after) else ITEMS_PER_CALL
+            for chunk in _chunks(store.unknown(wanted), size):
+                if peer.spent():
+                    return got
                 items = peer.get(chunk)
                 if len(items) < len(chunk) // 2:
                     raise ValueError("the peer does not serve the items it lists")
@@ -289,12 +302,11 @@ def push(store: ItemStore, peer: Peer) -> Counter:
     return got
 
 
-def learn_peers(store: ItemStore, peer: Peer, info: dict | None = None) -> list[str]:
-    """Peer exchange: remember the public nodes `peer` lists (`info`: its /api/v3/node answer,
-    when already fetched), up to MAX_PEERS found this way. Returns the new ones."""
+def learn_peers(store: ItemStore, peer: Peer) -> list[str]:
+    """Peer exchange: remember the public nodes `peer` lists, up to MAX_PEERS found this way. Returns the
+    new ones."""
     try:
-        info = peer.info() if info is None else info
-        listed = info.get("peers") or []
+        listed = peer.info().get("peers") or []
     except (OSError, ValueError, AttributeError):
         return []
     known = {p["url"] for p in store.peers()}

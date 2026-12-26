@@ -15,5 +15,5 @@
 | Zero-to-Heroes/unity-spy-.net4.5 | MIT | 读内存 |
 
 - **读内存**：`memory.OFF` 是 unity-spy 的 `MonoLibraryOffsets.cs` 里 Unity 6000.3 x64 那一组。炉石升级 Unity 后读不到时（`error.log` 里有 `reading game memory`）照它更新，字段名和路径看 `UnitySpy.HearthstoneLib`。
-- **卡牌数据**来自 HearthstoneJSON，版权归暴雪。卡池份数按 hearthstone.wiki.gg。
+- **卡牌数据**来自 HearthstoneJSON 和 hsdata（分工见 [patches.md](patches.md)），版权归暴雪。卡池份数按 hearthstone.wiki.gg。
 - **统计**：HSReplay 和 Firestone 的数据（static.zerotoheroes.com）要书面许可，炉石盒子没有接口，都不用。

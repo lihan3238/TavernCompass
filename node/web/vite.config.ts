@@ -5,7 +5,6 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
-import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
 
 /** A version that changes only with the sources, so a rebuild of the same sources is byte-identical. */
@@ -26,7 +25,6 @@ function sourceHash(): string {
 
 export default defineConfig({
 	plugins: [
-		tailwindcss(),
 		sveltekit({
 			adapter: adapter({
 				pages: '../compassnode/static',
@@ -35,6 +33,7 @@ export default defineConfig({
 				strict: false
 			}),
 			version: { name: sourceHash() },
+			output: { bundleStrategy: 'single' }, // one script and one style sheet: the whole app is small
 			compilerOptions: { runes: true }
 		})
 	],

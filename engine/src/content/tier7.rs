@@ -252,12 +252,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if *side != me.side || c.minion(me.eid).is_none_or(|m| m.counter == 0) {
                         return;
                     }
-                    let Some((a, h)) = c
-                        .player_ref(me.side)
-                        .and_then(|p| p.hand.iter().find(|x| x.hid == *eid))
-                        .and_then(|x| x.item.as_minion())
-                        .map(|m| (m.atk, m.hp))
-                    else {
+                    let Some((a, h)) = c.bought.as_ref().map(|m| (m.atk, m.hp)) else {
                         return;
                     };
                     if let Some(m) = c.minion_mut(me.eid) {

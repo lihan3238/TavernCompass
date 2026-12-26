@@ -1,5 +1,5 @@
-//! Card database: static definitions generated from the resource bundle
-//! (`tools/gen_carddb.py` -> `data/cards.json`, embedded at compile time).
+//! Card database: static definitions from `data/cards.json` (brought up to each patch by `tools/patch.py`, embedded at
+//! compile time).
 
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -59,8 +59,8 @@ macro_rules! cardid {
 
 /// Dense index into the card database.
 ///
-/// 37.2 起基下标可以超过 4095（37.2 表约 4293 张），所以索引是 `u32`；高 4 位留给
-/// 实例/副本标记（见下）。对现有小卡，序列化仍是一个普通数字，数值与 u16 时代相同。
+/// Base indices can exceed 4095 (the table has about 4293 cards), so the index is a `u32`; the high 4 bits are kept for
+/// the instance/copy mark (below). A small card still serializes as a plain number.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Default)]
 pub struct CardId(pub u32);
 
@@ -199,10 +199,15 @@ pub struct CardDef {
     pub buddy: Option<CardId>,
     /// Darkmoon Prize tier (1-4; 0 = not a prize).
     pub prize_tier: u8,
-    /// Timewarp offers: the types this card is tied to (hsdata BACON_SUBSET_* tags; not
-    /// always the minion's own types), its offer weight in percent, and the warband size
-    /// it needs.
+    /// Timewarp offers, by the client's tags (`timewarp` in tools/patch.py): in the offers at all;
+    /// the types this card is tied to (not always the minion's own); for any player, whatever the
+    /// types; also for players who are not in its type; its weight in percent; the warband it needs.
+    pub tw_offered: bool,
     pub tw_types: Races,
+    pub tw_free: bool,
+    pub tw_any: bool,
+    /// Asks for a warband of three different types.
+    pub tw_mixed: bool,
     pub tw_weight: u32,
     pub tw_min_minions: u8,
     /// Dark Gift offer window (first turn, last turn inclusive; None = open ended).
@@ -303,7 +308,15 @@ struct RawCard {
     #[serde(default)]
     prize_tier: u8,
     #[serde(default)]
+    tw_offered: bool,
+    #[serde(default)]
     tw_types: Vec<String>,
+    #[serde(default)]
+    tw_free: bool,
+    #[serde(default)]
+    tw_any: bool,
+    #[serde(default)]
+    tw_mixed: bool,
     #[serde(default)]
     tw_weight: Option<u32>,
     #[serde(default)]
@@ -339,17 +352,6 @@ static DB: OnceLock<CardDb> = OnceLock::new();
 /// recorded before a patch is replayed under the rules it was played by.
 pub fn db() -> &'static CardDb {
     DB.get_or_init(|| CardDb::of(&std::env::var("HSBG_RULES").unwrap_or_default()))
-}
-
-/// The versions of the rules the engine knows, newest first.
-pub fn versions() -> Vec<String> {
-    #[derive(Deserialize)]
-    struct Meta {
-        meta: RawMeta,
-    }
-    let now: Meta = serde_json::from_str(CARDS_JSON).expect("cards.json parses");
-    let older: Vec<Older> = serde_json::from_str(HISTORY_JSON).expect("history.json parses");
-    std::iter::once(now.meta.rules).chain(older.into_iter().map(|x| x.rules)).collect()
 }
 
 impl CardDb {
@@ -454,6 +456,10 @@ impl CardDb {
                     reward_card: lookup(&c.reward_card),
                     buddy: lookup(&c.buddy),
                     prize_tier: c.prize_tier,
+                    tw_offered: c.tw_offered,
+                    tw_free: c.tw_free,
+                    tw_any: c.tw_any,
+                    tw_mixed: c.tw_mixed,
                     tw_types: c
                         .tw_types
                         .iter()
@@ -586,7 +592,8 @@ mod tests {
     #[test]
     fn pool_counts_match_current_ruleset() {
         let d = db();
-        // 37.2.0.258741：minion 252（含 NAGA 池 tag；真实对局里没出现的不算，见 cards.json 的 `meta.not_offered`）、hero 120、spell 78、trinket 234。
+        // 37.2.0.258741: minion 252 (with the NAGA pool tag; those never seen in real games do not count, see
+        // `meta.not_offered` in cards.json), hero 120, spell 78, trinket 234.
         assert_eq!(d.iter().filter(|c| c.pools.minion).count(), 252);
         assert_eq!(d.iter().filter(|c| c.pools.hero).count(), 120);
         assert_eq!(d.iter().filter(|c| c.pools.spell).count(), 78);
@@ -599,16 +606,16 @@ mod tests {
         assert_eq!(paradox.races, Races::ALL);
     }
 
-    /// CardId 的实例位从 u16 时代的 bit 12..15 移到 bit 28..31：旧编码下 4096/4292 会被
-    /// `BASE_MASK=0x0fff` 折回 0/196，37.2 表（约 4293 张）会静默指向错误卡。这里不依赖
-    /// 卡表内容，用合成 id 锁死新布局。
+    /// The instance bits of a CardId are bits 28..31: with a 12-bit `BASE_MASK=0x0fff`, 4096/4292 would fold back to
+    /// 0/196 and a table of about 4293 cards would silently point at the wrong card. Synthetic ids pin the layout down,
+    /// whatever the table holds.
     #[test]
     fn card_id_layout_supports_base_ids_above_4095() {
         assert_eq!(CardId::INSTANCES, 16);
         assert_eq!(CardId::COPY, 0x8000_0000);
         assert_eq!(CardId::INSTANCE_MASK, 0xF000_0000);
         assert_eq!(CardId::BASE_MASK, 0x0FFF_FFFF);
-        // 卡表永远不能越过基下标空间（新表 4293 远小于 2^28）。
+        // The card table must never outgrow the base index space (4293 is far below 2^28).
         assert!(db().len() <= CardId::BASE_MASK as usize + 1);
 
         for base in [0u32, 1, 4095, 4096, 4292, CardId::BASE_MASK] {
@@ -626,7 +633,8 @@ mod tests {
                 assert_eq!(inst.instance_ordinal(), ordinal, "ordinal {ordinal}");
             }
         }
-        // 旧 u16 布局在这三个值上的实际后果（回归说明，不是新断言的替代）。
+        // These three values would come out wrong under a 12-bit index (a note on the regression, not a replacement for
+        // the assertions above).
         assert_eq!(CardId(4096).idx(), 4096);
         assert_eq!(CardId(4292).idx(), 4292);
         assert_eq!(CardId(4095).instance(1).base(), CardId(4095));

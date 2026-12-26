@@ -1,16 +1,28 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { SORTS } from '#lib/format.ts';
 	import Empty from '#lib/components/Empty.svelte';
 	import GuideCard from '#lib/components/GuideCard.svelte';
 	import { COMP_RATING } from '#lib/links.ts';
+	import type { GuideRow, Tribe } from '#lib/types.ts';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
 
-	// Filters live in the URL (deep links, back button); typing waits a moment before it asks.
-	let q = $derived(data.filters.q);
+	// How the list can be ordered: by the node's ranking as it comes, or by one of these.
+	const SORTS: [key: string, label: string, by?: (g: GuideRow) => number][] = [
+		['rank', '综合'],
+		['new', '最新', (g) => g.seq],
+		['likes', '点赞', (g) => g.likes],
+		['games', '对局数', (g) => g.games]
+	];
+
+	// Filters live in the URL (deep links, back button); the whole list is already here.
+	const param = $derived((k: string) => page.url.searchParams.get(k) ?? '');
+	const tribe = $derived(param('tribe'));
+	const sort = $derived(param('sort') || 'rank');
+	const retired = $derived(param('all') === '1');
+	let q = $derived(param('q'));
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
 	function set(changes: Record<string, string>) {
@@ -23,10 +35,30 @@
 	}
 	function typed() {
 		clearTimeout(timer);
-		timer = setTimeout(() => set({ q: q.trim() }), 250);
+		timer = setTimeout(() => set({ q: q.trim() }), 400); // the address follows once typing stops
 	}
 
-	const rated = $derived(data.list.guides.filter((g) => g.tier).length);
+	const listed = $derived(retired ? data.list.guides : data.list.guides.filter((g) => g.status === 'active'));
+	const tribes = $derived.by(() => {
+		const seen: Record<string, Tribe> = {};
+		for (const g of listed) for (const t of g.tribes) seen[t.key] = t;
+		return Object.values(seen).sort((a, b) => a.zh.localeCompare(b.zh, 'zh-CN'));
+	});
+	const has = (g: GuideRow, word: string) =>
+		[g.name, g.author, ...g.core.map((c) => c[0]), ...g.extra.map((c) => c[0])].some((s) =>
+			s.toLowerCase().includes(word)
+		);
+	const rows = $derived.by(() => {
+		const word = q.trim().toLowerCase();
+		const kept = listed.filter(
+			(g) =>
+				(!tribe || (tribe === 'NONE' ? !g.tribes.length : g.tribes.some((t) => t.key === tribe))) &&
+				(!word || has(g, word))
+		);
+		const by = SORTS.find(([k]) => k === sort)?.[2];
+		return by ? kept.sort((a, b) => by(b) - by(a)) : kept;
+	});
+	const rated = $derived(rows.filter((g) => g.tier).length);
 </script>
 
 <svelte:head><title>流派攻略 · {data.site.name}</title></svelte:head>
@@ -36,9 +68,9 @@
 		<p class="eyebrow">玩家写的</p>
 		<h1>流派攻略</h1>
 		<p class="sub spaced num">
-			<span>{data.list.guides.length} 篇{data.filters.all ? '（含淘汰的）' : ''}</span>
+			<span>{rows.length} 篇{retired ? '（含淘汰的）' : ''}</span>
 			<span>有实战评级 {rated}</span>
-			<span>数据不足 {data.list.guides.length - rated}</span>
+			<span>数据不足 {rows.length - rated}</span>
 		</p>
 	</div>
 </section>
@@ -58,7 +90,7 @@
 				<button
 					type="button"
 					class="chip"
-					aria-pressed={data.filters.sort === k}
+					aria-pressed={sort === k}
 					onclick={() => set({ sort: k === 'rank' ? '' : k })}
 				>
 					{label}
@@ -68,32 +100,22 @@
 		<label class="all">
 			<input
 				type="checkbox"
-				checked={data.filters.all}
+				checked={retired}
 				onchange={(e) => set({ all: e.currentTarget.checked ? '1' : '' })}
 			/>
 			列出淘汰的
 		</label>
 	</div>
 	<div class="tribes" role="group" aria-label="种族">
-		<button type="button" class="chip" aria-pressed={!data.filters.tribe} onclick={() => set({ tribe: '' })}>
+		<button type="button" class="chip" aria-pressed={!tribe} onclick={() => set({ tribe: '' })}>
 			全部
 		</button>
-		{#each data.list.tribes as t (t.key)}
-			<button
-				type="button"
-				class="chip"
-				aria-pressed={data.filters.tribe === t.key}
-				onclick={() => set({ tribe: t.key })}
-			>
+		{#each tribes as t (t.key)}
+			<button type="button" class="chip" aria-pressed={tribe === t.key} onclick={() => set({ tribe: t.key })}>
 				{t.zh}
 			</button>
 		{/each}
-		<button
-			type="button"
-			class="chip"
-			aria-pressed={data.filters.tribe === 'NONE'}
-			onclick={() => set({ tribe: 'NONE' })}
-		>
+		<button type="button" class="chip" aria-pressed={tribe === 'NONE'} onclick={() => set({ tribe: 'NONE' })}>
 			中立
 		</button>
 	</div>
@@ -116,9 +138,9 @@
 	</ul>
 </details>
 
-{#if data.list.guides.length}
+{#if rows.length}
 	<div class="grid">
-		{#each data.list.guides as g (g.id)}<GuideCard {g} />{/each}
+		{#each rows as g (g.id)}<GuideCard {g} />{/each}
 	</div>
 {:else}
 	<div class="panel">

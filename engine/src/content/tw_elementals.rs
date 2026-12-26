@@ -253,20 +253,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG34_Giant_777",
             Script {
                 on_event: Some(|c, me, e| {
-                    let Event::Bought { side, eid, .. } = e else {
-                        return;
-                    };
-                    if *side != me.side {
+                    if !matches!(e, Event::Bought { side, .. } if *side == me.side) {
                         return;
                     }
-                    // The bought card is in hand now (`eid` = its hand id).
-                    let Some((a, h)) = c
-                        .player_ref(me.side)
-                        .and_then(|p| p.hand.iter().find(|h| h.hid == *eid))
-                        .and_then(|h| h.item.as_minion())
-                        .filter(|m| m.is(Races::ELEMENTAL))
-                        .map(|m| (m.atk, m.hp))
-                    else {
+                    let bought = c.bought.as_ref().filter(|m| m.is(Races::ELEMENTAL));
+                    let Some((a, h)) = bought.map(|m| (m.atk, m.hp)) else {
                         return;
                     };
                     c.buff(me.eid, a.saturating_mul(me.g()), h.saturating_mul(me.g()));

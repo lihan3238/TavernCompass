@@ -17,7 +17,7 @@ search only when it plays). Taken from them:
  - the learning rate follows the KL each iteration moved the policy (--target-kl).
 
 Lobbies: --games of the network alone (a quarter of them with an earlier network on seats 4-7), and --real-games
-with the last --real-seats seats following real players' boards (lobbies.met). Every network's seat plays by the
+with seven seats following real players' boards (lobbies.met). Every network's seat plays by the
 guides and bonuses the overlay plays by, which are a fixed part of its policy. The exams (tcai.exam) use other draws
 of the boards and other seeds; `ref_place` is the network on seats 0-3 against --ref on 4-7 (4.5: as strong).
 """
@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import math
 import random
 import time
 from collections import defaultdict
@@ -52,12 +53,12 @@ class Batch:
     """An iteration's decisions, on the host, and the way of some of them to the card."""
 
     COLUMNS = {"floats": torch.float16, "cards": torch.int16, "mask": torch.bool, "action": torch.uint8, "logp": torch.float32,
-               "bias": torch.float16, "adv": torch.float32, "ret": torch.float32, "place": torch.uint8, "damage": torch.uint8, "stray": torch.bool}
+               "bias": torch.float16, "adv": torch.float32, "ret": torch.float32, "place": torch.uint8, "damage": torch.uint8, "stray": torch.bool, "tried": torch.bool}
 
     def __init__(self, rows, net):
         self.n = rows.n
         self.of = {k: rows[k] for k in self.COLUMNS if k != "adv"}
-        self.of["stray"] = self.of["stray"].astype(bool)
+        self.of.update({k: self.of[k].astype(bool) for k in ("stray", "tried")})
         self.value = rows["value"]
         self.tokens = np.empty(self.n, np.uint8)
         for i in range(0, self.n, 65536):
@@ -101,7 +102,7 @@ class Feed:
             x = {k: v.to("cuda", non_blocking=True) for k, v in here.items()}
             event.record()
             yield (finite(x["floats"]), x["cards"].long(), x["mask"], x["action"].long(), x["logp"], x["bias"].float(), x["adv"], x["ret"],
-                   x["place"].long() - 1, x["damage"].long(), x["stray"])
+                   x["place"].long() - 1, x["damage"].long(), x["stray"], x["tried"])
 
 
 def explained(b):
@@ -142,12 +143,11 @@ def main():
     ap.add_argument("--guides", default="../guides", help="the guides the network's seats play by, as the overlay does")
     ap.add_argument("--text", default="runs/cardtext.npy")
     ap.add_argument("--games", type=int, default=72, help="lobbies of the network alone")
-    ap.add_argument("--real-games", type=int, default=576, help="lobbies with the last --real-seats seats following real players")
-    ap.add_argument("--real-seats", type=int, default=7)
+    ap.add_argument("--real-games", type=int, default=576, help="lobbies with seven seats following real players")
     ap.add_argument("--players", type=int, default=2000, help="how many players the real seats are drawn from, all made of the same boards: "
                                                                 "few of them can be learnt by heart")
     ap.add_argument("--vary", type=float, default=0.15, help="and how much the stats of their boards vary, as a share")
-    ap.add_argument("--giants", type=float, default=0.0, help="share of the real players that hold the strongest real boards from turn 8 on (lobbies.giant_players)")
+    ap.add_argument("--hard", type=float, default=1.0, help="below 1 the real players are stronger than the ones real games meet (lobbies.met)")
     ap.add_argument("--league", type=float, default=0.25, help="share of --games with an earlier network on seats 4-7")
     ap.add_argument("--gifts", type=float, default=0.2, help="share of the network's seats given 1 or 2 tavern tiers for free "
                                                              "on a turn from 3 to 10, to learn the higher tiers (Arena.set_gifts)")
@@ -160,6 +160,8 @@ def main():
     ap.add_argument("--decisions", type=int, default=524_288, help="an iteration's")
     ap.add_argument("--keep", type=float, default=0.25, help="share of the decisions the policy learns from, by |advantage|")
     ap.add_argument("--doubt", action="store_true", help="--keep by |advantage| x (1 - the chance the action had)")
+    ap.add_argument("--sure", type=float, default=1.0, help="of --keep, the policy skips actions that had more than this chance: at 0.99 about half, "
+                                                            "which hardly move it, and the learning takes half as long")
     ap.add_argument("--stray", type=float, default=0.0, help="share of the decisions at which another kind of action than the policy's is tried (Arena.set_stray)")
     ap.add_argument("--batch", type=int, default=4096)
     ap.add_argument("--micro", type=int, default=1024, help="rows a backward pass takes at once, half for the policy (gradients add up to --batch of each)")
@@ -174,6 +176,9 @@ def main():
     ap.add_argument("--critic-lr", type=float, default=1e-4)
     ap.add_argument("--critic-first", type=int, default=8, help="iterations a new critic learns alone")
     ap.add_argument("--tactics", type=json.loads, default={}, help="other weights for lobbies.TACTICS, as JSON")
+    ap.add_argument("--teach", type=float, default=0.0, help="weight of what the engine finds out about a buff's targets (tactics.rs) as a lesson for the network")
+    ap.add_argument("--tried", type=float, default=1.0, help="share of the buffs whose targets are still tried out from round --tried-from on: trying takes most of the time")
+    ap.add_argument("--tried-from", type=int, default=0)
     ap.add_argument("--entropy", type=float, default=0.002)
     ap.add_argument("--magnet", type=float, default=0.02, help="weight of KL(policy || average network)")
     ap.add_argument("--ema", type=float, default=0.995, help="the average network's decay per update")
@@ -225,8 +230,8 @@ def main():
 
     UTILITY.copy_(UTILITY * (1 - args.win) + args.win * torch.tensor([1.0] + [-1.0] * 7))  # expected_utility's too
     exams = Exams(args.human, args.guides)
-    kinds = arenas(exams.train, bend_of(args.human), exams.book, args.games, args.real_games, args.groups, args.real_seats, args.giants, args.gifts,
-                   args.starts, args.starts_top, args.starts_turns, args.lam, args.seed + 1000 * it, args.threads, args.players, args.vary)
+    kinds = arenas(exams.train, bend_of(args.human), exams.book, args.games, args.real_games, args.groups, args.gifts,
+                   args.starts, args.starts_top, args.starts_turns, args.lam, args.seed + 1000 * it, args.threads, args.players, args.vary, args.hard)
     for a in kinds["self"] + kinds["real"]:
         a.set_marks(TIER_TURNS)
         a.set_utility(UTILITY.tolist())
@@ -247,10 +252,10 @@ def main():
         out = {}
         for kind, x in got.items():
             out.update(summary([x[EVAL_SEED][0]], [x[EVAL_SEED][1]], f"{kind}_"))
-        a = tcarena.Arena(n // 2, EVAL_SEED, LIVE_RULES, threads=args.threads)
+        a = tcarena.Arena(n // 2, EVAL_SEED, LIVE_RULES, once=True, threads=args.threads)
         a.set_book(*exams.book)
         a.set_tactics(**TACTICS)
-        (places, _), = finish([(a, n // 2)], ema, (ema_fn, ref_fn), L, n // 2)
+        (places, _), = finish([(a, n // 2)], ema, (ema_fn, ref_fn), L)
         mine = places[:, :4].mean(1)
         return {**out, "ref_place": round(float(mine.mean()), 3), "ref_se": round(float(mine.std() / len(mine) ** 0.5), 3),
                 **as_players(ema, args.human), "eval_s": round(time.perf_counter() - t)}
@@ -259,7 +264,7 @@ def main():
         """The policy's loss (the first half of the rows), the value heads' (the rest) and their parts. With a critic
         the values are its own business, and the network's are read off without moving what the policy stands on."""
         h = len(batch[0]) // 2
-        f, c, m, action, logp0, bias, adv, ret, place, dmg, stray = batch
+        f, c, m, action, logp0, bias, adv, ret, place, dmg, stray, tried = batch
         foretold = lambda name, v, d: {  # noqa: E731
             f"{name}vl": F.cross_entropy(v.float(), place[h:], label_smoothing=args.place_smoothing),
             f"{name}tl": F.mse_loss(expected_utility(v.float()), ret[h:]), f"{name}dl": F.cross_entropy(d.float(), dmg[h:])}
@@ -275,9 +280,13 @@ def main():
                 logits, (v, d) = train_fn(f[:h], c[:h], tokens)[0], heads_fn(f[h:], c[h:], tokens)
             else:
                 logits, v, d = train_fn(f, c, tokens)
+                if args.teach:  # what the engine found out about a buff's targets, for the network to know by itself
+                    want, say = (F.log_softmax(x[h:].float().masked_fill(~m[h:], -1e9), -1) for x in (bias, logits))
+                    s["teach"] = ((want.exp() * (want - say)).sum(-1) * tried[h:]).sum() / tried[h:].sum().clamp(min=1)
+                    loss = loss + args.teach * s["teach"]
                 with torch.no_grad():  # how far the policy moved, over decisions like any other
                     r = F.log_softmax((logits[h:].float() + bias[h:]).masked_fill(~m[h:], -1e9), -1).gather(1, action[h:, None]).squeeze(1) - logp0[h:]
-                    s["moved"] = ((r.exp() - 1 - r) * ~stray[h:]).mean()
+                    s["moved"] = ((r.exp() - 1 - r) * ~(stray | tried & bool(args.teach))[h:]).mean()
                 logits, v, d = logits[:h], v[h:], d[h:]
             with torch.no_grad():
                 lm = magnet_fn(f[:h], c[:h], tokens)[0]
@@ -293,7 +302,9 @@ def main():
     def learn(b, policy=True):
         """One pass over the decisions chosen; the mean of every part of the loss at each step. `policy`: or only the critic learns."""
         doubt = 1 - np.exp(b.of["logp"]) if args.doubt else 1  # what is sure to be done hardly moves the policy
-        order = np.argsort(-np.abs(b.of["adv"]) * doubt)[:max(args.batch, int(b.n * args.keep) // args.batch * args.batch)]
+        order = np.argsort(-np.abs(b.of["adv"]) * doubt)[:int(b.n * args.keep)]
+        order = order[b.of["logp"][order] <= math.log(args.sure)]
+        order = order[:max(args.batch, len(order) // args.batch * args.batch)]
         np.random.shuffle(order)
         anyone = np.random.permutation(b.n)[:len(order)]  # for the value heads
         half, parts, acc = args.micro // 2, [], defaultdict(list)
@@ -335,6 +346,9 @@ def main():
         if opponent is None or it % 5 == 0:
             old.load_state_dict(load(random.choice(sorted((run / "pool").glob("*.pt")))))
             opponent = old_fn
+        turns.settle()
+        for a in kinds["self"] + kinds["real"]:
+            a.set_tried(args.tried if it >= args.tried_from else 1.0)
         SPENT.clear()
         rows.clear()
         t0 = time.perf_counter()
@@ -362,8 +376,8 @@ def main():
                "explained": explained(b),
                "spent": {k: round(x, 1) for k, x in SPENT.items()}}
         for name, of in kinds.items():
-            mine = 4 if name == "self" else 8 - args.real_seats
-            pl, marks = [p for a in of for p in a.take_placements()], [m for a in of for m in a.take_marks()]
+            mine = 4 if name == "self" else 1
+            pl, marks = zip(*[x[1:] for a in of for x in a.take_games()] or [((), ())])
             tiers = [[t for g in marks if len(g) > j for t, *_ in g[j][:mine]] for j in range(len(TIER_TURNS))]
             rec[name] = {"games": len(pl), "place": round(float(np.mean([list(p[:mine]) for p in pl])), 2) if pl else None,
                          **{f"tier{t}": round(float(np.mean(x)), 2) if x else None for t, x in zip(TIER_TURNS, tiers)},

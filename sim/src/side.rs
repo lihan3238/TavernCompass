@@ -108,9 +108,10 @@ const LOGGED: [(&str, Kw); 9] = [
     ("KEYWORD_RESILIENT", Kw::RESILIENT),
 ];
 
-/// A game past hero selection whose seats 0 and 1 are blank (no hero effects, no board).
-pub fn blank_game(seed: u64) -> Game {
-    let mut g = Game::new(seed, RulesConfig::default());
+/// A game past hero selection, in a lobby of these types (none given: any), whose seats 0 and 1 are blank.
+pub fn blank_game(tribes: &[String], seed: u64) -> Game {
+    let lobby_types = tribes.iter().filter(|t| Races::NAMES.contains(&t.as_str())).cloned().collect();
+    let mut g = Game::new(seed, RulesConfig { lobby_types, ..Default::default() });
     for p in 0..g.players.len() {
         let _ = g.apply(p, Action::Choose(0));
     }
@@ -118,6 +119,8 @@ pub fn blank_game(seed: u64) -> Game {
         let pl = &mut g.players[p];
         pl.pending.clear();
         pl.hand.clear();
+        pl.shop.clear();
+        (pl.hero, pl.deity, pl.next_opponent) = (None, None, None);
         pl.stats = Default::default();
         pl.effects.clear();
         pl.quests.clear();
@@ -562,7 +565,7 @@ pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, place: Place, unknown:
         }
     }
     // The logged stats include the player's "this game" bonuses (its Dark Gifts' too): applied.
-    apply_bonuses_at(&g.cfg, &g.players[p], place, &mut x);
+    apply_bonuses_at(&g.players[p], place, &mut x);
     x.atk = m.atk;
     x.hp = m.hp;
     x.max_hp = m.max_hp.unwrap_or(m.hp).max(m.hp);
@@ -791,6 +794,7 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
                 combined: false,
                 held: false,
                 held_gold: 0,
+                evolves: false,
             });
         }
     }
@@ -809,7 +813,7 @@ mod tests {
 
     /// The player's side with this one minion on the board, built from what the log gives.
     fn with(card: &str, data: &[i32]) -> (Game, Vec<String>) {
-        let mut g = blank_game(1);
+        let mut g = blank_game(&[], 1);
         let s: SideIn = serde_json::from_value(json!({"tier": 5, "minions": [{"card": card, "atk": 4, "hp": 9, "tier": 5, "data": data}]})).unwrap();
         let mut unmatched = vec![];
         set_side(&mut g, 0, &s, &mut vec![], &mut unmatched);
@@ -852,7 +856,7 @@ mod tests {
 
     #[test]
     fn what_lasts_this_game_is_read_from_the_player() {
-        let mut g = blank_game(1);
+        let mut g = blank_game(&[], 1);
         let s: SideIn = serde_json::from_value(json!({"tier": 5, "minions": [], "power_data": {"BG37_HERO_300p": [4, 0, 0, 0], "BG20_HERO_102p": [1, 2, 0, 0]}, "player": {
             "REFRESH_ATK": 26, "REFRESH_HP": 26, "OOZES": 3, "ELEMENTAL_ATK": 2, "ELEMENTAL_HP": 1, "SPELL_OFF": 2, "BATTLECRY_OFF": 4, "TURN_TAVERN": 6, "1853": 9, "DRAGON_TAVERN_ATK": 7, "DRAGON_TAVERN_HP": 11,
             "BG34_Treasure_917": 1, "BG28_884": 2}})).unwrap();
@@ -871,7 +875,7 @@ mod tests {
     /// What is still to come this turn and at the next Refreshes.
     #[test]
     fn what_is_due_is_read_from_the_player() {
-        let mut g = blank_game(1);
+        let mut g = blank_game(&[], 1);
         let s: SideIn = serde_json::from_value(json!({"tier": 5, "player": {"FODDER": 2, "FODDER2": 1, "BACON_BLACK_MARKET_EXTRA_CHRONUM": 1,
             "ELEMENTALS_TURN": 3, "BEETLE_ATK": 2, "BEETLE_HP": 2, "KNIGHTS": 1, "BG34_950": 1, "BG34_Treasure_620": 1},
             "minions": [{"card": "BG34_950", "atk": 30, "hp": 30, "tier": 7}, {"card": "BG34_950", "atk": 30, "hp": 30, "tier": 7}]})).unwrap();
@@ -884,7 +888,7 @@ mod tests {
 
     #[test]
     fn what_a_minion_was_given_is_there_once_and_whole() {
-        let mut g = blank_game(1);
+        let mut g = blank_game(&[], 1);
         let s: SideIn = serde_json::from_value(json!({"tier": 5, "player": {"TAVERN_SPELL_ATTACK_INCREASE": 3, "TAVERN_SPELL_HEALTH_INCREASE": 2},
             "minions": [
             {"card": "BG25_354", "atk": 4, "hp": 9, "tier": 5, "ench": ["BG36_MidGameEffect_000t22e", "BG35_341e"], "ench_data": [0, 1], "ench_data2": [0, 1]},
@@ -902,7 +906,7 @@ mod tests {
     #[test]
     fn a_creation_is_both_its_cards() {
         // Handless Forsaken with Sunborne Val'kyr, as a log has it: the base's card, both cards' numbers.
-        let mut g = blank_game(1);
+        let mut g = blank_game(&[], 1);
         let s: SideIn = serde_json::from_value(json!({"tier": 5, "minions": [{"card": "BG25_010", "parts": [99161, 95265], "atk": 7, "hp": 5, "tier": 3}]})).unwrap();
         set_side(&mut g, 0, &s, &mut vec![], &mut vec![]);
         let m = &g.players[0].board[0];

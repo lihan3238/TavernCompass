@@ -5,23 +5,58 @@ use super::*;
 
 // ------------------------------------------------------------------ BG37_Giant_880 Piggy Bank
 
-/// "Gain {0} Gold. (Improves each turn!)"：基础 2 金，每过一回合 +1 金（2, 3, 4, ...）。
-///
-/// 官方只写 "(Improves each turn!)" 没给公式；沿用同族 "Improves each turn!" 的线性
-/// +1/回合口径（Timewarped Sr. Scout 的 Tier 也是 +1/回合），并在测试里锁定
-/// turn 1 = 2、turn 3 = 4。
-fn piggy_bank_gold(c: &Ctx, card: CardId) -> i32 {
-    db().num(card, 0).saturating_add(c.g.turn.max(1) as i32 - 1)
+/// "Gain 2 Gold. (Improves each turn!)": its number grows by 2 at the end of each turn it is in the hand (5 real
+/// cards opponents kept: 4 after one turn, 6 after two).
+pub const PIGGY_BANK: &str = "BG37_Giant_880";
+
+fn piggy_bank_gold(card: CardId, data: i32) -> i32 {
+    if data > 0 { data } else { db().num(card, 0) }
 }
 
-fn piggy_bank(c: &mut Ctx, me: Me, _t: EntityId) {
-    c.gain_gold(me.side, piggy_bank_gold(c, me.card));
+/// What the spells in the hand do as the turn ends.
+pub fn hand_end_of_turn(c: &mut Ctx, side: Side) {
+    let bank = cid(PIGGY_BANK);
+    if let Some(p) = c.player(side) {
+        for h in &mut p.hand {
+            if let Item::Spell { card, data } = &mut h.item
+                && *card == bank
+            {
+                *data = piggy_bank_gold(bank, *data) + db().num(bank, 0);
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ BG34_Treasure_610 Scroll
+
+/// "Each turn this is in your hand, transform into a random 2-Cost card from the Minor Timewarp." What it becomes
+/// goes on so (the card's own enchantment, "Timewarped Evolving").
+pub const SCROLL: &str = "BG34_Treasure_610";
+
+pub fn scrolls(c: &mut Ctx, side: Side) {
+    let scroll = cid(SCROLL);
+    let Some(p) = c.owner[side] else { return };
+    for i in 0..c.g.players[p].hand.len() {
+        let h = &c.g.players[p].hand[i];
+        if !h.evolves && h.item.card() != scroll {
+            continue;
+        }
+        let cands: Vec<CardId> = super::timewarp::pool_cards(c, false, |d| d.cost == 2).into_iter().map(|x| x.0).collect();
+        if let Some(&card) = c.g.rng.pick(&cands) {
+            let item = c.new_item(side, card);
+            let h = &mut c.g.players[p].hand[i];
+            if let Item::Minion(m) = &item {
+                h.hid = m.eid;
+            }
+            (h.item, h.evolves) = (item, true);
+        }
+    }
 }
 
 // ------------------------------------------------------- BG37_Giant_882 Telescope / 885 Fuel
 
-/// "Discover a minion of your most common type with a Dark Gift."（Telescope；同 Wallow 的
-/// 本族 Discover 口径：池内、可带 Dark Gift、与最常见类型匹配）。
+/// "Discover a minion of your most common type with a Dark Gift." (Telescope; the same kind of
+/// own-type Discover as Wallow's: in the pool, able to carry a Dark Gift, matching the most common type).
 fn telescope(c: &mut Ctx, me: Me, _t: EntityId) {
     let race = c.most_common_race(me.side).unwrap_or(Races::NONE);
     let gifts = window_gifts(c);
@@ -45,7 +80,7 @@ fn telescope(c: &mut Ctx, me: Me, _t: EntityId) {
     }
 }
 
-/// "Discover two Tier 6 minions with Dark Gifts."（Fuel）
+/// "Discover two Tier 6 minions with Dark Gifts." (Fuel)
 fn fuel(c: &mut Ctx, me: Me, _t: EntityId) {
     for _ in 0..2 {
         super::heroes_special::discover_with_gift(c, me.side, me.card, me.num(0) as u8, me.num(0) as u8);
@@ -54,16 +89,16 @@ fn fuel(c: &mut Ctx, me: Me, _t: EntityId) {
 
 // ------------------------------------------------- BG37_Giant_886 Rite of Atrocity / 889 Story
 
-/// "Choose a minion to get a plain copy of. Then choose a Dark Gift to give it."：目标的普通
-/// 形态做 3 个带不同 Dark Gift 的 Discover 选项 —— 选哪张就是选哪个 Gift，选中的
-/// 普通复制会带着 Gift 进手牌（Discover 走正常入手机制，不额外消耗手牌位）。
+/// "Choose a minion to get a plain copy of. Then choose a Dark Gift to give it.": the plain form of the
+/// target makes 3 Discover options with different Dark Gifts; picking a card is picking its Gift, and the
+/// plain copy goes to hand with the Gift (the normal Discover path, taking no extra hand space).
 fn rite_of_atrocity(c: &mut Ctx, me: Me, target: EntityId) {
     let Some(m) = c.find_any(target) else { return };
     let card = db().normal_of(m.card);
     let def = db().get(card);
     let gifts = window_gifts(c);
     let lowest = def.tier;
-    // Gift 的权重函数在 gifts.rs 私有；这里按等权挑选 3 个“适配该随从”的 Gift。
+    // The Gift weight function is private to gifts.rs; here 3 Gifts that fit the minion are picked with equal weights.
     let fit: Vec<(CardId, u64)> = gifts
         .iter()
         .copied()
@@ -85,7 +120,7 @@ fn rite_of_atrocity(c: &mut Ctx, me: Me, target: EntityId) {
     c.offer_discover(me.side, me.card, options);
 }
 
-/// "Give a minion every Bonus Keyword."（Story；37.2 的 Bonus Keyword = Kw::BONUS）
+/// "Give a minion every Bonus Keyword." (Story; 37.2's Bonus Keywords = Kw::BONUS)
 fn story(c: &mut Ctx, _me: Me, target: EntityId) {
     if c.find_any(target).is_none() {
         return;
@@ -97,16 +132,15 @@ fn story(c: &mut Ctx, _me: Me, target: EntityId) {
 
 pub fn scripts() -> Vec<(&'static str, Script)> {
     vec![
-        // Timewarped Piggy Bank: gain 2 Gold, improved each turn (golden: none).
         (
-            "BG37_Giant_880",
+            PIGGY_BANK,
             Script {
-                spell: Some(piggy_bank),
-                // "Gain 2 Gold. (Improves each turn!)"
-                shown: Some(|c, sh| vec![piggy_bank_gold(c, sh.card)]),
+                spell: Some(|c, me, _| c.gain_gold(me.side, piggy_bank_gold(me.card, me.data))),
+                shown: Some(|_, sh| vec![piggy_bank_gold(sh.card, sh.data)]),
                 ..E
             },
         ),
+        (SCROLL, Script { flags: flag::UNPLAYABLE, ..E }),
         // Timewarped Telescope: Discover a minion of your most common type with a Dark Gift.
         (
             "BG37_Giant_882",

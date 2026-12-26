@@ -1,10 +1,10 @@
 //! The plan: where this game can go from here, from the network's own play.
 //!
 //! Rollouts from the recruit snapshot (recruit.rs) to the end of the game: our seat plays the
-//! network's policy (sampled at a low temperature, no search), the others the engine's bot from
-//! what the snapshot knows of them. The rollouts run side by side, so each of our decisions is one
-//! batched forward pass over all of them. A rollout the time budget stops before our seat is out
-//! takes the value head's placement distribution at that point.
+//! network's policy as it learnt it (sampled at a low temperature, with what tactics.rs adds, no search), the others the engine's bot from
+//! what the snapshot knows of them. Each thread plays some of them side by side, its network calls
+//! batched, and takes up the next when one is over. A rollout the time budget stops before our seat
+//! is out takes the value head's placement distribution at that point.
 //!
 //! The answer: the placement distribution, and what the rollouts that place well end with: each
 //! card's share of their final boards (pool minions, golden counted as normal), whether we own it
@@ -12,9 +12,10 @@
 //! held their core cards.
 //! Deterministic given the seed while the time budget is not reached.
 
+use std::sync::Mutex;
 use std::time::Instant;
 
-use hsbg_engine::Game;
+use hsbg_engine::{Game, guard};
 use hsbg_engine::actions::{A_END, Action, N_ACTIONS};
 use hsbg_engine::bot;
 use hsbg_engine::cards::{CardId, CardKind, db};
@@ -25,8 +26,9 @@ use serde_json::{Value, json};
 
 use crate::advise::{legal, mix};
 use crate::comp::{Comp, observe};
-use crate::net::{Input, Net};
+use crate::net::{Input, Net, threads};
 use crate::recruit::Built;
+use crate::tactics::{OneByOne, TRAINED, lean, order_board};
 
 pub struct Budget {
     pub ms: u64,
@@ -38,6 +40,9 @@ pub struct Budget {
 
 /// Softmax temperature of our seat's policy.
 const TEMP: f32 = 0.25;
+
+/// Rollouts a thread plays at a time.
+const SIDE_BY_SIDE: usize = 4;
 
 /// Our actions in one turn: past this the turn only ends (a policy can loop on free actions).
 const MAX_ACTS: u32 = 30;
@@ -146,7 +151,7 @@ fn catch_up(g: &mut Game) {
 fn advance(r: &mut Roll) {
     let g = &mut r.g;
     for _ in 0..10_000 {
-        if g.is_over() || g.stopped_reason.is_some() || !g.players[0].alive {
+        if g.is_over() || !g.players[0].alive {
             break;
         }
         let mut progressed = false;
@@ -162,6 +167,14 @@ fn advance(r: &mut Roll) {
     if !g.players[0].alive || g.is_over() {
         r.end = Some(g.players[0].placement.clamp(1, 8));
     }
+}
+
+/// Plays the others on to our next decision; false when there is none.
+fn on(r: &mut Roll) -> bool {
+    if r.end.is_none() {
+        advance(r);
+    }
+    r.end.is_none() && r.g.needs_action(0)
 }
 
 /// A sample from softmax(logits / temp) over the legal actions.
@@ -183,6 +196,62 @@ fn board_cards(g: &Game) -> Vec<CardId> {
     g.players[0].board.iter().map(|m| base(m.card)).collect()
 }
 
+/// Plays rollouts from `queue` to their ends, `SIDE_BY_SIDE` at a time: how many decisions the network was
+/// asked, and whether the time ran out.
+fn play(net: &Net, queue: &Mutex<std::slice::IterMut<Roll>>, budget: &Budget, t0: Instant) -> (usize, bool) {
+    let (mut evals, mut rolls): (usize, Vec<&mut Roll>) = (0, vec![]);
+    loop {
+        rolls.retain_mut(|r| on(r));
+        while rolls.len() < SIDE_BY_SIDE
+            && let Some(r) = queue.lock().unwrap().next()
+        {
+            if on(r) {
+                rolls.push(r);
+            }
+        }
+        if rolls.is_empty() {
+            return (evals, false);
+        }
+        let obs: Vec<_> = rolls.iter().map(|r| observe(&r.g, 0, budget.comp.as_ref())).collect();
+        let masks: Vec<Vec<bool>> = rolls
+            .iter()
+            .map(|r| {
+                let mut m = legal(&r.g);
+                if r.acts.0 == r.g.turn && r.acts.1 >= MAX_ACTS && m[A_END] {
+                    m = vec![false; N_ACTIONS];
+                    m[A_END] = true;
+                }
+                m
+            })
+            .collect();
+        let xs: Vec<Input> = obs.iter().zip(&masks).map(|(o, m)| Input { floats: &o.floats, cards: &o.cards, legal: Some(m) }).collect();
+        let outs = net.here(&xs, true);
+        evals += rolls.len();
+        for ((r, mask), out) in rolls.iter_mut().zip(&masks).zip(outs) {
+            r.places = out.places;
+            let turn = r.g.turn;
+            r.acts = if r.acts.0 == turn { (turn, r.acts.1 + 1) } else { (turn, 1) };
+            let mut logits = out.logits;
+            if let Some(c) = &budget.comp {
+                c.bias(&r.g, 0, &mut logits, mask);
+            }
+            lean(&TRAINED, &r.g, 0, budget.comp.as_ref(), r.rng.next_u64(), &mut logits, mask, OneByOne);
+            let a = sample(&logits, mask, TEMP, &mut r.rng).unwrap_or(A_END);
+            if a == A_END {
+                order_board(&mut r.g, 0, 8, r.rng.next_u64(), OneByOne);
+                r.boards.push((turn, board_cards(&r.g)));
+            }
+            if r.g.apply_index(0, a).is_err() && r.g.apply_index(0, A_END).is_err() {
+                r.end = Some(0); // nothing it can do: stopped where it is
+            }
+        }
+        // Checked after a step, so that every rollout has the value head's estimate.
+        if t0.elapsed().as_millis() as u64 > budget.ms {
+            return (evals, true);
+        }
+    }
+}
+
 pub fn plan(net: &Net, b: &Built, budget: &Budget) -> Value {
     let t0 = Instant::now();
     let turn0 = b.game.turn;
@@ -197,54 +266,14 @@ pub fn plan(net: &Net, b: &Built, budget: &Budget) -> Value {
             Roll { g, rng, acts: (0, 0), places: [0.0; 8], boards: vec![], end: None }
         })
         .collect();
-    let (mut evals, mut timed_out) = (0usize, false);
-    loop {
-        for r in rolls.iter_mut().filter(|r| r.end.is_none()) {
-            advance(r);
-        }
-        let live: Vec<usize> = (0..k).filter(|&i| rolls[i].end.is_none() && rolls[i].g.needs_action(0)).collect();
-        if live.is_empty() {
-            break;
-        }
-        let obs: Vec<_> = live.iter().map(|&i| observe(&rolls[i].g, 0, budget.comp.as_ref())).collect();
-        let masks: Vec<Vec<bool>> = live
-            .iter()
-            .map(|&i| {
-                let r = &rolls[i];
-                let mut m = legal(&r.g);
-                if r.acts.0 == r.g.turn && r.acts.1 >= MAX_ACTS && m[A_END] {
-                    m = vec![false; N_ACTIONS];
-                    m[A_END] = true;
-                }
-                m
-            })
-            .collect();
-        let xs: Vec<Input> = obs.iter().zip(&masks).map(|(o, m)| Input { floats: &o.floats, cards: &o.cards, legal: Some(m) }).collect();
-        let outs = net.forward(&xs, true);
-        evals += live.len();
-        for (j, out) in outs.into_iter().enumerate() {
-            let r = &mut rolls[live[j]];
-            r.places = out.places;
-            let turn = r.g.turn;
-            r.acts = if r.acts.0 == turn { (turn, r.acts.1 + 1) } else { (turn, 1) };
-            let mut logits = out.logits;
-            if let Some(c) = &budget.comp {
-                c.bias(&r.g, 0, &mut logits, &masks[j]);
-            }
-            let a = sample(&logits, &masks[j], TEMP, &mut r.rng).unwrap_or(A_END);
-            if a == A_END {
-                r.boards.push((turn, board_cards(&r.g)));
-            }
-            if r.g.apply_index(0, a).is_err() && r.g.apply_index(0, A_END).is_err() {
-                r.end = Some(0); // nothing it can do: stopped where it is
-            }
-        }
-        // Checked after a step, so that every rollout has the value head's estimate.
-        if t0.elapsed().as_millis() as u64 > budget.ms {
-            timed_out = true;
-            break;
-        }
-    }
+    let queue = Mutex::new(rolls.iter_mut());
+    let done: Vec<(usize, bool)> = std::thread::scope(|sc| {
+        let work = || play(net, &queue, budget, t0);
+        let others: Vec<_> = (1..threads().min(k)).map(|_| guard::spawn(sc, work)).collect();
+        let first = work();
+        others.into_iter().map(|h| h.join().expect("a thread of the plan panicked")).chain([first]).collect()
+    });
+    let (evals, timed_out) = (done.iter().map(|d| d.0).sum(), done.iter().any(|d| d.1));
     summary(b, &rolls, turn0, evals, timed_out, t0)
 }
 
@@ -345,7 +374,6 @@ fn summary(b: &Built, rolls: &[Roll], turn0: u32, evals: usize, timed_out: bool,
         "n": k,
         "turn": turn0,
         "places": places,
-        "top4": places[..4].iter().sum::<f32>(),
         "good": w.iter().sum::<f32>(),
         "cards": cards.iter().map(|&(c, s)| json!({"card": id(c), "tier": db().get(c).tier, "share": s, "have": owned.contains(&c)}))
             .collect::<Vec<_>>(),

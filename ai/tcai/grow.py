@@ -32,7 +32,6 @@ def main():
     ap.add_argument("--human", default=str(HUMAN))
     ap.add_argument("--guides", default="../guides")
     ap.add_argument("--text", default="runs/cardtext.npy")
-    ap.add_argument("--start", default="", help="weights of the new size to start from (else none)")
     ap.add_argument("--d", type=int, default=384)
     ap.add_argument("--layers", type=int, default=8)
     ap.add_argument("--decisions", type=float, default=12e6)
@@ -48,8 +47,7 @@ def main():
     L, text, out = tcarena.layout(), np.load(args.text), Path(args.out)
     load = lambda p: torch.load(p, map_location="cuda", weights_only=False)  # noqa: E731
     state = load(out) if out.exists() else {}
-    first = state.get("net") or (load(args.start)["net"] if args.start else None)
-    net = (net_of(first, L, text) if first else Net(L, d=args.d, layers=args.layers, text=text)).cuda()
+    net = (net_of(state["net"], L, text) if state else Net(L, d=args.d, layers=args.layers, text=text)).cuda()
     old = net_of(load(args.init)["net"], L, text).cuda().eval()
     muon = [p for n, p in net.named_parameters() if p.ndim == 2 and n.startswith("blocks.")]
     rest = [p for n, p in net.named_parameters() if not (p.ndim == 2 and n.startswith("blocks."))]
@@ -68,7 +66,7 @@ def main():
             turns.step((play, None), rows)
         turns.settle()
         for a in kinds["self"] + kinds["real"]:
-            a.take_placements()
+            a.take_games()
         torch.cuda.empty_cache()
         played, sums, order = time.time() - t, [], np.random.permutation(rows.n)
         for i in range(0, rows.n - args.batch + 1, args.batch):

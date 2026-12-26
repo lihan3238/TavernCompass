@@ -16,8 +16,6 @@
 //! `Cancel` backs out of spell / hero power / Activate targeting (nothing is paid until
 //! the target is chosen).
 
-use serde::{Deserialize, Serialize};
-
 use crate::cards::db;
 use crate::engine::{Game, Phase};
 use crate::recruit::ActResult;
@@ -49,7 +47,7 @@ pub const A_MAGNETIZE: usize = A_PLAY + N_HAND * N_POS;
 pub const A_MOVE: usize = A_MAGNETIZE + N_HAND * N_BOARD;
 pub const N_ACTIONS: usize = A_MOVE + N_BOARD * N_BOARD;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     EndTurn,
     Refresh,
@@ -141,19 +139,10 @@ impl Game {
             *n = n.saturating_sub(1);
         }
         self.recruit_deaths();
-        if self.cfg.experimental_mode {
-            self.players[p].normalize_timewarp_hand_limit(self.cfg.hand_size);
-        }
         if self.players[p].alive && !self.players[p].hand_queue.is_empty() {
             self.flush_hand_queue(p);
         }
         r
-    }
-
-    /// The most actions seat `p` may take this turn: the turn's entry of
-    /// `RulesConfig::turn_action_caps`.
-    pub fn action_cap_of(&self, _p: PlayerId) -> u32 {
-        self.cfg.action_cap(self.turn)
     }
 
     fn apply_inner(&mut self, p: PlayerId, a: Action) -> ActResult {
@@ -162,11 +151,6 @@ impl Game {
             Action::Cancel => self.cancel(p),
             _ if self.phase == Phase::HeroSelect => Err("choose a hero first"),
             Action::EndTurn => self.end_turn(p),
-            _ if !self.players[p].uncapped
-                && self.players[p].actions_this_turn > self.action_cap_of(p) =>
-            {
-                Err("action limit for this turn reached")
-            }
             // A skipped turn (Faelin / A. F. Kay) only allows Freeze and End Turn.
             Action::Refresh
             | Action::Upgrade
@@ -210,12 +194,12 @@ impl Game {
         !pl.pending.is_empty() || (self.phase == Phase::Recruit && !pl.ended_turn)
     }
 
-    /// 付费饰品单（`Pending::Trinket { free: false, .. }`，常规单与替换单都算）在当前金币下
-    /// 一个选项都买不起。只有这种待选，`recruit.rs::cancel` 会放弃该单并返回 `Ok`；其余
-    /// 不可取消的待选一律 `Err("nothing to cancel")`。
+    /// A paid trinket offer (`Pending::Trinket { free: false, .. }`, ordinary or replacing) of which not one option can
+    /// be bought with the current Gold. For this pending choice alone `recruit.rs::cancel` drops the offer and returns
+    /// `Ok`; every other pending choice that cannot be cancelled gets `Err("nothing to cancel")`.
     ///
-    /// 判定与 `cancel` 里的那段逐字对应（改其一必须同步另一处）：`legal_mask` 的逃生口靠它
-    /// 保证「mask 允许的动作一定被 `apply` 接受」。
+    /// The test matches the one in `cancel` exactly (change one and the other must follow): `legal_mask`'s escape
+    /// relies on it so that "an action the mask allows is always accepted by `apply`".
     pub fn unaffordable_paid_trinket(&self, p: PlayerId, top: &Pending) -> bool {
         match top {
             Pending::Trinket {
@@ -241,28 +225,20 @@ impl Game {
             for i in 0..top.len().min(N_CHOICE) {
                 m[A_CHOOSE + i] = self.option_legal(p, i);
             }
-            // 逃生口只认一种情形：**付费饰品单**（`Pending::Trinket { free: false }`）挂起后
-            // 金币被花掉，选项全买不起，而 `cancellable()` 是 false —— 不放行 `A_CANCEL`
-            // 该座就没有任何合法动作，整局卡死（训练侧表现为 `mask 全 False` 崩溃）。
+            // The escape covers one case only: a paid trinket offer (`Pending::Trinket { free: false }`) is pending,
+            // the Gold has been spent, no option is affordable and `cancellable()` is false. Without `A_CANCEL` the
+            // seat would have no legal action and the whole game would hang (training crashes on an all-False mask).
             //
-            // 2026-11-23 收窄：此前的条件是「任何待选只要一个选项都点不了就放行」，但
-            // `cancel` 只对上面这一种返回 `Ok`。英雄选择等无可选项的待选（例如全部英雄
-            // 被禁的反事实配置）于是出现「mask 说合法、`apply` 报 `nothing to cancel`」，
-            // 违反「mask 允许的动作一定被 `apply` 接受」。这类局面现在 mask 如实全 False，
-            // 交给各驱动已有的「无合法动作」路径（`SoloEnv` / `bot::run_bot_game` 记
-            // `NoProgress`；`BatchEnv` 的受控座位提交任何动作都被拒绝）。
+            // It is no wider than that because `cancel` returns `Ok` only for this case. Any other pending choice with
+            // no option (a hero choice with every hero banned, in a counterfactual setup) gets an all-False mask, so
+            // the mask never allows what `apply` rejects with `nothing to cancel`; the drivers handle it as "no legal
+            // action".
             m[A_CANCEL] = top.cancellable() || self.unaffordable_paid_trinket(p, top);
             return m;
         }
         let cfg = &self.cfg;
         m[A_END] = true;
         m[A_FREEZE] = self.can_freeze(p);
-        // Past the per-turn action cap only End Turn stays legal (`apply` agrees), in a
-        // skipped turn too.
-        if !pl.uncapped && pl.actions_this_turn >= self.action_cap_of(p) {
-            m[A_FREEZE] = false;
-            return m;
-        }
         if pl.skipping {
             return m;
         }

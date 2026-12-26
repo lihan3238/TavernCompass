@@ -90,6 +90,6 @@ class TraceTest(unittest.TestCase):
         self.assertGreater(tally["kept, checked"], kept / 2)
         for a, _ in made:
             n = len(a["action"])
-            self.assertEqual([len(a[k]) for k in ("floats", "cards", "masks", "turn", "damage")], [n] * 5)
+            self.assertEqual([len(a[k]) for k in ("floats", "cards", "masks")], [n] * 3)
             self.assertTrue(a["masks"][range(n), a["action"]].all())
         self.assertEqual([a["place"] for a, _ in made], [8, 1])

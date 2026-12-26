@@ -1,9 +1,7 @@
 //! 37.2: Timewarped cards of the earlier pool that came back.
 
-
 use super::*;
 
-/// `TAG_SCRIPT_DATA_NUM_i`（1-based）。
 fn give_random_tavern_spell(c: &mut Ctx, side: Side) {
     let tier = c.tier(side);
     if let Some(s) = c.random_spell(|d| d.kind == crate::cards::CardKind::TavernSpell && d.tier <= tier) {
@@ -669,7 +667,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // ---- 联动法术（cards-new-a QA：只注册随从会留下空脚本；金色 _Gt 也显式注册）----
+        // ---- Combo spells (registering only the minions would leave empty scripts; golden _Gt is registered too) ----
         ("BG34_Giant_210t", tsp(TargetSpec::FriendlyOrTavern, spell_210)),
         ("BG34_Giant_210_Gt", tsp(TargetSpec::FriendlyOrTavern, spell_210)),
         ("BG34_Giant_212t", tsp(TargetSpec::FriendlyOrTavern, spell_212)),
@@ -696,10 +694,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // ---- 以下由 cards-changed 的 tw3 负责（本文件不注册；避免 registry 重复）----
-        // BG34_Giant_362 / 603 / 610 / 619 / 656
-        // BG34_Treasure_902 / 966
-        // 注：317/678 已按 lead 分配回到 tw2 本文件。
+        // ---- BG34_Giant_362 / 603 / 610 / 619 / 656 are registered in upg372_tw3 and BG34_Treasure_902 / 966 in
+        // upg372_sys, not here (no duplicate registry entries). ----
     ]
 }
 

@@ -116,6 +116,8 @@ class InGameHelpTest(unittest.TestCase):
         rows = [[c.text for c in r] for r in ingame.damage_rows(g)]
         self.assertEqual(rows, [["输了可能死", "它满伤 10  你 9 血"],
                                 ["赢了可能斩杀", "你满伤 10  它 8 血"]])
+        g.turn = 8  # the board was seen 4 turns ago: said to be that turn's
+        self.assertEqual([[c.text for c in r] for r in ingame.damage_rows(g)][0], ["输了可能死", "它第 4 回合满伤 10  你 9 血"])
         g.health, g.opponents[3].health, g.damage_cap = 30, 40, None
         self.assertEqual(ingame.damage_rows(g), [])  # nobody dies: nothing to say
 

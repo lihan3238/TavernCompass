@@ -1,19 +1,17 @@
-//! HSBRSIM P3（P1-B 批次 A）：37.0.0 池内缺失随从的 Rust content 移植。
+//! 37.0.0 pool minions of batch A.
 //!
-//! 批次 A 卡（8 张，全部 M 级，均为 Naga/Spellcraft 族）：
-//! - `BG23_002` Shell Collector（Battlecry: Get a Tavern Coin；金 2 枚）
-//! - `BG26_505` Zesty Shaker（每回合一次：Spellcraft 法术打在本体 → 获得其新副本；金 2 份）
-//! - `BG27_514` Sea Witch Zar'jira（Spellcraft：复制酒馆中另一个随从；金 2 份）T7
-//! - `BG31_035` Groundbreaker（After you play a Naga +1/+1；每 3 个法术 Improve）
-//! - `BG31_920` Darkcrest Strategist（Spellcraft：随机 Tier N Naga，每回合 N+1）
-//! - `BG31_925` Showy Cyclist（Deathrattle: 全体己方 Naga +2/+1；每 3 法术 Improve）
-//! - `BG32_835` Tranquil Meditative（Spellcraft：酒馆法术额外 +1/+1 this game；金 +2/+2）
-//! - `BG32_837` Fauna Whisperer（EoT：对相邻随从施放 Natural Blessing；金两次）
+//! Batch A cards (8, all Naga/Spellcraft):
+//! - `BG23_002` Shell Collector (Battlecry: Get a Tavern Coin; golden: 2)
+//! - `BG26_505` Zesty Shaker (once per turn: a Spellcraft spell cast on this → get a new copy of it; golden: 2)
+//! - `BG27_514` Sea Witch Zar'jira (Spellcraft: copy another minion in the Tavern; golden: 2) T7
+//! - `BG31_035` Groundbreaker (after you play a Naga +1/+1; Improves every 3 spells)
+//! - `BG31_920` Darkcrest Strategist (Spellcraft: a random Tier N Naga, N+1 each turn)
+//! - `BG31_925` Showy Cyclist (Deathrattle: all your Naga +2/+1; Improves every 3 spells)
+//! - `BG32_835` Tranquil Meditative (Spellcraft: Tavern spells give an extra +1/+1 this game; golden +2/+2)
+//! - `BG32_837` Fauna Whisperer (end of turn: cast Natural Blessing on adjacent minions; golden twice)
 //!
-//! 说明（与 hsrl2 legacy oracle 的一处有意口径差异）：hsrl2 的 "Improved by every 3 spells
-//! you've cast this game" 用 `TAVERN_SPELLS_CAST_THIS_GAME`（仅酒馆法术，hsrl2 引擎缺口）；
-//! AutoTavern 引擎有完整 `PlayerStats::spells_cast`（所有计入的施放，含 Spellcraft），
-//! 与官方卡面 "every 3 spells you've cast this game" 一致 → 本移植用 `spells_cast`。
+//! "Improved by every 3 spells you've cast this game" counts `PlayerStats::spells_cast` (every cast that counts,
+//! Spellcraft included), as the card text "every 3 spells you've cast this game" says.
 
 use super::*;
 
@@ -28,7 +26,7 @@ fn is_naga(d: &crate::cards::CardDef) -> bool {
 
 // ---------------------------------------------------------------- BG23_002 Shell Collector
 
-/// Battlecry: Get a Tavern Coin（金 "Get 2 Tavern Coins" → me.g() 枚）。
+/// Battlecry: Get a Tavern Coin (golden "Get 2 Tavern Coins" → me.g() of them).
 fn shell_collector(c: &mut Ctx, me: Me, _t: EntityId) {
     for _ in 0..me.g() {
         c.give_card(me.side, crate::cardid!("BG28_810"));
@@ -37,8 +35,8 @@ fn shell_collector(c: &mut Ctx, me: Me, _t: EntityId) {
 
 // ---------------------------------------------------------------- BG26_505 Zesty Shaker
 
-/// 每回合一次（counter 1→0，回合开始重置）：Spellcraft 法术打在本体 →
-/// 获得该法术的 me.g() 份新副本（副本是 Spellcraft 法术 → temporary）。
+/// Once per turn (counter 1→0, reset at the start of the turn): a Spellcraft spell cast on this →
+/// get me.g() new copies of the spell (the copies are Spellcraft spells → temporary).
 fn zesty_reset(c: &mut Ctx, me: Me) {
     if let Some(m) = c.minion_mut(me.eid) {
         m.counter = 1;
@@ -69,7 +67,7 @@ fn zesty_on_cast(c: &mut Ctx, me: Me, e: &Event) {
 // ---------------------------------------------------------------- BG27_514 Sea Witch Zar'jira
 
 /// Spellcraft "Siren's Song": choose a Tavern minion (not Zar'jira) → get me.g() copies.
-/// 副本保留馆内实体当前属性/附魔（full copy），不占池。
+/// A copy keeps the current stats/enchantments of the minion in the Tavern (full copy) and takes nothing from the pool.
 fn sirens_song(c: &mut Ctx, me: Me, target: EntityId) {
     let Some(p) = c.player_ref(me.side) else {
         return;
@@ -81,7 +79,7 @@ fn sirens_song(c: &mut Ctx, me: Me, target: EntityId) {
         return;
     };
     let m = m.clone();
-    // 卡面 "except Sea Witch Zar'jira"（含金色版本）。
+    // Card text "except Sea Witch Zar'jira" (the golden one included).
     let is_zarjira = m.is_card("BG27_514") || m.is_card("BG27_514_G");
     if is_zarjira || target == c.cast_src {
         return;
@@ -108,7 +106,7 @@ fn groundbreaker(c: &mut Ctx, me: Me, e: &Event) {
 
 // ---------------------------------------------------------------- BG31_920 Darkcrest Strategist
 
-/// "Improves each turn!": 起始 Tier 1（counter=1），每个己方回合结束 +1，封顶 T7。
+/// "Improves each turn!": starts at Tier 1 (counter=1), +1 at the end of each of your turns, capped at T7.
 fn strategist_create(m: &mut Minion) {
     m.counter = 1;
 }
@@ -119,8 +117,8 @@ fn strategist_eot(c: &mut Ctx, me: Me) {
     }
 }
 
-/// Spellcraft "Evolving Strategy": 随机 Tier = 来源随从当前档位的 Naga，me.g() 次
-/// （金 "Get two random Tier 1 Naga" → sc_g=2）。来源离场 → 回退 Tier 1。
+/// Spellcraft "Evolving Strategy": a random Naga of Tier = the source minion's current level, me.g() times
+/// (golden "Get two random Tier 1 Naga" → sc_g=2). Source gone → Tier 1.
 fn evolving_strategy(c: &mut Ctx, me: Me, _t: EntityId) {
     let tier = c.minion(c.cast_src).map_or(1, |m| m.counter.max(1)) as u8;
     for _ in 0..sc_g(me) {
@@ -143,7 +141,7 @@ fn showy_cyclist(c: &mut Ctx, me: Me) {
 // ---------------------------------------------------------------- BG32_835 Tranquil Meditative
 
 /// Spellcraft "Meditation": Your Tavern spells give an extra +1/+1 this game
-/// （金法术 +2/+2 → sc_g）。
+/// (golden spell +2/+2 → sc_g).
 fn meditation(c: &mut Ctx, me: Me, _t: EntityId) {
     let n = sc_g(me);
     if let Some(p) = c.player(me.side) {
@@ -155,7 +153,7 @@ fn meditation(c: &mut Ctx, me: Me, _t: EntityId) {
 // ---------------------------------------------------------------- BG32_837 Fauna Whisperer
 
 /// At the end of your turn, cast Natural Blessing on adjacent minions
-/// （金 "twice" → me.g() 轮；Natural Blessing = BG28_845，+2/+1 / 共享类型）。
+/// (golden "twice" → me.g() rounds; Natural Blessing = BG28_845, +2/+1 / shared type).
 fn fauna_whisperer(c: &mut Ctx, me: Me) {
     let targets = c.neighbors(me.eid);
     for _ in 0..me.g() {

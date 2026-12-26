@@ -379,7 +379,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "EBG_Spell_032",
             target_spell(TargetSpec::Friendly, |c, me, t| {
                 let Some((side, i)) = c.locate(t) else { return };
-                // 只卖本方战团上的目标；索引越界直接放弃（见 Ctx::sell_minion 的防御说明）。
+                // Only sell a target on this side's warband; give up on an index out of range (see the guard in
+                // Ctx::sell_minion).
                 if side != me.side || i >= c.boards[side].len() {
                     return;
                 }

@@ -1,4 +1,4 @@
-"""Always-on-top, non-activating tkinter window that draws a view.Panel over Hearthstone."""
+"""Always-on-top, non-activating tkinter windows that draw a panels.base.Panel over Hearthstone."""
 from __future__ import annotations
 
 import sys
@@ -330,11 +330,15 @@ class Overlay:
 
     def _toggle(self):
         self.collapsed = not self.collapsed
-        if self.collapsed:
+        self._show_body()
+        self._fit()
+
+    def _show_body(self):
+        """The title alone when the window is folded, or there is nothing under it."""
+        if self.collapsed or self._panel is not None and not (self._panel.rows or self._panel.footer):
             self.body.pack_forget()
         else:
             self.body.pack(fill="both")
-        self._fit()
 
     def shown(self) -> bool:
         return self._shown
@@ -585,6 +589,7 @@ class Overlay:
         self._hidden = set()  # every row placed above is on the grid again (see _place)
         self._paginate(body_rows, r, width)
         self._seen = self._now_seen
+        self._show_body()
         self._fit()
 
 

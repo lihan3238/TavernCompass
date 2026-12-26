@@ -329,7 +329,7 @@ fn upgrade_to_greater(c: &mut Ctx, me: Me, r: Races) {
     }
     if let Some(&t) = c.g.rng.pick(&cands) {
         // The mark and the count go with the trinket: the same one got again later starts
-        // from nothing (it used to be replaced at once by the old mark).
+        // from nothing.
         if let Some(p) = c.player(me.side) {
             p.levels.retain(|x| x.0 != me.card);
             p.counters.retain(|x| x.0 != me.card);

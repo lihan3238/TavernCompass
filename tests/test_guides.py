@@ -226,7 +226,7 @@ class BookTest(unittest.TestCase):
         from types import SimpleNamespace
         from taverncompass.session import Session
         s = Session.__new__(Session)
-        s.guides, s._guide_pin, s._adopted, s._trace = self.book, None, None, lambda *_: None
+        s.guides, s._guide_pin, s._adopted, s._matched, s._trace = self.book, None, None, None, lambda *_: None
         g = SimpleNamespace(lobby_races=["PIRATE", "MECHANICAL"], owned=["顶尖大盗"], game_seed=1, turn=5)
         self.assertIsNone(s._chosen(g))
         g.owned = ["顶尖大盗", "拔线机"]  # one core card and its tribe: not yet

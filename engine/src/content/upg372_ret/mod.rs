@@ -7,7 +7,7 @@ use crate::script::{Hook, minion_has};
 
 // ---------------------------------------------------------------------------- helpers
 
-/// 场上随从的种族并集（"a type you don't control" 用）。
+/// The union of the types of the minions on the board (for "a type you don't control").
 fn controlled_types(c: &Ctx, side: Side) -> Races {
     c.boards[side]
         .iter()
@@ -15,7 +15,7 @@ fn controlled_types(c: &Ctx, side: Side) -> Races {
         .fold(Races::NONE, |a, m| a.union(m.races))
 }
 
-/// 给 `side` 除 `except` 以外的所有随从各打 `times` 颗 Blood Gem。
+/// Play `times` Blood Gems on each of `side`'s minions except `except`.
 fn gems_on_all(c: &mut Ctx, side: Side, times: i32, except: EntityId) {
     let targets = c.friendly_where(side, |m| m.eid != except);
     for _ in 0..times {
@@ -27,13 +27,13 @@ fn gems_on_all(c: &mut Ctx, side: Side, times: i32, except: EntityId) {
     }
 }
 
-/// 该随从当前拥有的不同 Bonus Keyword 数（Earthsong Shaman 的 "repeat for each"）。
+/// The number of different Bonus Keywords this minion has now (Earthsong Shaman's "repeat for each").
 fn own_bonus_keywords(c: &Ctx, eid: EntityId) -> i32 {
     let kw = c.minion(eid).map_or(Kw::NONE, |m| m.kw);
     BONUS_KWS.iter().filter(|k| kw.has(**k)).count() as i32
 }
 
-/// 一张随机 Magnetic 的种族随从（Scrap Scraper / Clunker Junker）。
+/// A random Magnetic minion of the type (Scrap Scraper / Clunker Junker).
 fn is_magnetic_mech(d: &crate::cards::CardDef) -> bool {
     d.races.intersects(Races::MECH) && d.mech.has(Mech::MAGNETIC)
 }
@@ -45,8 +45,8 @@ const NIGHTMARE: &str = "BG26_055";
 pub fn scripts() -> Vec<(&'static str, Script)> {
     vec![
         // ---------------------------------------------------------------- Mantid Queen
-        // Venomous（数据关键词）。Start of Combat: 每个我方随从类型，+5/+5 并随机获得一个
-        // Bonus Keyword（金色：每个类型重复两次）。
+        // Venomous (keyword from the data). Start of Combat: for each of your minion types, +5/+5 and a random
+        // Bonus Keyword (golden: twice for each type).
         (
             "BG22_402",
             Script {
@@ -64,7 +64,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- Reef Explorer
         // Battlecry: Discover a minion of a type you don't control.
-        // （金色：two minions）
+        // (golden: two minions)
         (
             "BG23_016",
             Script {
@@ -86,8 +86,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- Nether Drake
         // At the end of your turn, give your Dragons +2/+1 and improve this.
-        // 普通：base 2，每回合按 base 提升一次；金色：base 4，每回合提升两次（`flag::IMPROVES`
-        // 的计数器以普通卡步长保存）。
+        // Normal: base 2, improved by the base once a turn; golden: base 4, improved twice a turn (the counter of
+        // `flag::IMPROVES` is kept in the normal card's steps).
         (
             "BG24_003",
             Script {
@@ -110,7 +110,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- Peggy Sturdybone
         // Whenever a card is added to your hand, give another friendly Pirate +2/+2
-        // （金色：twice）。
+        // (golden: twice).
         (
             "BG25_032",
             Script {
@@ -130,7 +130,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // ---------------------------------------------------------------- Scrap Scraper
-        // Deathrattle: Get a random Magnetic Mech（金色：2 张）。
+        // Deathrattle: Get a random Magnetic Mech (golden: 2).
         (
             "BG26_148",
             Script {
@@ -147,7 +147,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- Moon-Bacon Jazzer
         // Battlecry: Your Blood Gems give an extra +1 Health this game
-        // （金色：+2 Health）。
+        // (golden: +2 Health).
         (
             "BG26_159",
             Script {
@@ -161,7 +161,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- Prickly Piper
         // Deathrattle: Your Blood Gems give an extra +1 Attack this game
-        // （金色：+2 Attack）。
+        // (golden: +2 Attack).
         (
             "BG26_160",
             Script {
@@ -175,7 +175,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- Manasaber
         // Deathrattle: Summon two 0/1 Cublings with Taunt
-        // （金色：four 0/1 Cublings，token 本身不变金）。
+        // (golden: four 0/1 Cublings; the tokens themselves are not golden).
         (
             "BG26_800",
             Script {
@@ -186,7 +186,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // ---------------------------------------------------------------- Three Lil' Quilboar
-        // Deathrattle: This plays 3 Blood Gems on all your Quilboar（金色：6 颗）。
+        // Deathrattle: This plays 3 Blood Gems on all your Quilboar (golden: 6).
         (
             "BG26_867",
             Script {
@@ -205,7 +205,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // ---------------------------------------------------------------- Ignition Specialist
-        // At the end of your turn, get 2 random Tavern spells（金色：4 张）。
+        // At the end of your turn, get 2 random Tavern spells (golden: 4).
         (
             "BG28_595",
             Script {
@@ -224,11 +224,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- Free Travel Winner
         // Mission: Once this minion survives combat, get a Triple Reward
-        // （金色：2 Triple Rewards）。
-        // 存活判定：Start of Combat 在本体上记 counter=1（`counter_perm` 会把战斗内的改动
-        // 回写到真实 warband）；下回合 Start of Turn 若 counter 仍为 1，说明它参战且活着
-        // （死亡则随从已不在场），完成 Mission 并给 Triple Reward。
-        // 时点：奖励在战斗结束后的下个回合开始时发放（引擎没有 combat-end 事件）。
+        // (golden: 2 Triple Rewards).
+        // Survival test: Start of Combat sets counter=1 on the minion itself (`counter_perm` writes the change made in
+        // combat back to the real warband); if the counter is still 1 at the next Start of Turn, it fought and lived (a
+        // dead one is no longer on the board), so the Mission is done and the Triple Reward given.
+        // Timing: the reward is paid at the start of the turn after the combat (the engine has no combat-end event).
         (
             "BG30_103",
             Script {
@@ -250,7 +250,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                 }),
                 // "Mission: Once this minion survives combat, get a Triple Reward."
-                // （普通文本没有数字；金色文本是 "2 Triple Rewards"）
+                // (the normal text has no number; the golden one says "2 Triple Rewards")
                 shown: Some(|_, sh| {
                     if sh.golden { vec![2] } else { vec![] }
                 }),
@@ -259,7 +259,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- Catacomb Crasher
         // Whenever you would summon an excess minion, give your minions +3/+2 permanently
-        // （金色：+6/+4）。引擎的 SYS-EXCESS 在召唤失败时发 `Event::SummonExcess`。
+        // (golden: +6/+4). The engine's SYS-EXCESS sends `Event::SummonExcess` when a summon fails.
         (
             "BG30_129",
             Script {
@@ -277,11 +277,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- Clunker Junker
         // Battlecry: Choose a friendly Mech. Discover a Mech to Magnetize to it
-        // （金色：Discover 2 Mechs）。
+        // (golden: Discover 2 Mechs).
         //
-        // 目标由 battlecry_target 选；Discover 的选项过滤成 Magnetic Mech，选中后用
-        // `discover_pick` 直接磁力贴到目标上（不进手牌），与 Timewarped Evolution 的
-        // `offer_targeted_transform`/`take_transform_target` 同构。
+        // battlecry_target picks the target; the Discover options are filtered to Magnetic Mechs, and `discover_pick`
+        // magnetizes the choice straight onto the target (it does not enter the hand), built like Timewarped
+        // Evolution's `offer_targeted_transform`/`take_transform_target`.
         (
             "BG29_503",
             Script {
@@ -305,7 +305,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // ---------------------------------------------------------------- Reverber Drake
-        // Battlecry: Cast Echoing Roar (BG28_814) on a friendly minion（金色：twice）。
+        // Battlecry: Cast Echoing Roar (BG28_814) on a friendly minion (golden: twice).
         (
             "BG31_300",
             Script {
@@ -323,7 +323,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- Efficient Engineer
         // Activate (1): Trigger another friendly minion's end of turn effects
-        // （金色：twice）。 Drakkari Enchanter doubles these triggers as well: in every real
+        // (golden: twice). Drakkari Enchanter doubles these triggers as well: in every real
         // activation beside one the target gained twice, a golden Engineer's four times.
         (
             "BG31_301",
@@ -336,9 +336,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // ---------------------------------------------------------------- Thundering Abomination
-        // Whenever you summon an Undead, gain +3/+3 permanently（金色：+6/+6）。
-        // "(+9/+9 if it doesn't fit!)"：召唤失败（超限）的亡灵走 `Event::SummonExcess`，
-        // 给 +9/+9（金色 +18/+18）取代 +3/+3。
+        // Whenever you summon an Undead, gain +3/+3 permanently (golden: +6/+6).
+        // "(+9/+9 if it doesn't fit!)": an Undead whose summon fails (board full) goes through `Event::SummonExcess`,
+        // which gives +9/+9 (golden +18/+18) instead of +3/+3.
         (
             "BG30_124",
             Script {
@@ -366,10 +366,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // ---------------------------------------------------------------- Auto Assembler
-        // Magnetic（数据）。Deathrattle: Summon an Ancestral Automaton
-        // （金色：Golden Ancestral Automaton）。Automaton 的全局 "+3/+2 for each other
-        // Automaton summoned this game" 由 `engine::bonus_of` 的
-        // `PlayerStats::automatons_summoned` 提供（SYS-ATTACHDEP）。
+        // Magnetic (data). Deathrattle: Summon an Ancestral Automaton
+        // (golden: Golden Ancestral Automaton). The Automaton's global "+3/+2 for each other
+        // Automaton summoned this game" comes from `PlayerStats::automatons_summoned` in `engine::bonus_of`
+        // (SYS-ATTACHDEP).
         (
             "BG32_172",
             Script {
@@ -381,7 +381,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- Apprentice of Sefin
         // At the end of your turn, gain +2/+2 and a random Bonus Keyword
-        // （金色：+4/+4 和两个关键词）。
+        // (golden: +4/+4 and two keywords).
         (
             "BG32_332",
             Script {
@@ -396,7 +396,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- Fire-forged Evoker
         // Start of Combat: Give your Dragons +2/+2. Improves permanently after you cast a
-        // Tavern spell（金色：+4/+4 起，每次施放提升两次）。
+        // Tavern spell (golden: from +4/+4, improved twice per cast).
         (
             "BG32_822",
             Script {
@@ -425,7 +425,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // ---------------------------------------------------------------- Shadowdancer
-        // Taunt（数据）。Deathrattle: Get a Staff of Enrichment（金色：2 张）。
+        // Taunt (data). Deathrattle: Get a Staff of Enrichment (golden: 2).
         (
             "BG32_891",
             Script {
@@ -435,7 +435,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- Dream Inquisitor
         // Whenever you cast a Tavern spell, deal 1 damage to your hero and give your Demons
-        // +1/+1（金色：Demons 部分 twice，伤害仍为 1）。
+        // +1/+1 (golden: the Demon part twice; the damage stays 1).
         (
             "BG32_892",
             Script {
@@ -458,7 +458,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // ---------------------------------------------------------------- Divine Sparkbot
-        // Taunt, Divine Shield（数据）。Deathrattle: Get a Sanctify（金色：2 张）。
+        // Taunt, Divine Shield (data). Deathrattle: Get a Sanctify (golden: 2).
         (
             "BG33_809",
             Script {
@@ -467,7 +467,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // ---------------------------------------------------------------- Wizened Captain
-        // Whenever you cast a Tavern spell, give your Pirates +3/+2（金色：twice）。
+        // Whenever you cast a Tavern spell, give your Pirates +3/+2 (golden: twice).
         (
             "BG33_826",
             Script {
@@ -488,7 +488,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- Bloodsnout Warlord
         // Whenever a friendly Rally minion attacks, this plays 3 Blood Gems on all your
-        // minions（金色：6 颗）。
+        // minions (golden: 6).
         (
             "BG33_884",
             Script {
@@ -511,7 +511,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- Hog Watcher
         // Battlecry: Get a Blood Gem that also gives a Quilboar Divine Shield
-        // （金色：2 张）。
+        // (golden: 2).
         (
             "BG33_888",
             Script {
@@ -523,7 +523,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- Primitive Painter
         // After you play a card from Tier 3 or below, give your Murlocs +4/+4
-        // （金色：+8/+8，一次）。
+        // (golden: +8/+8, once).
         (
             "BG33_893",
             Script {
@@ -543,7 +543,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // ---------------------------------------------------------------- Junk Jouster
-        // After you Magnetize a minion, give your minions +5/+5（金色：+10/+10）。
+        // After you Magnetize a minion, give your minions +5/+5 (golden: +10/+10).
         (
             "BG34_175",
             Script {
@@ -560,7 +560,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // ---------------------------------------------------------------- Wintergrasp Ghoul
-        // Deathrattle: Get a Tomb Turning（金色：2 张）。
+        // Deathrattle: Get a Tomb Turning (golden: 2).
         (
             "BG34_694",
             Script {
@@ -569,7 +569,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // ---------------------------------------------------------------- Deepwater Chieftain
-        // Battlecry and Deathrattle: Get a Deepwater Clan（金色：2 张）。
+        // Battlecry and Deathrattle: Get a Deepwater Clan (golden: 2).
         (
             "BG35_143",
             Script {
@@ -580,10 +580,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- Void Pup Trainer
         // Battlecry: Give minions in the Tavern from Tier 3 and below +3/+3 this game
-        // （金色：+6/+6）。
-        // 语义（Lead 裁决）：当前 + 本局之后进入酒馆的 Tier≤3 随从都 +3/+3 的全局 aura。
-        // 引擎 37.2 的 `PlayerStats::{tavern_tier_max, tavern_tier_atk, tavern_tier_hp}` 表达
-        // 它；`bump_player_stat` 会把增量同步到当前酒馆（以及棋盘/手牌）里的实例。
+        // (golden: +6/+6).
+        // Meaning: a global aura giving +3/+3 to the Tier<=3 minions in the Tavern now and to those that enter it later
+        // this game.
+        // The engine's `PlayerStats::{tavern_tier_max, tavern_tier_atk, tavern_tier_hp}` express it; `bump_player_stat`
+        // applies the increase to the instances in the Tavern (and on the board and in hand).
         (
             "BG35_152",
             Script {
@@ -594,8 +595,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // ---------------------------------------------------------------- Earthsong Shaman
-        // Windfury（数据）。At the end of your turn, this plays a Blood Gem on your other minions.
-        // Repeat for each Bonus Keyword this has（金色：每次 2 颗）。
+        // Windfury (data). At the end of your turn, this plays a Blood Gem on your other minions.
+        // Repeat for each Bonus Keyword this has (golden: 2 each time).
         (
             "BG35_431",
             Script {
@@ -607,8 +608,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // ---------------------------------------------------------------- Bristleback Bully
-        // Taunt（数据）。Deathrattle: Get a Blood Gem that also gives a Quilboar Taunt
-        // （金色：2 张）。
+        // Taunt (data). Deathrattle: Get a Blood Gem that also gives a Quilboar Taunt
+        // (golden: 2).
         (
             "BG35_432",
             Script {
@@ -618,7 +619,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- Redtusk Thornraiser
         // At the end of your turn, get a Blood Gem that also gives a Quilboar Reborn
-        // （金色：2 张）。
+        // (golden: 2).
         (
             "BG35_433",
             Script {
@@ -630,7 +631,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- Kangor's Apprentice
         // Deathrattle: Summon plain copies of your first 2 Mechs that died this combat
-        // （金色：first 4）。
+        // (golden: first 4).
         (
             "BGS_012",
             Script {
@@ -652,8 +653,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // ---------------------------------------------------------------- Deflect-o-Bot
-        // Divine Shield（数据）。Whenever you summon a Mech during combat, gain +2 Attack
-        // and Divine Shield（金色：+4 Attack）。
+        // Divine Shield (data). Whenever you summon a Mech during combat, gain +2 Attack
+        // and Divine Shield (golden: +4 Attack).
         (
             "BGS_071",
             Script {
@@ -679,7 +680,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- Monstrous Macaw
         // Rally: Trigger your left-most Deathrattle (except this minion's)
-        // （金色：twice）。
+        // (golden: twice).
         (
             "BGS_078",
             Script {
@@ -701,7 +702,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // ---------------------------------------------------------------- Gentle Djinni
-        // Taunt（数据）。Deathrattle: Get a random Elemental（金色：2 张）。
+        // Taunt (data). Deathrattle: Get a random Elemental (golden: 2).
         (
             "BGS_121",
             Script {
@@ -720,7 +721,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // ---------------------------------------------------------------- Alleycat
-        // Battlecry: Summon a 1/1 Cat（金色：a 2/2 Cat = 普通 token 的金色形态）。
+        // Battlecry: Summon a 1/1 Cat (golden: a 2/2 Cat = the golden form of the normal token).
         (
             "BG_CFM_315",
             Script {
@@ -732,13 +733,15 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- Ancestral Automaton
         // Has +4/+2 for each other Ancestral Automaton you've summoned this game (wherever this
-        // is)；金色 +8/+4（37.2 服务器热修；37.2.0.258741 客户端文本仍是 +3/+2）。属性在 `engine::bonus_of` 用 `PlayerStats::automatons_summoned`
-        // 计算（`Ctx::summon` 计数 + `bump_player_stat` 重算棋盘/手牌/酒馆），本卡只需注册
-        // 脚本（与 Eternal Knight 的 `("BG25_008", E)` 同模式）。
+        // is); golden +8/+4 (37.2 server hotfix; the 37.2.0.258741 client text still says +3/+2). `engine::bonus_of`
+        // works the stats out from `PlayerStats::automatons_summoned` (`Ctx::summon` counts, `bump_player_stat`
+        // recalculates the board, hand and Tavern), so this card only registers a script (as Eternal Knight's
+        // `("BG25_008", E)` does).
         ("BG_TTN_401", E),
         // ---------------------------------------------------------------- Echoing Roar
         // Give a friendly minion "At the end of your turn, gain +3/+3."
-        // 以 attached enchantment 形式实现（同 Darkmoon 的 Gruul Rules），数值存在附着数据里（`give_gain`）。
+        // Implemented as an attached enchantment (like Darkmoon's Gruul Rules), the amounts kept in the attachment's
+        // data (`give_gain`).
         (
             "BG28_814",
             Script {
@@ -770,11 +773,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- Recurring Nightmare
         // Deathrattle: Give a different friendly Undead "Deathrattle: Summon a Recurring
-        // Nightmare."（金色：Summon a Golden Recurring Nightmare.）
+        // Nightmare." (golden: Summon a Golden Recurring Nightmare.)
         //
-        // 数据里没有对应的 enchantment 卡 id：用引擎 37.2 的自定义亡语描述符
-        // `Ctx::give_summon_deathrattle`（金色给金色 id），由 `run_deathrattles_inner` 在宿主
-        // 死亡时召唤；本卡自己的 `deathrattle` 只负责"挂"。
+        // The data has no enchantment card id for it: the engine's custom deathrattle descriptor
+        // `Ctx::give_summon_deathrattle` is used (golden gives the golden id), and `run_deathrattles_inner` summons it
+        // when the host dies; this card's own `deathrattle` only hangs it on the host.
         (
             NIGHTMARE,
             Script {

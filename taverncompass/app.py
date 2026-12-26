@@ -50,6 +50,13 @@ def run_headless(session: Session, tail: Tail | None, seconds: float):
             time.sleep(0.25)
 
 
+# Seconds a thread that wants Python's lock waits before the one holding it must let go. Tk takes the
+# lock back after every call into it, some hundreds a redraw: beside the community thread at work a
+# redraw then took 0.2 s with the default 5 ms, 2 ms with this. Not 1 ms: a wait that long is Windows'
+# clock tick of 15 ms, and it was twice as slow as the default (Python 3.14, 2026-12-26).
+SWITCH = 0.0005
+
+
 def lower_priority():
     """The game comes first: run below normal priority (Windows)."""
     if sys.platform == "win32":
@@ -136,6 +143,7 @@ def main(argv=None):
         return run_window(session, None, cfg) or 0
 
     lower_priority()
+    sys.setswitchinterval(SWITCH)
     hs = find_hs_dir(args.hs_dir or cfg.get("hs_dir"))
     written = fix_log_config(hs)  # as HDT and Firestone do; a running game reads them at its next start
     problem = log_config_problem(hs) or (None if hs else "找不到炉石的安装目录：在 %APPDATA%\\TavernCompass\\config.json"

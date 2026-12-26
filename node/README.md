@@ -26,7 +26,7 @@ docker run -d --name compassnode --restart unless-stopped \
   compassnode
 ```
 
-要对外开放，前面再加一层 HTTPS，比如反向代理（nginx、Caddy）或 Cloudflare Tunnel。社区站放在 Cloudflare 后面时，会用 `CF-Connecting-IP` 区分访问者。这个地址只用来限制每天的提交量，只在内存里计数，不写进数据库；容器也不开访问日志。
+要对外开放，前面再加一层 HTTPS，比如反向代理（nginx、Caddy）或 Cloudflare Tunnel。社区站放在反向代理后面时，用它写的 `CF-Connecting-IP` 或 `X-Forwarded-For` 区分访问者（只信本机和内网来的代理，直接从公网来的请求写什么都不算）。这个地址只用来限制每天的提交量，只在内存里计数，不写进数据库；容器也不开访问日志。
 
 **让别人找到本站**：写上 `COMPASSNODE_URL`（https 的公网地址）。本站每天向它同步的社区站报上自己，对方核对过就会从本站同步，并在列表里列出本站；几轮之后整个网络都知道它，站长不用互相登记。不写也照样从别处同步。怎么核对、有哪些限额见 [protocol.md](../docs/protocol.md) 的“节点发现”。
 
@@ -102,7 +102,7 @@ uv pip install --python node/.venv/bin/python -r node/requirements-dev.txt
 PYTHONPATH=. node/.venv/bin/python -m unittest discover -s node/nodetests -t node
 ```
 
-网页（源码在 `node/web`，需要 Node.js 22.17 以上和它的包管理工具 pnpm 12）是一个单页应用（SPA，换页不整页刷新）：SvelteKit 3（网页应用框架）、Vite 8（构建工具）、TypeScript 6（带类型检查的 JavaScript）、Tailwind CSS 4（按类名写样式的工具）。图表是几个手写的 SVG（矢量图）组件，几种小图不值得再引一个图表库。
+网页（源码在 `node/web`，需要 Node.js 22.17 以上和它的包管理工具 pnpm 12）是一个单页应用（SPA，换页不整页刷新）：SvelteKit 3（网页应用框架）、Vite 8（构建工具）、TypeScript 6（带类型检查的 JavaScript）。样式是手写的 CSS，公用的在 `src/app.css`。图表是几个手写的 SVG（矢量图）组件，几种小图不值得再引一个图表库。
 
 ```sh
 cd node/web

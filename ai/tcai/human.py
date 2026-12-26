@@ -4,8 +4,7 @@
 
 The games are tcai.games': the logs kept on this machine and what tcai.pull fetched from the community nodes. Each
 version of the rules has its own folder in OUT, and its games are replayed under it, so that no training or exam
-meets the boards of another version. A game of a version the engine does not know is left out; one of an old trace
-format, whose states lack something, gives only its boards.
+meets the boards of another version. A game of a version the engine does not know is left out.
 
 bgsim's `replay` request (sim/src/replay.rs) rebuilds each decision in the engine: the network's observation and
 mask before it and the action's index. A decision is dropped when the engine cannot take the action or, where the
@@ -13,9 +12,8 @@ outcome does not depend on chance, ends somewhere else than the log's next state
 Moves are not decisions here (the network has no move action). Conceded games are left out:
 their placement says when the player left, not how the game went.
 
-Each game becomes one .npz, rebuilt when its trace or bgsim changes: floats f16, cards i16, masks, action, turn,
-damage (the bin of the damage taken in that turn's combat, as the arena's samples), and of the game place (1-8)
-and held. One lobby in every ten is held out (`held`): no training lobby follows its players, and tcai.exam reports
+Each game becomes one .npz, rebuilt when its trace or bgsim changes: floats f16, cards i16, masks, action, and
+of the game place (1-8) and held. One lobby in every ten is held out (`held`): no training lobby follows its players, and tcai.exam reports
 how often the network picks the player's action there. boards.jsonl gets both boards of every combat (not ghosts),
 {"turn", "place", "side": sim.side_input, "who": the player (a hash of lobby and hero), "held":
 its lobby held out}: the arena's evaluation against real boards, and its seats that follow real
@@ -36,7 +34,6 @@ from taverncompass import trace
 from taverncompass.sim import Simulator
 
 ROOT = games.ROOT
-DAMAGE_BINS = (0, 3, 6, 10, 15)  # upper bounds of the arena's damage bins (ai/arena damage_bin)
 
 
 def player(lobby: str, hero: str | None) -> str:
@@ -48,14 +45,9 @@ def held_out(lobby: str) -> bool:
     return int(lobby[:8], 16) % 10 == 0
 
 
-def damage_bin(d: int) -> int:
-    return next((i for i, hi in enumerate(DAMAGE_BINS) if d <= hi), len(DAMAGE_BINS))
-
-
 def replay_game(sim: Simulator, t: dict) -> tuple[dict, Counter]:
     """One trace's samples (arrays) and what became of its decisions."""
     states = trace.states(t)
-    taken = {turn: dmg for turn, _, dmg in t["turns"]}
     items, void = [], trace.void(t)
     for k, (s, d) in enumerate(zip(states, t["decisions"])):
         if d["a"]["k"] == "move" or k in void:
@@ -65,7 +57,7 @@ def replay_game(sim: Simulator, t: dict) -> tuple[dict, Counter]:
         items.append({"state": s, "action": d["a"], "after": after})
     out = sim.ask({"replay": items, "seed": 1})
     tally = Counter()
-    rows = {"floats": [], "cards": [], "masks": [], "action": [], "turn": [], "damage": []}
+    rows = {"floats": [], "cards": [], "masks": [], "action": []}
     for it, r in zip(items, out):
         kind = it["action"]["k"]
         if "drop" in r:
@@ -79,8 +71,6 @@ def replay_game(sim: Simulator, t: dict) -> tuple[dict, Counter]:
             rows["cards"].append(np.array(st["c"], np.int16))
             rows["masks"].append(np.frombuffer(st["m"].encode(), np.uint8) == ord("1"))
             rows["action"].append(st["a"])
-            rows["turn"].append(it["state"]["turn"])
-            rows["damage"].append(damage_bin(taken.get(it["state"]["turn"], 0)))
     tally["moves"] = len(t["decisions"]) - len(items)
     return rows, tally
 
@@ -103,8 +93,7 @@ def build(g: games.Game, sim: Simulator) -> tuple[dict, Counter]:
     n = len(r["action"])
     table = lambda k, dt: np.array(r[k], dt).reshape(n, -1 if n else 0)  # noqa: E731
     return {"floats": table("floats", np.float16), "cards": table("cards", np.int16), "masks": table("masks", np.bool_),
-            "action": np.array(r["action"], np.int16), "turn": np.array(r["turn"], np.uint8),
-            "damage": np.array(r["damage"], np.uint8), "place": np.uint8(g.trace["place"]), "held": held_out(g.lobby)}, tally
+            "action": np.array(r["action"], np.int16), "place": np.uint8(g.trace["place"]), "held": held_out(g.lobby)}, tally
 
 
 def write(found: list[games.Game], rules: str, out: Path, bgsim: Path) -> dict:
@@ -115,8 +104,6 @@ def write(found: list[games.Game], rules: str, out: Path, bgsim: Path) -> dict:
     exe, sim = hashlib.sha1(bgsim.read_bytes()).hexdigest()[:12], Simulator(bgsim, rules)
     try:
         for g in found:
-            if not g.whole:
-                continue
             who = player(g.lobby, g.trace["hero"])
             key = f"{exe}:{hashlib.sha1(json.dumps(g.trace).encode()).hexdigest()[:12]}"
             if had.get(who, {}).get("key") == key and (out / f"{who}.npz").exists():

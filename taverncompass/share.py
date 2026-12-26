@@ -3,10 +3,10 @@
 The overlay keeps its own copy of the commons (commons.sqlite: every guide, and a sample of the
 recent games, OverlayStore) and computes the community hero statistics and guide rankings from it,
 so it needs no particular server: any node that answers, or a bundle file, brings new items. It
-talks to the public node unless config.json lists others or none (right-click menu), and sends
-games and their traces unless the player turned uploading off (right-click menu). A game record
-holds no player name, account id or time of day (`game_record`), and each game is signed by a key
-of its own (`Identity.for_game`), so a player's games cannot be linked to each other.
+talks to the public node unless config.json lists others or none (`nodes`), and sends games and
+their traces unless it turns uploading off (`share_enabled`). A game record holds no player name,
+account id or time of day (`game_record`), and each game is signed by a key of its own
+(`Identity.for_game`), so a player's games cannot be linked to each other.
 
 Pulls spread over the community: each time, one node learned by peer exchange is chosen at random,
 and the nodes in config.json are asked only when it fails or lags behind, and at least every
@@ -103,7 +103,7 @@ def unshared_traces(games, folder: Path, log=print):
     """(kept log, [(lobby, day, decision trace)]) of the logs (gamelog.Keeper) not read with the present
     trace format yet, one that has grown or that an update reads better included: what the network in
     ai/ learns from."""
-    paths = [p for p in sorted(folder.glob("*.log.?z")) if games.traced(p) != trace.VERSION]
+    paths = [p for p in sorted(folder.glob("*.log.xz")) if games.traced(p) != trace.VERSION]
     started = {lobby_id(r["seed"]): r["started_at"] for r in games.rows()} if paths else {}
     for path in paths:
         try:
@@ -119,15 +119,14 @@ class Sync(threading.Thread):
     """Background thread: signs settled games (when uploading is on), pulls from and pushes to the
     nodes, and writes the community stats file and guide folder from the local commons."""
 
-    def __init__(self, app_dir: Path, nodes, stats_path: Path, enabled, guides_dir: Path | None = None,
-                 log=print, book=None):
+    def __init__(self, app_dir: Path, nodes, stats_path: Path, enabled, guides_dir: Path, book, log=print):
         super().__init__(daemon=True, name="taverncompass-sync")
         self.app_dir, self.stats_path = Path(app_dir), Path(stats_path)
-        self._nodes = nodes  # a list, or () -> list re-read each round (the menu can switch it)
-        self.guides_dir = Path(guides_dir) if guides_dir else None  # community guides land here, one file each
+        self._nodes = nodes  # () -> list: config.json's
+        self.guides_dir = Path(guides_dir)  # community guides land here, one file each
         self.book = book  # guides.GuideBook of this thread's own, with ratings_path: the comps to rate
         self._rated = None  # (commons items, own games, guide files) when the ratings were last written
-        self.enabled = enabled  # () -> bool: re-read each round (the menu can switch it)
+        self.enabled = enabled  # () -> bool: whether to upload
         self.log = log
         self.rng = random.Random()
         self._due = 0.0  # when the next pull is due
@@ -191,12 +190,11 @@ class Sync(threading.Thread):
             self._own = [ratings.rated_part(game_record(r)) for r in games.rows() if r["placement"]]
             if n:  # an empty commons (no node answered yet) keeps the old files
                 self.write_outputs(commons)
-        if self.book is not None:
-            self.book.refresh()
-            key = (have, tuple(c.id for c in self.book.everything))
-            if key != self._rated:
-                self.write_ratings(commons)
-                self._rated = key
+        self.book.refresh()
+        key = (have, tuple(c.id for c in self.book.everything))
+        if key != self._rated:
+            self.write_ratings(commons)
+            self._rated = key
 
     def write_ratings(self, commons: ItemStore) -> None:
         """Rate every guide of the commons and every comp in the player's and the program's files,
@@ -213,13 +211,11 @@ class Sync(threading.Thread):
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps({cid: r.as_dict() for cid, r in rated.items()}, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, path)
-        if self.guides_dir is not None:
-            self.save_guides([{"id": c.id, "text": commons.guide_text(c.id)} for c in community
-                              if c.id in rated and rated[c.id].status == "active"])
+        self.save_guides({c.id: commons.guide_text(c.id) for c in community if rated[c.id].status == "active"})
 
     @property
     def nodes(self) -> list[str]:
-        return list(self._nodes() if callable(self._nodes) else self._nodes)
+        return list(self._nodes())
 
     def pick_peer(self, commons: ItemStore, listed: list[str]) -> str | None:
         """A node learned by peer exchange, at random: public, and not failed today."""
@@ -296,22 +292,20 @@ class Sync(threading.Thread):
         tmp = self.stats_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(stats, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, self.stats_path)
-        if self.guides_dir is not None and self.book is None:  # with a book, write_ratings mirrors what it keeps
-            self.save_guides([{"id": g["id"], "text": commons.guide_text(g["id"])} for g in commons.active_guides()])
 
-    def save_guides(self, guides: list) -> None:
-        """Mirror the community guides as <comp id>.txt; files of guides no longer listed go."""
+    def save_guides(self, guides: dict) -> None:
+        """Mirror the community guides (id -> text) as <comp id>.txt; files of guides not listed go."""
         self.guides_dir.mkdir(parents=True, exist_ok=True)
         keep = set()
-        for g in guides:
-            p = self.guides_dir / f"{g['id']}.txt"
+        for gid, text in guides.items():
+            p = self.guides_dir / f"{gid}.txt"
             keep.add(p.name)
             try:
-                if p.read_text(encoding="utf-8-sig") == g["text"]:
+                if p.read_text(encoding="utf-8-sig") == text:
                     continue
             except OSError:
                 pass
-            p.write_text(g["text"], encoding="utf-8")
+            p.write_text(text, encoding="utf-8")
         for p in self.guides_dir.glob("*.txt"):
             if p.name not in keep and GUIDE_FILE.match(p.stem):
                 p.unlink()

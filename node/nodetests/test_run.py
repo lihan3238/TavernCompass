@@ -115,6 +115,17 @@ class RunTest(unittest.TestCase):
         self.until(lambda: self.runner.bad() == {"20260201.0000"} and self.version() == "20260101.0000")
         self.assertEqual(run.format_of(self.db), 3)
 
+    def test_a_change_of_files_cut_short_is_taken_back(self):
+        """The computer stopped after the old database was put aside and before the new one was in place."""
+        with sqlite3.connect(self.runner.before) as c:
+            c.execute("PRAGMA user_version = 3")
+            c.execute("CREATE TABLE items (x)")
+            c.execute("INSERT INTO items VALUES (7)")
+        self.thread.start()
+        self.until(lambda: self.version() == "20260101.0000")
+        with sqlite3.connect(self.db) as c:
+            self.assertEqual(c.execute("SELECT x FROM items").fetchall(), [(7,)])
+
     def test_a_release_is_unpacked_once_it_is_newer(self):
         import hashlib
         import io

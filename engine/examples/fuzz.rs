@@ -1,5 +1,5 @@
 //! Fuzz run: random legal actions in every seat, state invariants checked after every action, pool
-//! conservation whenever no choice is pending, snapshot round trips.
+//! conservation whenever no choice is pending.
 //! `cargo run --release --example fuzz -- [games per configuration] [first seed]`
 use hsbg_engine::actions::Action;
 use hsbg_engine::config::ContentMode;
@@ -94,14 +94,6 @@ fn run(seed: u64, cfg: &RulesConfig, t: &mut Tally) {
                 break;
             }
         }
-        if step % 997 == 0 {
-            let s = serde_json::to_string(&g).unwrap();
-            let back: Game = serde_json::from_str(&s).unwrap();
-            if serde_json::to_string(&back).unwrap() != s {
-                note(&g, "snapshot round trip differs".into(), t);
-                break;
-            }
-        }
     }
     t.games += 1;
 }
@@ -118,7 +110,7 @@ fn main() {
         for (forced, timewarp) in [(false, false), (true, false), (false, true)] {
             let cfg = RulesConfig {
                 content: mode,
-                aberration_forced: forced,
+                lobby_types: if forced { vec!["ABERRATION".into()] } else { vec![] },
                 timewarp_enabled: timewarp,
                 record_log: trace,
                 ..RulesConfig::default()

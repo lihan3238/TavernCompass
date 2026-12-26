@@ -177,13 +177,10 @@ impl Ctx<'_> {
         if let Some(p) = self.player_ref(side) {
             // Made for the Tavern: no own-minion trinket auras (Hammer of Twilight) until it
             // is bought (`add_to_hand` adds them).
-            crate::engine::apply_tavern_bonuses(&self.g.cfg, p, m);
+            crate::engine::apply_bonuses_at(p, crate::engine::Place::Tavern, m);
             let (a, h) = tavern_aura(&p.stats, m);
             m.add_stats(a, h);
             m.sync_tavern_held(p.stats.tavern_trinket_bonus);
-            if self.g.cfg.record_log && (a != 0 || h != 0) {
-                m.record(None, crate::state::ModKind::Tavern, a, h);
-            }
             // The "minions in the Tavern have +N/+N this turn" total so far (Ashen Corruptor,
             // Living Nightmare; kept under Ashen's id): temporary stats, gone at the start of
             // the next turn if still in the Tavern. Acquisition fixes the current bonus.
@@ -437,16 +434,12 @@ impl Ctx<'_> {
         if atk > 0 || hp > 0 {
             self.g.players[p].stats.tavern_buffed = true;
         }
-        let (record, src) = (self.g.cfg.record_log, self.src);
         let held = self.g.players[p].stats.tavern_trinket_bonus;
         for s in self.g.players[p].shop.iter_mut() {
             if let Item::Minion(m) = &mut s.item
                 && (race.is_none() || m.races.intersects(race))
             {
                 m.add_stats_under_tavern_held(atk, hp, held);
-                if record {
-                    m.record(src, crate::state::ModKind::Add, atk, hp);
-                }
             }
         }
     }
@@ -659,10 +652,9 @@ impl Ctx<'_> {
 
     /// Sell the board minion at `idx` (gold, pool, "when you sell" effects, Sold event).
     pub fn sell_minion(&mut self, side: Side, idx: usize) {
-        // 防御：脚本给出的索引可能落在对侧战团、或在本方战团变化后过期。历史上这会
-        // 让 Vec::remove panic，直接把采集 worker 打死（B03 2026-11-05 的教训）。
-        // 这里记录不变量违例 + 回溯并跳过这次 sell，让训练继续；下一次出现时从
-        // stderr 的回溯定位真正调用方。
+        // Guard: a script's index may point at the other side's warband, or be stale after this warband changed.
+        // `Vec::remove` would panic and kill the data collection worker. Record the broken invariant with a backtrace
+        // and skip this sell, so training goes on; the backtrace on stderr locates the real caller.
         if idx >= self.boards[side].len() {
             eprintln!(
                 "[BUG] sell_minion out of range side={side} idx={idx} len={} src={:?}\n{}",
@@ -1059,13 +1051,7 @@ impl Ctx<'_> {
             self.g.players[p].hand.insert(i, h);
             return;
         };
-        if h.link != 0
-            && let Some(j) = self.g.players[p].hand.iter().position(|x| x.hid == h.link)
-        {
-            let partner = self.g.players[p].hand.remove(j);
-            discard_effects(self, side, partner);
-        }
-        group_played(self, side, h.group);
+        discard_paired(self, side, h.link, h.group);
         let times = self.spell_cast_times(side, card, data, target, true);
         if db().get(card).spellcraft_spell
             && let Some(pl) = self.player(side)
@@ -1690,12 +1676,7 @@ impl Game {
         } else {
             0
         };
-        let disc = if self.cfg.tier_upgrade_discount_scope == "tier5" {
-            if pl.tier + 1 == 5 { self.cfg.tier_upgrade_discount } else { 0 }
-        } else {
-            self.cfg.tier_upgrade_discount
-        };
-        (pl.upgrade_cost + extra - disc).max(0)
+        (pl.upgrade_cost + extra).max(0)
     }
     pub fn spell_price(&self, p: PlayerId, card: CardId) -> i32 {
         let pl = &self.players[p];
@@ -1809,8 +1790,8 @@ impl Game {
             let item = slot_item.item;
             let cast_now =
                 !is_minion && script(card).is_some_and(|s| s.has_flag(flag::CAST_ON_BUY));
-            // The bought card triples only after "after you buy" effects have acted on it
-            // (Cooked Book's +2/+2 would otherwise look for a card that has merged away).
+            // The bought card triples once it is paid for and before "after you buy": a copy on the board that
+            // merges hears no purchase (a Possessed Tinkerer one card short offered nothing; 102 logged triples).
             let prev_no_triples = ctx.no_triples;
             ctx.no_triples = true;
             // The bought card is in the hand before anything the payment sets off: with nine cards
@@ -1866,6 +1847,16 @@ impl Game {
                 ctx.you_cast(0, card, 0, 0, 0);
             }
             crate::content::starcraft::note_upgrade_bought(ctx, 0, card, price);
+            let own = hid.and_then(|h| ctx.player_ref(0)?.hand.iter().find(|x| x.hid == h));
+            ctx.bought = own.and_then(|x| x.item.as_minion()).cloned();
+            ctx.no_triples = prev_no_triples;
+            ctx.check_triples(0);
+            // What acts on the bought card acts on the golden one it became.
+            let golden = db().golden_of(card);
+            let hid = hid.map(|h| {
+                let hand = &ctx.player_ref(0).unwrap().hand;
+                if hand.iter().any(|x| x.hid == h) { h } else { hand.iter().rev().find(|x| x.item.card() == golden).map_or(h, |x| x.hid) }
+            });
             ctx.emit(Event::Bought {
                 side: 0,
                 card,
@@ -1879,7 +1870,6 @@ impl Game {
                     amount: price,
                 });
             }
-            ctx.no_triples = prev_no_triples;
             ctx.check_triples(0);
             ctx.resolve_deaths();
         });
@@ -1907,27 +1897,6 @@ impl Game {
         Ok(self.players[p].hand.remove(idx))
     }
 
-    /// Discard the partner of a linked pair.
-    fn discard_link(ctx: &mut Ctx, link: EntityId) {
-        if link == 0 {
-            return;
-        }
-        let Some(p) = ctx.owner[0] else { return };
-        if let Some(i) = ctx.g.players[p].hand.iter().position(|h| h.hid == link) {
-            let h = ctx.g.players[p].hand.remove(i);
-            discard_effects(ctx, 0, h);
-            return;
-        }
-        // The partner is still waiting for hand space: it never arrives.
-        let pl = &mut ctx.g.players[p];
-        if let Some(i) = pl.queue_marks().iter().position(|m| m.hid == link) {
-            let (item, _) = pl.queue_take(i);
-            if let Item::Minion(m) = &item {
-                ctx.g.pool.return_minion(m);
-            }
-        }
-    }
-
     pub fn play(&mut self, p: PlayerId, hand_idx: usize, pos: usize) -> ActResult {
         self.check_turn(p)?;
         let h = self.players[p]
@@ -1951,11 +1920,11 @@ impl Game {
                     let card = m.card;
                     let name = m.name();
                     ctx.g.log(|| format!("p{p} plays {name} at {pos}"));
+                    ctx.landing = Some((h.link, h.group));
                     let Some(eid) = ctx.summon(0, pos, m) else {
+                        ctx.landing = None;
                         return;
                     };
-                    Self::discard_link(ctx, h.link);
-                    group_played(ctx, 0, h.group);
                     if reward {
                         let item = crate::content::triple_reward_item(ctx, 0, tier);
                         ctx.add_to_hand(0, item);
@@ -2090,16 +2059,15 @@ impl Game {
             // from an Undead Prosthetic Hand (4 of 4 in real games).
             let eid = m.eid;
             ctx.boards[0].insert(board_idx, m);
+            // Magnetizing from hand is playing that minion: its linked partner is discarded and a
+            // linked group counts it, as when it is played to the board.
+            discard_paired(ctx, 0, link, group);
             ctx.emit(Event::Summoned { side: 0, eid });
             let Some(i) = ctx.boards[0].iter().position(|x| x.eid == eid) else {
                 return;
             };
             let m = ctx.boards[0].remove(i);
             magnetize_onto(ctx, 0, host, m);
-            // Magnetizing from hand is playing that minion: its linked partner is discarded and a
-            // linked group counts it, as when it is played to the board.
-            Self::discard_link(ctx, link);
-            group_played(ctx, 0, group);
             // Magnetizing from hand is playing that minion: play counters, "after you play a
             // minion" (the host stands for the merged minion) and a golden magnet's Triple Reward.
             // Effect-driven Magnetizations are not plays.
@@ -2386,8 +2354,8 @@ impl Game {
 
     /// Back out of a cancellable pending choice (spell/hero power/Activate targeting).
     pub fn cancel(&mut self, p: PlayerId) -> ActResult {
-        // 逃生口（与 `legal_mask` 的 `!any` 分支对应）：付费饰品单一个都买不起时，
-        // 放弃该单而不是把这一座卡死。
+        // The escape (matches the `!any` branch of `legal_mask`): when not one option of a paid trinket offer is
+        // affordable, drop the offer instead of leaving this seat stuck.
         let trinket_offer = match self.players[p].pending.last() {
             Some(Pending::Trinket { options, free, .. }) => Some((options.clone(), *free)),
             _ => None,
@@ -2550,14 +2518,9 @@ impl Game {
                 if let Some((_, cost)) = &bought {
                     chronum -= cost;
                 }
-                if self.cfg.experimental_mode {
-                    self.players[p].chronum_balance = chronum;
-                }
                 // The visit goes on while a card is affordable; it sits under whatever
                 // the bought card opens.
-                if bought.is_some()
-                    && (self.cfg.experimental_mode || options.iter().any(|o| o.1 <= chronum))
-                {
+                if bought.is_some() && options.iter().any(|o| o.1 <= chronum) {
                     self.players[p].pending.push(Pending::Timewarp {
                         options,
                         chronum,
@@ -2573,9 +2536,6 @@ impl Game {
                         ctx.check_triples(0);
                         ctx.resolve_deaths();
                     });
-                    if self.cfg.experimental_mode {
-                        self.players[p].pending.retain(|x| !matches!(x, Pending::Timewarp { options, chronum, .. } if !options.iter().any(|o| o.1 <= *chronum)));
-                    }
                 }
             }
             Pending::HeroSelect { options } => {
@@ -2769,9 +2729,7 @@ pub fn magnetize_onto(ctx: &mut Ctx, side: Side, host: EntityId, m: Minion) {
     let (ta, th) = (m.temp_atk, m.temp_hp);
     // The magnet's stats as they are go onto the host, its "this game" bonuses included: an Undead
     // Prosthetic Hand brings the Undead Attack it has (the host does not re-derive its own kind
-    // of bonus). An attached Volumizer that keeps growing on the host (`volumizer_attached_grow`)
-    // is the exception.
-    let grows = ctx.g.cfg.volumizer_attached_grow && crate::content::is_volumizer(m.card);
+    // of bonus).
     // Hammer of Twilight's Attack is an aura the host has already: it does not come along (a hand
     // Annoy-o-Module with +46/+23 from a Greater Hammer added 20/39, its Health part included).
     let hammer = ctx
@@ -2780,12 +2738,7 @@ pub fn magnetize_onto(ctx: &mut Ctx, side: Side, host: EntityId, m: Minion) {
             crate::engine::hammer_attack(&p.stats, &p.trinkets, &p.powers)
         })
         .min(m.pbonus_atk.max(0));
-    let (a, h) = if grows {
-        (m.atk - m.pbonus_atk - ta, m.max_hp - m.pbonus_hp - th)
-    } else {
-        (m.atk - hammer - ta, m.max_hp - th)
-    };
-    let record = ctx.g.cfg.record_log;
+    let (a, h) = (m.atk - hammer - ta, m.max_hp - th);
     // Drone Duplicator: an armed Duplicator host repeats this Magnetization (counter = extra
     // times, reset once used).
     let mut times = 1;
@@ -2805,9 +2758,6 @@ pub fn magnetize_onto(ctx: &mut Ctx, side: Side, host: EntityId, m: Minion) {
     for _ in 0..times {
         if let Some(hm) = ctx.minion_mut(host) {
             hm.add_stats(a, h);
-            if record {
-                hm.record(Some(m.card), crate::state::ModKind::Magnetic, a, h);
-            }
             hm.shield_max = hm.shield_max.max(m.shield_max);
             hm.give(kw);
             let (old_a, old_h) = (hm.atk, hm.max_hp);
@@ -2950,6 +2900,26 @@ pub fn discard_together(ctx: &mut Ctx, side: Side, hids: &[EntityId]) -> i32 {
     }
     ctx.ooze_shown = None;
     n
+}
+
+/// The hand card played was one of a pair (`link`: its partner) or of a linked group.
+pub fn discard_paired(ctx: &mut Ctx, side: Side, link: EntityId, group: EntityId) {
+    if link != 0
+        && let Some(p) = ctx.owner[side]
+    {
+        let pl = &mut ctx.g.players[p];
+        if let Some(i) = pl.hand.iter().position(|h| h.hid == link) {
+            let h = pl.hand.remove(i);
+            discard_effects(ctx, side, h);
+        } else if let Some(i) = pl.queue_marks().iter().position(|m| m.hid == link) {
+            // The partner is still waiting for hand space: it never arrives.
+            let (item, _) = pl.queue_take(i);
+            if let Item::Minion(m) = &item {
+                ctx.g.pool.return_minion(m);
+            }
+        }
+    }
+    group_played(ctx, side, group);
 }
 
 /// A card of linked group `group` was played: the group has one play less; at zero the rest of the

@@ -33,24 +33,6 @@ fn cast_each_turn(c: &mut Ctx, me: Me, card: &str) {
     c.add_player_effect(me.side, me.card, 1);
 }
 
-/// Discover a card of Chronum cost `cost` from the Minor (Tier 3) / Major (Tier 5) Timewarp,
-/// among the cards a visit would offer this player (`timewarp::discover_cards`, as Timeworn
-/// Candelabra).
-fn discover_timewarp(c: &mut Ctx, me: Me, tier: u8, cost: i32, minions_only: bool) {
-    let cands = super::timewarp::discover_cards(c, me.side, tier == 5, cost, 3, minions_only);
-    let options = cands
-        .into_iter()
-        .map(|x| {
-            if db().get(x).is_minion() {
-                Item::Minion(c.new_minion(me.side, x))
-            } else {
-                Item::spell(x)
-            }
-        })
-        .collect();
-    c.offer_discover(me.side, me.card, options);
-}
-
 /// Discover among pool minions matching `f` (by copies left), each option adjusted by `make`.
 fn discover_made(
     c: &mut Ctx,
@@ -108,7 +90,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_Treasure_301",
             // (The lock is applied in `after_discover`, like Search Through Time.)
-            sp(|c, me, _| discover_timewarp(c, me, 5, 1, false)),
+            sp(|c, me, _| super::timewarp::discover(c, me, true, 1, false)),
         ),
         // Timewarped Cloning Device: choose a friendly minion; summon an exact copy of it.
         ("BG34_Treasure_302", tsp(TargetSpec::Friendly, summon_copy)),
@@ -356,7 +338,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG34_Treasure_953",
             sp(|c, me, _| {
                 for cost in [me.num(1), me.num(0)] {
-                    discover_timewarp(c, me, 3, cost, true);
+                    super::timewarp::discover(c, me, false, cost, true);
                 }
             }),
         ),

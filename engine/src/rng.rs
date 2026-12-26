@@ -4,9 +4,7 @@
 //! determines a game. The algorithm is fixed here on purpose: crate upgrades must never
 //! change replay results.
 
-use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rng {
     s: [u64; 4],
 }

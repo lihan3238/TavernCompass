@@ -131,6 +131,12 @@ def wanted(game: BgGame, comp, name: str) -> bool:
     return name in comp.core and name not in game.golden
 
 
+# Win odds only against a board seen this recently: replayed against the board from the previous
+# fight with the same seat, odds from boards 4-8 turns old said "100% win" for 5 of 11 fights
+# that were lost (the boards had grown since); the one board 1 turn old was right.
+SIM_MAX_AGE = 2
+
+
 def damage(tier: int, board, cap: int | None) -> tuple[int, bool]:
     """Damage a board deals if every minion survives: hero tier + the minions' tavern tiers,
     held to the early-game cap. Minions summoned during combat add theirs too, so it is an
@@ -140,7 +146,8 @@ def damage(tier: int, board, cap: int | None) -> tuple[int, bool]:
 
 
 def damage_rows(game: BgGame) -> list:
-    """Warnings only: the next fight can kill us, or our board can finish the opponent."""
+    """Warnings only: the next fight can kill us, or our board can finish the opponent. The damage of
+    a board seen long ago is said to be that turn's."""
     o = game.opponents.get(game.next_opponent) if game.next_opponent else None
     if o is None or game.finished:
         return []
@@ -148,7 +155,8 @@ def damage_rows(game: BgGame) -> list:
     if o.board and game.health is not None:
         d, _ = damage(o.tier, o.board, game.damage_cap)
         if d >= game.health:
-            rows.append([Cell("输了可能死", "alert"), Cell(f"它满伤 {d}  你 {hp_text(game.health, game.armor)} 血", "dim")])
+            when = f"第 {o.board_turn} 回合" if game.turn - o.board_turn > SIM_MAX_AGE else ""
+            rows.append([Cell("输了可能死", "alert"), Cell(f"它{when}满伤 {d}  你 {hp_text(game.health, game.armor)} 血", "dim")])
     if game.my_board and o.health is not None and o.dead_turn is None:
         d, _ = damage(game.tier, game.my_board, game.damage_cap)
         if d >= o.health:
@@ -202,12 +210,6 @@ def odds_text(o) -> str:
 def odds_style(o) -> str:
     """Green when a win is clearly likely, red when a loss is."""
     return "good" if o.win >= 0.6 else "bad" if o.loss >= 0.6 else ""
-
-
-# Win odds only against a board seen this recently: replayed against the board from the previous
-# fight with the same seat, odds from boards 4-8 turns old said "100% win" for 5 of 11 fights
-# that were lost (the boards had grown since); the one board 1 turn old was right.
-SIM_MAX_AGE = 2
 
 
 def fresh(game: BgGame, odds):

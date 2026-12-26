@@ -25,18 +25,21 @@
 		'CC BY 4.0': '可以转载和修改，但要署你的名',
 		'CC BY-SA 4.0': '可以转载和修改，要署你的名，改后的版本也用这个许可'
 	};
+	// Kept in this browser: the author's name and license, and the text not published yet (of a new
+	// guide, or of the improvement of `base`).
 	const saved = browser ? JSON.parse(localStorage.getItem(KEY) ?? '{}') : {};
 
 	let author = $state<string>(saved.author ?? '');
 	let license = $state<string>(saved.license ?? untrack(() => data.site.licenses[0]));
-	let text = $derived(data.text);
+	let text = $derived(saved.text && saved.base === data.base ? (saved.text as string) : data.text);
 	let agree = $state(false);
 	let check = $state<Check | null>(null);
 	let error = $state('');
 	let busy = $state(false);
 
 	$effect(() => {
-		localStorage.setItem(KEY, JSON.stringify({ author, license }));
+		const draft = text !== data.text ? { base: data.base, text } : {};
+		localStorage.setItem(KEY, JSON.stringify({ author, license, ...draft }));
 	});
 
 	// The live check: what the text parses to, run a moment after typing stops.
@@ -49,7 +52,7 @@
 			return;
 		}
 		timer = setTimeout(async () => {
-			const r = await post<Check>('/api/v3/check', body);
+			const r = await post<Check>('/api/v3/web/check', body);
 			if (r.ok) check = r.data;
 		}, 350);
 	});
@@ -109,6 +112,7 @@
 		const r = await post<{ id: string }>('/api/v3/web/guides', { author, text, license, agree });
 		busy = false;
 		if (r.status === 201) {
+			localStorage.setItem(KEY, JSON.stringify({ author, license }));
 			await refreshAll();
 			goto(`/guides/${r.data.id}`);
 		} else error = r.data.error ?? r.data.detail ?? `没发出去（${r.status}）`;

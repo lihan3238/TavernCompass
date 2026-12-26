@@ -1,7 +1,5 @@
-//! 37.2.0 新卡脚本：Timewarped Tavern 第一批（`upg372_tw`）。
-//!
-//! 只放 `runs/upgrade_372/engine/card_map.json::timewarped.cards` 里本批的脚本；由
-//! Lead 统一注册。每张卡对应 `tests/upg372_tw.rs` 里的至少一条真实引擎路径用例。
+//! 37.2.0 card scripts: the first batch of the Timewarped Tavern (`upg372_tw`).
+//! Each card has at least one test through the real engine path in `tests/all/upg372_tw.rs`.
 
 
 use super::*;
@@ -98,26 +96,6 @@ fn clan_trainer(c: &mut Ctx, me: Me) {
     let f = if me.golden { 3 } else { 2 };
     for (e, a, h) in v.into_iter().take(2) {
         c.buff(e, a * (f - 1), h * (f - 1));
-    }
-}
-
-fn timewarp_discover(c: &mut Ctx, me: Me, major: bool, cost: i32, minions_only: bool) {
-    for _ in 0..me.g() {
-        let cands = super::timewarp::discover_cards(c, me.side, major, cost, 3, minions_only);
-        if cands.is_empty() {
-            break;
-        }
-        let options: Vec<Item> = cands
-            .into_iter()
-            .map(|x| {
-                if db().get(x).is_minion() {
-                    Item::Minion(c.new_minion(me.side, x))
-                } else {
-                    Item::spell(x)
-                }
-            })
-            .collect();
-        c.offer_discover(me.side, me.card, options);
     }
 }
 
@@ -907,7 +885,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG37_Giant_899",
             Script {
                 activate: Some((TargetSpec::None, |c, me, _| {
-                    timewarp_discover(c, me, false, me.num(1), true)
+                    for _ in 0..me.g() {
+                        super::timewarp::discover(c, me, false, me.num(1), true);
+                    }
                 })),
                 ..E
             },
@@ -918,7 +898,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG37_Giant_893",
             Script {
                 activate: Some((TargetSpec::None, |c, me, _| {
-                    timewarp_discover(c, me, true, me.num(1), false)
+                    for _ in 0..me.g() {
+                        super::timewarp::discover(c, me, true, me.num(1), false);
+                    }
                 })),
                 ..E
             },

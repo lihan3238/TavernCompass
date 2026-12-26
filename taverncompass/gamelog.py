@@ -11,6 +11,7 @@ import lzma
 import os
 import re
 import threading
+import zlib
 from pathlib import Path
 
 NAME_POS = [
@@ -59,14 +60,41 @@ def write(lines, out: Path) -> int:
     a, n = Anonymizer(), 0
     tmp = Path(out).with_name(Path(out).name + ".tmp")
     # Preset 3: of a log's 30 MB it leaves 0.54 MB in 0.24 s (gzip: 0.93 MB in 0.16 s; preset 6: 0.59 MB in 1.3 s)
-    with lzma.open(tmp, "wt", preset=3, encoding="utf-8") if Path(out).suffix == ".xz" \
-            else gzip.open(tmp, "wt", encoding="utf-8") as w:
+    with lzma.open(tmp, "wt", preset=3, encoding="utf-8", newline="\n") if Path(out).suffix == ".xz" \
+            else gzip.open(tmp, "wt", encoding="utf-8", newline="\n") as w:
         for line in lines:
             if " GameState." in line:
-                w.write(a.scrub(line.rstrip("\n")) + "\n")
+                w.write(a.scrub(line.rstrip("\r\n")) + "\n")
                 n += 1
     os.replace(tmp, out)
     return n
+
+
+class Part:
+    """The GameState lines from one CREATE_GAME to the next, compressed as they come (a game's 30 to 75 MB
+    in 2.5; read again as `lines`)."""
+
+    SEED = re.compile(r"tag=GAME_SEED value=(\d+)")
+    SEED_LINES = 200  # the seed is among the first lines
+
+    def __init__(self):
+        self.n = 0
+        self.seed: str | None = None
+        self._zip, self._data = zlib.compressobj(1), bytearray()
+
+    def add(self, lines: list[str]) -> None:
+        if self.seed is None and self.n < self.SEED_LINES:
+            self.seed = next((m.group(1) for x in lines[:self.SEED_LINES] if (m := self.SEED.search(x))), None)
+        self.n += len(lines)
+        self._data += self._zip.compress("".join(x.rstrip("\r\n") + "\n" for x in lines).encode())
+
+    def lines(self):
+        unzip, rest = zlib.decompressobj(), b""
+        data = memoryview(bytes(self._data) + self._zip.copy().flush())
+        for i in range(0, len(data), 1 << 16):
+            *whole, rest = (rest + unzip.decompress(data[i:i + (1 << 16)])).split(b"\n")
+            for x in whole:
+                yield x.decode()
 
 
 class Keeper:
@@ -79,37 +107,35 @@ class Keeper:
 
     def __init__(self, folder: Path):
         self.folder = Path(folder)
-        self.parts: list[list[str]] = [[]]
-        self.n = 0
+        self.parts: list[Part] = [Part()]
 
     def add(self, lines) -> None:
-        part = self.parts[-1]
+        batch: list[str] = []
         for x in lines:
             if " GameState." in x:
                 if "- CREATE_GAME" in x:
-                    part = []
-                    self.parts.append(part)
-                part.append(x)
-                self.n += 1
-        while self.n > self.MAX_LINES and len(self.parts) > 1:
-            self.n -= len(self.parts.pop(0))
+                    self.parts[-1].add(batch)
+                    self.parts.append(Part())
+                    batch = []
+                batch.append(x)
+        if batch:
+            self.parts[-1].add(batch)
+        while len(self.parts) > 1 and sum(p.n for p in self.parts) > self.MAX_LINES:
+            self.parts.pop(0)
 
     def keep(self, seed: str, lobby: str) -> None:
-        mark = f"tag=GAME_SEED value={seed}"
-        last = max((i for i, p in enumerate(self.parts) if any(mark in x for x in p[:200])), default=None)
+        last = max((i for i, p in enumerate(self.parts) if p.seed == seed), default=None)
         if last is None:
             return
-        done, self.parts = self.parts[:last + 1], self.parts[last + 1:] or [[]]
-        self.n = sum(map(len, self.parts))
+        done, self.parts = self.parts[:last + 1], self.parts[last + 1:] or [Part()]
         path = self.folder / f"{lobby}.log.xz"
         if not path.exists():  # read again at start: already kept
-            lines = [x for p in done for x in p]
-            threading.Thread(target=self._write, args=(lines, path), daemon=True, name="taverncompass-gamelog").start()
+            threading.Thread(target=self._write, args=(done, path), daemon=True, name="taverncompass-gamelog").start()
 
-    def _write(self, lines, path: Path) -> None:
+    def _write(self, parts: list[Part], path: Path) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)
-        write(lines, path)
-        logs = sorted(self.folder.glob("*.log.?z"), key=lambda p: p.stat().st_mtime)
+        write((x for p in parts for x in p.lines()), path)
+        logs = sorted(self.folder.glob("*.log.xz"), key=lambda p: p.stat().st_mtime)
         total = sum(p.stat().st_size for p in logs)
         for p in logs[:-1]:
             if total <= self.CAP:

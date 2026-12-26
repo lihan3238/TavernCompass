@@ -13,12 +13,7 @@ pub fn check(g: &Game) -> Vec<String> {
         if p.board.len() > g.cfg.board_size {
             bad.push(format!("p{who}: {} minions on the board", p.board.len()));
         }
-        let hand_limit = if g.cfg.experimental_mode {
-            g.cfg.hand_size.max(p.timewarp_hand_limit)
-        } else {
-            g.cfg.hand_size
-        };
-        if p.hand.len() > hand_limit {
+        if p.hand.len() > g.cfg.hand_size {
             bad.push(format!("p{who}: {} cards in hand", p.hand.len()));
         }
         // Everything the player can act on fits the action space and the observation.
@@ -33,15 +28,7 @@ pub fn check(g: &Game) -> Vec<String> {
             ),
             ("options", options, N_CHOICE),
             ("hero powers", p.powers.len(), N_POWERS),
-            (
-                "quests",
-                p.quests.len(),
-                if g.cfg.experimental_mode {
-                    usize::MAX
-                } else {
-                    N_QUESTS
-                },
-            ),
+            ("quests", p.quests.len(), N_QUESTS),
             ("secrets", p.secrets.len(), N_SECRETS),
             ("trinkets", p.trinkets.len(), 8),
         ] {

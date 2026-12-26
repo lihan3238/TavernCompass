@@ -198,20 +198,37 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
                 if any(w is not None and w.pending() for w in (session.odds, session.advisor)):
                     delay = 25  # the answer takes milliseconds: show it then, not a tick later
         rescale()
-        if session.live or tail is None:  # replaying the log at start: draw once caught up
-            now = {ov: session.panel, lobby_win: session.lobby_panel, tiers_win: session.tiers_panel,
-                   banner_win: session.banner_panel, guide_win: session.guide_panel}
-            changed = [win for win, panel in now.items() if panel is not drawn.get(win)]
-            for win in changed:
-                drawn[win] = now[win]
-                if now[win] is not None:
-                    win.render(now[win])
-            if changed:
-                place_all()
+        if draw():
+            place_all()
         if session.marks is not drawn.get("marks"):
             drawn["marks"] = session.marks
             show_marks(fg.hearthstone_rect() is not None and not session.away())
         return delay
+
+    def lobby_open() -> bool:
+        """In a game the window would cover the board (hovering a leaderboard portrait shows the same
+        boards) unless the player opened it; the review after a game shows anyway."""
+        p = session.lobby_panel
+        return p is not None and (cfg.get("show_lobby", False) or p.kind == "review")
+
+    def tiers_open() -> bool:
+        return session.tiers_panel is not None and cfg.get("show_tiers", False)
+
+    def draw() -> bool:
+        """Bring the open windows' content up to date; True if anything was drawn."""
+        if not session.live and tail is not None:  # replaying the log at start: draw once caught up
+            return False
+        now = {ov: session.panel, banner_win: session.banner_panel, guide_win: session.guide_panel}
+        if lobby_open():
+            now[lobby_win] = session.lobby_panel
+        if tiers_open():
+            now[tiers_win] = session.tiers_panel
+        changed = [win for win, panel in now.items() if panel is not drawn.get(win)]
+        for win in changed:
+            drawn[win] = now[win]
+            if now[win] is not None:
+                win.render(now[win])
+        return bool(changed)
 
     def place(win, key: str, cfg_key: str, below=None):
         """A window never dragged sits where the game draws nothing (layout.spot), following the
@@ -309,18 +326,16 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
     def show_windows():
         front = not session.away() and (cfg.get("always_show", False) or fg.hearthstone_in_front(
             ov.hwnd, lobby_win.hwnd, tiers_win.hwnd, banner_win.hwnd, guide_win.hwnd))
+        drew = draw()  # a window just opened has not been drawn yet
         changed = ov.set_visible(front)
         if not front and popup.shown():  # hidden with the windows it was opened from
             popup.close()
-        # In a game the window would cover the board (hovering a leaderboard portrait shows the same
-        # boards); the review after a game shows anyway.
-        changed |= lobby_win.set_visible(front and session.lobby_panel is not None
-                                         and (cfg.get("show_lobby", False) or session.lobby_panel.kind == "review"))
-        changed |= tiers_win.set_visible(front and session.tiers_panel is not None and cfg.get("show_tiers", False))
+        changed |= lobby_win.set_visible(front and lobby_open())
+        changed |= tiers_win.set_visible(front and tiers_open())
         changed |= banner_win.set_visible(front and session.banner_panel is not None)
         changed |= guide_win.set_visible(front and session.guide_panel is not None)
         rect = fg.hearthstone_rect()
-        if changed or rect != shown_at["rect"]:  # the game window moved, or a window came or went
+        if changed or drew or rect != shown_at["rect"]:  # the game window moved, or a window came or went
             shown_at["rect"] = rect
             place_all()
             show_marks(front)

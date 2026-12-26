@@ -171,11 +171,6 @@ pub struct Observation {
 }
 
 pub fn observe(g: &Game, p: PlayerId) -> Observation {
-    observe_view(g, p, g.players[p].sees_all_boards)
-}
-
-/// The observation with the opponents' warbands in a given view (`Game::board_shown`).
-pub fn observe_view(g: &Game, p: PlayerId, all: bool) -> Observation {
     let pl = &g.players[p];
     let mut f: Vec<f32> = Vec::with_capacity(OBS_FLOATS);
     let mut c: Vec<i32> = Vec::with_capacity(OBS_CARDS);
@@ -388,7 +383,7 @@ pub fn observe_view(g: &Game, p: PlayerId, all: bool) -> Observation {
         .collect();
     for i in 0..N_OPP {
         match others.get(i).map(|o| &g.players[*o]) {
-            Some(o) if g.phase == Phase::HeroSelect && !all => {
+            Some(o) if g.phase == Phase::HeroSelect => {
                 f.extend([
                     1.0,
                     o.alive as u8 as f32,
@@ -409,7 +404,7 @@ pub fn observe_view(g: &Game, p: PlayerId, all: bool) -> Observation {
                     o.health as f32 / 40.0,
                     o.armor as f32 / 20.0,
                     o.tier as f32 / 6.0,
-                    g.board_shown(p, o.id, all).0.len() as f32 / 7.0,
+                    g.known_board(p, o.id).0.len() as f32 / 7.0,
                     o.placement as f32 / 8.0,
                     (pl.last_opponent == Some(o.id)) as u8 as f32,
                     (pl.next_opponent == Some(o.id)) as u8 as f32,
@@ -424,7 +419,7 @@ pub fn observe_view(g: &Game, p: PlayerId, all: bool) -> Observation {
     }
     for i in 0..N_OPP {
         // Only what this player saw in its last combat against the opponent.
-        let board = others.get(i).map(|o| g.board_shown(p, *o, all).0);
+        let board = others.get(i).map(|o| g.known_board(p, *o).0);
         for j in 0..N_BOARD {
             let m = board.and_then(|b| b.get(j));
             push_minion(&mut f, m);

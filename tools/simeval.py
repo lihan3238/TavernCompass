@@ -42,7 +42,7 @@ def main():
             for turn, c in g.combats.items():
                 if c["result"] is None:
                     continue
-                o = sim.combat(c, n=args.n)
+                o = sim.combat(c, n=args.n, tribes=g.lobby_races)
                 unknown.update(o.unknown)
                 unmatched.update(o.unmatched)
                 p = {"W": o.win, "T": o.tie, "L": o.loss}

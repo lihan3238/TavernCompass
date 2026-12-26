@@ -7,18 +7,23 @@ know (tools/patch.py) or of an old trace format that lacks something is left out
 Four things a unit test of one card cannot see:
   fights   how often the likeliest result was right, and how far the damage was off;
   growth   what a fight left on my warband for good (next turn's stats less this fight's), minion by
-           minion, against the engine's fights of the same two boards;
-  actions  the stats each buy, play, power or activation added, against the engine's: where chance has a part,
-           against the nearest of 256 outcomes, so what is off is what the engine cannot give (an "end" of the
-           engine's has what the fight left for good too; a Discover's rest counts with its "choose");
+           minion, against the nearest of the engine's 200 fights of the same two boards;
+  actions  the stats each buy, play, power or activation added, to the point: where chance has a part, against
+           the nearest of 256 outcomes (a Discover's rest counts with its "choose");
   life     the hero's Health and Armor each of them cost or gave (cards paid with Health, rewinds).
 Then the fights and the cards that are furthest off. A gap is a lead, not a verdict: fights are random,
 and a trace does not hold everything (what a Timewarped Grave Robber destroyed, say).
+Looked at and left (2026-12-26, 6 of 9168 actions): 9496c03d turns 12 and 13, two Lullabots on one minion, of which
+the trace names each kind once (1 Health); 9c49345a turn 6, chance; f1dac15c turn 7, a Smuggler that answered a
+Reverb Whelp once more (3 Health); a9c720b6 turn 11, a Golden Amalgam's first pick made its triple before the second
+Discover, with the same end; b6cc8672 turn 6, a combat's Attack still on as the Timewarp opens.
 Needs sim/ and tools/complab built (cargo build --release).
 """
 from __future__ import annotations
 
 import argparse
+import functools
+import json
 import math
 import statistics
 import sys
@@ -34,13 +39,21 @@ from taverncompass.sim import Simulator  # noqa: E402
 from tcai import games  # noqa: E402
 
 RESULT = {"W": "win", "L": "loss", "T": "tie"}
-# Given as the next turn starts, not by the fight: Time Management, Winner's Bread, Friendly Bounty.
-LATER = {"BG31_881te3", "BG36_883e2", "BG31_886te"}
+# Given as the next turn starts, not by the fight: Time Management, Winner's Bread, Friendly Bounty, and Peggy
+# Sturdybone for the cards that come then.
+LATER = {"BG31_881te3", "BG36_883e2", "BG31_886te", "BG25_032e"}
+HURT = {"BG37_007": (1, 2), "BG37_007_G": (2, 4)}  # grows by each damage to the hero, the lost fight's too
 DAWN = "BG37_HERO_301p"  # its cards unlock as a turn starts
 
 
+@functools.cache
+def card_table() -> dict[str, dict]:
+    return {c["id"]: c for c in json.loads((ROOT / "engine/data/cards.json").read_text(encoding="utf-8"))["cards"]}
+
+
 def base(card: str) -> str:
-    return card.removesuffix("_G")
+    """The normal form of a Golden card."""
+    return card_table().get(card, {}).get("normal") or card
 
 
 def total(board: list[dict]) -> int:
@@ -51,6 +64,14 @@ def later(m: dict) -> list:
     """Its enchantments of LATER with their numbers."""
     each = zip(m.get("ench") or [], m.get("ench_data") or [], m.get("ench_data2") or [])
     return sorted(x for x in each if x[0] in LATER)
+
+
+def kept(fights: list, real: int) -> tuple[int, int, float]:
+    """Of the growth the fights gave, the one nearest the real sum; and the mean sum of all."""
+    if not fights:
+        return 0, 0, 0
+    a, h, _ = min(fights, key=lambda x: abs(x[0] + x[1] - real))
+    return a, h, sum((x + y) * n for x, y, n in fights) / sum(n for *_, n in fights)
 
 
 def check(game: games.Game) -> dict[str, list]:
@@ -67,7 +88,7 @@ def check(game: games.Game) -> dict[str, list]:
             continue
         (mine, theirs), turn = c["sides"], c["t"]
         if c.get("result") in RESULT:
-            r = sim.run(mine, theirs, 1000, 1, c.get("ghost"), turn)
+            r = sim.run(mine, theirs, 1000, 1, c.get("ghost"), turn, t["tribes"])
             lost = c.get("taken") if c["result"] == "L" else None
             hits, cap = r.get("dmg_loss") or [], c.get("cap") or 10 ** 6
             off = abs(lost - sum(min(d, cap) * n for d, n in enumerate(hits)) / sum(hits)) if lost and sum(hits) else None
@@ -76,10 +97,13 @@ def check(game: games.Game) -> dict[str, list]:
         same = after and [m["card"] for m in mine["minions"]] == [m["card"] for m in after["me"]["minions"]]
         if same and DAWN not in mine["powers"]:
             meet.append({"turn": turn, "side": mine, "opps": [theirs]})
-            asked.append((turn, mine["minions"], after["me"]["minions"]))
-    for (turn, a, b), r in zip(asked, complab.send({"meet": meet, "fights": 60, "threads": 1}, rules=rules) if meet else []):
-        rows = [(base(x["card"]), y["atk"] - x["atk"], y["hp"] - x["hp"], *g)
-                for x, y, g in zip(a, b, r["gains"]) if later(x) == later(y)]
+            asked.append((turn, mine["minions"], after["me"]["minions"], c.get("taken") or 0))
+    for (turn, a, b, taken), r in zip(asked, complab.send({"meet": meet, "fights": 200, "threads": 1}, rules=rules) if meet else []):
+        rows = []
+        for x, y, g in zip(a, b, r["gains"]):
+            if later(x) == later(y):
+                atk, hp = (y[k] - x[k] - taken * n for k, n in zip(("atk", "hp"), HURT.get(x["card"], (0, 0))))
+                rows.append((base(x["card"]), atk, hp, *kept(g, atk + hp)))
         out["growth"].append((lobby, turn, rows))
     items, meta, real, void = [], [], [], trace.void(t)
     fought = {c["t"]: c["sides"][0]["minions"] for c in t["combats"] if c.get("sides")}
@@ -115,8 +139,8 @@ def name(card: str) -> str:
     return cards.name_of(card) or card
 
 
-def far(real: float, got: float, share: float = 0.15) -> bool:
-    return abs(real - got) > max(3, share * abs(real))
+def far(real: float, got: float) -> bool:
+    return abs(real - got) > max(3, 0.15 * abs(real))
 
 
 def main() -> None:
@@ -127,7 +151,7 @@ def main() -> None:
     ap.add_argument("--jobs", type=int, default=8)
     ap.add_argument("--show", type=int, default=12, help="how many of the worst to print")
     args = ap.parse_args()
-    found = [g for g in games.load(args.sources or None, args.rules) if (g.whole if args.old else g.today)]
+    found = [g for g in games.load(args.sources or None, args.rules) if (g.rules is not None if args.old else g.today)]
     with ProcessPoolExecutor(args.jobs) as pool:
         parts = list(pool.map(check, found))
     fights, growth, actions, lives = ([r for p in parts for r in p[k]] for k in ("fights", "growth", "actions", "life"))
@@ -139,8 +163,8 @@ def main() -> None:
 
     rows = [(g[0], g[1], r) for g in growth for r in g[2]]
     gap = [(lobby, turn, r) for lobby, turn, r in rows if far(r[1] + r[2], r[3] + r[4])]
-    print(f"growth {len(growth)} fights, {len(rows)} minions: {1 - len(gap) / max(len(rows), 1):.2%} as the engine has it; "
-          f"kept in all: real {sum(r[1] + r[2] for *_, r in rows)}, engine {sum(r[3] + r[4] for *_, r in rows)}")
+    print(f"growth {len(growth)} fights, {len(rows)} minions: {1 - len(gap) / max(len(rows), 1):.2%} as some of the engine's 200 fights; "
+          f"kept in all: real {sum(r[1] + r[2] for *_, r in rows)}, engine {sum(r[5] for *_, r in rows):.0f} (the mean of its fights)")
     worst = defaultdict(list)
     for lobby, turn, r in gap:
         worst[lobby[:8], turn].append(r)
@@ -149,16 +173,15 @@ def main() -> None:
         print(f"  {lobby} turn {turn}: " + "  ".join(f"{name(r[0])} real {r[1]:+}/{r[2]:+} engine {r[3]:+}/{r[4]:+}" for r in rs[:4]))
 
     real, got = sum(a[4] for a in actions), sum(a[6] for a in actions)
-    print(f"actions {len(actions)}: {1 - sum(far(a[4], a[5]) for a in actions) / max(len(actions), 1):.2%} as the engine has it; "
+    odd = [a for a in actions if a[4] != a[5]]
+    print(f"actions {len(actions)}: {len(odd)} not as the engine has it; "
           f"stats added: real {real}, engine {got:.0f} (the mean of its outcomes)")
-    by = defaultdict(list)
-    for a in actions:
-        by[a[2], a[3]].append(a)
-    for (kind, card), v in sorted(by.items(), key=lambda x: -sum(far(a[4], a[5]) for a in x[1]))[:args.show]:
-        print(f"  {kind} {name(card) if card else ''}: {sum(far(a[4], a[5]) for a in v)} of {len(v)} off in {len({a[0] for a in v})} games, "
-              f"real {sum(a[4] for a in v)}, engine {sum(a[6] for a in v):.0f}")
-    turns = Counter(a[1] for a in actions if far(a[4], a[5]))
-    print("  off by turn: " + "  ".join(f"{t}: {n}" for t, n in sorted(turns.items())))
+    done, by = Counter(a[2:4] for a in actions), defaultdict(list)
+    for a in odd:
+        by[a[2:4]].append(a)
+    for (kind, card), v in sorted(by.items(), key=lambda x: -len(x[1]))[:args.show]:
+        print(f"  {kind} {name(card) if card else ''}: {len(v)} of {done[kind, card]} off: "
+              + "  ".join(f"{a[0][:8]} turn {a[1]} real {a[4]:+} engine {a[5]:+}" for a in v[:3]))
 
     off = [a for a in lives if a[4] != a[5]]
     print(f"life {sum(a[4] != 0 for a in lives)} actions that change it, {len(off)} of {len(lives)} not as the engine has it")

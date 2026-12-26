@@ -18,9 +18,9 @@ fn tsp(spec: TargetSpec, f: crate::script::FxT) -> Script {
     }
 }
 
-/// "Cast `n` random Tavern spells (targeting `source` if possible)"。
-/// 逻辑与 `content/p3_batch_b.rs::cast_random_tavern_spells` 相同（该函数是私有，
-/// 这里按同一口径复制；Choose One 随机模式）。
+/// "Cast `n` random Tavern spells (targeting `source` if possible)".
+/// The same logic as `content/p3_batch_b.rs::cast_random_tavern_spells` (that function is private, so it is repeated
+/// here; Choose One takes a random mode).
 fn cast_random_tavern_spells(c: &mut Ctx, side: Side, source: EntityId, n: i32) {
     let tier = c.tier(side);
     for _ in 0..n.max(0) {
@@ -48,7 +48,7 @@ fn cast_random_tavern_spells(c: &mut Ctx, side: Side, source: EntityId, n: i32) 
 }
 
 /// "Power of X" Timewarp spell: make the named Hero Power the second one
-/// (`Casts When Bought`). 与 `hero_powers.rs::power_of()` 同口径（该函数私有）。
+/// (`Casts When Bought`). The same as `hero_powers.rs::power_of()` (that function is private).
 fn power_of() -> Script {
     Script {
         spell: Some(|c, me, _| {

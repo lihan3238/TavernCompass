@@ -202,9 +202,6 @@ pub fn play_turn(g: &mut Game, p: PlayerId) -> bool {
     let t0 = g.turn;
     while g.needs_action(p) && guard < 200 {
         guard += 1;
-        if g.auto_claim_buddy(p) {
-            continue;
-        }
         let a = choose_action(g, p);
         if g.apply(p, a).is_err() {
             // Fall back to ending the turn / first option / cancelling an unaffordable
@@ -227,31 +224,4 @@ pub fn play_turn(g: &mut Game, p: PlayerId) -> bool {
         }
     }
     acted
-}
-
-/// Run bots until game over or an explicit simulator-driver failure. Placements are
-/// final only for a game-rule/turn-cap terminal result, never a diagnostic stop.
-pub fn run_bot_game(seed: u64, cfg: crate::config::RulesConfig) -> Game {
-    let mut g = Game::new(seed, cfg);
-    let mut rounds = 0;
-    while !g.is_over() && g.stopped_reason.is_none() && rounds < 10_000 {
-        rounds += 1;
-        let mut progressed = false;
-        for p in 0..g.players.len() {
-            if g.needs_action(p) {
-                progressed |= play_turn(&mut g, p);
-            }
-        }
-        // Nobody could act (a seat that needs an action has no legal one): the game is
-        // returned unfinished at once instead of after ten thousand empty rounds.
-        if !progressed && !g.is_over() {
-            g.stopped_reason = Some(crate::engine::StoppedReason::NoProgress);
-            g.log(|| "stalled: a seat needs an action and none is legal".into());
-            break;
-        }
-    }
-    if !g.is_over() && g.stopped_reason.is_none() {
-        g.stopped_reason = Some(crate::engine::StoppedReason::DriverGuard);
-    }
-    g
 }

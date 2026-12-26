@@ -167,7 +167,7 @@ class Turns:
             return
         into = None
         if rows is not None:
-            at = [rows.reserve(a.finished(), a, self.settle) for a, _ in g.arenas]
+            at = [rows.reserve(a.finished(), self.settle) for a, _ in g.arenas]
             into = rows.bytes, at
         g.answer(nets)
         self.queue.append((g, self.pool.submit(g.go_on, into)))
@@ -179,21 +179,20 @@ class Turns:
             x.result()
 
 
-def finish(arenas, net, fns, L, games):
-    """Each arena plays until it has finished `games` games, answered by `fns` (Group.answer): [(places [games, 8],
-    take_marks)] in the order of `arenas` (as Group's)."""
+def finish(arenas, net, fns, L):
+    """Arenas made with `once` play their games to the end, answered by `fns` (Group.answer): [(placements [lobbies, 8],
+    the boards of each lobby's marks)] in the order of `arenas` (as Group's), lobby by lobby."""
     turns = Turns([[x] for x in arenas], net, L)
-    out = {id(a): ([], []) for a, _ in arenas}
+    out = {id(a): {} for a, _ in arenas}
 
     def done(g):
-        places, marks = out[id(g.arenas[0][0])]
-        places += map(bytes, g.arenas[0][0].take_placements())
-        marks += g.arenas[0][0].take_marks()
-        return len(places) >= games
+        (a, _), = g.arenas
+        out[id(a)].update((i, (bytes(p), m)) for i, p, m in a.take_games())
+        return len(out[id(a)]) == a.lobbies
 
     while turns.queue:
         turns.step(fns, done=done)
-    return [(np.frombuffer(b"".join(places[:games]), np.uint8).reshape(games, 8), marks) for places, marks in out.values()]
+    return [(np.frombuffer(b"".join(x[i][0] for i in sorted(x)), np.uint8).reshape(-1, 8), [x[i][1] for i in sorted(x)]) for x in out.values()]
 
 
 class Rows:
@@ -201,9 +200,8 @@ class Rows:
     and there is no room to hold them twice. `room`: how many to expect."""
 
     def __init__(self, room, L):
-        self.n, self.arenas = 0, {}
-        one = {"action": np.uint8, "logp": np.float32, "value": np.float32, "ret": np.float32, "place": np.uint8, "damage": np.uint8, "stray": np.uint8,
-               "turn": np.uint16, "seat": np.uint8, "game": np.uint32, "arena": np.uint8}
+        self.n = 0
+        one = {"action": np.uint8, "logp": np.float32, "value": np.float32, "ret": np.float32, "place": np.uint8, "damage": np.uint8, "stray": np.uint8, "tried": np.uint8}
         self.at = {"floats": np.empty((room, L["OBS_FLOATS"]), np.float16), "cards": np.empty((room, L["OBS_CARDS"]), np.int16),
                    "mask": np.empty((room, L["N_ACTIONS"]), bool), "bias": np.empty((room, L["N_ACTIONS"]), np.float16),
                    **{k: np.empty(room, t) for k, t in one.items()}}
@@ -211,20 +209,19 @@ class Rows:
     def clear(self):
         self.n = 0
 
-    def reserve(self, n, arena, settle):
-        """The first row for `n` samples of `arena`, which writes them later. `settle()` waits for those at it."""
+    def reserve(self, n, settle):
+        """The first row for `n` samples that an arena writes later. `settle()` waits for those at it."""
         at, self.n = self.n, self.n + n
-        if self.n > len(self.at["arena"]):
+        if self.n > len(self.at["action"]):
             settle()
             for k, old in self.at.items():
                 self.at[k] = np.empty((self.n + len(old) // 8, *old.shape[1:]), old.dtype)
                 self.at[k][:at] = old[:at]
-        self.at["arena"][at:self.n] = self.arenas.setdefault(id(arena), len(self.arenas))
         return at
 
     @property
     def bytes(self):
-        return {k: x.view(np.uint8) for k, x in self.at.items() if k != "arena"}
+        return {k: x.view(np.uint8) for k, x in self.at.items()}
 
     def __getitem__(self, k):
         return self.at[k][:self.n]

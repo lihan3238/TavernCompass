@@ -30,7 +30,7 @@ class Session:
         self.tracker = Tracker()
         self.keeper = keeper  # gamelog.Keeper, or None: finished games' logs are not kept
         self.memory = memory  # memory.Watcher, or None: not reading the game's memory
-        self._memory_games: dict[int, str] = {}  # GameState address -> seed of the game it belongs to
+        self._memory_game: tuple | None = None  # (GameState address last read, seed of the game it belongs to)
         self._memory_problem = False  # its problem written to error.log
         self.odds = odds  # sim.OddsWorker, or None: no simulator
         self._odds_key = None  # the board pair being simulated for the shop phase
@@ -38,6 +38,7 @@ class Session:
         self._odds_seen = 0
         self.advisor = advisor  # sim.AdviceWorker, or None: no network beside bgsim
         self.advise_on = True  # the player wants the advice (config "advise")
+        self._ask = True  # something the advice or the plan is asked with may have changed
         self._advice_key = None  # the recruit snapshot asked about
         self._advice = None  # (the advisor's answer, fresh): fresh False while a newer one is coming
         self.planner = planner  # sim.PlanWorker, or None: the guides fill the right strip
@@ -46,6 +47,7 @@ class Session:
         self._plan_seen = None  # the recruit snapshot at the last poll, until it is asked about
         self._plans = []  # (key, answer) of the last two plans: a combat on screen shows the one before
         self._plan_taken = None  # the planner's last answer, once handled (it keeps returning it)
+        self._matched = None  # (what the guides were matched with, the matches)
         self.guides = guides
         self._guides_checked = 0.0
         if guides is not None:
@@ -109,8 +111,10 @@ class Session:
             self._handle(e)
         if self.tracker.other_mode != mode and self.live:
             self._trace({"event": "OtherMode", "mode": self.tracker.other_mode})  # None: back to Battlegrounds
-        self._request_advice()
-        self._request_plan()
+        if lines or self._ask:
+            self._ask = bool(lines)  # the plan waits for a second look at the same shop (_request_plan)
+            self._request_advice()
+            self._request_plan()
 
     def close(self) -> None:
         for e in self.tracker.close():
@@ -122,6 +126,7 @@ class Session:
         if self.guides is not None and now - self._guides_checked > self.GUIDE_CHECK:
             self._guides_checked = now
             if self.guides.refresh():
+                self._ask = True
                 self.refresh()
         if self._held is not None and now - self._held_since > self.SCREEN_WAIT:
             self._release("ScreenTimeout")  # the animation clock stopped (no PowerTaskList lines?)
@@ -147,12 +152,15 @@ class Session:
                 self.refresh()
         if self.planner is not None:
             done = self.planner.result()
-            if done is not None and done[1] is not None and done is not self._plan_taken:
+            if done is not None and done is not self._plan_taken:
                 self._plan_taken = done
+                if done[1] is None:  # no plan came of it: the panel stops waiting (_guide)
+                    self.refresh()
+                    return
                 self._plans = self._plans[-1:] + [done]
                 a = done[1]
                 self._trace({"event": "Plan", "seed": done[0][0], "turn": done[0][1], "places": a.get("places"),
-                             "top4": a.get("top4"), "core": a.get("core"), "tribes": a.get("tribes"),
+                             "core": a.get("core"), "tribes": a.get("tribes"),
                              "complete": a.get("complete"), "ms": a.get("ms")})  # for evaluation, not shown
                 self._request_advice()  # it plays toward the plan's comp
                 self.refresh()
@@ -170,17 +178,18 @@ class Session:
         if r is None:
             return
         g = self.tracker.game
-        seed = self._memory_games.get(r.game)
-        if seed is None:
+        if self._memory_game is None or self._memory_game[0] != r.game:
             if not self.live or g is None or g.finished:
                 return
-            seed = self._memory_games[r.game] = g.game_seed
+            self._memory_game = (r.game, g.game_seed)
+        seed = self._memory_game[1]
         if r.tribes and g is not None and g.game_seed == seed and not g.finished \
                 and not set(r.tribes) <= g.confirmed_races and g.confirmed_races <= set(r.tribes):
             g.confirmed_races |= set(r.tribes)
             if self._held is not None:
                 self._held.confirmed_races |= set(r.tribes)
             self._trace({"event": "MemoryTribes", "seed": seed, "tribes": list(r.tribes)})
+            self._ask = True
             self.refresh()
             self._update_tiers()
 
@@ -192,7 +201,10 @@ class Session:
             return []
         lobby = g.lobby_races
         absent = set(cards.lobby_tribes()) - set(lobby) if len(lobby) >= 5 else ()  # not before all five are in
-        return self.guides.matches(lobby, g.owned, limit=None, pinned=self._guide_pin, absent=absent)
+        key = (self.guides.stamp, self._guide_pin, frozenset(lobby), frozenset(g.owned))
+        if self._matched is None or self._matched[0] != key:  # asked several times a redraw
+            self._matched = key, self.guides.matches(lobby, g.owned, limit=None, pinned=self._guide_pin, absent=absent)
+        return self._matched[1]
 
     def refresh(self):
         """Odds came in, a click, a setting, an edited guide: rebuild what is on screen now."""
@@ -258,7 +270,8 @@ class Session:
 
     def _guide(self, g):
         """The right strip."""
-        planning = self._planning()
+        failed = self._plan_taken is not None and self._plan_taken[0] == self._plan_key and self._plan_taken[1] is None
+        planning = self._planning() and not failed
         return ingame.target_block(g, self._target(g), self._matches(g), self._guide_pin, self._guide_list,
                                    self._plan_of(g) if planning and self._chosen(g) is None else None, planning)
 
@@ -288,14 +301,15 @@ class Session:
                              "logged_at": self.tracker.parser.clock, "fight": banner.text()})
 
     def _request_odds(self, g):
-        """Shop phase: simulate our board against the next opponent's last seen board (however old:
-        the panels decide what an old board's odds may say, see ingame.SIM_MAX_AGE)."""
+        """Shop phase: simulate our board against the next opponent's last seen board. One older than
+        ingame.SIM_MAX_AGE only when a kill is possible: how often it kills is all its odds may say
+        (ingame.banner)."""
         if self.odds is None or g.duos:  # the simulation fights one board against one, not two teams
             self._odds_key = self._odds_shown = None
             return
         last = g.opponent_side(g.next_opponent) \
             if (self.live and not g.finished and not g.won_already and g.shop and g.my_side) else None
-        if last is None:
+        if last is None or g.turn - last[1] > ingame.SIM_MAX_AGE and not ingame.damage_rows(g):
             self._odds_key = self._odds_shown = None
             return
         them, seen = last
@@ -306,7 +320,7 @@ class Session:
             if self._odds_shown is not None and seen != self._odds_seen:
                 self._odds_shown = None  # another opponent: the old odds mean nothing
             self._odds_key, self._odds_seen = key, seen
-            self.odds.want(key, g.my_side, them, g.damage_cap, ghost, g.turn)
+            self.odds.want(key, g.my_side, them, g.damage_cap, ghost, g.turn, g.lobby_races)
 
     def set_advise(self, on: bool):
         self.advise_on = on
@@ -378,7 +392,7 @@ class Session:
         if self.odds is not None and c is not None and not g.won_already and not g.duos:
             self._fight_key = json.dumps(["fight", g.game_seed, g.turn])
             self._fight_waits = True
-            self.odds.want(self._fight_key, c["sides"][0], c["sides"][1], c["cap"], c["ghost"], c["turn"], slot="fight")
+            self.odds.want(self._fight_key, *c["sides"], c["cap"], c["ghost"], c["turn"], g.lobby_races, slot="fight")
         self._show(self._fight_panel(), lobby.lobby(self._held, None), "CombatStarted")
 
     def _release(self, name: str = "ScreenCaughtUp"):
@@ -467,8 +481,6 @@ class Session:
         elif g.hero_card:  # picks, choices, turn, tier, tribes: the in-game summary
             p = self._in_game(g)
         else:
-            if isinstance(e, ev.GameStarted):
-                self._set_lobby(None, e)
             self._update_tiers()
             return
         if not isinstance(e, ev.GameEnded):

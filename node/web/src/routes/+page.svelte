@@ -1,5 +1,7 @@
 <script lang="ts">
-	import { count, pct, place, THIN } from '#lib/format.ts';
+	import { untrack } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
+	import { count, PAGE, PAGE_PHONE, pct, PHONE, place, THIN } from '#lib/format.ts';
 	import Download from '#lib/components/Download.svelte';
 	import Empty from '#lib/components/Empty.svelte';
 	import GuideCard from '#lib/components/GuideCard.svelte';
@@ -20,11 +22,10 @@
 		['games', '局数']
 	];
 	const MINS = [0, THIN, 20];
-	const PAGE = 60;
+	const phone = new MediaQuery(PHONE);
 
 	let key = $state<Key>('avg_place');
 	let asc = $state(true);
-	let min = $state(0);
 	let q = $state('');
 
 	const heroes = $derived(data.heroes.heroes);
@@ -32,6 +33,8 @@
 		const g = heroes.map((h) => h.games).sort((a, b) => a - b);
 		return g.length ? g[Math.floor(g.length / 2)] : 0;
 	});
+	// Heroes with a handful of games would fill both ends of the table: hidden once most have more.
+	let min = $state(untrack(() => (median >= THIN ? THIN : 0)));
 	const value = (h: Hero, k: Key) => h[k] ?? -1;
 	const all = $derived(
 		heroes
@@ -39,7 +42,7 @@
 			.sort((a, b) => (asc ? 1 : -1) * (value(a, key) - value(b, key)) || b.games - a.games)
 	);
 	let more = $state(false);
-	const rows = $derived(more ? all : all.slice(0, PAGE));
+	const rows = $derived(more || q.trim() ? all : all.slice(0, phone.current ? PAGE_PHONE : PAGE));
 
 	function sortBy(k: Key) {
 		if (key === k) asc = !asc;
@@ -95,7 +98,7 @@
 		<Stat label="英雄" value={heroes.length} sub={heroes.length ? `中位数 ${median} 局` : ''} />
 		<Stat
 			label="攻略"
-			value={data.site.totals.guides}
+			value={data.active}
 			sub={data.site.totals.peers ? `和 ${data.site.totals.peers} 个社区站同步` : ''}
 		/>
 	</div>
@@ -122,68 +125,73 @@
 	</div>
 
 	<div class="panel tablewrap">
-		<table class="ht">
-			<thead>
-				<tr>
-					<th class="name">英雄</th>
-					{#each COLS as [k, label] (k)}
-						<th class="n" aria-sort={ariaSort(k)} class:wide={k === 'avg_place'}>
-							<button type="button" onclick={() => sortBy(k)}>
-								{label}{#if key === k}<span aria-hidden="true">{asc ? '↑' : '↓'}</span>{/if}
-							</button>
-						</th>
-						{#if k === 'avg_place'}
-							<th class="plot">
-								<span class="faint">1</span><span
-									class="faint"
-									title="95% 置信区间：真实的平均名次大概率在这个范围里，局数越少越宽"
-								>
-									平均名次和可能范围
-								</span><span class="faint"> 8 </span>
-							</th>
-							<th class="dist">分布</th>
-						{/if}
-					{/each}
-				</tr>
-			</thead>
-			<tbody>
+		{#if phone.current}
+			<p class="key spaced">
+				<span>圆点 平均名次</span><span>横线 可能范围</span><span>左 1 右 8</span><span>虚线 4.5</span>
+			</p>
+			<ul class="hl">
 				{#each rows as h (h.id)}
-					<tr class:thin={h.games < THIN}>
-						<td class="name">{h.name}</td>
-						<td class="n strong">{place(h.avg_place)}</td>
-						<td class="plot"><RangeDot mean={h.avg_place} interval={h.interval} n={h.games} /></td>
-						<td class="dist"><PlaceBars places={h.places} mini label="{h.name}的名次" /></td>
-						<td class="n">{pct(h.top4)}</td>
-						<td class="n">{pct(h.first)}</td>
-						<td class="n" title={h.offered ? `出现在选项里 ${h.offered} 次` : ''}>{pct(h.pick_rate)}</td>
-						<td class="n dim">{h.games}</td>
-					</tr>
+					<li class:thin={h.games < THIN}>
+						<div class="r1">
+							<span class="nm">{h.name}</span>
+							<span class="avg num">{place(h.avg_place)}</span>
+							<span class="g num">{h.games} 局</span>
+						</div>
+						<RangeDot mean={h.avg_place} interval={h.interval} n={h.games} />
+						<div class="r3 num">
+							<span>前四 <b>{pct(h.top4)}</b></span>
+							<span>吃鸡 <b>{pct(h.first)}</b></span>
+							<span>选取率 <b>{pct(h.pick_rate)}</b></span>
+							<PlaceBars places={h.places} mini label="{h.name}的名次" />
+						</div>
+					</li>
 				{:else}
-					<tr><td colspan="8" class="none">没有符合的英雄</td></tr>
+					<li class="none">没有符合的英雄</li>
 				{/each}
-			</tbody>
-		</table>
-
-		<ul class="hl">
-			{#each rows as h (h.id)}
-				<li class:thin={h.games < THIN}>
-					<div class="r1">
-						<span class="nm">{h.name}</span>
-						<span class="avg num">{place(h.avg_place)}</span>
-						<span class="g num">{h.games} 局</span>
-					</div>
-					<RangeDot mean={h.avg_place} interval={h.interval} n={h.games} />
-					<div class="r3 num">
-						<span>前四 <b>{pct(h.top4)}</b></span>
-						<span>吃鸡 <b>{pct(h.first)}</b></span>
-						<span>选取率 <b>{pct(h.pick_rate)}</b></span>
-						<PlaceBars places={h.places} mini label="{h.name}的名次" />
-					</div>
-				</li>
-			{:else}
-				<li class="none">没有符合的英雄</li>
-			{/each}
-		</ul>
+			</ul>
+		{:else}
+			<table class="ht">
+				<thead>
+					<tr>
+						<th class="name">英雄</th>
+						{#each COLS as [k, label] (k)}
+							<th class="n" aria-sort={ariaSort(k)} class:wide={k === 'avg_place'}>
+								<button type="button" onclick={() => sortBy(k)}>
+									{label}{#if key === k}<span aria-hidden="true">{asc ? '↑' : '↓'}</span>{/if}
+								</button>
+							</th>
+							{#if k === 'avg_place'}
+								<th class="plot">
+									<span class="faint">1</span><span
+										class="faint"
+										title="95% 置信区间：真实的平均名次大概率在这个范围里，局数越少越宽"
+									>
+										平均名次和可能范围
+									</span><span class="faint"> 8 </span>
+								</th>
+								<th class="dist">分布</th>
+							{/if}
+						{/each}
+					</tr>
+				</thead>
+				<tbody>
+					{#each rows as h (h.id)}
+						<tr class:thin={h.games < THIN}>
+							<td class="name">{h.name}</td>
+							<td class="n strong">{place(h.avg_place)}</td>
+							<td class="plot"><RangeDot mean={h.avg_place} interval={h.interval} n={h.games} /></td>
+							<td class="dist"><PlaceBars places={h.places} mini label="{h.name}的名次" /></td>
+							<td class="n">{pct(h.top4)}</td>
+							<td class="n">{pct(h.first)}</td>
+							<td class="n" title={h.offered ? `出现在选项里 ${h.offered} 次` : ''}>{pct(h.pick_rate)}</td>
+							<td class="n dim">{h.games}</td>
+						</tr>
+					{:else}
+						<tr><td colspan="8" class="none">没有符合的英雄</td></tr>
+					{/each}
+				</tbody>
+			</table>
+		{/if}
 	</div>
 	{#if all.length > rows.length}
 		<button type="button" class="btn showall" onclick={() => (more = true)}>显示全部 {all.length}</button>
@@ -206,7 +214,7 @@
 	<section class="more">
 		<div class="mhead">
 			<h2 class="section-title">流派攻略</h2>
-			<a class="link" href="/guides">全部 {data.site.totals.guides} 篇</a>
+			<a class="link" href="/guides">全部 {data.active} 篇</a>
 		</div>
 		<div class="grid">
 			{#each data.guides as g (g.id)}<GuideCard {g} />{/each}
@@ -401,11 +409,10 @@
 		color: var(--color-faint);
 		padding: 2rem !important;
 	}
-	.hl {
-		display: none;
-		list-style: none;
-		margin: 0;
-		padding: 0;
+	.key {
+		padding: 0.5rem 0.5rem 0;
+		font-size: 12.5px;
+		color: var(--color-faint);
 	}
 	.showall {
 		display: flex;
@@ -434,12 +441,6 @@
 		gap: 0.9rem;
 	}
 	@media (max-width: 860px) {
-		.ht {
-			display: none;
-		}
-		.hl {
-			display: block;
-		}
 		.hl li {
 			padding: 0.7rem 0.5rem 0.6rem;
 			border-bottom: 1px solid var(--color-grid);

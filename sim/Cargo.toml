@@ -13,8 +13,7 @@ description = "Combat odds for the overlay: a JSON-lines front end to engine/"
 hsbg-engine = { path = "../engine" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# The advisor's network on the CPU: one sgemm kernel (runtime AVX2/FMA dispatch), f16 weights.
-matrixmultiply = "0.3.11"
+# f16 weights of the advisor's network.
 half = "2.7"
 
 [profile.release]

@@ -44,7 +44,7 @@ HOWTO = """# 酒馆罗盘的流派攻略文件（本文件以“_”开头，不
 # 在这个文件夹里放 .txt 或 .md 文件（UTF-8 编码），一个文件可以写多个流派。
 # 每行写“项目：内容”，冒号全角半角都行；没有项目名的行接在上一行后面。
 # 卡名、英雄名按游戏里的中文名写，可以只写名字的一部分（比如“罗杰斯”），
-# 只要能唯一对上一张卡；对不上的名字会在两局之间的浮窗里用红字列出来。
+# 只要能唯一对上一张卡；对不上的名字，在浮窗的文件夹里运行 run-console.bat --stats 会列出来。
 # 多个名字用顿号、逗号、斜杠或两个空格隔开。
 #
 # 写在第一个“流派：”之前的作者、来源、许可、赛季，对本文件所有流派生效。
@@ -244,7 +244,7 @@ def _build(raw: dict, defaults: dict, file: str) -> Comp:
         for n in names(key):
             hit = _resolve(n, table)
             (getattr(c, key).append(hit) if hit else c.unknown.append(n))
-            if hit and key == "early":  # support cards too, as they were before 过渡 had a list of its own
+            if hit and key == "early":  # support cards too
                 c.extra.append(hit)
             if not hit and key == "core" and out.get(_key(n)):  # a card that left the pool (a new season)
                 c.lost.append(out[_key(n)])
@@ -316,7 +316,7 @@ class GuideBook:
         self.folder = Path(folder)
         self.builtin = Path(builtin) if builtin else None
         self.ratings_path = Path(ratings_path) if ratings_path else None  # share.Sync writes it
-        self._stamp = None
+        self.stamp: tuple | None = None  # the files as they were read (names, times, sizes): another one, other comps
         self.comps: list[Comp] = []
         self.everything: list[Comp] = []  # the retired ones too: the ratings judge them all together
         self.errors: list[str] = []
@@ -350,9 +350,9 @@ class GuideBook:
             stamp += ((self.ratings_path.stat().st_mtime,) if self.ratings_path else ())
         except OSError:
             pass
-        if stamp == self._stamp:
+        if stamp == self.stamp:
             return False
-        self._stamp, self.errors = stamp, []
+        self.stamp, self.errors = stamp, []
         comps: dict[str, Comp] = {}
         for p in files:
             try:
@@ -400,11 +400,12 @@ class GuideBook:
     def matches(self, lobby_races, owned_names, limit: int | None = 2, pinned: str | None = None,
                 absent=()) -> list[Match]:
         """Comps whose tribes are all in the lobby, by how close the cards owned are (`fit`; the
-        mistaken ones (`review`) and the player's own retired ones after the rest), then by the share of the core owned, then by the
-        rating learned from games (for those that have a tier), then by how many players the games saw
-        play it when nothing owned fits it, then in the files' order. Core cards of the tribes `absent` (ruled out of the lobby)
-        cannot come unless owned already: a comp that lost more than half its core to them is left
-        out. The comp the player picked (`pinned`, a Comp.key) comes first whatever the lobby."""
+        mistaken ones (`review`) and the player's own retired ones after the rest), then by the share of
+        the core owned, then by the rating learned from games (for those that have a tier), then by how
+        many players the games saw play it when nothing owned fits it, then in the files' order. Core
+        cards of the tribes `absent` (ruled out of the lobby) cannot come unless owned already: a comp
+        that lost more than half its core to them is left out. The comp the player picked (`pinned`, a
+        Comp.key) comes first whatever the lobby."""
         lobby = set(lobby_races)
         owned = set(owned_names)
         out = []
@@ -421,6 +422,7 @@ class GuideBook:
             rated = c.learned.get("delta", 0.0) if c.learned and c.learned.get("tier") else 0.0
             seen = (c.learned or {}).get("games") or 0
             retired = bool(c.learned and c.learned.get("status") == "retired")  # the player's own, shown anyway
-            out.append((not first, retired or bool(review(c)[0]), -m.fit, -(len(have) / m.core) if m.core else 0, rated, 0 if m.fit else -seen, i, m))
+            out.append((not first, retired or bool(review(c)[0]), -m.fit, -(len(have) / m.core) if m.core else 0, rated,
+                        0 if m.fit else -seen, i, m))
         out.sort(key=lambda r: r[:-1])
         return [r[-1] for r in out[:limit]]

@@ -73,6 +73,34 @@ pub fn pairs_of(board: &[Minion], hand: &[crate::state::HandCard]) -> Vec<CardId
         .collect()
 }
 
+/// Holmes's two minions, one of which the next opponent had last combat: the right one is of that
+/// warband as it was (a Golden one stays Golden). The other is a likely-looking minion they did not
+/// have: Tier up to theirs, of their main type or typeless; Golden as often as their warband's minions
+/// are (on the client the decoy is Golden about as often as the right one). The right one, if asked.
+pub fn offer_guess(c: &mut Ctx, me: Me) -> Option<CardId> {
+    let o = c.g.next_met(c.owner[me.side]?)?;
+    let board = c.g.fought_board(o);
+    let theirs: Vec<CardId> = board.iter().map(|m| m.card).collect();
+    let plain: Vec<CardId> = theirs.iter().map(|x| db().normal_of(*x)).collect();
+    let goldens = board.iter().filter(|m| m.golden).count() as u32;
+    let main = main_type(board, c.g.lobby_races);
+    let tier = c.g.players[o].tier;
+    let right = c.g.rng.pick(&theirs).copied().unwrap_or(cid("BG23_HERO_303pt"));
+    let fits = |d: &crate::cards::CardDef| d.tier <= tier && !plain.contains(&d.cid);
+    let wrong = c
+        .random_minion(|d| fits(d) && (d.races.is_none() || main.is_none_or(|t| d.races.intersects(t))))
+        .or_else(|| c.random_minion(fits))?;
+    let wrong = match db().get(wrong).golden {
+        Some(g) if c.g.rng.chance(goldens, theirs.len().max(1) as u32) => g,
+        _ => wrong,
+    };
+    let mut options = vec![right, wrong];
+    c.g.rng.shuffle(&mut options);
+    let items = options.into_iter().map(|x| Item::Minion(c.new_minion(me.side, x))).collect();
+    c.offer_discover(me.side, me.card, items);
+    Some(right)
+}
+
 pub fn scripts() -> Vec<(&'static str, Script)> {
     vec![
         // Rock Master Voone: every 3 turns (end of turn), get a plain copy of the left-most
@@ -384,62 +412,21 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // Murloc Holmes: guess which of 2 minions your next opponent had last combat; correct = a
-        // Tavern Coin (`after_discover`; memory = the right answer). The right one is a minion of
-        // that warband as it was (a Golden one stays Golden). The other is a likely-looking minion
-        // they did not have: Tier up to theirs, of their main type or typeless; Golden as often as
-        // their warband's minions are (on the client the decoy is Golden about as often as the
-        // right one).
+        // Tavern Coin (`after_discover`; memory = the right answer).
         (
             "BG23_HERO_303p2",
             active(TargetSpec::None, |c, me, _| {
-                let Some(p) = c.owner[me.side] else { return };
-                let o = match c.g.players[p].next_opponent {
-                    Some(o) => o,
-                    None => match c.g.eliminated.last() {
-                        Some(&e) if c.g.players[p].next_is_ghost => e,
-                        _ => return,
-                    },
-                };
-                let board = c.g.fought_board(o);
-                let theirs: Vec<CardId> = board.iter().map(|m| m.card).collect();
-                let plain: Vec<CardId> = theirs.iter().map(|x| db().normal_of(*x)).collect();
-                let goldens = board.iter().filter(|m| m.golden).count() as u32;
-                let main = main_type(board, c.g.lobby_races);
-                let tier = c.g.players[o].tier;
-                let right =
-                    c.g.rng
-                        .pick(&theirs)
-                        .copied()
-                        .unwrap_or(cid("BG23_HERO_303pt"));
-                let fits = |d: &crate::cards::CardDef| d.tier <= tier && !plain.contains(&d.cid);
-                let Some(wrong) = c
-                    .random_minion(|d| {
-                        fits(d) && (d.races.is_none() || main.is_none_or(|t| d.races.intersects(t)))
-                    })
-                    .or_else(|| c.random_minion(fits))
-                else {
-                    return;
-                };
-                let wrong = match db().get(wrong).golden {
-                    Some(g) if c.g.rng.chance(goldens, theirs.len().max(1) as u32) => g,
-                    _ => wrong,
-                };
-                if let Some(h) = c.power_mut(me.side, me.card) {
-                    h.memory = vec![right];
+                if let Some(right) = offer_guess(c, me) {
+                    if let Some(h) = c.power_mut(me.side, me.card) {
+                        h.memory = vec![right];
+                    }
                 }
-                let mut options = vec![right, wrong];
-                c.g.rng.shuffle(&mut options);
-                let items = options
-                    .into_iter()
-                    .map(|x| Item::Minion(c.new_minion(me.side, x)))
-                    .collect();
-                c.offer_discover(me.side, me.card, items);
             }),
         ),
         // Lord Barov: guess the winner of another combat; correct = 3 Tavern Coins, checked at
         // the start of the next turn (counter = guessed player + 1; -(p + 1) = the ghost beats
         // p). Your own combat is offered only when no other exists (two players left); a
-        // player-vs-ghost combat can be picked (odd number alive).
+        // player-vs-ghost combat can be picked (odd number alive), the ghost shown as Kel'Thuzad.
         (
             "TB_BaconShop_HP_081",
             Script {
@@ -459,14 +446,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let Some(&(a, b)) = c.g.rng.pick(&pairs) else {
                         return;
                     };
-                    let ghost = c.g.eliminated.last().copied();
-                    let Some(b) = b.or(ghost) else { return };
                     if let Some(h) = c.power_mut(me.side, me.card) {
-                        h.values = vec![a as i32, b as i32];
+                        h.values = vec![a as i32];
                     }
-                    let items = [a, b]
-                        .iter()
-                        .filter_map(|q| c.g.players[*q].hero)
+                    let hero = |q: usize| c.g.players[q].hero;
+                    let items = [hero(a), b.map_or_else(|| db().find("TB_BaconShop_HERO_KelThuzad"), hero)]
+                        .into_iter()
+                        .flatten()
                         .map(Item::spell)
                         .collect();
                     c.offer_discover(me.side, me.card, items);

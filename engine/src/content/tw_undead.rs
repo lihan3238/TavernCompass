@@ -101,7 +101,7 @@ fn radio_star(c: &mut Ctx, me: Me) {
             x.pbonus_atk = 0;
             x.pbonus_hp = 0;
             if let Some(p) = c.owner[me.side] {
-                crate::engine::apply_bonuses(&c.g.cfg, &c.g.players[p], &mut x);
+                crate::engine::apply_bonuses_at(&c.g.players[p], crate::engine::Place::Board, &mut x);
             }
             // The copy has at least the dead minion's recorded stats (how the enemy's "this game"
             // bonuses carry over is not known exactly); the death snapshot keeps its enchantments

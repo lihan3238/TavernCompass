@@ -19,8 +19,6 @@
 		['POST /api/v3/items/get', '按编号取条目（压缩好的二进制）'],
 		['POST /api/v3/items', '提交签了名的条目（压缩好的二进制）'],
 		['POST /api/v3/announce', '介绍知道的社区站（社区站也报上自己的网址），核对后加入同步'],
-		['GET /api/v3/guides', '每篇攻略实战最好的版本，带全文'],
-		['GET /api/v3/stats/heroes', '英雄统计（hero_stats.json 的格式）'],
 		['GET /api/v2/release/latest.json', '浮窗最新版本的镜像']
 	];
 </script>
@@ -35,7 +33,7 @@
 
 <div class="panel tiles">
 	<Stat label="对局" value={count(t.games)} sub="玩家匿名上传" />
-	<Stat label="攻略" value={count(t.guides)} />
+	<Stat label="攻略" value={count(t.guides)} sub="含已淘汰的" />
 	<Stat label="同步的社区站" value={t.peers} />
 </div>
 
@@ -254,6 +252,7 @@ docker run -d --restart unless-stopped -p 127.0.0.1:8000:8000 -v compassnode-dat
 		list-style: none;
 		counter-reset: step;
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 1.1rem;
 	}
 	.steps li {

@@ -18,10 +18,11 @@ hash of their ids, then lists only what came into a changed one since the last v
 and fetches what is missing (sync.py). An overlay keeps a sample of the games (OverlayStore);
 nodes keep them all.
 
-Derived results (stats, rankings, the bucket listing) are cached until the data changes. A store that
-serves many readers while items keep arriving (a node) sets `fresh_for`: a result then stands that
-many seconds (the slow ones, statistics and rankings, SLOW times as long) and is made again in the
-background while the last one is still served.
+Derived results (stats, rankings, the bucket listing) are cached until an item of a kind they are made
+from comes or goes. A store that serves many readers while items keep arriving (a node) sets `fresh_for`:
+a result then stands that many seconds (the slow ones, statistics and rankings, SLOW times as long) and is
+made again in the background while the last one is still served. Made again, it reads what is new: the
+games already read and the days that did not change are kept.
 """
 from __future__ import annotations
 
@@ -132,16 +133,19 @@ class ItemStore:
     def __init__(self, path):
         self.path = str(path)
         self._local = threading.local()
-        self._conns: list[sqlite3.Connection] = []
+        self._conns: dict[threading.Thread, sqlite3.Connection] = {}
         self.lock = threading.RLock()  # one writer at a time; readers use their own connections
-        self._cache: dict[str, tuple] = {}  # name -> (data version, monotonic time, value)
+        self._cache: dict[str, tuple] = {}  # name -> (state of its kinds, monotonic time, value, kinds)
         self._making: dict[str, threading.Lock] = {}
-        self._generation = 0  # invalidate() counts up: a result made before it is not kept
+        self._forgotten = Counter()  # kind -> invalidate() calls: a result made before one is not kept
         self.fresh_for = 0.0  # seconds a cached result stands even if the data has changed since
+        self._days: dict[tuple, tuple] = {}  # (kind, day) -> (its state, its buckets): buckets
+        self._games: dict[int, dict] = {}  # short -> its rated_part: records
         self._open()
         # Changes by any connection (another thread, another process) show in this one's data_version
         self._watch = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
         self._watch_lock = threading.Lock()
+        self._seen: tuple = (None, {})  # data_version, and kind -> (items, the last one's n) then
 
     def _open(self) -> None:
         """Make the tables of a new file."""
@@ -168,57 +172,74 @@ class ItemStore:
         interleave on one connection return wrong rows)."""
         c = getattr(self._local, "db", None)
         if c is None:
+            for t in [t for t in list(self._conns) if not t.is_alive()]:  # a thread pool's come and go
+                if (left := self._conns.pop(t, None)) is not None:
+                    left.close()
             c = self._local.db = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
-            self._conns.append(c)
+            self._conns[threading.current_thread()] = c
         return c
 
     def close(self):
-        for c in self._conns:
+        for c in list(self._conns.values()):
             c.close()
         self._conns.clear()
         self._local = threading.local()
         if hasattr(self, "_watch"):
             self._watch.close()
 
-    def _version(self) -> int:
+    def _state(self, kinds) -> tuple:
+        """Which items of `kinds` there are, in short: how many of each, and the last one's n."""
         with self._watch_lock:
-            return self._watch.execute("PRAGMA data_version").fetchone()[0]
+            version = self._watch.execute("PRAGMA data_version").fetchone()[0]
+            if version != self._seen[0]:
+                self._seen = version, {kind: state for kind, *state in self._watch.execute(
+                    "SELECT kind, COUNT(*), MAX(n) FROM items GROUP BY kind")}
+            return tuple(self._seen[1].get(k) for k in kinds)
 
-    def _cached(self, name: str, make, slow: bool = False):
-        """A result that holds until the database changes (other threads and processes write
-        too). With fresh_for set, it stands that long (SLOW times that when `slow`) even if the data
-        has changed, and is then made again in another thread while this one is still returned. What
-        another result is made from is never such an old one: that would be kept as up to date."""
-        version, now = self._version(), time.monotonic()
-        fresh = 0 if getattr(self._local, "making", False) else self.fresh_for * (SLOW if slow else 1)
+    def _cached(self, name: str, make, kinds=it.KINDS, slow: bool = False):
+        """A result made from the items of `kinds`: it holds until one of them comes or goes (other
+        threads and processes write too). With fresh_for set, it stands that long (SLOW times that when
+        `slow`) even so, and is then made again in another thread while this one is still returned. A
+        result made from one that was behind is behind too: it stands as long, but is never up to date."""
+        now, fresh = time.monotonic(), self.fresh_for * (SLOW if slow else 1)
+        making = getattr(self._local, "making", False)
         hit = self._cache.get(name)
-        if hit is not None and (hit[0] == version or now - hit[1] < fresh):
+        stands = hit is not None and now - hit[1] < fresh
+        if stands and not making:
+            return hit[2]
+        state = self._state(kinds)
+        if hit is not None and hit[0] == state:
+            return hit[2]
+        if stands:
+            self._local.behind = True
             return hit[2]
         lock = self._making.setdefault(name, threading.Lock())
-        if hit is not None and fresh:
+        if hit is not None and fresh and not making:
             if lock.acquire(blocking=False):
-                threading.Thread(target=self._remake, args=(name, make, version, lock), daemon=True).start()
+                threading.Thread(target=self._remake, args=(name, make, kinds, state, lock), daemon=True).start()
             return hit[2]
         with lock:
             hit = self._cache.get(name)
-            if hit is not None and hit[0] == version:
+            if hit is not None and hit[0] == state:
                 return hit[2]
-            return self._keep(name, version, make)
+            return self._keep(name, make, kinds, state)
 
-    def _keep(self, name: str, version: int, make):
-        generation, outer = self._generation, getattr(self._local, "making", False)
-        self._local.making = True
+    def _keep(self, name: str, make, kinds, state: tuple):
+        forgotten = [self._forgotten[k] for k in kinds]
+        making, behind = getattr(self._local, "making", False), getattr(self._local, "behind", False)
+        self._local.making, self._local.behind = True, False
         try:
             value = make()
         finally:
-            self._local.making = outer
-        if generation == self._generation:
-            self._cache[name] = (version, time.monotonic(), value)
+            made_behind = self._local.behind
+            self._local.making, self._local.behind = making, behind or made_behind
+        if forgotten == [self._forgotten[k] for k in kinds]:
+            self._cache[name] = (None if made_behind else state, time.monotonic(), value, kinds)
         return value
 
-    def _remake(self, name: str, make, version: int, lock) -> None:
+    def _remake(self, name: str, make, kinds, state: tuple, lock) -> None:
         try:
-            self._keep(name, version, make)
+            self._keep(name, make, kinds, state)
         except Exception:  # the last result keeps being served; the next request tries again
             pass
         finally:
@@ -227,15 +248,15 @@ class ItemStore:
             if c is not None:
                 c.close()
                 self._local.db = None
-                try:
-                    self._conns.remove(c)
-                except ValueError:
-                    pass
+                self._conns.pop(threading.current_thread(), None)
 
-    def invalidate(self) -> None:
-        """Forget the cached results: what this process just changed shows at once."""
-        self._generation += 1
-        self._cache.clear()
+    def invalidate(self, *kinds: str) -> None:
+        """Forget the results made from items of these kinds (none named: all of them): what this process
+        just changed shows at once."""
+        kinds = kinds or it.KINDS
+        self._forgotten.update(kinds)
+        for name in [name for name, hit in list(self._cache.items()) if set(kinds) & set(hit[3])]:
+            self._cache.pop(name, None)
 
     def meta(self, key: str, make=None) -> str | None:
         row = self.db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
@@ -250,9 +271,17 @@ class ItemStore:
     def add(self, item, origin: str = "", today: date | None = None) -> tuple[str, str]:
         """Check and keep one item, packed or not: (id, "new" | "known" | "refused"). `origin`: the peer
         it came from, or "file"; "", made here. Raises items.Rejected when the item itself is invalid."""
-        c = it.check(item if isinstance(item, dict) else it.unpack(item), today)
+        packed = None
+        if not isinstance(item, dict):
+            packed, item = item, it.unpack(item)
+            iid = it.sha256_hex(it.canonical(item["h"]))
+            if self.db.execute("SELECT 1 FROM items WHERE short = ?", (it.number(iid[-it.SHORT:]),)).fetchone():
+                return iid, "known"
+        c = it.check(item, today)
+        if packed is None or len(packed) > c.size:  # packed badly: packed anew
+            packed = it.pack(item)
         with self.lock:
-            status = self._add(c, origin)
+            status = self._add(c, packed, origin)
             self.db.commit()
         return c.id, status
 
@@ -269,7 +298,7 @@ class ItemStore:
         row = self.db.execute("SELECT n FROM peers WHERE url = ?", (url.rstrip("/"),)).fetchone()
         return row[0] if row else None
 
-    def _add(self, c: it.Checked, origin: str) -> str:
+    def _add(self, c: it.Checked, packed: bytes, origin: str) -> str:
         q = self.db.execute
         short, author, subject = it.number(c.short), it.number(c.author[:it.SHORT]), it.number(c.subject)
         if q("SELECT 1 FROM items WHERE short = ?", (short,)).fetchone():
@@ -299,7 +328,7 @@ class ItemStore:
             self._evict(rival[0], "duplicate")
         source = OWN if not origin else self._peer(origin) or ELSEWHERE
         q("INSERT INTO items (short, kind, day, author, subject, origin, data) VALUES (?,?,?,?,?,?,?)",
-          (short, c.kind, c.day, author, subject, source, it.pack(c.item)))
+          (short, c.kind, c.day, author, subject, source, packed))
         if c.kind == "retract" and q("SELECT 1 FROM items WHERE short = ? AND author = ?", (subject, author)).fetchone():
             self._evict(subject, "retracted")
         over = q("SELECT short FROM items WHERE author = ? AND kind = ? AND day = ? ORDER BY short LIMIT -1 OFFSET ?",
@@ -391,17 +420,21 @@ class ItemStore:
     def buckets(self) -> dict[str, list]:
         """{bucket key: [count, hash of the sorted ids]} of everything this store serves: "kind/day",
         and for games and traces "kind/day/x", x the last hex digit of the ids."""
-        sharded = ",".join(f"'{k}'" for k in SHARDED)
-
         def make():
-            out: dict[str, list] = {}
-            for kind, day, tail, shorts in self.db.execute(
-                    f"SELECT kind, day, CASE WHEN kind IN ({sharded}) THEN short & 15 END, group_concat(short, ' ')"
-                    " FROM items GROUP BY 1, 2, 3"):
-                shorts = [it.digits(int(x)) for x in shorts.split(" ")]
-                out[bucket_key(kind, day, "" if tail is None else f"{tail:x}")] = [len(shorts), bucket_hash(shorts)]
-            return out
+            had, self._days = self._days, {}
+            for kind, day, *state in self.db.execute("SELECT kind, day, COUNT(*), MAX(n) FROM items GROUP BY 1, 2").fetchall():
+                old = had.get((kind, day))
+                self._days[kind, day] = old if old and old[0] == state else (state, self._day_buckets(kind, day))
+            return {k: v for _, buckets in self._days.values() for k, v in buckets.items()}
         return self._cached("buckets", make)
+
+    def _day_buckets(self, kind: str, day: str) -> dict[str, list]:
+        parts: dict[str, list] = {}
+        for (short,) in self.db.execute("SELECT short FROM items WHERE kind = ? AND day = ? ORDER BY short & 15, short",
+                                        (kind, day)):
+            x = it.digits(short)
+            parts.setdefault(x[-1] if kind in SHARDED else "", []).append(x)
+        return {bucket_key(kind, day, tail): [len(xs), bucket_hash(xs)] for tail, xs in parts.items()}
 
     def cursor(self) -> str:
         """Where this store's arrivals stand now: bucket_ids lists what came after it. Good for this file
@@ -499,6 +532,12 @@ class ItemStore:
         self.db.execute("DELETE FROM peer_buckets WHERE peer = ?", (self._peer(url),))
         self.db.execute("DELETE FROM peers WHERE url = ?", (url,))
 
+    def unfollow(self, url: str) -> None:
+        """Stop following a peer; what came from it stays."""
+        with self.lock:
+            self._drop_peer(url)
+            self.db.commit()
+
     def prune_peers(self, today: date | None = None) -> list[str]:
         """Forget the nodes found automatically that have not answered for PEER_DAYS."""
         cut = ((today or date.today()) - timedelta(days=PEER_DAYS)).isoformat()
@@ -534,12 +573,22 @@ class ItemStore:
             if not newest:
                 return []
             cut = (date.fromisoformat(newest) - timedelta(days=SAMPLE_DAYS - 1)).isoformat()
-            n0 = dict(self.db.execute("SELECT day, COUNT(*) FROM items WHERE kind = 'game' AND day >= ?"
-                                      " AND short & 255 = 0 GROUP BY day", (cut,)).fetchall())
-            return [ratings.rated_part(it.body_of(d)) for short, day, d in self.db.execute(
-                "SELECT short, day, data FROM items WHERE kind = 'game' AND day >= ? ORDER BY short", (cut,))
-                if slot(short) < day_share(n0.get(day, 0), RATE_GAMES)]
-        return self._cached("records", make, slow=True)
+            days = self.db.execute("SELECT day, SUM(short & 255 = 0) FROM items WHERE kind = 'game' AND day >= ?"
+                                   " GROUP BY day", (cut,)).fetchall()
+            chosen = sorted(short for day, n0 in days for (short,) in self.db.execute(
+                "SELECT short FROM items WHERE kind = 'game' AND day = ? AND (short & 15) * 16 + (short >> 4 & 15) < ?",
+                (day, day_share(n0, RATE_GAMES))))
+            had, self._games = self._games, {}
+            for short in chosen:
+                game = had.get(short)
+                if game is None:
+                    data = self.db.execute("SELECT data FROM items WHERE short = ?", (short,)).fetchone()
+                    if data is None:
+                        continue  # gone meanwhile
+                    game = ratings.rated_part(it.body_of(data[0]))
+                self._games[short] = game
+            return list(self._games.values())
+        return self._cached("records", make, ("game",), slow=True)
 
     def stats_file(self, own=()) -> dict:
         """The hero statistics in the format of hero_stats.json (what the overlay reads), of the community's
@@ -550,15 +599,14 @@ class ItemStore:
             more = " 含旧版本" if len(builds) > 1 else ""  # the newest build alone has too few games
             return {"source": f"社区统计 {n} 局{more}", "games": n, "updated": date.today().isoformat(), "builds": builds,
                     "heroes": ratings.heroes(chosen)}
-        return make() if own else self._cached("stats_file", make, slow=True)
+        return make() if own else self._cached("stats_file", make, ("game",), slow=True)
 
     def totals(self) -> dict:
         def make():
             q = self.db.execute
             count = "SELECT COUNT(DISTINCT subject) FROM items WHERE kind = ?"
             return {"games": q(count, ("game",)).fetchone()[0], "guides": q(count, ("guide",)).fetchone()[0],
-                    "items": q("SELECT COUNT(*) FROM items").fetchone()[0],
-                    "peers": q("SELECT COUNT(*) FROM peers").fetchone()[0]}
+                    "items": q("SELECT COUNT(*) FROM items").fetchone()[0]}
         return self._cached("totals", make)
 
     # --- guides ------------------------------------------------------------------------------------
@@ -571,28 +619,32 @@ class ItemStore:
         """Every guide, one per text (its first publisher's copy: the smallest id), parsed, with the day
         it was published, its likes, the key that signed it and its place in the order of arrival."""
         def make():
-            likes = dict(self.db.execute("SELECT subject, COUNT(*) FROM items WHERE kind = 'like' GROUP BY subject").fetchall())
             out = {}
             for n, subject, data in self.db.execute("SELECT n, subject, data FROM items WHERE kind = 'guide' ORDER BY short"):
                 if subject not in out:
                     item = it.unpack(data)
                     c = out[subject] = parse_guide(item["b"]["text"])[0]
-                    c.id, c.day, c.likes = it.digits(subject, 12), item["h"]["day"], likes.get(subject, 0)
-                    c.signer, c.seq = item["h"]["author"], n
+                    c.id, c.day, c.signer, c.seq = it.digits(subject, 12), item["h"]["day"], item["h"]["author"], n
             return list(out.values())
-        return self._cached("guide_comps", make)
+        comps = self._cached("guide_comps", make, ("guide",))
+        likes = {it.digits(s, 12): k for s, k in self.db.execute(
+            "SELECT subject, COUNT(*) FROM items WHERE kind = 'like' GROUP BY subject")}
+        for c in comps:
+            c.likes = likes.get(c.id, 0)
+        return comps
 
     def guides(self) -> list[dict]:
         """Every guide (one row per text, its first publisher) with its likes, versions, rating and
         status (taverncompass.ratings: learned from the game records; retired with a reason); best
         first: active ones before retired ones, rated ones by their rating, then by likes, then the
         newest. A revision ("基于") is listed with the other versions of its line (`root`)."""
-        return self._cached("guides", self._rank_guides, slow=True)
+        return self._cached("guides", self._rank_guides, ("game", "guide", "like"), slow=True)
 
     def _rank_guides(self) -> list[dict]:
         comps = self.guide_comps()
         known = {c.id for c in comps}
-        rated = ratings.rate(self.records(), comps)
+        rated = ratings.with_status(*self._cached(
+            "rated", lambda: ratings.rate_all(self.records(), comps), ("game", "guide"), slow=True))
         out = []
         for c in comps:
             r = rated.get(c.id) or ratings.Rating(c.id)
@@ -619,12 +671,12 @@ class ItemStore:
     # --- cards ---------------------------------------------------------------------------------------
     def boards(self) -> list[tuple[frozenset, int]]:
         """The final boards of the latest builds' solo games: (card names, place)."""
-        return self._cached("boards", lambda: ratings.boards(latest(self.records())[0]), slow=True)
+        return self._cached("boards", lambda: ratings.boards(latest(self.records())[0]), ("game",), slow=True)
 
     def card_usage(self) -> tuple[list[dict], int]:
         """Per shop pool card, on the final boards of the latest builds' solo games: on how many,
         their share, average place and top-4 rate. Returns (rows by boards, boards)."""
-        return self._cached("card_usage", self._card_usage, slow=True)
+        return self._cached("card_usage", self._card_usage, ("game",), slow=True)
 
     def _card_usage(self) -> tuple[list[dict], int]:
         boards = self.boards()
@@ -646,7 +698,7 @@ class ItemStore:
             tiers = cards.tier_by_name()
             seen = Counter(n for names in mine for n in names if n != name and n in tiers)
             return [(n, k / len(mine)) for n, k in seen.most_common(top)]
-        return self._cached(f"together:{name}:{top}", make, slow=True)
+        return self._cached(f"together:{name}:{top}", make, ("game",), slow=True)
 
 
 def latest(records) -> tuple[list[dict], list[str]]:

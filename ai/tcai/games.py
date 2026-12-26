@@ -38,12 +38,6 @@ class Game(NamedTuple):
     path: Path
 
     @property
-    def whole(self) -> bool:
-        """Fit to be done again in the engine: of a known version, and of a trace format that left nothing out.
-        The boards of the others' fights are as good."""
-        return self.rules is not None and self.trace["v"] >= trace.WHOLE
-
-    @property
     def today(self) -> bool:
         """Its states hold all that is read now. Only these check the rules: what others' older traces
         differ in and was looked at came from what their format did not hold yet (2026-12-25)."""

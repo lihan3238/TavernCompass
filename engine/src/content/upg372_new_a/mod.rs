@@ -4,25 +4,24 @@
 
 use super::*;
 
-/// 4 张 Elemental Invocation（BG37_890..893）。
+/// The 4 Elemental Invocations (BG37_890..893).
 const INVOCATIONS: [&str; 4] = ["BG37_890", "BG37_891", "BG37_892", "BG37_893"];
-/// 37.2 新 token：Growing Ooze（弃牌成长/不可三连由 upg372_sys 的 SYS-OOZE 脚本负责）。
+/// 37.2 token: Growing Ooze (growth on discard and no triples are in upg372_sys's SYS-OOZE script).
 const GROWING_OOZE: &str = "BG36_305";
-/// Goldrinn's Blessing（新酒馆法术，由 upg372_spells 实现）。
+/// Goldrinn's Blessing (a Tavern spell, implemented in upg372_spells).
 const GOLDRINNS_BLESSING: &str = "BG37_320";
-/// Command the Elements（新酒馆法术：获得全部 4 张 Invocation）。
+/// Command the Elements (a Tavern spell: get all 4 Invocations).
 const COMMAND_ELEMENTS: &str = "BG37_894";
-/// Echoing Roar（回归酒馆法术）。
+/// Echoing Roar (a returning Tavern spell).
 const ECHOING_ROAR: &str = "BG28_814";
-/// Tavern Dish Banana（+2/+2 酒馆法术）。
+/// Tavern Dish Banana (+2/+2 Tavern spell).
 const TAVERN_DISH: &str = "BG28_897";
-/// U'cha 的 Monkey token。
+/// U'cha's Monkey token.
 const MONKEY: &str = "BG37_330t";
-/// Dragonstorm（新酒馆法术，由 upg372_spells 实现）。
+/// Dragonstorm (a Tavern spell, implemented in upg372_spells).
 const DRAGONSTORM: &str = "BG37_311";
 
-/// 37.2 的 Bonus Keyword 个数（`Kw::BONUS`：Stealth 已换成 Resilient）。
-/// 注意 `content::BONUS_KWS` 仍保留旧集合，本批不依赖它。
+/// The number of 37.2's Bonus Keywords (`Kw::BONUS`: Resilient, not Stealth).
 fn distinct_bonus_keywords(c: &Ctx, side: Side) -> i32 {
     Kw::BONUS
         .iter()
@@ -34,7 +33,7 @@ fn distinct_bonus_keywords(c: &Ctx, side: Side) -> i32 {
         .count() as i32
 }
 
-/// "Get a random Elemental Invocation"（按酒馆等级；金色由调用方乘 me.g()）。
+/// "Get a random Elemental Invocation" (by Tavern Tier; for golden the caller multiplies by me.g()).
 fn random_invocation(c: &mut Ctx, side: Side, n: i32) {
     let tier = c.tier(side);
     for _ in 0..n.max(0) {
@@ -45,7 +44,8 @@ fn random_invocation(c: &mut Ctx, side: Side, n: i32) {
     }
 }
 
-/// 召唤 `n` 个指定身材的 token（死亡位置）；token 本身用普通形态（身材由效果设定）。
+/// Summon `n` tokens of the given stats (at the death position); the normal form of the token (the effect sets the
+/// stats).
 fn summon_stats(c: &mut Ctx, me: Me, token: &str, atk: i32, hp: i32, n: usize) {
     let pos = if me.pos == 0 && c.on_board(me.eid) {
         c.pos_right_of(me.eid)
@@ -65,36 +65,36 @@ fn summon_stats(c: &mut Ctx, me: Me, token: &str, atk: i32, hp: i32, n: usize) {
     }
 }
 
-// ------------------------------------------------------------------ 共享效果
+// ------------------------------------------------------------------ shared effects
 
-/// "Get a (random) Growing Ooze"：1 只普通（金色文字说的是数量翻倍，由调用方乘）。
+/// "Get a (random) Growing Ooze": one normal one (golden text doubles the count; the caller multiplies).
 fn get_ooze(c: &mut Ctx, me: Me) {
     give_n(c, me.side, GROWING_OOZE, me.g() as usize);
 }
 
-/// "Get a Goldrinn's Blessing"。
+/// "Get a Goldrinn's Blessing".
 fn get_blessing(c: &mut Ctx, me: Me) {
     give_n(c, me.side, GOLDRINNS_BLESSING, me.g() as usize);
 }
 
-/// "Get an Echoing Roar"。
+/// "Get an Echoing Roar".
 fn get_echoing_roar(c: &mut Ctx, me: Me) {
     give_n(c, me.side, ECHOING_ROAR, me.g() as usize);
 }
 
-/// "Get a random Elemental Invocation"。
+/// "Get a random Elemental Invocation".
 fn get_invocation(c: &mut Ctx, me: Me) {
     random_invocation(c, me.side, me.g());
 }
 
-/// Battlecry and Deathrattle 共用的 "Get a random Elemental Invocation"。
+/// "Get a random Elemental Invocation", shared by Battlecry and Deathrattle.
 fn battlecry_invocation(c: &mut Ctx, me: Me, _t: EntityId) {
     get_invocation(c, me);
 }
 
-// ------------------------------------------------------------------ Mission / 新系统
+// ------------------------------------------------------------------ Mission / new systems
 
-/// Mission 卡面的两组数字：目标与 "(N left!)"。
+/// The two numbers on a Mission card: the goal and "(N left!)".
 fn mission_numbers(c: &Ctx, sh: &crate::script::Shown) -> Vec<i32> {
     let goal = c.mission_goal_of(sh.card).max(0);
     let left = sh
@@ -104,7 +104,7 @@ fn mission_numbers(c: &Ctx, sh: &crate::script::Shown) -> Vec<i32> {
     vec![goal, left]
 }
 
-/// "Get 1 (2) random Golden Demons"（金色随从按惯例带 Triple Reward）。
+/// "Get 1 (2) random Golden Demons" (a golden minion comes with its Triple Reward, as usual).
 fn get_golden_demon(c: &mut Ctx, me: Me) {
     let tier = c.tier(me.side);
     for _ in 0..me.g() {
@@ -120,14 +120,14 @@ fn get_golden_demon(c: &mut Ctx, me: Me) {
     }
 }
 
-/// Loti 的卡面数字：目标、(文字里的 "Tier 7")、(N left!)。
+/// The numbers on Loti's card: the goal, (the "Tier 7" in the text), (N left!).
 fn loti_numbers(c: &Ctx, sh: &crate::script::Shown) -> Vec<i32> {
     let mut v = mission_numbers(c, sh);
     v.insert(1, sh.num(1));
     v
 }
 
-/// "Get 1 (2) random Tier 7 minions"。
+/// "Get 1 (2) random Tier 7 minions".
 fn get_tier7(c: &mut Ctx, me: Me) {
     for _ in 0..me.g() {
         if let Some(x) = c.random_minion(|d| d.pools.tier7) {
@@ -279,7 +279,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if i + 1 < hand.len() {
                         hids.push(hand[i + 1].hid);
                     }
-                    // 锁定的牌不能弃（discard_card 会拒绝），因此只有真正弃掉的才给金币。
+                    // A locked card cannot be discarded (discard_card refuses), so Gold is given only for those really
+                    // discarded.
                     let n = crate::recruit::discard_together(c, me.side, &hids);
                     if n > 0 {
                         c.gain_gold(me.side, me.num(1) * n * me.g());

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from taverncompass import cards, ratings
 from taverncompass.commons import items as it
+from taverncompass.commons import sync
 from taverncompass.events import RACE_ZH
 from taverncompass.guides import parse, review
 from taverncompass.guides import split as split_guides
@@ -13,7 +14,6 @@ from taverncompass.guides import split as split_guides
 from . import insight
 from .db import Db
 
-SORTS = ("rank", "new", "likes", "games")
 LICENSES = ("CC0 1.0", "CC BY 4.0", "CC BY-SA 4.0")
 
 
@@ -43,8 +43,18 @@ def summary(g: dict) -> dict:
             "why": ratings.REASONS.get(g["reason"], ""), "places": g["places"]}
 
 
+def peers(db: Db) -> list[dict]:
+    """The nodes at public addresses this one copies from (an owner's own ones inside a private network stay
+    off the pages)."""
+    return [{k: p[k] for k in ("url", "checked", "error")} for p in db.peers() if sync.public_url(p["url"]) == p["url"]]
+
+
+def totals(db: Db) -> dict:
+    return {**db.totals(), "peers": len(peers(db))}
+
+
 def site(db: Db, name: str) -> dict:
-    return {"name": name, "totals": db.totals(), "licenses": list(LICENSES)}
+    return {"name": name, "totals": totals(db), "licenses": list(LICENSES)}
 
 
 def heroes(db: Db) -> dict:
@@ -61,24 +71,10 @@ def heroes(db: Db) -> dict:
     return {"builds": s["builds"], "games": s["games"], "heroes": rows}
 
 
-def guides(db: Db, tribe_key: str = "", sort: str = "rank", q: str = "", all_versions: bool = False) -> dict:
-    """The list page: the guides not retired (or every guide), filtered and sorted as asked."""
-    gs = db.guides() if all_versions else db.active_guides()
-    tribes = sorted({t for g in gs for t in g["tribes"]})
-    if tribe_key == "NONE":
-        gs = [g for g in gs if not g["tribes"]]
-    elif tribe_key:
-        gs = [g for g in gs if tribe_key in g["tribes"]]
-    q = q.strip()
-    if q:
-        gs = [g for g in gs if q in g["name"] or q in g["author"] or any(q in n for n in g["core"] + g["extra"])]
-    if sort == "new":
-        gs = sorted(gs, key=lambda g: -g["seq"])
-    elif sort == "likes":
-        gs = sorted(gs, key=lambda g: (-g["likes"], -g["seq"]))
-    elif sort == "games":
-        gs = sorted(gs, key=lambda g: (-g["games"], -g["seq"]))
-    return {"guides": [summary(g) for g in gs], "tribes": [tribe(t) for t in tribes]}
+def guides(db: Db) -> dict:
+    """Every guide, the best first; the page filters and sorts them itself (`seq`: the order they came in;
+    `extra`: names to search)."""
+    return {"guides": [{**summary(g), "seq": g["seq"], "extra": g["extra"]} for g in db.guides()]}
 
 
 def find(db: Db, gid: str) -> dict | None:
@@ -138,13 +134,13 @@ def check(text: str, author: str, license: str) -> dict:
             "completeness": sum(w for ok, w, _ in parts if ok), "hints": review(c)[1] + [h for ok, _, h in parts if not ok]}
 
 
-def card_list(db: Db, tier: int = 0) -> dict:
+def card_list(db: Db) -> dict:
     rows, boards = db.card_usage()
     places = db.card_places()
     races = cards.races_by_name()
     out = [{**r, "interval": insight.interval(r["avg_place"], r["boards"]), "places": places.get(r["name"], [0] * 8),
             "tribes": [tribe(t) for t in races.get(r["name"], ()) if t != "ALL"]}
-           for r in rows if not tier or r["tier"] == tier]
+           for r in rows]
     return {"boards": boards, "builds": db.stats_file()["builds"], "cards": out}
 
 

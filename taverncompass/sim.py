@@ -93,7 +93,7 @@ def odds(answer: dict, us: dict, them: dict, cap: int | None, ghost: bool = Fals
 class Simulator:
     """One bgsim process, started on first use; requests are serialised."""
 
-    WAIT = 60  # seconds for an answer: the longest, a plan, takes 11 on a slow machine
+    WAIT = 60  # seconds for an answer: the longest, a plan, takes 4 on a slow machine
 
     def __init__(self, exe: Path, rules: str = ""):
         """`rules`: a version of the rules other than the newest bgsim has (engine/src/cards.rs `db`)."""
@@ -109,8 +109,9 @@ class Simulator:
                                      stderr=subprocess.DEVNULL, text=True, encoding="utf-8", bufsize=1,
                                      creationflags=flags, env=self.env)
 
-    def run(self, us: dict, them: dict, n: int = 1000, seed: int = 1, ghost: bool = False, turn: int = 0) -> dict:
-        return self.ask({"n": n, "seed": seed, "a": side_input(us), "b": side_input(them), "ghost": ghost, "turn": turn})
+    def run(self, us: dict, them: dict, n: int = 1000, seed: int = 1, ghost: bool = False, turn: int = 0, tribes=()) -> dict:
+        return self.ask({"n": n, "seed": seed, "a": side_input(us), "b": side_input(them), "ghost": ghost, "turn": turn,
+                         "tribes": list(tribes)})
 
     def ask(self, req: dict) -> dict:
         """One request, one answer (sim/src/main.rs). One that takes too long is given up: a chain of effects
@@ -139,10 +140,10 @@ class Simulator:
                     raise RuntimeError(f"bgsim took over {self.WAIT} s: {line[:60]}")
         raise RuntimeError("bgsim did not answer")
 
-    def combat(self, record: dict, n: int = 1000, seed: int = 1) -> Odds:
+    def combat(self, record: dict, n: int = 1000, seed: int = 1, tribes=()) -> Odds:
         """Odds for a recorded combat (Tracker._snapshot_combat)."""
         us, them = record["sides"]
-        ans = self.run(us, them, n, seed, record.get("ghost", False), record.get("turn") or 0)
+        ans = self.run(us, them, n, seed, record.get("ghost", False), record.get("turn") or 0, tribes)
         if "error" in ans:
             raise RuntimeError(ans["error"])
         return odds(ans, us, them, record.get("cap"), record.get("ghost", False))
@@ -172,16 +173,16 @@ class OddsWorker:
 
     def __init__(self, sim: Simulator, n: int = 10000):
         self.sim, self.n = sim, n
-        self._want: dict = {}  # slot -> (key, us, them, cap, ghost, turn)
+        self._want: dict = {}  # slot -> (key, us, them, cap, ghost, turn, tribes)
         self._done: dict = {}  # slot -> (key, Odds or None: it cannot be simulated)
         self._running = False
         self._cv = threading.Condition()
         self.error = ""
         threading.Thread(target=self._loop, daemon=True, name="bgsim").start()
 
-    def want(self, key, us: dict, them: dict, cap, ghost: bool, turn: int = 0, slot: str = "next"):
+    def want(self, key, us: dict, them: dict, cap, ghost: bool, turn: int = 0, tribes=(), slot: str = "next"):
         with self._cv:
-            self._want[slot] = (key, us, them, cap, ghost, turn)
+            self._want[slot] = (key, us, them, cap, ghost, turn, tribes)
             self._cv.notify()
 
     def result(self, slot: str = "next"):
@@ -199,10 +200,10 @@ class OddsWorker:
                 while not self._want:
                     self._cv.wait()
                 slot = next(s for s in self.SLOTS if s in self._want)
-                key, us, them, cap, ghost, turn = self._want.pop(slot)
+                key, us, them, cap, ghost, turn, tribes = self._want.pop(slot)
                 self._running = True
             try:
-                ans = self.sim.run(us, them, self.n, seed=1, ghost=ghost, turn=turn)
+                ans = self.sim.run(us, them, self.n, seed=1, ghost=ghost, turn=turn, tribes=tribes)
                 o = odds(ans, us, them, cap, ghost) if "error" not in ans and not ans.get("unknown") else None
                 self.error = ans.get("error", "")
             except (RuntimeError, OSError) as e:
@@ -309,7 +310,7 @@ class AdviceWorker(LatestWorker):
 
 class PlanWorker(LatestWorker):
     """This game's plan (sim/src/plan.rs): the network's own rollouts from a recruit snapshot to
-    the end of the game. Its cost (about half a second a rollout on one core) is hidden when it is
+    the end of the game. Its cost (about 0.15 s a rollout) is hidden when it is
     asked as the log reaches the shop phase: the client animates the combat for 12-45 s more."""
 
     name = "planner"

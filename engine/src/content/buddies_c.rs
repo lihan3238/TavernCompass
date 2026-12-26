@@ -893,11 +893,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                             .into_iter()
                             .map(|i| {
                                 let x = cands[i];
-                                if db().get(x).is_minion() {
-                                    Item::Minion(c.new_minion(me.side, x))
-                                } else {
-                                    Item::spell(x)
-                                }
+                                c.new_item(me.side, x)
                             })
                             .collect();
                         c.offer_discover(me.side, me.card, options);

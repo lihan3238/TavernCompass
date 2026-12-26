@@ -11,13 +11,13 @@
 //! state the network would end its turn in (a fight's outcome next to values taken before fights
 //! skews the comparison; in the arena that cost half a place against the bots). Move actions are
 //! never candidates; when the best is to end the turn, simulated fights against the next
-//! opponent's last seen board say whether moving a minion first wins more of them (ai/arena's
+//! opponent's last seen board say whether moving a minion first wins more of them (tactics.rs
 //! `order_board`). When the best action asks for a target, the same search picks it (`aim`). The
 //! logits it starts from carry what a few moves are worth in the engine (tactics.rs).
 
 use std::time::Instant;
 
-use hsbg_engine::actions::{A_CHOOSE, A_END, A_FREEZE, A_MOVE, A_REFRESH, Action, N_BOARD};
+use hsbg_engine::actions::{A_CHOOSE, A_END, A_FREEZE, A_REFRESH, Action, N_BOARD};
 use hsbg_engine::Game;
 use hsbg_engine::rng::Rng;
 use hsbg_engine::state::{Item, Pending};
@@ -26,10 +26,15 @@ use serde_json::{Value, json};
 use crate::comp::{Comp, choices, observe};
 use crate::net::{Input, Net};
 use crate::recruit::Built;
-use crate::tactics::{OneByOne, Tactics, lean};
+use crate::tactics::{OneByOne, TRAINED, Tactics, lean, order_board};
 
 /// Weight of Q against the logits: 32 and 100 placed worse (the value head cannot tell close actions apart).
 const C_Q: f32 = 8.0;
+
+/// A lead that ends the search: before anything was looked at, what no Q can make up for (Q is in [-1, 1]);
+/// after a round, more than any later round ever took back.
+const SURE: f32 = 2.0 * C_Q;
+const AHEAD: f32 = 2.0;
 
 pub struct Budget {
     pub ms: u64,
@@ -120,6 +125,21 @@ struct Job {
     value: Option<f32>,
 }
 
+/// The different ones among observations (the copies of an action without chance are all alike) and, for
+/// each observation, which of those it is.
+fn alike<T: PartialEq>(xs: &[T]) -> (Vec<usize>, Vec<usize>) {
+    let mut first: Vec<usize> = vec![];
+    let of = (0..xs.len())
+        .map(|i| {
+            first.iter().position(|&k| xs[k] == xs[i]).unwrap_or_else(|| {
+                first.push(i);
+                first.len() - 1
+            })
+        })
+        .collect();
+    (first, of)
+}
+
 /// Plays each job's look-ahead with the network's best action (biased toward `comp`), in lockstep
 /// so that each step is one batched evaluation; returns the evaluations made.
 fn run(net: &Net, jobs: &mut [Job], comp: Option<&Comp>) -> usize {
@@ -133,30 +153,37 @@ fn run(net: &Net, jobs: &mut [Job], comp: Option<&Comp>) -> usize {
             return evals;
         }
         if !end.is_empty() {
-            let obs: Vec<_> = end.iter().map(|&i| observe(&jobs[i].g, 0, comp)).collect();
-            let xs: Vec<Input> = obs.iter().map(|o| Input { floats: &o.floats, cards: &o.cards, legal: None }).collect();
-            for (k, out) in net.forward(&xs, false).into_iter().enumerate() {
-                jobs[end[k]].value = Some(out.value);
+            let obs: Vec<_> = end.iter().map(|&i| observe(&jobs[i].g, 0, comp)).map(|o| (o.floats, o.cards)).collect();
+            let (first, of) = alike(&obs);
+            let xs: Vec<Input> = first.iter().map(|&k| Input { floats: &obs[k].0, cards: &obs[k].1, legal: None }).collect();
+            let out = net.forward(&xs, false);
+            for (&i, &u) in end.iter().zip(&of) {
+                jobs[i].value = Some(out[u].value);
             }
-            evals += end.len();
+            evals += xs.len();
         }
         if !step.is_empty() {
-            let obs: Vec<_> = step.iter().map(|&i| observe(&jobs[i].g, 0, comp)).collect();
-            let masks: Vec<_> = step.iter().map(|&i| legal(&jobs[i].g)).collect();
-            let xs: Vec<Input> =
-                obs.iter().zip(&masks).map(|(o, m)| Input { floats: &o.floats, cards: &o.cards, legal: Some(m) }).collect();
-            for (k, out) in net.forward(&xs, true).into_iter().enumerate() {
-                let j = &mut jobs[step[k]];
-                let mut logits = out.logits;
+            let obs: Vec<_> = step
+                .iter()
+                .map(|&i| (observe(&jobs[i].g, 0, comp), legal(&jobs[i].g)))
+                .map(|(o, mask)| (o.floats, o.cards, mask))
+                .collect();
+            let (first, of) = alike(&obs);
+            let xs: Vec<Input> = first.iter().map(|&k| &obs[k]).map(|o| Input { floats: &o.0, cards: &o.1, legal: Some(&o.2) }).collect();
+            let outs = net.forward(&xs, true);
+            for ((&i, &u), (_, _, mask)) in step.iter().zip(&of).zip(&obs) {
+                let (j, out) = (&mut jobs[i], &outs[u]);
+                let mut logits = out.logits.clone();
                 if let Some(c) = comp {
-                    c.bias(&j.g, 0, &mut logits, &masks[k]);
+                    c.bias(&j.g, 0, &mut logits, mask);
                 }
-                match best_legal(&logits, &masks[k]) {
+                lean(&TRAINED, &j.g, 0, comp, mix(j.cand as u64, j.steps as u64), &mut logits, mask, OneByOne);
+                match best_legal(&logits, mask) {
                     Some(a) if a != A_END && j.g.apply_index(0, a).is_ok() => j.steps -= 1,
                     _ => j.value = Some(out.value), // it would end the turn here, or can do nothing more
                 }
             }
-            evals += step.len();
+            evals += xs.len();
         }
     }
 }
@@ -287,58 +314,6 @@ fn place(b: &Built, g: &Game, eid: u32) -> Option<Value> {
         .or_else(|| find("hand", &b.hand_ix, pl.hand.iter().map(|h| (h.hid, h.item.card())).collect()))
 }
 
-/// Board order before the turn ends: move minions while that wins more simulated fights against
-/// the next opponent's board as we last saw it (ai/arena `order_board`). The moves, in order.
-fn order_board(g: &Game, fights: u32, seed: u64) -> Vec<usize> {
-    let Some(opp) = g.players[0].next_opponent else { return vec![] };
-    let n = g.players[0].board.len();
-    let known = g.known_board(0, opp).0.to_vec();
-    if n < 2 || known.is_empty() {
-        return vec![];
-    }
-    let tier = g.players[opp].tier;
-    let score = |c: &Game| -> f32 {
-        (0..fights)
-            .map(|i| {
-                let mut x = c.clone();
-                x.rng = Rng::new(mix(seed, i as u64));
-                match x.simulate_combat(0, None, Some((known.clone(), tier))).winner {
-                    0 => 1.0,
-                    2 => 0.5,
-                    _ => 0.0,
-                }
-            })
-            .sum()
-    };
-    let mut g = g.clone();
-    let mut best = score(&g);
-    let mut moves = vec![];
-    for _ in 0..2 {
-        let mut better = None;
-        for from in 0..n {
-            for to in (0..n).filter(|&t| t != from) {
-                let a = A_MOVE + from * N_BOARD + to;
-                let mut c = g.clone();
-                if c.apply_index(0, a).is_err() {
-                    continue;
-                }
-                let s = score(&c);
-                if s > best + fights as f32 / 16.0 {
-                    (best, better) = (s, Some(a));
-                }
-            }
-        }
-        match better {
-            Some(a) => {
-                let _ = g.apply_index(0, a);
-                moves.push(a);
-            }
-            None => break,
-        }
-    }
-    moves
-}
-
 /// A search's outcome: the candidates it looked at and which is best.
 struct Found {
     root: crate::net::Output,
@@ -388,7 +363,8 @@ fn search(net: &Net, g: &Game, budget: &Budget, ms: u64) -> Option<Found> {
         for (r, &(keep, copies, depth)) in ROUNDS.iter().enumerate() {
             alive.sort_by(|&x, &y| score(&cands[y]).total_cmp(&score(&cands[x])));
             alive.truncate(keep.min(budget.width).max(2));
-            if r > 0 && alive.len() < 2 {
+            let ahead = if alive.len() < 2 { f32::INFINITY } else { score(&cands[alive[0]]) - score(&cands[alive[1]]) };
+            if ahead > if r == 0 { SURE } else { AHEAD } {
                 break;
             }
             let mut jobs = vec![];
@@ -452,7 +428,7 @@ pub fn advise(net: &Net, b: &Built, budget: &Budget) -> Value {
     let score = |c: &Cand| c.logit + C_Q * c.q;
     let ba = cands[best].action;
     // Before ending the turn: the board order (its own time, outside the budget).
-    let moves = if ba == A_END { order_board(g, budget.fights, budget.seed) } else { vec![] };
+    let moves = if ba == A_END { order_board(&mut g.clone(), 0, budget.fights, budget.seed, OneByOne) } else { vec![] };
     let mut ranked: Vec<&Cand> = cands.iter().collect();
     ranked.sort_by(|x, y| (y.depth, score(y)).partial_cmp(&(x.depth, score(x))).unwrap_or(std::cmp::Ordering::Equal));
     let show = |c: &Cand| {

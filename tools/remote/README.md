@@ -24,4 +24,6 @@ export TC_HOST=local          # 或者：就在运行这个 WSL 的 Windows 上�
 uv venv .venv-oracle && uv pip install --python .venv-oracle/bin/python hslog==1.20.0 hearthstone==9.24.0
 ```
 
+**看一局打得对不对**：hslog 的名次读的是同一个标签，不算独立；HDT 没开时没有真值，出局时排行榜 1–8 应互不冲突。`tools/review.py` 看按住了几场战斗、有没有超时，`tools/simeval.py` 看模拟准不准，`tools/followed.py` 看照建议打的对局名次。
+
 只在不打对局时重启浮窗：重启会从头重读当前日志，不会丢数据，但画面会闪。

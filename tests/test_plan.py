@@ -75,7 +75,6 @@ class PlanRequestTest(unittest.TestCase):
         self.assertEqual(a, {**b, "ms": a["ms"]})
         self.assertEqual((a["n"], a["ended"], a["timed_out"], a["unknown"]), (6, 6, False, []))
         self.assertAlmostEqual(sum(a["places"]), 1, places=4)
-        self.assertAlmostEqual(a["top4"], sum(a["places"][:4]), places=4)
         self.assertTrue(a["cards"] and all(c["tier"] >= 1 and 0 < c["share"] <= 1.0001 and cards.name_of(c["card"])
                                            for c in a["cards"]))
         self.assertLessEqual(set(a["core"]), {c["card"] for c in a["cards"]})
@@ -144,10 +143,13 @@ class SessionPlanTest(unittest.TestCase):
             s.caught_up()
             self.assertEqual(w.asked, [])  # once the snapshot is the same at the next poll
             self.assertEqual(s.guide_panel.text(), "[推荐阵容] 计算中…")
-            s.feed(["\n"])
+            s.feed([])
             self.assertEqual(len(w.asked), 1)
             s.feed(["\n"])
             self.assertEqual(len(w.asked), 1)  # the same turn: not asked again
+            w.done = (w.asked[0][0], None)
+            s.tick()
+            self.assertIsNone(s.guide_panel)  # no plan came of it: not "计算中…" for good
             w.done = (w.asked[0][0], PLAN)
             s.tick()
             self.assertIn("阵容 龙", s.guide_panel.text())

@@ -12,20 +12,22 @@ Each decision of the games is done again in the engine from the logged state, wi
              gets +10/+10, a spell casts two random others);
   cards      how many are in hand, on board and in the Tavern after it, and the choice that opens;
   pools      cards that real Refreshes had and the engine's never, the reverse, and the rest's chi-squared;
-  Discovers  options the engine never gives (beside the share a right model of so few seeds misses), and
-             their mean Tier.
+  Timewarps  the cards of the real visits against what the engine would have offered there;
+  Discovers  options the engine never gives, not with MANY seeds either, and their mean Tier.
 A gap is a lead, not a verdict: the log's next state may come before or after what the action set off
 (a choice still open, the Timewarp's visit), so look at one before changing a rule.
-Looked at and left (2026-12-25): a play from the eleventh place of the hand (a Timewarp card comes to a full
-hand; the engine has ten), a Discover from the next opponent's board of now, which we do not see, and one
-Refresh of a468984d turn 13 whose +3/+3 came twice, with nothing in the log that says why.
+Looked at and left (2026-12-26): a play from the eleventh place of the hand (a Timewarp card comes to a full hand;
+the engine has ten); a Discover from the next opponent's board of now, which we do not see (Holmes, both of them, and
+Spy Scouting); f1dac15c turn 9, a Timewarped Holmes that guessed wrong; one Refresh of a468984d
+turn 13 whose +3/+3 the log has twice until the next action begins; the Timewarped Amalgadon, in none of 107 Major
+visits (4 expected); BG37_Giant_911 and BG34_Giant_038, 24 and 22 times where 11 are expected, in 66 Minor visits:
+the 48 visits of older traces (--old) have 5 and 6 for 6, so it is chance.
 Needs sim/ built (cargo build --release).
 """
 from __future__ import annotations
 
 import argparse
 import functools
-import json
 import sys
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
@@ -33,13 +35,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tools"), str(ROOT / "ai")]
-from enginecheck import base, name  # noqa: E402
+from enginecheck import base, card_table, name  # noqa: E402
 from taverncompass import trace  # noqa: E402
 from taverncompass.sim import Simulator  # noqa: E402
 from tcai import games  # noqa: E402
 
 BATCH = 40
 MANY = 1500
+VISITS = 300
 NUMBERS = {"gold": "Gold", "upgrade": "upgrade price", "free": "free Refreshes", "tier": "Tier"}
 
 
@@ -58,6 +61,7 @@ def check(game: games.Game, seeds: int) -> list[dict]:
     sim = Simulator(ROOT / "sim/target/release/bgsim", rules)
     states, items, rows = trace.states(t), [], []
     void = trace.void(t)
+    seed = int(lobby[:12], 16)
     for k, (s, after, d) in enumerate(zip(states, states[1:], t["decisions"])):
         a, c = d["a"], s.get("choice")
         if a["k"] in ("move", "end") or k in void or after["turn"] != s["turn"]:
@@ -69,26 +73,34 @@ def check(game: games.Game, seeds: int) -> list[dict]:
         items.append({"state": s, "action": a, "size": len(after["me"]["minions"])})
         rows.append({"game": lobby[:8], "turn": s["turn"], "act": a["k"], "last": t["decisions"][k + 1]["a"]["k"] == "end", "card": base(card or ""), "was": view(s), "real": view(after)})
     for i in range(0, len(items), BATCH):
-        for row, r in zip(rows[i:i + BATCH], sim.ask({"replay": items[i:i + BATCH], "seed": 1, "offers": seeds})):
+        for row, r in zip(rows[i:i + BATCH], sim.ask({"replay": items[i:i + BATCH], "seed": seed + i, "offers": seeds})):
             row["engine"] = r
     # Chance can hide from a few seeds what it gave.
     for row, item in zip(rows, items):
         if "drop" not in row["engine"] and doubtful(row):
             row["engine"] = sim.ask({"replay": [item], "seed": 1, "offers": MANY})[0]
+    seen, visits = set(), []
+    for s in states:
+        c = s.get("choice")
+        if c and c["kind"] == "timewarp" and s["turn"] not in seen:
+            seen.add(s["turn"])
+            offer = [x["card"] for x in c["options"]]
+            major = max(card_table()[x]["tier"] for x in offer) == 5
+            got = sim.ask({"replay": [{"state": s, "action": {"k": "visit", "major": major}}], "seed": seed + s["turn"], "offers": VISITS})[0]
+            visits.append({"game": lobby[:8], "act": "visit", "real": offer, "engine": got.get("after"), "major": major})
     sim.close()
-    return rows
+    return rows + visits
 
 
 def doubtful(row: dict) -> bool:
-    return bool(any(number(k)(row) for k in NUMBERS) or any(count(z)(row) for z in ("hand", "board", "shop")) or choice(row)
+    return bool(any(number(k)(row) for k in NUMBERS) or any(count(z)(row) for z in ("hand", "board", "shop")) or choice(row) or strange(row)
                 or any(over(r) for r in stats([row], printed())))
 
 
 @functools.cache
 def printed() -> dict:
     """Attack and Health of each minion's print."""
-    table_ = json.loads((ROOT / "engine/data/cards.json").read_text(encoding="utf-8"))["cards"]
-    return {c["id"]: (c["atk"], c["hp"]) for c in table_ if c["kind"] == "minion"}
+    return {i: (c["atk"], c["hp"]) for i, c in card_table().items() if c["kind"] == "minion"}
 
 
 def table(title: str, rows: list[dict], off, show: int) -> None:
@@ -179,33 +191,58 @@ def pools(rows: list[dict], show: int) -> None:
           + "  ".join(f"{name(c)} {real[c]} for {engine[c]:.0f}" for c in sorted(z, key=lambda c: -abs(z[c]))[:show]))
 
 
+def timewarps(rows: list[dict], show: int) -> None:
+    """The cards of the visits against the engine's offers in the same place, one by one."""
+    rows = [r for r in rows if r["engine"]]
+    for major in (False, True):
+        real, engine, var = Counter(), Counter(), Counter()
+        for r in (r for r in rows if r["major"] == major):
+            real.update(r["real"])
+            for card, n in Counter(c for a in r["engine"] for c in a["choice"][1]).items():
+                p = n / len(r["engine"])
+                engine[card] += p
+                var[card] += p * (1 - p) + p / len(r["engine"])
+        z = {c: (real[c] - n) / var[c] ** 0.5 for c, n in engine.items() if n >= 1}
+        print(f"{'Major' if major else 'Minor'} Timewarps, {sum(r['major'] == major for r in rows)} visits: never the engine's: "
+              + ("  ".join(f"{name(c)} {n}" for c, n in real.most_common() if not engine[c]) or "none")
+              + f"; the {len(z)} cards with one or more expected: chi-squared {sum(x * x for x in z.values()):.0f}; furthest: "
+              + "  ".join(f"{name(c)} {real[c]} for {engine[c]:.1f}" for c in sorted(z, key=lambda c: -abs(z[c]))[:show]))
+
+
+def discover(r: dict) -> tuple[list, list]:
+    """The options of the Discover it opened, and those the engine gave there, seed by seed."""
+    x = r["real"]["choice"]
+    if not x or x[0] != "discover" or r["card"] == "the Timewarp":
+        return [], []
+    return x[1], [a["choice"][1] for a in r["engine"]["after"] if a["choice"] and a["choice"][0] == "discover" and len(a["choice"][1]) == len(x[1])]
+
+
+def strange(r: dict) -> list[str]:
+    """The options no seed of the engine gave."""
+    x, e = discover(r)
+    return [c for c in x if not any(c in o for o in e)] if e else []
+
+
 def discovers(rows: list[dict], tier: dict, show: int) -> None:
     by = defaultdict(list)
     for r in rows:
-        x = r["real"]["choice"]
-        if x and x[0] == "discover" and r["card"] != "the Timewarp":
-            e = [a["choice"][1] for a in r["engine"]["after"] if a["choice"] and a["choice"][0] == "discover" and len(a["choice"][1]) == len(x[1])]
-            if len(e) >= 8:
-                by[r["act"], r["card"]].append((r["game"], x[1], e))
+        x, e = discover(r)
+        if len(e) >= 8:
+            by[r["act"], r["card"]].append((r["game"], x, e, strange(r)))
     out = []
     for key, v in by.items():
-        never, expected, drawn, gap, var = [], 0.0, 0, 0.0, 0.0
-        for _, x, e in v:
-            seen = Counter(c for o in e for c in set(o))
-            never += [c for c in x if not seen[c]]
-            expected += len(x) * sum(seen[c] == 1 for o in e for c in o) / sum(map(len, e))
-            drawn += len(x)
+        gap, var = 0.0, 0.0
+        for _, x, e, _ in v:
             ts = [tier.get(c, 0) for o in e for c in o]
             mean = sum(ts) / len(ts)
             gap += sum(tier.get(c, 0) for c in x) / len(x) - mean
             var += sum((t - mean) ** 2 for t in ts) / len(ts) / len(x)
-        z, more = gap / max(var, 1e-9) ** 0.5, (len(never) - expected) / max(expected, 1) ** 0.5
-        out.append((max(abs(z), more), key, v, never, expected, drawn, gap / len(v), z))
-    print(f"Discovers: {sum(map(len, by.values()))} from {len(by)} sources; furthest:")
-    for _, (act, card), v, never, expected, drawn, gap, z in sorted(out, key=lambda o: -o[0])[:show]:
-        print(f"  {act} {name(card)}: {len(v)} in {len({g for g, *_ in v})} games; never the engine's {len(never)} of {drawn} "
-              f"({expected:.0f} expected){': ' + '  '.join(name(c) for c, _ in Counter(never).most_common(4)) if never else ''}; "
-              f"Tier {gap:+.2f} (z {z:+.1f})")
+        out.append((abs(gap) / max(var, 1e-9) ** 0.5, key, v, gap / len(v)))
+    print(f"Discovers: {sum(map(len, by.values()))} from {len(by)} sources")
+    never = {key: [c for *_, odd in v for c in odd] for key, v in by.items()}
+    print("  never the engine's: " + ("  ".join(f"{act} {name(card)}: {', '.join(map(name, sorted(set(odd))))}" for (act, card), odd in never.items() if odd) or "none"))
+    print("  furthest by Tier: " + "  ".join(f"{act} {name(card)} {gap:+.2f} (z {z:.1f}, {len(v)} in {len({g for g, *_ in v})} games)"
+                                             for z, (act, card), v, gap in sorted(out, key=lambda o: -o[0])[:show]))
 
 
 def main() -> None:
@@ -217,9 +254,11 @@ def main() -> None:
     ap.add_argument("--seeds", type=int, default=24)
     ap.add_argument("--show", type=int, default=8, help="how many of the worst to print")
     args = ap.parse_args()
-    found = [g for g in games.load(args.sources or None, args.rules) if (g.whole if args.old else g.today)]
+    found = [g for g in games.load(args.sources or None, args.rules) if (g.rules is not None if args.old else g.today)]
     with ProcessPoolExecutor(args.jobs) as pool:
         rows = [r for part in pool.map(check, found, [args.seeds] * len(found)) for r in part]
+    visits = [r for r in rows if r["act"] == "visit"]
+    rows = [r for r in rows if r["act"] != "visit"]
     print(f"{len(rows)} decisions of {len(found)} games")
     table("not done", rows, lambda r: r["engine"].get("drop", ""), args.show)
     rows = [r for r in rows if "drop" not in r["engine"]]
@@ -231,10 +270,10 @@ def main() -> None:
     for zone in ("hand", "board", "shop"):
         table(f"cards in {zone}", rows, count(zone), args.show)
     table("choices", rows, choice, args.show)
-    table_ = json.loads((ROOT / "engine/data/cards.json").read_text(encoding="utf-8"))["cards"]
     table("stats", stats(rows, printed()), over, args.show)
     pools(rows, args.show)
-    discovers(rows, {c["id"]: c["tier"] for c in table_}, args.show)
+    timewarps(visits, args.show)
+    discovers(rows, {i: c["tier"] for i, c in card_table().items()}, args.show)
 
 
 if __name__ == "__main__":

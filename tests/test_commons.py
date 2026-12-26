@@ -1,7 +1,8 @@
 """The community commons: signatures, items, the store's merge rules, sync and bundles."""
+import gzip
+import lzma
 import os
 import random
-import shutil
 import tempfile
 import time
 import unittest
@@ -16,6 +17,7 @@ from taverncompass.commons import store as st
 from taverncompass.commons import sync
 from taverncompass.commons.store import ItemStore, OverlayStore
 from taverncompass.config import LOGS_DIR
+from taverncompass.guides import GuideBook
 from taverncompass.share import LISTED_EVERY, WHOLE_EVERY, Sync, game_item, unshared_traces
 from taverncompass.store import Store
 
@@ -298,6 +300,16 @@ class SyncTest(unittest.TestCase):
         self.assertEqual([(p["url"], p["auto"]) for p in self.dst.peers()],
                          [("http://peer.test", False), ("https://other.test", True)])
 
+    def test_a_pull_out_of_time_goes_on_the_next_time(self):
+        class Slow(FakePeer):
+            def spent(self):
+                return self.fetched >= 4
+
+        self.src.add_many([game() for _ in range(6)])
+        with unittest.mock.patch.object(sync, "ITEMS_PER_CALL", 2):
+            got = [sync.pull(self.dst, Slow(self.src)).get("new", 0) for _ in range(4)]
+        self.assertEqual((got, self.dst.buckets()), ([4, 4, 2, 0], self.src.buckets()))
+
     def test_a_peer_with_a_new_database_lists_all(self):
         """A cursor is good for the file it came from: after a peer started over, everything is listed."""
         peer = FakePeer(self.src)
@@ -450,12 +462,13 @@ class OverlaySyncTest(unittest.TestCase):
                     games.record(e.game)
             row = games.unshared()[0]
             (d / LOGS_DIR).mkdir()
-            shutil.copy(FIXTURE, d / LOGS_DIR / "kept.log.gz")  # a kept log: anonymized GameState lines
+            with gzip.open(FIXTURE) as f:  # a kept log: anonymized GameState lines
+                (d / LOGS_DIR / "kept.log.xz").write_bytes(lzma.compress(f.read(), preset=0))
             node = ItemStore(d / "node.sqlite")
             node.add(it.make(it.Identity.new(), "guide", {"text": GUIDE}))
             commons, ident = OverlayStore(d / "commons.sqlite"), it.Identity.load(d / "identity.json")
-            s = Sync(d, ["http://node.test"], d / "community_stats.json", enabled=lambda: True,
-                     guides_dir=d / "社区", log=lambda m: None)
+            s = Sync(d, lambda: ["http://node.test"], d / "community_stats.json", lambda: True, d / "社区",
+                     GuideBook(d / "guides", ratings_path=d / "ratings.json"), log=lambda m: None)
             peer = FakePeer(node, "http://node.test")
             real = sync.Peer
             sync.Peer = lambda url, **kw: peer
@@ -496,7 +509,8 @@ class OverlayPeersTest(unittest.TestCase):
         for url in ("https://a.test", "https://b.test"):
             self.commons.add_peer(url, auto=True)
         self.log = []
-        self.sync = Sync(d, ["https://listed.test"], d / "stats.json", enabled=lambda: False, log=self.log.append)
+        self.sync = Sync(d, lambda: ["https://listed.test"], d / "stats.json", lambda: False, d / "社区",
+                         GuideBook(d / "guides", ratings_path=d / "ratings.json"), log=self.log.append)
         self.sync.rng = random.Random(3)
         self.real = sync.Peer
         sync.Peer = self.peer
@@ -586,7 +600,7 @@ class OverlayPeersTest(unittest.TestCase):
         self.nodes["https://x.test"] = FakePeer(ItemStore(Path(self.dir.name) / "x.sqlite"), "https://x.test")
         self.nodes[local] = FakePeer(ItemStore(Path(self.dir.name) / "local.sqlite"), local)
         self.nodes["https://x.test"].info = self.nodes[local].info = lambda: {"peers": []}
-        self.sync._nodes = ["https://listed.test", "https://x.test", local]
+        self.sync._nodes = lambda: ["https://listed.test", "https://x.test", local]
         self.commons.add_peer("https://nas.local")  # not a public address
         self.commons.add_peer("https://gone.test", auto=True)
         self.commons.peer_checked("https://gone.test", "URLError: down")  # did not answer
@@ -608,7 +622,7 @@ class OverlayPeersTest(unittest.TestCase):
         self.assertEqual(self.log, [])
 
     def test_disconnected_asks_no_node(self):
-        self.sync._nodes = []
+        self.sync._nodes = lambda: []
         games = Store(Path(self.dir.name) / "games.sqlite")
         self.sync.round(games, self.commons, it.Identity.new(), now=time.time())
         self.assertEqual(self.tried, [])

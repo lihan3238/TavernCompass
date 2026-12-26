@@ -8,16 +8,16 @@ const UNHOLY_RITUAL: &str = "BG37_900";
 const SANCTIFY: &str = "BG33_817";
 const BIG_BRANN_PLAY: &str = "BGS_Treasures_030";
 
-// ---------------------------------------------------------------------------- 通用 helper
+// ---------------------------------------------------------------------------- common helpers
 
-/// 展示用：Mission 还剩多少（`shown` 钩子）。
+/// For display: how much of a Mission is left (the `shown` hook).
 fn mission_left_sh(c: &Ctx, sh: &crate::script::Shown) -> i32 {
     let goal = c.mission_goal(sh.card);
     let progress = sh.minion.map_or(0, |m| m.mission_progress);
     (goal - progress).max(0)
 }
 
-/// 随机一个「额外关键词」（Bonus Keyword），优先还没拥有的。
+/// A random Bonus Keyword, one not had yet if possible.
 fn pick_bonus_kw(c: &mut Ctx, eid: EntityId) -> Option<Kw> {
     let have = c.find_any(eid).map(|m| m.kw).unwrap_or(Kw::NONE);
     let mut pool: Vec<Kw> = Kw::BONUS
@@ -31,7 +31,7 @@ fn pick_bonus_kw(c: &mut Ctx, eid: EntityId) -> Option<Kw> {
     c.g.rng.pick(&pool).copied()
 }
 
-/// 战队中不同「额外关键词」的数量（37.2 的 Bonus Keyword 集）。
+/// The number of different Bonus Keywords in the warband (37.2's set).
 fn distinct_bonus_kw(c: &Ctx, side: Side) -> i32 {
     Kw::BONUS
         .iter()
@@ -44,9 +44,9 @@ fn undead_atk(c: &mut Ctx, side: Side, n: i32) {
     c.bump_player_stat(side, |s| s.undead_atk = s.undead_atk.saturating_add(n));
 }
 
-/// 把酒馆中 `picks` 张随机卡/全部卡的购买价减少 `amount`（下限 0）。
+/// Lower the price of `picks` random cards, or all cards, in the Tavern by `amount` (not below 0).
 ///
-/// 用 `ShopSlot::price` 覆盖：`slot_price` 的随从与法术分支都读取该字段。
+/// Overrides `ShopSlot::price`, which both the minion and the spell branch of `slot_price` read.
 fn discount_tavern(c: &mut Ctx, side: Side, picks: usize, amount: i32) {
     if amount <= 0 {
         return;
@@ -60,7 +60,7 @@ fn discount_tavern(c: &mut Ctx, side: Side, picks: usize, amount: i32) {
     c.g.rng.shuffle(&mut idx);
     let mut changes: Vec<(usize, i32)> = Vec::new();
     for &i in idx.iter().take(picks.min(n)) {
-        // 用引擎当前价（已含 bg_cost / 饰品 / 已有覆盖）作为基数。
+        // Start from the engine's current price (bg_cost / trinkets / earlier overrides included).
         let cur = c.g.slot_price(p, i).map(|x| x.0).unwrap_or(0);
         changes.push((i, (cur - amount).max(0)));
     }
@@ -69,8 +69,8 @@ fn discount_tavern(c: &mut Ctx, side: Side, picks: usize, amount: i32) {
     }
 }
 
-/// 施放手牌中最左边的酒馆法术牌的一张复制（不消耗原牌）。
-/// 需要目标时尽量以 `me.eid` 为目标（"targets this if possible"），否则随机合法目标。
+/// Cast a copy of the left-most Tavern spell card in hand (the card is kept).
+/// A spell that needs a target takes `me.eid` if it can ("targets this if possible"), else a random legal one.
 fn cast_leftmost_tavern_spell(c: &mut Ctx, me: Me) {
     let Some((card, data)) = c.player_ref(me.side).and_then(|p| {
         p.hand.iter().find_map(|h| match &h.item {
@@ -98,7 +98,7 @@ fn cast_leftmost_tavern_spell(c: &mut Ctx, me: Me) {
     } else {
         0
     };
-    // "cast a copy"：由本随从施放（不算「you cast」）。
+    // "cast a copy": cast by this minion (not a "you cast").
     for _ in 0..me.g() {
         c.cast_spell(me.side, card, data, target, opt);
     }
@@ -107,9 +107,9 @@ fn cast_leftmost_tavern_spell(c: &mut Ctx, me: Me) {
 pub fn scripts() -> Vec<(&'static str, Script)> {
     vec![
         // ================================================================ PIRATE
-        // Cut-rate Crewman：纯数据（Taunt；数据 `bg_cost=2` 覆盖买价）。
-        // `E` 注册只为池覆盖守卫：`implemented()` 不把 "This costs (2)." 认作纯关键词文本，
-        // 而该费用语义已由数据 `bg_cost` 表达（无行为脚本）。见模块头注释。
+        // Cut-rate Crewman: data only (Taunt; `bg_cost=2` in the data overrides the price).
+        // It is registered as `E` only for the pool coverage guard: `implemented()` does not take "This costs (2)." for
+        // keyword-only text, though the data's `bg_cost` already expresses that cost (no behaviour script).
         ("BG37_238", E),
         // ---------------------------------------------------------------- BG37_031 Hostile Haggler
         // At the start of your turn, reduce the cost of two random cards in the Tavern by (1).
@@ -117,7 +117,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG37_031",
             Script {
                 start_of_turn: Some(|c, me| {
-                    // 普通 -1，金色 -2。
+                    // Normal -1, golden -2.
                     discount_tavern(c, me.side, 2, me.own(0));
                 }),
                 ..E
@@ -153,7 +153,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG37_231",
             Script {
                 activate: Some((TargetSpec::None, |c, me, _| {
-                    // 普通 -1，金色 -2。
+                    // Normal -1, golden -2.
                     discount_tavern(c, me.side, usize::MAX, me.own(1));
                 })),
                 ..E
@@ -161,7 +161,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- BG37_033 Freedom Fighter
         // Whenever you buy a card that costs (2) or less, give your Pirates +4/+4
-        // （金色触发两次）。
+        // (golden: triggers twice).
         (
             "BG37_033",
             Script {
@@ -183,11 +183,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // BG37_314 Ambitious Cannoneer（Mission）见下。
+        // BG37_314 Ambitious Cannoneer (Mission) is below.
         // ================================================================ MECHANICAL
         // ---------------------------------------------------------------- BG37_180 Bot Launcher
         // Divine Shield. Mission: Once 5 friendly minions lose Divine Shield, get two random
-        // Magnetic Mechs （金色四张）。
+        // Magnetic Mechs (golden: four).
         (
             "BG37_180",
             Script {
@@ -196,7 +196,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     if c.mission_advance(me.eid, 1) {
-                        // 普通 2 张，金色 4 张。
+                        // Normal 2, golden 4.
                         for _ in 0..2 * me.g() {
                             if let Some(card) = c
                                 .random_minion(|d| {
@@ -228,7 +228,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         cid(AUTOMATON)
                     };
                     let mut m = c.new_minion(me.side, card);
-                    // 复制本随从当前的「额外关键词」。
+                    // Copy this minion's current Bonus Keywords.
                     if let Some(src) = c.minion(me.eid) {
                         let mut bonus = Kw::NONE;
                         for k in Kw::BONUS {
@@ -276,7 +276,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- BG37_182 Defense Mechanism
         // Taunt. Whenever this is attacked, give a different friendly minion Divine Shield
-        // （金色两个不同的友方随从）。
+        // (golden: two different friendly minions).
         (
             "BG37_182",
             Script {
@@ -299,7 +299,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- BG37_178 Light Generator
         // After a friendly minion loses Divine Shield, your Tavern spells give an extra
-        // +1 Attack this game （金色 +2）。
+        // +1 Attack this game (golden +2).
         (
             "BG37_178",
             Script {
@@ -317,7 +317,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // ---------------------------------------------------------------- BG37_173 Surging Sanctifier
-        // After you cast a spell on this, cast Sanctify （金色两次）。
+        // After you cast a spell on this, cast Sanctify (golden: twice).
         (
             "BG37_173",
             Script {
@@ -335,7 +335,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ================================================================ MURLOC
         // ---------------------------------------------------------------- BG37_863 Greymist Infiltrator
-        // Mission: Once this deals 15 damage, get a Big Brann Play （金色两张）。
+        // Mission: Once this deals 15 damage, get a Big Brann Play (golden: two).
         (
             "BG37_863",
             Script {
@@ -360,27 +360,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- BG37_862 Squirky
         // Activate (0): Choose a Tavern spell in your hand that gives stats. It gives an extra
-        // +3/+3 （金色 +6/+6）。用 `Ctx::boost_hand_spell` 标记该手牌 id，下次施放时由
-        // `spell_buff` 读取（SYS-HANDSPELL）。目标筛选暂用 `TargetSpec::Hand` + 处理器校验
-        // （引擎如加 `HandStatSpell` spec 可改为直接限定合法目标，见汇报）。
+        // +3/+3 (golden +6/+6). `Ctx::boost_hand_spell` marks that hand card's id, and `spell_buff` reads the mark at
+        // its next cast (SYS-HANDSPELL).
         (
             "BG37_862",
             Script {
-                activate: Some((TargetSpec::Hand, |c, me, t| {
-                    let ok = c.player_ref(me.side).is_some_and(|p| {
-                        p.hand.iter().any(|h| {
-                            h.hid == t
-                                && matches!(
-                                    &h.item,
-                                    Item::Spell { card, data }
-                                        if is_tavern_spell_instance(*card, *data)
-                                            && crate::script::is_stat_spell(*card)
-                                )
-                        })
-                    });
-                    if !ok {
-                        return;
-                    }
+                activate: Some((TargetSpec::HandStatSpell, |c, me, t| {
                     let (a, h) = (me.own(1), me.own(2));
                     c.boost_hand_spell(me.side, t, a, h);
                 })),
@@ -417,7 +402,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- BG37_023 Bloodfin Scholar
         // At the end of your turn, cast a copy of the left-most Tavern spell in your hand
-        // (targets this if possible). 金色触发两次。
+        // (targets this if possible). Golden: twice.
         (
             "BG37_023",
             Script {
@@ -426,7 +411,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // ---------------------------------------------------------------- BG37_022 Gorloc Gardener
-        // After you play 3 minions, get a random Tier 3 Tavern spell （金色两张，可重复）。
+        // After you play 3 minions, get a random Tier 3 Tavern spell (golden: two; repeatable).
         (
             "BG37_022",
             Script {
@@ -465,8 +450,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ================================================================ QUILBOAR
         // ---------------------------------------------------------------- BG37_037 Tenacious Thorn-witch
-        // Mission: Once 8 spells are cast on this, your Blood Gems give an extra +2/+3 this game
-        // （金色 +4/+6）。
+        // Mission: Once 8 spells are cast on this, your Blood Gems give an extra +2/+3 this game (golden +4/+6).
         (
             "BG37_037",
             Script {
@@ -495,7 +479,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- BG37_038 Brutal Bristlethorn
         // After you spend 5 Gold, gain a random Bonus Keyword until next turn.
-        // （金色两个关键词；(5 left!)）
+        // (golden: two keywords; (5 left!))
         (
             "BG37_038",
             Script {
@@ -542,8 +526,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // ---------------------------------------------------------------- BG37_034 Voidtouched Geopriestess
-        // Whenever a friendly minion gains a Bonus Keyword, this plays 2 Blood Gems on all your
-        // minions （金色 4 张）。
+        // Whenever a friendly minion gains a Bonus Keyword, this plays 2 Blood Gems on all your minions (golden: 4).
         (
             "BG37_034",
             Script {
@@ -563,7 +546,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ================================================================ UNDEAD
         // ---------------------------------------------------------------- BG37_041 Patrolling Gargoyle
-        // Battlecry: Get an Unholy Ritual （金色两张）。
+        // Battlecry: Get an Unholy Ritual (golden: two).
         (
             "BG37_041",
             Script {
@@ -575,7 +558,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- BG37_042 Crypt Crawler
         // Mission: Once 18 friendly minions die, your Undead have +10 Attack this game,
-        // wherever they are. （金色 +20）
+        // wherever they are. (golden +20)
         (
             "BG37_042",
             Script {
@@ -602,7 +585,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // ---------------------------------------------------------------- BG37_870 Graveyard Skulker
-        // Activate (0): Destroy another friendly Undead to gain 2 Gold （金色 4）。
+        // Activate (0): Destroy another friendly Undead to gain 2 Gold (golden 4).
         (
             "BG37_870",
             Script {
@@ -625,7 +608,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- BG37_110 Ossifier
         // Whenever you cast a spell on this, summon a 1/1 Skeleton. (3 times per turn.)
-        // （金色两个骷髅）
+        // (golden: two Skeletons)
         (
             "BG37_110",
             Script {
@@ -652,7 +635,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- BG37_039 Saronite Colossus
         // Whenever you would summon an excess minion, give your highest-Health minion +10/+10
-        // （金色 +20/+20）。过量召唤由引擎发 `Event::SummonExcess`（SYS-EXCESS）。
+        // (golden +20/+20). The engine sends `Event::SummonExcess` for the excess summon (SYS-EXCESS).
         (
             "BG37_039",
             Script {
@@ -674,7 +657,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // ---------------------------------------------------------------- BG37_871 Scaretaker
-        // Activate (1): Cast Unholy Ritual on another Undead （金色两次）。
+        // Activate (1): Cast Unholy Ritual on another Undead (golden: twice).
         (
             "BG37_871",
             Script {
@@ -691,7 +674,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- BG37_876 Shackled Shade
         // Whenever a friendly Deathrattle minion dies, your Undead have +2 Attack this game
-        // (wherever they are). （金色 +4）
+        // (wherever they are). (golden +4)
         (
             "BG37_876",
             Script {
@@ -713,9 +696,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // ================================================================ 中立
+        // ================================================================ neutral
         // ---------------------------------------------------------------- BG37_400 Patron Gatherer
-        // Mission: Fill your warband to give your minions +2/+1 permanently. （金色 +4/+2）
+        // Mission: Fill your warband to give your minions +2/+1 permanently. (golden +4/+2)
         (
             "BG37_400",
             Script {
@@ -739,7 +722,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- BG37_001 Obsessive Artisan
         // Mission: Buy 5 cards to Discover a Tier 4 minion. (5 left!)
-        // （金色发现两次）
+        // (golden: Discover twice)
         (
             "BG37_001",
             Script {
@@ -764,7 +747,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- BG37_312 Temple Keeper
         // Activate (0): Give another minion 2 random Bonus Keywords until next turn.
-        // （金色 4 个）
+        // (golden: 4)
         (
             "BG37_312",
             Script {
@@ -782,7 +765,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- BG37_318 Eclectic Musician
         // At the end of your turn, give a friendly minion of each type +3/+3 and improve this.
-        // （金色 +6/+6）
+        // (golden +6/+6)
         (
             "BG37_318",
             Script {
@@ -807,7 +790,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- BG37_314 Ambitious Cannoneer
         // Mission: End your turn with this at 7 Attack or higher to increase your maximum Gold
-        // by 1. （金色 +2）
+        // by 1. (golden +2)
         (
             "BG37_314",
             Script {

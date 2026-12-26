@@ -1,1 +1,0 @@
-var e=`https://github.com/lihan3238/TavernCompass`,t=`${e}/releases/latest`,n=`${e}/blob/main/node/README.md`,r=`${e}/blob/main/docs/guide-format.md`,i=`${e}/blob/main/docs/comp-rating.md`,a=`${e}/blob/main/docs/protocol.md`,o=`https://bg.lihan3238.com`;export{a,n as i,o as n,t as o,r,e as s,i as t};

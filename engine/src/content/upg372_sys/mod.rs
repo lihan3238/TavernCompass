@@ -1,15 +1,15 @@
-//! 37.2.0 新系统自带的卡脚本/钩子（`upg372_sys`）。
+//! Card scripts and hooks that belong to the 37.2.0 systems (`upg372_sys`).
 //!
-//! 只放「系统级」内容：新 token（Growing Ooze、Echoing Roar 等）、只服务于新系统的
-//! 玩家级钩子；普通新卡脚本放 `upg372_new_*` 模块。由 engine-372 维护；
-//! 注册入口在 `content/mod.rs::all_scripts`。
+//! Only "system level" content: tokens (Growing Ooze, Echoing Roar and so on) and player-level hooks that serve those
+//! systems alone; ordinary card scripts go in the `upg372_new_*` modules.
+//! Registered through `content/mod.rs::all_scripts`.
 
 
 use super::*;
 
-// ── 跨局/隐藏信息类卡（37.2 design gap 的引擎实现） ─────────────────────────────
+// ── Cards with cross-game or hidden information ─────────────────────────────
 
-/// 从 `cards` 里无放回随机抽至多 `n` 个不同的卡（Discover 选项）。
+/// Draw up to `n` different cards from `cards` at random without replacement (Discover options).
 fn pick_distinct(c: &mut Ctx, cards: Vec<CardId>, n: usize) -> Vec<CardId> {
     let mut idx: Vec<usize> = (0..cards.len()).collect();
     for i in (1..idx.len()).rev() {
@@ -29,67 +29,46 @@ fn pick_distinct(c: &mut Ctx, cards: Vec<CardId>, n: usize) -> Vec<CardId> {
     out
 }
 
-/// Timewarped Thief / Master Thief: Discover a minion from your warband *last game*.
-/// 跨局快照由环境通过 `Game.set_last_warband` 注入；默认空（训练）时无目标、不发生任何事。
-/// `set_stats = Some((a,h))` 时把选项的属性改为固定值（Thief: 20/20），关键词仍保留。
+/// Timewarped Thief / Master Thief: Discover a minion from your warband last game. It keeps its keywords, and
+/// its stats unless the text sets them. The engine knows one game: the warband of now stands in for the last.
 fn timewarped_thief(c: &mut Ctx, me: Me, set_stats: Option<(i32, i32)>) {
-    let entries: Vec<crate::state::LastWarbandEntry> = c
-        .player_ref(me.side)
-        .map(|p| p.last_warband.clone())
-        .unwrap_or_default();
-    if entries.is_empty() {
-        return;
-    }
-    let cards: Vec<CardId> = entries.iter().map(|e| e.card).collect();
-    let chosen = pick_distinct(c, cards, 3);
-    let mut opts: Vec<Item> = Vec::new();
-    for card in chosen {
-        let Some(e) = entries.iter().find(|e| e.card == card).copied() else {
-            continue;
-        };
-        let mut m = c.new_minion(me.side, card);
-        let (a, h) = set_stats.unwrap_or((e.atk, e.hp));
-        m.set_stats(a, h);
-        m.kw = Kw(e.kw);
-        opts.push(Item::Minion(m));
-    }
-    c.offer_discover(me.side, me.card, opts);
-}
-
-/// Timewarped Holmes: Activate(0) — guess which minion is in your next opponent's warband.
-/// 选项 = 该对手**上一次可见**战队里的至多 3 张卡；玩家选中的那张若仍在该对手当前的
-/// 战队里，就获得一张复制（普通形态），否则猜测失败、什么都不拿。
-fn holmes_activate(c: &mut Ctx, me: Me, _target: EntityId) {
-    let Some(p) = c.player_ref(me.side) else {
-        return;
-    };
-    let (Some(opp), false) = (p.next_opponent, p.next_is_ghost) else {
-        return;
-    };
-    let cards: Vec<CardId> = c.g.players[opp].last_board.iter().map(|m| m.card).collect();
-    let chosen = pick_distinct(c, cards, 3);
-    if chosen.is_empty() {
-        return;
-    }
-    let opts: Vec<Item> = chosen
+    let warband = c.boards[me.side].clone();
+    let picks = pick_distinct(c, warband.iter().map(|m| m.card).collect(), 3);
+    let options = picks
         .into_iter()
-        .map(|card| Item::Minion(c.new_minion(me.side, card)))
-        .collect();
-    c.offer_discover(me.side, me.card, opts);
+        .filter_map(|card| warband.iter().find(|m| m.card == card))
+        .map(|like| {
+            let mut m = c.new_minion(me.side, like.card);
+            let (atk, hp) = set_stats.unwrap_or((like.atk, like.hp));
+            m.set_stats(atk, hp);
+            m.kw = like.kw;
+            Item::Minion(m)
+        })
+        .collect::<Vec<_>>();
+    if !options.is_empty() {
+        c.offer_discover(me.side, me.card, options);
+    }
 }
 
-/// Holmes 的猜测结算：选中且对手当前战队里确实有这张卡 → 保留复制；否则消耗掉。
+/// Timewarped Holmes, Activate (0): "Guess which minion is in your next opponent's warband to get a copy of
+/// it": two minions, as the Hero Power shows them (7 of 7 logged guesses).
+fn holmes_activate(c: &mut Ctx, me: Me, _target: EntityId) {
+    super::heroes_gen::offer_guess(c, me);
+}
+
+/// The pick, if that warband had it; the golden one gives another.
 fn holmes_pick(c: &mut Ctx, side: Side, source: CardId, item: Item) -> Option<Item> {
     if db().normal_of(source) != cid("BG37_Giant_910") {
         return Some(item);
     }
-    let opp = c.player_ref(side).and_then(|p| p.next_opponent)?;
-    let card = item.card();
-    if c.g.players[opp].board.iter().any(|m| m.card == card) {
-        Some(item)
-    } else {
-        None
+    let theirs = c.g.fought_board(c.g.next_met(c.owner[side]?)?);
+    if !theirs.iter().any(|m| db().normal_of(m.card) == db().normal_of(item.card())) {
+        return None;
     }
+    if db().get(source).normal.is_some() {
+        c.give_card(side, item.card());
+    }
+    Some(item)
 }
 
 pub fn scripts() -> Vec<(&'static str, Script)> {

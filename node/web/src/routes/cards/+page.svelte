@@ -1,5 +1,7 @@
 <script lang="ts">
-	import { count, pct, place, THIN } from '#lib/format.ts';
+	import { page } from '$app/state';
+	import { MediaQuery } from 'svelte/reactivity';
+	import { count, PAGE, pct, PHONE, place, THIN } from '#lib/format.ts';
 	import Empty from '#lib/components/Empty.svelte';
 	import PlaceBars from '#lib/components/PlaceBars.svelte';
 	import RangeDot from '#lib/components/RangeDot.svelte';
@@ -8,6 +10,7 @@
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
+	const phone = new MediaQuery(PHONE); // without the charts
 
 	type Key = 'boards' | 'avg_place' | 'top4';
 	const COLS: [Key, string][] = [
@@ -18,12 +21,12 @@
 	let key = $state<Key>('boards');
 	let asc = $state(false);
 	let q = $state('');
+	const tier = $derived(Number(page.url.searchParams.get('tier')) || 0);
 	const all = $derived(
 		data.list.cards
-			.filter((c) => !q.trim() || c.name.includes(q.trim()))
+			.filter((c) => (!tier || c.tier === tier) && (!q.trim() || c.name.includes(q.trim())))
 			.sort((a: CardRow, b: CardRow) => (asc ? 1 : -1) * (a[key] - b[key]) || b.boards - a.boards)
 	);
-	const PAGE = 60;
 	let more = $state(false);
 	const rows = $derived(more || q.trim() ? all : all.slice(0, PAGE));
 	function sortBy(k: Key) {
@@ -50,19 +53,14 @@
 <div class="controls">
 	<input class="field search" type="search" placeholder="搜卡名" aria-label="搜卡名" bind:value={q} />
 	<div class="seg" role="group" aria-label="酒馆等级">
-		<a
-			class="chip"
-			href="/cards"
-			aria-current={data.tier === 0 ? 'true' : undefined}
-			data-sveltekit-replacestate
-		>
+		<a class="chip" href="/cards" aria-current={tier === 0 ? 'true' : undefined} data-sveltekit-replacestate>
 			全部
 		</a>
 		{#each [1, 2, 3, 4, 5, 6, 7] as t (t)}
 			<a
 				class="chip"
 				href="/cards?tier={t}"
-				aria-current={data.tier === t ? 'true' : undefined}
+				aria-current={tier === t ? 'true' : undefined}
 				data-sveltekit-replacestate
 			>
 				{t} 本
@@ -109,9 +107,13 @@
 						</td>
 						<td class="n"><b>{c.boards}</b> <span class="faint">{pct(c.share)}</span></td>
 						<td class="n strong">{place(c.avg_place)}</td>
-						<td class="plot"><RangeDot mean={c.avg_place} interval={c.interval} n={c.boards} /></td>
+						{#if !phone.current}<td class="plot">
+								<RangeDot mean={c.avg_place} interval={c.interval} n={c.boards} />
+							</td>{/if}
 						<td class="n">{pct(c.top4)}</td>
-						<td class="dist"><PlaceBars places={c.places} mini label="{c.name}所在阵容的名次" /></td>
+						{#if !phone.current}<td class="dist">
+								<PlaceBars places={c.places} mini label="{c.name}所在阵容的名次" />
+							</td>{/if}
 					</tr>
 				{:else}
 					<tr><td colspan="6" class="none">没有符合的卡</td></tr>

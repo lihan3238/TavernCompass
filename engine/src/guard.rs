@@ -214,28 +214,12 @@ impl Ctx<'_> {
         );
     }
 
-    /// The game, the context's boards and the trail as JSON; the file name, or why not.
+    /// The game, the context's boards and the trail as text; the file name, or why not.
     fn guard_dump(&self, steps: &[String]) -> String {
-        fn json<T: serde::Serialize + ?Sized>(x: &T) -> String {
-            serde_json::to_string(x).unwrap_or_else(|e| format!("{:?}", e.to_string()))
-        }
         let dir = std::env::var_os("HSBG_ENGINE_GUARD_DIR").unwrap_or_else(|| ".".into());
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let path = std::path::Path::new(&dir).join(format!(
-            "hsbg-engine-guard-{}-{nanos}.json",
-            std::process::id()
-        ));
-        let body = format!(
-            "{{\"combat\":{},\"turn\":{},\"owner\":{},\"trail\":{},\"boards\":{},\"game\":{}}}",
-            self.combat,
-            self.g.turn,
-            json(&self.owner),
-            json(steps),
-            json(&self.boards),
-            json(&*self.g),
-        );
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let path = std::path::Path::new(&dir).join(format!("hsbg-engine-guard-{}-{nanos}.txt", std::process::id()));
+        let body = format!("combat {}, owner {:?}\n{}\n{:#?}\n{:#?}", self.combat, self.owner, steps.join(" > "), self.boards, self.g);
         match std::fs::write(&path, body) {
             Ok(()) => path.display().to_string(),
             Err(e) => format!("nothing ({}: {e})", path.display()),

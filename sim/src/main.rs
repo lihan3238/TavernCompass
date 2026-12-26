@@ -1,14 +1,15 @@
 //! bgsim: combat odds for the overlay.
 //!
 //! Reads one JSON request per line on stdin, writes one JSON answer per line on stdout:
-//!   {"n": 10000, "seed": 7, "turn": 7, "a": SIDE, "b": SIDE, "ghost": false}
+//!   {"n": 10000, "seed": 7, "turn": 7, "a": SIDE, "b": SIDE, "ghost": false, "tribes": ["BEAST", ...]}
 //!   SIDE = {"hero": "BG21_HERO_020", "powers": ["BG21_HERO_020p"], "tier": 6, "health": 30, "armor": 0,
 //!           "minions": [{"card": "BG37_180_G", "atk": 11, "hp": 7, "max_hp": 7, "golden": true,
 //!                        "kw": {"DIVINE_SHIELD": 1}, "data": [5, 5, 0, 0], "ench": ["BG32_172e"], "tier": 4}],
 //!           "player": {"BACON_BLOODGEMBUFFATKVALUE": 1}, "deity": ["BGFYM_009", 13, 10],
 //!           "power_data": {"BG22_HERO_305p": [9, 0, 8, 0]}, "extra_data": {"BG30_MagicItem_434": [2, 0, 0]},
 //!           "secrets": ["TB_Bacon_Secrets_15"]}
-//! `turn` is the game turn of the combat (hero powers that unlock on a turn check it). `deity` is
+//! `tribes` are the lobby's types: what a fight summons at random is of them. `turn` is the game turn of
+//! the combat (hero powers that unlock on a turn check it). `deity` is
 //! the side's Deity and its stats as the combat starts: it joins the fight when it awakens.
 //! `data` is the minion's TAG_SCRIPT_DATA_NUM_1..4: the numbers its text shows now. A card that
 //! improves keeps its state in the engine's `counter`; it is found by searching for the counter
@@ -40,6 +41,7 @@ use serde_json::{Value, json};
 mod advise;
 mod comp;
 mod grown;
+mod kernel;
 mod net;
 mod plan;
 mod recruit;
@@ -61,6 +63,8 @@ struct Request {
     ghost: bool,
     #[serde(default)]
     turn: u32,
+    #[serde(default)]
+    tribes: Vec<String>,
 }
 
 fn default_n() -> u32 {
@@ -125,16 +129,15 @@ fn run_range(g: &Game, seed: u64, ghost: bool, range: std::ops::Range<u32>) -> T
 
 fn answer(req: Request) -> Value {
     let (mut unknown, mut unmatched) = (vec![], vec![]);
-    let mut g = blank_game(req.seed);
+    let mut g = blank_game(&req.tribes, req.seed);
     if req.turn > 0 {
         g.turn = req.turn;
     }
     set_side(&mut g, 0, &req.a, &mut unknown, &mut unmatched);
     set_side(&mut g, 1, &req.b, &mut unknown, &mut unmatched);
     let n = req.n.clamp(1, 20000);
-    // The runs are split between threads (half the cores, at most 4: the game needs the rest);
-    // each run's seed depends only on its index, so the answer is the same however many.
-    let threads = std::thread::available_parallelism().map_or(1, |c| (c.get() / 2).clamp(1, 4)).min(n as usize);
+    // Each run's seed depends only on its index, so the answer is the same however many threads there are.
+    let threads = net::threads().min(n as usize);
     let (g, ghost) = (&g, req.ghost);
     let seed = req.seed;
     let parts: Vec<Tally> = std::thread::scope(|sc| {
@@ -242,8 +245,7 @@ fn comp_of(v: &Value) -> (Option<comp::Comp>, Vec<String>) {
 }
 
 /// `{"advise": SNAPSHOT, "net": PATH, "ms": 150, "seed": 1, "comp": COMP}`: the advisor's answer
-/// (advise.rs), following the comp when there is one (`"tactics": {"gold": 0, ...}` to measure with
-/// other weights than tactics.rs LIVE); with `"dump": true` instead the engine state
+/// (advise.rs), following the comp when there is one; with `"dump": true` instead the engine state
 /// the snapshot became.
 fn advise(nets: &mut Nets, v: &Value) -> Result<Value, String> {
     let snap: recruit::Snapshot = serde_json::from_value(v["advise"].clone()).map_err(|e| format!("bad snapshot: {e}"))?;
@@ -254,8 +256,7 @@ fn advise(nets: &mut Nets, v: &Value) -> Result<Value, String> {
     }
     let net = nets.get(v["net"].as_str().ok_or("no net")?)?;
     let (comp, comp_unknown) = comp_of(v);
-    let tactics = tactics::Tactics::from_json(&v["tactics"]);
-    let budget = advise::Budget { ms: v["ms"].as_u64().unwrap_or(150), seed, tactics, width: 16, fights: 16, comp };
+    let budget = advise::Budget { ms: v["ms"].as_u64().unwrap_or(150), seed, tactics: tactics::Tactics::LIVE, width: 16, fights: 16, comp };
     let mut out = advise::advise(net, &built, &budget);
     if !comp_unknown.is_empty() {
         out["comp_unknown"] = json!(comp_unknown);

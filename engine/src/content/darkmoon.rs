@@ -20,11 +20,7 @@ pub fn discover_prize(c: &mut Ctx, side: Side, source: CardId, tier: u8) {
         .into_iter()
         .map(|i| {
             let x = cands[i];
-            if db().get(x).is_minion() {
-                Item::Minion(c.new_minion(side, x))
-            } else {
-                Item::spell(x)
-            }
+            c.new_item(side, x)
         })
         .collect();
     c.offer_discover(side, source, options);

@@ -24,6 +24,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::side::{FLIGHT, MinionIn, SideIn, build_minion, find_whole, recheck, set_side, shows_uses};
+use crate::tactics::guess;
 
 #[derive(Deserialize)]
 pub struct OppIn {
@@ -217,11 +218,9 @@ fn power_slot(powers: &[String], source: &str) -> u8 {
     if second { 1 } else { at.unwrap_or(0) as u8 }
 }
 const GENN: &str = "BG35_HERO_001p";
-/// "Guess which one your next opponent had last combat for a Tavern Coin."
-const DETECTIVE: &str = "BG23_HERO_303p2";
 
 fn hand_card(hid: u32, item: Item) -> HandCard {
-    HandCard { hid, item, locked: 0, link: 0, group: 0, group_left: 0, temporary: false, src: 0, combined: false, held: false, held_gold: 0 }
+    HandCard { hid, item, locked: 0, link: 0, group: 0, group_left: 0, temporary: false, src: 0, combined: false, held: false, held_gold: 0, evolves: false }
 }
 
 /// The minions we can see hold their pool copy.
@@ -230,13 +229,14 @@ fn take_copies(g: &mut Game, ms: &mut [Minion]) {
 }
 
 /// Powers that work on what the log does not tell: the next opponent's warband when we have not met it
-/// (I Spy, Detective for Hire), who else fights whom (Friendly Wager), what died in our last combat
+/// (I Spy, Detective for Hire, Timewarped Holmes), who else fights whom (Friendly Wager), what died in our last combat
 /// (Reclaimed Souls). Without it the engine takes the power for unusable and no advice names it (33 uses
 /// in 76 real games): give it a likely one. What it then offers is read from the game.
 fn stand_ins(g: &mut Game, seed: u64) {
     let has = |g: &Game, id: &str| g.players[0].powers.iter().any(|h| db().get(h.card).id == id);
     let mut rng = Rng::new(seed);
-    if g.turn > 1 && (has(g, "BG21_HERO_010p") || has(g, "BG23_HERO_303p2")) {
+    let holmes = g.players[0].board.iter().any(|m| db().get(db().normal_of(m.card)).id == "BG37_Giant_910");
+    if g.turn > 1 && (holmes || has(g, "BG21_HERO_010p") || has(g, "BG23_HERO_303p2")) {
         if let Some(k) = g.players[0].next_opponent.filter(|&k| g.players[k].seen_board.is_empty()) {
             let (tier, n) = (g.players[k].tier, g.turn.min(7));
             let board: Vec<Minion> = g.with_recruit(0, |c| {
@@ -503,16 +503,25 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
         let source = if let Pending::Discover { source, .. } = &pending { Some(*source) } else { db().find(&c.source) };
         if let Some(source) = source.filter(|_| !matches!(pending, Pending::Timewarp { .. })) {
             let tier = items_tier(&pending);
-            if c.source == DETECTIVE {
-                // The one that fought us is right; when we saw neither, or both, the engine draws.
-                let theirs = g.players[0].next_opponent.map_or(vec![], |o| g.fought_board(o).iter().map(|m| m.card).collect());
-                let seen: Vec<CardId> = match &pending {
-                    Pending::Discover { options, .. } => options.iter().map(|x| x.card()).filter(|x| theirs.contains(x)).collect(),
-                    _ => vec![],
-                };
-                let right = if seen.len() == 1 { seen } else { vec![] };
+            if db().get(source).id == "TB_BaconShop_HP_081" {
+                // A combat to bet on, against the ghost when only one of the two is a player.
+                let theirs = |q: &usize| matches!(&pending, Pending::Discover { options, .. } if options.iter().any(|x| g.players[*q].hero == Some(x.card())));
+                let fights = (0..g.players.len()).find(theirs).map(|q| q as i32);
+                if let Some(h) = g.players[0].power_of_mut(source) {
+                    h.values = fights.into_iter().collect();
+                }
+            }
+            if let (Some(seen), Pending::Discover { options, .. }) = (guess(&g, 0, &pending), &pending) {
+                // The one that fought us is right. When we saw neither, or both, neither is better than the other:
+                // the engine draws for the Hero Power, and the minion's are both taken for right.
+                let one = seen.iter().filter(|x| **x).count() == 1;
+                let right = options.iter().zip(&seen).filter(|x| one && *x.1).map(|x| x.0.card()).collect();
+                let both: Vec<Minion> = options.iter().filter_map(|x| x.as_minion().cloned()).collect();
                 if let Some(h) = g.players[0].power_of_mut(source) {
                     h.memory = right;
+                } else if let Some(o) = g.next_met(0).filter(|_| !one) {
+                    g.players[o].seen_board.extend(both.iter().cloned());
+                    g.players[o].last_board.extend(both);
                 }
             }
             let (rest, casts) = later(&g, source, c.by.as_ref(), c.nth, tier);

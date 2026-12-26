@@ -144,7 +144,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 hero_power: Some(|c, me, t| {
                     let Some((side, i)) = c.locate(t) else { return };
-                    // 只处理本方战团；索引越界放弃（见 Ctx::sell_minion 防御说明）。
+                    // Only this side's warband; give up on an index out of range (see the guard in Ctx::sell_minion).
                     if side != me.side || i >= c.boards[side].len() {
                         return;
                     }

@@ -120,7 +120,7 @@ fn play(d: &CardDef, seed: u64) -> u64 {
         if g.apply_index(0, a).is_err() {
             break;
         }
-        h.write(&serde_json::to_vec(&g.players[0]).unwrap());
+        h.write(format!("{:?}", g.players[0]).as_bytes());
     }
     h.finish()
 }

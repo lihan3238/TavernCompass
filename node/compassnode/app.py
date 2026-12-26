@@ -16,7 +16,9 @@ that depends on the visitor or changes anything, nor the release manifest (reque
 """
 from __future__ import annotations
 
+import gzip
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -27,12 +29,12 @@ import time
 import zlib
 from datetime import date
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
-from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES
 
@@ -59,8 +61,8 @@ PER_ADDRESS_DAY = {"push": 5000, "guide": 10, "like": 300, "announce": 20}  # pe
 # (in memory only); "announce" counts the new addresses checked, not the announcements
 COOKIE = "tckey"
 MAX_IDS = 500  # items asked for, and items pushed, at a time
-MAX_BODY = 128 << 20  # bytes of a request body, compressed or not (a push of traces of up to 1 MB each)
-ANNOUNCE_BODY = 64 << 10  # bytes of an announcement: ANNOUNCE_PEERS addresses of up to 200 characters fit
+MAX_PUSH = 64 << 20  # bytes of pushed items (sync.PUSH_PER_CALL traces of up to 1 MB each)
+MAX_JSON = 64 << 10  # bytes of any other request body, compressed or not (sync.ANNOUNCE_PEERS addresses fit)
 STATIC = Path(__file__).parent / "static"  # the built web app (node/web)
 SHORT = f"public, max-age={FRESH}"
 FOREVER = "public, max-age=31536000, immutable"
@@ -136,11 +138,21 @@ if UPSTREAM and not os.environ.get("COMPASSNODE_NO_PULL"):
     threading.Thread(target=mirror.loop, daemon=True, name="compassnode-release").start()
 
 
+def _sender(request: Request) -> str:
+    """The address a request came from. Behind a proxy (it reaches this node from its own machine or
+    network) that is the one the proxy names; what a sender on the internet says of itself counts nothing."""
+    host = request.client.host if request.client else ""
+    try:
+        if ipaddress.ip_address(host).is_global:
+            return host
+    except ValueError:
+        pass
+    return request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for", "").rpartition(",")[2].strip() or host
+
+
 def _client_key(request: Request) -> str:
-    """A per-day key for the sender's address, never stored: behind Cloudflare the address is in
-    CF-Connecting-IP."""
-    ip = request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "")
-    return hashlib.sha256(f"{date.today()}:{ip}".encode()).hexdigest()[:16]
+    """A per-day key for the sender's address, never stored."""
+    return hashlib.sha256(f"{date.today()}:{_sender(request)}".encode()).hexdigest()[:16]
 
 
 def _take(client: str, what: str, n: int = 1) -> bool:
@@ -173,9 +185,9 @@ def _with_cookie(resp, ident: it.Identity, new: bool):
     return resp
 
 
-async def _raw(request: Request, limit: int = MAX_BODY) -> bytes:
-    """What an overlay or a node posted, plain or gzip-compressed (Content-Encoding), of at most
-    `limit` bytes either way (reading stops there)."""
+async def _raw(request: Request, limit: int) -> bytes:
+    """What was posted, plain or gzip-compressed (Content-Encoding), of at most `limit` bytes either way
+    (reading stops there)."""
     chunks, n = [], 0
     async for chunk in request.stream():
         n += len(chunk)
@@ -197,15 +209,49 @@ async def _raw(request: Request, limit: int = MAX_BODY) -> bytes:
     return raw
 
 
-async def _body(request: Request, limit: int = MAX_BODY) -> dict:
-    """The same, a JSON object."""
+async def _packed(request: Request) -> list[bytes]:
+    """Posted items, packed."""
     try:
-        body = json.loads(await _raw(request, limit))
+        return it.split(await _raw(request, MAX_PUSH))
     except ValueError:
+        raise HTTPException(422, "body: packed items, each after its length") from None
+
+
+async def _json(request: Request) -> dict:
+    """A posted JSON object."""
+    try:
+        body = json.loads(await _raw(request, MAX_JSON))
+    except (ValueError, RecursionError):
         raise HTTPException(422, "body: not JSON") from None
     if not isinstance(body, dict):
         raise HTTPException(422, "body: a JSON object")
     return body
+
+
+async def _form(request: Request) -> dict:
+    """A visitor's post. Only JSON is taken, so another site's plain form cannot post for a visitor (a
+    cross-site JSON post needs a CORS preflight this node never grants)."""
+    if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
+        raise HTTPException(415, "请求格式不对：要用 JSON")
+    return await _json(request)
+
+
+# What an endpoint takes. The bodies are read here; the endpoints are plain functions, which FastAPI runs
+# in its threads, so checking signatures or making a rating keeps no other request waiting.
+Items = Annotated[list, Depends(_packed)]
+Json = Annotated[dict, Depends(_json)]
+Form = Annotated[dict, Depends(_form)]
+
+
+def _page(request: Request, name: str, make, kinds=it.KINDS) -> Response:
+    """What every visitor of a page gets alike, encoded and compressed once per change of the data."""
+    zipped, tag = db.page(name, make, kinds)
+    headers = {"ETag": tag, "Cache-Control": SHORT, "Vary": "Accept-Encoding"}
+    if request.headers.get("if-none-match", "").removeprefix("W/") == tag:
+        return Response(status_code=304, headers=headers)
+    if "gzip" not in request.headers.get("accept-encoding", ""):
+        return Response(gzip.decompress(zipped), media_type="application/json", headers=headers)
+    return Response(zipped, media_type="application/json", headers={**headers, "Content-Encoding": "gzip"})
 
 
 @app.get("/healthz")
@@ -227,16 +273,15 @@ def api_node(response: Response, probe: str = ""):
 
 
 @app.post("/api/v3/announce")
-async def api_announce(request: Request):
+def api_announce(request: Request, body: Json):
     """A node or an overlay tells of the nodes it knows (`peers`), a node also of its own public
     address (`url`, COMPASSNODE_URL). Each is checked before it is followed and listed."""
-    body = await _body(request, ANNOUNCE_BODY)
     url, listed = body.get("url"), body.get("peers", [])
     if (url is not None and not isinstance(url, str) or not isinstance(listed, list)
             or len(listed) > sync.ANNOUNCE_PEERS or url is None and not listed):
         raise HTTPException(422, f"url: the sender's https address; peers: at most {sync.ANNOUNCE_PEERS} node addresses")
     client = _client_key(request)
-    return await run_in_threadpool(finder.announced, url, listed, lambda: _take(client, "announce"))
+    return finder.announced(url, listed, lambda: _take(client, "announce"))
 
 
 @app.get("/api/v2/release/{name}")
@@ -263,34 +308,30 @@ def api_buckets(since: str = ""):
     buckets = db.buckets()
     if since:
         buckets = {k: v for k, v in buckets.items() if k.split("/")[1] >= since}
-    return {"buckets": buckets}
+    return JSONResponse({"buckets": buckets})
 
 
 @app.post("/api/v3/ids")
-async def api_ids(request: Request):
+def api_ids(body: Json):
     """The ids in each bucket asked for, joined, that came after the cursor given with it ("": all of them)."""
-    keys = (await _body(request)).get("buckets")
+    keys = body.get("buckets")
     if not isinstance(keys, dict) or len(keys) > 100 or not all(isinstance(c, str) for c in keys.values()):
         raise HTTPException(422, "buckets: at most 100 keys, each with a cursor or an empty string")
     cursor = db.cursor()  # before the ids: what comes meanwhile is listed again
-    return {"cursor": cursor, "buckets": {k: "".join(db.bucket_ids(k, after)) for k, after in keys.items()}}
+    return JSONResponse({"cursor": cursor, "buckets": {k: "".join(db.bucket_ids(k, after)) for k, after in keys.items()}})
 
 
 @app.post("/api/v3/items/get")
-async def api_get(request: Request):
-    ids = (await _body(request)).get("ids")
+def api_get(body: Json):
+    ids = body.get("ids")
     if not isinstance(ids, str) or len(ids) > MAX_IDS * it.SHORT:
         raise HTTPException(422, f"ids: at most {MAX_IDS} of {it.SHORT} digits, joined")
     return Response(it.joined(db.get(ids[i:i + it.SHORT] for i in range(0, len(ids), it.SHORT))), media_type=sync.PACKED)
 
 
 @app.post("/api/v3/items")
-async def api_push(request: Request):
+def api_push(request: Request, batch: Items):
     """Signed items from anyone, packed: each is checked like a copied one."""
-    try:
-        batch = it.split(await _raw(request))
-    except ValueError:
-        raise HTTPException(422, "body: packed items, each after its length") from None
     if len(batch) > MAX_IDS:
         raise HTTPException(422, f"at most {MAX_IDS} items")
     _spend(request, "push", len(batch))
@@ -305,41 +346,7 @@ async def api_push(request: Request):
     return JSONResponse(out, status_code=201 if out["new"] else 200)
 
 
-@app.get("/api/v3/stats/heroes")
-def api_hero_stats():
-    return db.stats_file()
-
-
-@app.get("/api/v3/guides")
-def api_guides(limit: int = 50):
-    """The guides not retired, best first, with their text (for light clients)."""
-    out = [{**{k: v for k, v in g.items() if k not in ("turns", "places", "final_places")},
-            "text": db.guide_text(g["id"])} for g in db.active_guides()]
-    return {"guides": out[:max(1, min(limit, 200))]}
-
-
-@app.post("/api/v3/check")
-async def api_check(request: Request):
-    """The publish form's live check: what the text parses to, what is wrong, how complete it is."""
-    body = await request.json()
-    return views.check(str(body.get("text", "")), str(body.get("author", "")), str(body.get("license", "")))
-
-
 # --- API: this node's web pages (docs/protocol.md, 网页) --------------------------------------------
-async def _json_body(request: Request) -> dict:
-    """The body of a web post. Only JSON is taken, so another site's plain form cannot post for a
-    visitor (a cross-site JSON post needs a CORS preflight this node never grants)."""
-    if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
-        raise HTTPException(415, "请求格式不对：要用 JSON")
-    try:
-        body = await request.json()
-    except ValueError:
-        body = None
-    if not isinstance(body, dict):
-        raise HTTPException(422, "请求格式不对：要一个 JSON 对象")
-    return body
-
-
 def _guide(gid: str) -> dict:
     g = views.find(db, gid)
     if g is None:
@@ -353,13 +360,13 @@ def web_site():
 
 
 @app.get("/api/v3/web/heroes")
-def web_heroes():
-    return views.heroes(db)
+def web_heroes(request: Request):
+    return _page(request, "heroes", lambda: views.heroes(db), ("game",))
 
 
 @app.get("/api/v3/web/guides")
-def web_guides(tribe: str = "", sort: str = "rank", q: str = "", all: int = 0):
-    return views.guides(db, tribe, sort if sort in views.SORTS else "rank", q[:40], bool(all))
+def web_guides(request: Request):
+    return _page(request, "guides", lambda: views.guides(db), ("game", "guide", "like"))
 
 
 @app.get("/api/v3/web/guides/{gid}")
@@ -375,10 +382,15 @@ def web_draft(gid: str):
     return {"text": views.draft(db, _guide(gid))}
 
 
+@app.post("/api/v3/web/check")
+def web_check(body: Json):
+    """The publish form's live check: what the text parses to, what is wrong, how complete it is."""
+    return views.check(*(str(body.get(k) or "") for k in ("text", "author", "license")))
+
+
 @app.post("/api/v3/web/guides")
-async def web_publish(request: Request):
+def web_publish(request: Request, body: Form):
     """Publish a guide signed with the visitor's key (from their cookie, made on first use)."""
-    body = await _json_body(request)
     author, text, license = (str(body.get(k) or "") for k in ("author", "text", "license"))
     ident, new = _visitor(request)
     try:
@@ -395,8 +407,7 @@ async def web_publish(request: Request):
 
 
 @app.post("/api/v3/web/guides/{gid}/like")
-async def web_like(request: Request, gid: str):
-    await _json_body(request)
+def web_like(request: Request, gid: str, _body: Form):
     _guide(gid)
     ident, new = _visitor(request)
     _spend(request, "like")
@@ -405,8 +416,8 @@ async def web_like(request: Request, gid: str):
 
 
 @app.get("/api/v3/web/cards")
-def web_cards(tier: int = 0):
-    return views.card_list(db, tier)
+def web_cards(request: Request):
+    return _page(request, "cards", lambda: views.card_list(db), ("game",))
 
 
 @app.get("/api/v3/web/cards/{name}")
@@ -417,15 +428,13 @@ def web_card(name: str):
 
 
 @app.get("/api/v3/web/pool")
-def web_pool():
-    return views.pool()
+def web_pool(request: Request):
+    return _page(request, "pool", views.pool, ())
 
 
 @app.get("/api/v3/web/nodes")
 def web_nodes():
-    """The peers at public addresses (an owner's own peers inside a private network stay off the page)."""
-    return {"totals": db.totals(), "peers": [{k: p[k] for k in ("url", "checked", "error")} for p in db.peers()
-                                             if sync.public_url(p["url"]) == p["url"]]}
+    return {"totals": views.totals(db), "peers": views.peers(db)}
 
 
 # --- pages: every path the app routes serves its shell ---------------------------------------------
@@ -435,7 +444,7 @@ class _Assets(StaticFiles):
     async def get_response(self, path, scope):
         resp = await super().get_response(path, scope)
         if path.startswith("immutable/") and resp.status_code == 200:
-            resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            resp.headers["Cache-Control"] = FOREVER
         return resp
 
 
@@ -443,11 +452,14 @@ if (STATIC / "_app").is_dir():
     app.mount("/_app", _Assets(directory=STATIC / "_app"), name="assets")
 
 
-def _shell(status: int = 200):
-    """The app's page; it reads the path and asks /api/v3/web/ for the data."""
+def _shell(status: int = 200, *data: str):
+    """The app's page; it reads the path and asks /api/v3/web/ for the data. `data`: what the page at this
+    path asks for, so that the browser fetches it along with the app's script instead of after it."""
     if not (STATIC / "index.html").is_file():
         return PlainTextResponse("网页还没有构建：在 node/web 里运行 pnpm build", status_code=503)
-    return FileResponse(STATIC / "index.html", status_code=status)
+    wanted = ["/api/v3/web/site", "/api/v2/release/latest.json", *(f"/api/v3/web/{d}" for d in data)]
+    return FileResponse(STATIC / "index.html", status_code=status, headers={
+        "Link": ", ".join(f"<{url}>; rel=preload; as=fetch; crossorigin=anonymous" for url in wanted)})
 
 
 @app.get("/favicon.svg", include_in_schema=False)
@@ -456,12 +468,20 @@ def favicon():
 
 
 @app.get("/")
+def home():
+    return _shell(200, "heroes", "guides")
+
+
 @app.get("/guides")
-@app.get("/guides/new")
 @app.get("/cards")
 @app.get("/nodes")
-def page():
-    return _shell()
+def page(request: Request):
+    return _shell(200, request.url.path[1:])
+
+
+@app.get("/guides/new")
+def write_page():
+    return _shell(200, "pool")
 
 
 @app.get("/guides/{gid}.txt", response_class=PlainTextResponse)
@@ -473,9 +493,16 @@ def guide_text(gid: str):
 
 @app.get("/guides/{gid}")
 def guide_page(gid: str):
-    return _shell(200 if views.find(db, gid) else 404)
+    return _shell(200, f"guides/{gid}") if views.find(db, gid) else _shell(404)
 
 
 @app.get("/cards/{name}")
 def card_page(name: str):
     return _shell(200 if name in cards.tier_by_name() else 404)
+
+
+@app.get("/{path:path}", include_in_schema=False)
+def nowhere(path: str):
+    if path.startswith("api/"):
+        raise HTTPException(404)
+    return _shell(404)

@@ -2,9 +2,10 @@
 
 use super::*;
 
-// ── 卡 id ────────────────────────────────────────────────────────────
+// ── card ids ─────────────────────────────────────────────────────────
 const CHEFS_CHOICE: &str = "BG28_518";
-/// Rimescale Priestess 的 Spellcraft 法术（普通/金色是独立卡 id，见数据 spellcraft 字段）。
+/// Rimescale Priestess's Spellcraft spell (normal and golden are separate card ids, see the spellcraft field in the
+/// data).
 const RIME_OR_REASON: &str = "BG33_319t";
 const RIME_OR_REASON_G: &str = "BG33_319_Gt";
 
@@ -12,8 +13,7 @@ fn is_naga(c: &Ctx, eid: EntityId) -> bool {
     eid != 0 && c.find_any(eid).is_some_and(|m| m.is(Races::NAGA))
 }
 
-/// Get `n` random Tavern spells that give stats (Tier <= your Tavern Tier; the same tier
-/// filter as hsrl2 Lantern Tender / Stash of the Scribe).
+/// Get `n` random Tavern spells that give stats (Tier <= your Tavern Tier).
 fn get_stat_spells(c: &mut Ctx, side: Side, n: i32) {
     let tier = c.tier(side);
     for _ in 0..n {
@@ -26,12 +26,11 @@ fn get_stat_spells(c: &mut Ctx, side: Side, n: i32) {
 
 /// Cast `n` random Tavern spells (Tier <= your Tavern Tier). A spell that needs a target
 /// prefers `source` when it is legal ("targets this if possible"), else a random legal one;
-/// a Choose One spell takes a random mode (AT `content/quests.rs::Untamed Sorcery` 口径).
+/// a Choose One spell takes a random mode (as Untamed Sorcery does, `content/quests.rs`).
 fn cast_random_tavern_spells(c: &mut Ctx, side: Side, source: EntityId, n: i32) {
     let tier = c.tier(side);
     for _ in 0..n {
-        // The source may be gone after an earlier cast (Transform / destroy): stop there
-        // (hsrl2 Cagey Conjurer rechecks before every cast).
+        // The source may be gone after an earlier cast (Transform / destroy): stop there.
         if source != 0 && c.find_any(source).is_none() {
             break;
         }
@@ -57,7 +56,7 @@ fn cast_random_tavern_spells(c: &mut Ctx, side: Side, source: EntityId, n: i32) 
 
 // ── BG34_925 Seafloor Recruiter ──────────────────────────────────────
 /// Rally: cast Chef's Choice on the minion to the right (golden: twice). No right neighbor
-/// or a dead one -> nothing (hsrl2 `batch_rally2` same edge behavior).
+/// or a dead one -> nothing.
 fn seafloor_rally(c: &mut Ctx, me: Me, _defender: EntityId) {
     let Some((side, i)) = c.locate(me.eid) else {
         return;
@@ -98,7 +97,7 @@ fn abyssal_bruiser_event(c: &mut Ctx, me: Me, e: &Event) {
 
 // ── BG36_622 Torrential Ruiner ───────────────────────────────────────
 /// Whenever you cast a spell on a Naga, give your minions +2/+3 (golden +4/+6). "You cast"
-/// = a spell aimed from hand (AT `aimed_at_me` 口径; effect casts don't count).
+/// = a spell aimed from hand (`aimed_at_me`; effect casts don't count).
 fn torrential_ruiner_event(c: &mut Ctx, me: Me, e: &Event) {
     let Event::SpellCast { side, target, .. } = e else {
         return;
@@ -128,7 +127,7 @@ fn fleeing_fugitive_event(c: &mut Ctx, me: Me, e: &Event) {
 
 pub fn scripts() -> Vec<(&'static str, Script)> {
     vec![
-        // ------------------------------------------------------------ 随从
+        // ------------------------------------------------------------ minions
         // Spellcraft minion: the spell is given by the engine (`Ctx::give_spellcraft`).
         ("BG33_319", E), // Rimescale Priestess
         (
@@ -169,8 +168,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // ------------------------------------------------------------ Rimescale Priestess 的
-        // Spellcraft 法术：Get a random Tavern spell that gives stats (golden: 2).
+        // ------------------------------------------------------------ Rimescale Priestess's
+        // Spellcraft spell: Get a random Tavern spell that gives stats (golden: 2).
         (
             RIME_OR_REASON,
             Script {
@@ -185,7 +184,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // ------------------------------------------------------------ 池内酒馆法术
+        // ------------------------------------------------------------ Tavern spells in the pool
         // Shifting Tide: give a minion +1/+1 twice; a Naga repeats it (four times in total).
         (
             "BG32_815",

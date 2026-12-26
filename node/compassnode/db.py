@@ -12,6 +12,9 @@ as moderation does; what is valid stays the same everywhere.
 """
 from __future__ import annotations
 
+import gzip
+import hashlib
+import json
 from datetime import date, timedelta
 
 from taverncompass.commons import items as it
@@ -77,7 +80,7 @@ class Db(ItemStore):
         if self.guide_text(c.id) is not None:
             raise Rejected("一模一样的攻略已经有了")
         _, status = self.add(it.make(ident, "guide", {"text": full}))
-        self.invalidate()  # the publisher's next page shows it
+        self.invalidate("guide")  # the publisher's next page shows it
         if status != "new":
             raise Rejected("没能保存：你今天发得太多了，或者被本站屏蔽了")
         return c.id
@@ -101,10 +104,17 @@ class Db(ItemStore):
         if self.liked(cid, ident.public):
             return False
         new = self.add(it.make(ident, "like", {"guide": cid}))[1] == "new"
-        self.invalidate()
+        self.invalidate("like")
         return new
 
     # --- what only the pages show ------------------------------------------------------------------
+    def page(self, name: str, make, kinds) -> tuple[bytes, str]:
+        """The JSON of a page made from items of `kinds`: gzip-compressed, and its ETag."""
+        def build():
+            raw = json.dumps(make(), ensure_ascii=False, separators=(",", ":")).encode()
+            return gzip.compress(raw, 9, mtime=0), f'"{hashlib.sha256(raw).hexdigest()[:16]}"'
+        return self._cached("page:" + name, build, kinds)
+
     def card_places(self) -> dict[str, list[int]]:
         """Per pool card, the final boards it was on by place 1..8 (the boards card_usage counts)."""
         def make():
@@ -113,4 +123,4 @@ class Db(ItemStore):
                 for n in names:
                     out.setdefault(n, [0] * 8)[place - 1] += 1
             return out
-        return self._cached("card_places", make, slow=True)
+        return self._cached("card_places", make, ("game",), slow=True)

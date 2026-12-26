@@ -8,7 +8,8 @@
   python3 tools/patch.py auto                update, check, commit: what a timer runs. It ends with what is left
 
 A version of the rules is named after the client build whose cards it has. The data is Blizzard's, published by
-HearthstoneJSON (api.hearthstonejson.com) for every build. What `update` does:
+HearthstoneJSON (api.hearthstonejson.com) for every build, and by HearthSim/hsdata with the tags HearthstoneJSON leaves
+out (which cards the Timewarps offer, and to whom). What `update` does:
 
 - engine/data/cards.json: each card takes the new name, texts, Tier, stats, costs, types, keywords and pools. A CardId
   is a position in the table and the networks were trained on those: new cards are appended, nothing is moved or
@@ -32,7 +33,9 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.request
+import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -41,6 +44,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "ai")]
 TABLE, HISTORY = ROOT / "engine/data/cards.json", ROOT / "engine/data/history.json"
 NAMES = ROOT / "taverncompass/data/bg_cards.json"
 API = "https://api.hearthstonejson.com/v1/"
+DEFS = ("https://cdn.jsdelivr.net/gh/HearthSim/hsdata@{}/CardDefs.Bacon.xml", "https://raw.githubusercontent.com/HearthSim/hsdata/{}/CardDefs.Bacon.xml")
 CACHE = Path.home() / ".cache/taverncompass/hearthstonejson"
 KIND = {"MINION": "minion", "SPELL": "spell", "BATTLEGROUND_SPELL": "tavern_spell", "HERO": "hero",
         "HERO_POWER": "hero_power", "BATTLEGROUND_QUEST_REWARD": "quest_reward"}
@@ -51,6 +55,10 @@ BODY = {"TAUNT", "DIVINE_SHIELD", "REBORN", "WINDFURY", "VENOMOUS", "STEALTH", "
         "DEATHRATTLE", "AVENGE", "BACON_RALLY"}
 SAID = ("name", "name_zh", "tier", "atk", "hp", "armor", "cost", "bg_cost", "races", "keywords", "text", "text_zh", "pools", "golden",
         "normal")
+# The Timewarps by the client's tags (`timewarp`): in the pool; for any player, whatever the lobby's types; also for
+# players who are not in the type; the weight; needs a warband of four, or of three different types.
+TW_POOL, TW_FREE, TW_ANY, TW_WEIGHT, TW_FOUR, TW_MIXED = "4408", "4463", "4462", "4479", "4539", "5003"
+TW = ("tw_offered", "tw_types", "tw_free", "tw_any", "tw_weight", "tw_min_minions", "tw_mixed")
 KEYWORDS = r"(?:(?:Divine Shield|Taunt|Reborn|Windfury|Venomous|Stealth|Resilient|Magnetic)\b[,. ]*)+"
 PLAIN = ("Divine Shield", "Taunt", "Reborn", "Windfury", "Venomous", "Stealth", "Resilient", "Magnetic", ",", ".", " ")
 
@@ -129,7 +137,7 @@ def pools_of(c: dict, kind: str, was: list, never: list) -> list:
     offered = c["id"] not in never and not c.get("isBattlegroundsDuosExclusive")
     say = {"minion": offered and c.get("isBattlegroundsPoolMinion"),
            "spell": offered and c.get("isBattlegroundsPoolSpell"),
-           "timewarp": c.get("battlegroundsTimewarpCard"),
+           "timewarp": "timewarp" in c or c.get("battlegroundsTimewarpCard"),
            "hero": offered and kind == "hero" and c.get("battlegroundsHero")}
     # Trinkets and Tier 7 cards in play are the live rules' to say: kept as they are.
     return [p for p in was if p not in say or say[p]] + [p for p, on in say.items() if on and p not in was]
@@ -152,7 +160,7 @@ def derive(c: dict, zh: dict, ids: dict, was: dict, never: list) -> dict:
            "pools": pools_of(c, kind, was.get("pools", []), never), "text": clean(c.get("text")), "text_zh": clean(zh.get("text"))}
     if kind == "minion" and own:
         row["bg_cost"] = int(own[1])
-    return row
+    return row | c.get("timewarp", {})
 
 
 def extra(c: dict, ids: dict, known: dict) -> dict:
@@ -179,7 +187,7 @@ def update(table: list[dict], en: dict, zh: dict, never: list) -> list[dict]:
         if c is None:
             out.append(r | {"pools": []})
             continue
-        new = r | derive(c, zh[r["id"]], ids, r, never)
+        new = {k: v for k, v in r.items() if k not in TW} | derive(c, zh[r["id"]], ids, r, never)
         if "bg_cost" in r and "This costs (" not in new["text"]:
             del new["bg_cost"]
         for k in ("races", "keywords", "text", "text_zh"):  # another order, other spaces: no change
@@ -191,7 +199,7 @@ def update(table: list[dict], en: dict, zh: dict, never: list) -> list[dict]:
         out.append(new)
     for i, c in sorted(en.items(), key=lambda x: x[1]["dbfId"]):
         bg = c.get("set") == "BATTLEGROUNDS" or i.startswith(("BG", "TB_Bacon"))
-        now = c.get("isBattlegroundsPoolMinion") or c.get("isBattlegroundsPoolSpell") or c.get("battlegroundsTimewarpCard")
+        now = c.get("isBattlegroundsPoolMinion") or c.get("isBattlegroundsPoolSpell") or "timewarp" in c or c.get("battlegroundsTimewarpCard")
         if i in have or not bg or "type" not in c or kind_of(c) is None or c.get("battlegroundsSkinParentId") or not (c["dbfId"] > last or now):
             continue
         out.append(derive(c, zh.get(i, {}), ids, {}, never) | extra(c, ids, en))
@@ -261,8 +269,43 @@ def published() -> list[int]:
     return sorted({int(x) for x in re.findall(r"/v1/(\d+)/", fetch(API).decode())})
 
 
+def timewarp(xml: Path) -> dict[str, dict]:
+    """What the client's tags say of each card the Timewarps offer, in the table's terms."""
+    out = {}
+    for _, e in ET.iterparse(xml):
+        if e.tag != "Entity":
+            continue
+        tags = {t.get("enumID"): t for t in e.iterfind("Tag")}
+        if TW_POOL in tags:
+            named = (re.fullmatch("BACON_SUBSET_([A-Z]+?)S?", t.get("name") or "") for t in tags.values())
+            types = sorted({"MECH": "MECHANICAL", "QUILLBOAR": "QUILBOAR"}.get(m[1], m[1]) for m in named if m)
+            weight = int(tags[TW_WEIGHT].get("value")) if TW_WEIGHT in tags else 100  # in percent
+            row = {"tw_offered": True, "tw_types": types, "tw_free": TW_FREE in tags, "tw_any": TW_ANY in tags, "tw_weight": weight if weight != 100 else 0,
+                   "tw_min_minions": 4 * (TW_FOUR in tags), "tw_mixed": TW_MIXED in tags}
+            out[e.get("CardID")] = {k: v for k, v in row.items() if v}
+        e.clear()
+    return out
+
+
 def client(build: int) -> tuple[dict, dict]:
-    """The English and the Chinese cards of a client build, by id."""
+    """The English and the Chinese cards of a client build, by id; the English with what `timewarp` says."""
+    def tags() -> dict:
+        p = CACHE / f"{build}.timewarp.json"
+        if not p.exists():
+            p.parent.mkdir(parents=True, exist_ok=True)
+            xml = CACHE / f"{build}.xml"
+            for k, url in enumerate(DEFS * 3):
+                try:
+                    xml.write_bytes(fetch(url.format(build)))
+                    break
+                except OSError:
+                    if k + 1 == len(DEFS) * 3:
+                        raise
+                    time.sleep(5)
+            p.write_text(json.dumps(timewarp(xml)))
+            xml.unlink()
+        return json.loads(p.read_text())
+
     def one(lang: str) -> dict:
         p = CACHE / f"{build}.{lang}.json"
         if not p.exists():
@@ -272,7 +315,9 @@ def client(build: int) -> tuple[dict, dict]:
             p.write_bytes(data)
         return {c["id"]: c for c in json.loads(p.read_text(encoding="utf-8"))}
     with ThreadPoolExecutor() as pool:
-        en, zh = pool.map(one, ("enUS", "zhCN"))
+        tw, en, zh = pool.submit(tags), *pool.map(one, ("enUS", "zhCN"))
+    for i, row in tw.result().items():
+        en[i]["timewarp"] = row
     return en, zh
 
 
@@ -389,29 +434,6 @@ def scripts(done: list[str]) -> None:
           + (", ".join(i for i, r in rows.items() if r.get("stale") and played(r, rows)) or "none in play"))
 
 
-def check() -> bool:
-    """The code is unchanged by the data: its tests, under the version they were written for. The data: every card
-    played at random, whole games, and the real games there are of the new version."""
-    new = os.environ | {"HSBG_RULES": ""}
-    build = [("sim", ["cargo", "build", "--release"]), ("tools/complab", ["cargo", "build", "--release"]), ("ai/arena", ["cargo", "build", "--release"])]
-    steps = [("engine", ["cargo", "test", "--release", "--no-fail-fast"], None), ("sim", ["cargo", "test", "--release", "--no-fail-fast"], None),
-             ("engine", ["cargo", "run", "--release", "--example", "fuzz", "--", "200"], new), ("engine", ["cargo", "run", "--release", "--example", "probe", "--", "20"], new),
-             (".", [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", "."], None),
-             (".", [sys.executable, "tools/enginecheck.py", "--rules", json.loads(TABLE.read_text())["meta"]["rules"]], None)]
-    with ThreadPoolExecutor() as pool:
-        ok = all([r.returncode == 0 for r in pool.map(lambda x: subprocess.run(x[1], cwd=ROOT / x[0]), build)])
-    def one(step):
-        cwd, cmd, env = step
-        return step, subprocess.run(cmd, cwd=ROOT / cwd, env=env, capture_output=True, text=True)
-    with ThreadPoolExecutor(3) as pool:
-        for (cwd, cmd, _), r in pool.map(one, steps):
-            bad = r.returncode or " panic " in r.stdout and "probe" in cmd
-            ok &= not bad
-            print(f"{'FAILED' if bad else 'ok'}: {cwd}: {' '.join(cmd[-6:])}")
-            print("\n".join((r.stdout + r.stderr).splitlines()[-40:]) if bad else "\n".join(r.stdout.splitlines()[:4]) if "enginecheck" in str(cmd) else "")
-    return ok
-
-
 def auto() -> int:
     git = lambda *a: subprocess.run(["git", *a], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()  # noqa: E731
     if git("status", "--porcelain"):
@@ -421,7 +443,7 @@ def auto() -> int:
     if got is None:
         return 0
     said, need, rows = got
-    if not check():
+    if subprocess.run(["tools/check.sh"], cwd=ROOT).returncode:  # the code's own tests keep the version they were written for
         print("left uncommitted: a check failed")
         return 1
     git("add", *(str(x) for x in (TABLE, HISTORY, NAMES)))  # nothing else that may have changed meanwhile

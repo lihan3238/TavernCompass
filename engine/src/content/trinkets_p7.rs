@@ -116,7 +116,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                     c.add_turn_data(me.side, me.card, 1);
                     // A purchase that completed a triple no longer exists: no Satellite.
-                    let Some((a, h)) = c.find_any(*eid).map(|m| (m.atk, m.max_hp)) else {
+                    let Some((a, h)) = c.find_any(*eid).filter(|m| m.card == *card).map(|m| (m.atk, m.max_hp)) else {
                         return;
                     };
                     satellite(c, me.side, a, h);

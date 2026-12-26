@@ -43,7 +43,6 @@ from .logparse import REF_RE
 from .sim import side_input
 
 VERSION = 19
-WHOLE = 9  # the first format whose states hold all that bears on a decision (before: no bonus of the Tavern's minions)
 OPTION_RE = re.compile(r"^option (\d+) type=\w+ mainEntity=(.*?) error=")
 SENT_RE = re.compile(r"^selectedOption=(\d+) selectedSubOption=(-?\d+) selectedTarget=(\d+) selectedPosition=(\d+)")
 CHOICE_SENT_RE = re.compile(r"^id=(\d+) ChoiceType=(\w+)")

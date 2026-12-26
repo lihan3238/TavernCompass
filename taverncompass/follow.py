@@ -1,7 +1,7 @@
 """The overlay follows Hearthstone (Windows). A waiting launcher (TavernCompass.pyw's Waiter) starts
 it when Hearthstone starts, and it quits once Hearthstone has closed, so it runs as long as the game
 does. It quits only with following on (config.json, right-click menu) and a waiter running to start it
-again; otherwise it stays until it is closed, as it did before waiting existed."""
+again; otherwise it stays until it is closed."""
 from __future__ import annotations
 
 import subprocess
