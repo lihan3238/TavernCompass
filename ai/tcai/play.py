@@ -112,8 +112,8 @@ class Group:
                 rows[idx] = np.arange(end, end + len(idx))
                 self.passes.append((k, end, b, tokens))
                 end += b
-        if end > self.room:
-            self.make_room(end + end // 4)
+        if end > self.room or not self.room:  # none to answer at all: every game ended before a decision
+            self.make_room(end + end // 4 or 1)
         self.end, self.rows = end, np.split(rows, np.cumsum([r["n"] for r in asked])[:-1])
         for (a, _), at in zip(self.arenas, self.rows):
             a.fill(at.view(np.uint8), self.floats.numpy().view(np.uint8), self.cards.numpy().view(np.uint8))
