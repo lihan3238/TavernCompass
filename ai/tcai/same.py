@@ -21,13 +21,13 @@ ASKED = 45_000  # decisions of each kind of lobby, about 10 seconds
 
 
 def rule(floats):
-    """Scores and a value for each position, from its own numbers alone."""
+    """Scores and two values for each position, from its own numbers alone."""
     x = np.nan_to_num(floats[:, 100:345].astype(np.float32), nan=0, posinf=1, neginf=1)
     z = np.sin(x * 7 + np.arange(x.shape[1], dtype=np.float32) * 0.37) * 1.5
     z[:, 16:23] -= 2.5  # sells less, ends the turn less: games that go somewhere
     z[:, 0] -= 1
     z[:, 2] -= 2
-    return z.astype(np.float32), np.sin(floats[:, 0].astype(np.float32)) * 0.5
+    return z.astype(np.float32), np.stack([np.sin(floats[:, 0].astype(np.float32)) * 0.5, np.full(len(x), 0.5, np.float32)], 1)
 
 
 def digests(a, L):

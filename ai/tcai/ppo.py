@@ -47,14 +47,14 @@ from .run import begin, print_to
 
 EVAL_SEED = 31
 TIER_TURNS = [8, 10]  # the tavern tiers a log line reports
-ADDED = ("goal", "worth", "copies", "gift", "more", "grown", "tally", "seen", "theirs")  # the inputs sim/src/comp.rs observe adds
+ADDED = ("heed", "goal", "worth", "copies", "gift", "more", "grown", "tally", "seen", "theirs")  # the inputs sim/src/comp.rs observe adds, and --heed's head
 
 
 class Batch:
     """An iteration's decisions, on the host, and the way of some of them to the card."""
 
     COLUMNS = {"floats": torch.float16, "cards": torch.int16, "mask": torch.bool, "action": torch.uint8, "logp": torch.float32,
-               "bias": torch.float16, "adv": torch.float32, "ret": torch.float32, "place": torch.uint8, "damage": torch.uint8, "stray": torch.bool, "tried": torch.bool}
+               "bias": torch.float16, "adv": torch.float32, "ret": torch.float32, "heed": torch.float32, "place": torch.uint8, "damage": torch.uint8, "stray": torch.bool, "tried": torch.bool}
 
     def __init__(self, rows, net):
         self.n = rows.n
@@ -102,7 +102,7 @@ class Feed:
             tick("rows", t)
             x = {k: v.to("cuda", non_blocking=True) for k, v in here.items()}
             event.record()
-            yield (finite(x["floats"]), x["cards"].long(), x["mask"], x["action"].long(), x["logp"], x["bias"].float(), x["adv"], x["ret"],
+            yield (finite(x["floats"]), x["cards"].long(), x["mask"], x["action"].long(), x["logp"], x["bias"].float(), x["adv"], x["ret"], x["heed"],
                    x["place"].long() - 1, x["damage"].long(), x["stray"], x["tried"])
 
 
@@ -113,7 +113,7 @@ def explained(b):
 
 
 class Heads(torch.nn.Module):
-    """A network's values and damage read off a trunk that they do not move."""
+    """A network's values, damage and heed read off a trunk that they do not move."""
 
     def __init__(self, net):
         super().__init__()
@@ -122,7 +122,7 @@ class Heads(torch.nn.Module):
     def forward(self, floats, cards, tokens):
         with torch.no_grad():
             g = self.net.read(floats, cards, tokens)[:, 0]
-        return self.net.value(g), self.net.damage(g)
+        return self.net.value(g), self.net.damage(g), self.net.heeded(g)
 
 
 def optimizers(net, lr, added=ADDED, scale=1.0):
@@ -151,6 +151,12 @@ def main():
     ap.add_argument("--guided", type=float, default=0.0, help="share of the network's seats that play by a guide picked at the start, as "
                     "when the player picks one; the others by none")
     ap.add_argument("--midway", type=float, default=0.5, help="share of those that pick it on turn 4 to 9 instead")
+    ap.add_argument("--suited", type=float, default=0.0, help="of the seats that go on from a real player's board (--starts), the share that does so "
+                    "by the guide its board is the most of")
+    ap.add_argument("--heed", type=float, default=0.0, help="what keeping to its guide all the way counts for such a seat, beside a placement worth 1 "
+                    "to -1 (Arena.set_heed)")
+    ap.add_argument("--kept", type=float, default=0.0, help="--heed is only where that weight begins: it rises while such seats keep to their guides less "
+                    "than this on average (0 to 1), and falls while they do more, by a tenth of how far off they are; 0: it stays")
     ap.add_argument("--text", default="runs/cardtext.npy")
     ap.add_argument("--games", type=int, default=72, help="lobbies of the network alone")
     ap.add_argument("--real-games", type=int, default=576, help="lobbies with seven seats following real players")
@@ -221,6 +227,11 @@ def main():
     new = lambda sd: net_of(sd, L, text).cuda()  # noqa: E731
     ckpt = run / "net.pt"
     state = load(ckpt)
+    if args.heed:
+        for sd in (state[k] for k in ("net", "raw") if k in state and "heed.0.weight" not in state[k]):  # a head that says 0 until it has learnt
+            d = sd["card.weight"].shape[1]
+            sd.update({"heed.0.weight": sd["damage.0.weight"].clone(), "heed.0.bias": sd["damage.0.bias"].clone(),
+                       "heed.2.weight": torch.zeros(1, d, device="cuda"), "heed.2.bias": torch.zeros(1, device="cuda")})
     it = state.get("iteration", 0)
     if args.iterations and it >= args.iterations:
         raise SystemExit(f"{run} is at round {it}: nothing to do up to --iterations {args.iterations}")
@@ -244,13 +255,14 @@ def main():
     UTILITY.copy_(UTILITY * (1 - args.win) + args.win * torch.tensor([1.0] + [-1.0] * 7))  # expected_utility's too
     exams = Exams(args.human, args.guides)
     kinds = arenas(exams.train, bend_of(args.human), exams.book, args.games, args.real_games, args.groups, args.gifts,
-                   args.starts, args.starts_top, args.starts_turns, args.lam, args.value_lam, args.seed + 1000 * it, args.threads, args.players, args.vary, args.hard, args.guided, args.midway)
+                   args.starts, args.starts_top, args.starts_turns, args.lam, args.value_lam, args.seed + 1000 * it, args.threads, args.players, args.vary, args.hard, args.guided, args.midway, args.suited)
     for a in chain(*kinds.values()):
         a.set_marks(TIER_TURNS)
         a.set_utility(UTILITY.tolist())
         a.set_stray(args.stray)
     league = int(args.games // args.groups * args.league)
     groups = [[(a, league if name == "self" else 0) for name in kinds for a in kinds[name][j:j + 1]] for j in range(args.groups)]
+    heed_weight = state.get("heed", args.heed)
     turns, rows, feed = Turns(groups, net, L), Rows(args.decisions + args.decisions // 16, L), Feed(args.micro, L)
     log = open(run / "log.jsonl", "a")
 
@@ -277,7 +289,7 @@ def main():
         """The policy's loss (the first half of the rows), the value heads' (the rest) and their parts. With a critic
         the values are its own business, and the network's are read off without moving what the policy stands on."""
         h = len(batch[0]) // 2
-        f, c, m, action, logp0, bias, adv, ret, place, dmg, stray, tried = batch
+        f, c, m, action, logp0, bias, adv, ret, heed, place, dmg, stray, tried = batch
         foretold = lambda name, v, d: {  # noqa: E731
             f"{name}vl": F.cross_entropy(v.float(), place[h:], label_smoothing=args.place_smoothing),
             f"{name}tl": F.mse_loss(expected_utility(v.float()), ret[h:]), f"{name}dl": F.cross_entropy(d.float(), dmg[h:])}
@@ -285,14 +297,14 @@ def main():
         loss, s = 0.0, {}
         with torch.autocast("cuda", torch.bfloat16):
             if critic:
-                _, v, d = critic_fn(f[h:], c[h:], tokens)
+                _, v, d, _ = critic_fn(f[h:], c[h:], tokens)
                 s.update(foretold("c", v, d))
                 loss = loss + weigh(s, "c")
                 if not policy:
                     return loss, s
-                logits, (v, d) = train_fn(f[:h], c[:h], tokens)[0], heads_fn(f[h:], c[h:], tokens)
+                logits, (v, d, k) = train_fn(f[:h], c[:h], tokens)[0], heads_fn(f[h:], c[h:], tokens)
             else:
-                logits, v, d = train_fn(f, c, tokens)
+                logits, v, d, k = train_fn(f, c, tokens)
                 if args.teach:  # what the engine found out about a buff's targets, for the network to know by itself
                     want, say = (F.log_softmax(x[h:].float().masked_fill(~m[h:], -1e9), -1) for x in (bias, logits))
                     s["teach"] = ((want.exp() * (want - say)).sum(-1) * tried[h:]).sum() / tried[h:].sum().clamp(min=1)
@@ -300,7 +312,11 @@ def main():
                 with torch.no_grad():  # how far the policy moved, over decisions like any other
                     r = F.log_softmax((logits[h:].float() + bias[h:]).masked_fill(~m[h:], -1e9), -1).gather(1, action[h:, None]).squeeze(1) - logp0[h:]
                     s["moved"] = ((r.exp() - 1 - r) * ~(stray | tried & bool(args.teach))[h:]).mean()
-                logits, v, d = logits[:h], v[h:], d[h:]
+                logits, v, d, k = logits[:h], v[h:], d[h:], k[h:]
+            if args.heed:  # only the seats that play by a guide
+                led = heed[h:].isfinite()
+                s["heedl"] = ((k.float() - heed[h:].nan_to_num()).square() * led).sum() / led.sum().clamp(min=1)
+                loss = loss + args.value[1] * s["heedl"]
             with torch.no_grad():
                 lm = magnet_fn(f[:h], c[:h], tokens)[0]
         bias, m, action, logp0, adv = (x[:h] for x in (bias, m, action, logp0, adv))
@@ -362,6 +378,7 @@ def main():
         turns.settle()
         for a in chain(*kinds.values()):
             a.set_tried(args.tried if it >= args.tried_from else 1.0)
+            a.set_heed(heed_weight)
         SPENT.clear()
         rows.clear()
         t0 = time.perf_counter()
@@ -388,6 +405,11 @@ def main():
                **{k: round(float(x.mean()), 4) for k, x in acc.items()}, "kl_end": round(kl_end, 5),
                "explained": explained(b),
                "spent": {k: round(x, 1) for k, x in SPENT.items()}}
+        if args.heed:
+            kept = float(np.mean([x for a in chain(*kinds.values()) for x in a.take_kept()] or [args.kept]))
+            rec.update({"kept": round(kept, 3), "heed": round(heed_weight, 3)})
+            if args.kept:
+                heed_weight = float(np.clip(heed_weight * np.exp(0.1 * (1 - kept / args.kept)), 0.5, 10))
         for name, of in kinds.items():
             mine = 4 if name == "self" else 1
             pl, marks = zip(*[x[1:3] for a in of for x in a.take_games()] or [((), ())])
@@ -402,10 +424,12 @@ def main():
         if it % args.eval_every == 0 or it % args.save_every == 0:  # before the evaluation: a crash there costs nothing
             tmp = run / "net.tmp"
             told = {"critic": critic.state_dict(), "critic_opts": [o.state_dict() for o in critic_opts]} if critic else {}
-            torch.save({"net": ema.state_dict(), "raw": net.state_dict(), "opts": [o.state_dict() for o in opts], **told, "lr": lr,
+            torch.save({"net": ema.state_dict(), "raw": net.state_dict(), "opts": [o.state_dict() for o in opts], **told, "lr": lr, "heed": heed_weight,
                         "iteration": it, "decisions": decisions, "args": vars(args)}, tmp)
             tmp.replace(ckpt)
         if it % args.eval_every == 0:
+            b = None  # the exams need the room that the samples take
+            rows.release()
             rec.update(evaluation())
             torch.cuda.empty_cache()
         write(rec)

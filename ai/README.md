@@ -42,6 +42,7 @@
    | `start` | 从真人第 5–10 回合的局面接着打 |
    | `guided` | 同 `fair`，开局随机选一篇本桌能打的攻略照着打（浮窗里玩家选了阵容）。`own`：最后主要是不是那个种族；`core`：最后有几成核心 |
    | `midway` | 同 `guided`，第 4–9 回合才选，那时场面和攻略无关 |
+   | `suited` | 同 `start`，接手后挑和场面最像的攻略照着打（一半多的场面有像的，19 篇都挑到过）：最像浮窗里看着场面选阵容。和 `start` 的差就是照着打的代价 |
 
 5. **换网络的标准**：`fair` 比浮窗现用的好 0.1 名以上，`unseen` 也变好，另外两项不变差；挑出来以后换一批没用过的种子（`--seeds`）再考一次才算数。
 6. **试用**：`tcai.export` 导出到 `ai/runs/advisor-名字.safetensors`，`--check` 核对 `bgsim` 和 PyTorch（训练框架）的输出一致。两局之间用 `TC_NET=那个文件 tools/remote/deploy.sh --restart` 只装到维护者自己的浮窗，看 `error.log`，打几局后看 `tools/followed.py`（照建议打的真实对局名次）：**这才是网络有没有用的标准**。

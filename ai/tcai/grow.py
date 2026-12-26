@@ -154,7 +154,7 @@ def main():
                     with torch.no_grad():
                         want = teach(f, c)
                     got = learn(f, c)
-                w, g = ([F.log_softmax(x.float().masked_fill(~m, -1e4) if k == 0 else x.float(), -1) for k, x in enumerate(y)] for y in (want, got))
+                w, g = ([F.log_softmax(x.float().masked_fill(~m, -1e4) if k == 0 else x.float(), -1) for k, x in enumerate(y[:3])] for y in (want, got))
                 loss = [kl(x, y) for x, y in zip(w, g)]
                 ((loss[0] + loss[1] + 0.1 * loss[2]) * args.micro / args.batch).backward()
                 sums.append(torch.stack([*(x.detach() for x in loss), (w[0].argmax(-1) == g[0].argmax(-1)).float().mean()]))

@@ -49,7 +49,7 @@ class Block(nn.Module):
 
 
 class Net(nn.Module):
-    def __init__(self, L: dict, d: int = 256, layers: int = 6, heads: int = 8, text=None, knows: bool = False):
+    def __init__(self, L: dict, d: int = 256, layers: int = 6, heads: int = 8, text=None, knows: bool = False, heeds: bool = False):
         super().__init__()
         g_in = L["GLOBAL_F"] + L["N_QUESTS"] * L["QUEST_F"] + L["PENDING_KINDS"]
         self.card = nn.Embedding(L["N_CARDS"], d, padding_idx=0)
@@ -96,6 +96,8 @@ class Net(nn.Module):
         self.mag_h, self.mag_b = nn.Linear(d, d, bias=False), nn.Linear(d, d, bias=False)
         self.value = nn.Sequential(nn.Linear(d, d), nn.SiLU(), nn.Linear(d, 8))
         self.damage = nn.Sequential(nn.Linear(d, d), nn.SiLU(), nn.Linear(d, DAMAGE_BINS))
+        # How far the guide it plays by will be kept to (tcai.ppo --heed): for learning only.
+        self.heed = nn.Sequential(nn.Linear(d, d), nn.SiLU(), nn.Linear(d, 1)) if heeds else None
 
         # Where each segment sits in the flat observation (obs.rs writes them in this order).
         f, c = 0, 0
@@ -162,7 +164,7 @@ class Net(nn.Module):
 
     def forward(self, floats, cards, tokens=N_TOKENS):
         """floats [B, NET_FLOATS or more], cards [B, OBS_CARDS] (long) -> policy logits [B, 245], value logits [B, 8],
-        damage logits [B, DAMAGE_BINS]."""
+        damage logits [B, DAMAGE_BINS], how far a guide will be kept to [B]."""
         return self.answer(self.read(floats, cards, tokens))
 
     def answer(self, h):
@@ -178,7 +180,10 @@ class Net(nn.Module):
             torch.einsum("bhd,bkd->bhk", self.mag_h(hd), self.mag_b(bd)).flatten(1) / hd.shape[-1] ** 0.5,
             h.new_zeros(B, 49),  # moves: never chosen
         ], 1)
-        return logits, self.value(g), self.damage(g)
+        return logits, self.value(g), self.damage(g), self.heeded(g)
+
+    def heeded(self, g):
+        return self.heed(g).squeeze(-1) if self.heed else g.new_zeros(len(g))
 
 
 def size_of(sd):
@@ -188,7 +193,7 @@ def size_of(sd):
 
 def net_of(sd, L, text):
     """The network of a checkpoint's weights, of whatever size."""
-    net = Net(L, **size_of(sd), text=text, knows="known.weight" in sd)
+    net = Net(L, **size_of(sd), text=text, knows="known.weight" in sd, heeds="heed.0.weight" in sd)
     net.load_state_dict(sd)
     return net
 

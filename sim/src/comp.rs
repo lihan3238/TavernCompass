@@ -381,6 +381,17 @@ impl Comp {
         self.core.is_empty() || left >= g.minion_price(p) && self.missing(g, p).any(|c| db().get(c).tier <= g.players[p].tier)
     }
 
+    /// How far seat `p`'s board is the comp's, 0 to 1: each of its seven places by its minion's worth, one of the comp's tribes that
+    /// it does not name half.
+    #[allow(dead_code)] // the arena's
+    pub fn kept(&self, g: &Game, p: usize) -> f32 {
+        let of = |m: &Minion| {
+            let r = db().get(normal(m.card)).races;
+            self.worth(m.card, 0).max(if r != Races::NONE && r.intersects(self.tribes) { 0.5 } else { 0.0 })
+        };
+        g.players[p].board.iter().map(of).sum::<f32>() / N_BOARD as f32
+    }
+
     /// The worth of option `i` of seat `p`'s open choice.
     fn choice_worth(&self, g: &Game, p: usize, i: usize) -> Option<f32> {
         match g.players[p].pending.last() {

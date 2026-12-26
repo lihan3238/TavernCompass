@@ -60,7 +60,7 @@ def passes(count):
 
 class Answer(torch.nn.Module):
     """A network's answer to a pass of decisions, as the arena sends them: the logits, and how likely each
-    place is. All in one graph once compiled: every operation outside one costs the graphics card's driver
+    place is, with how far a guide will be kept to behind them. All in one graph once compiled: every operation outside one costs the graphics card's driver
     some 15 us under WSL, whatever its size."""
 
     def __init__(self, net, critic):
@@ -69,10 +69,10 @@ class Answer(torch.nn.Module):
 
     def forward(self, floats, cards, tokens):
         floats = finite(floats)
-        logits, v, _ = self.net(floats, cards.long(), tokens)
+        logits, v, _, heed = self.net(floats, cards.long(), tokens)
         if self.critic:
             v = self.critic(floats, cards.long(), tokens)[1]
-        return logits.float(), F.softmax(v.float(), -1)
+        return logits.float(), torch.cat([F.softmax(v.float(), -1), heed.float()[:, None]], 1)
 
 
 def player(net, critic=None):
@@ -93,7 +93,7 @@ class Group:
         pinned = lambda t, *shape: torch.zeros(self.room, *shape, dtype=t, pin_memory=True)  # noqa: E731
         self.room = rows
         self.floats, self.cards = pinned(torch.float16, self.L["OBS_FLOATS"]), pinned(torch.int16, self.L["OBS_CARDS"])
-        self.logits, self.places = pinned(torch.float32, self.L["N_ACTIONS"]), pinned(torch.float32, 8)
+        self.logits, self.places = pinned(torch.float32, self.L["N_ACTIONS"]), pinned(torch.float32, 9)
 
     def ask(self):
         """The decisions the group waits for, laid out for the passes they take: each network's, and of
@@ -138,7 +138,8 @@ class Group:
             for (a, _), at in zip(self.arenas, into[1]):
                 a.take(into[0], at)
         self.event.synchronize()
-        values = self.places.numpy() @ UTILITY.numpy()
+        foretold = self.places.numpy()
+        values = np.stack([foretold[:, :8] @ UTILITY.numpy(), foretold[:, 8]], 1)
         logits, values = self.logits.numpy().view(np.uint8), values.view(np.uint8)
         list(self.each(lambda a, rows, learn: a[0].play(rows.view(np.uint8), logits, values, learn), self.arenas, self.rows, self.learn))
         return self
@@ -201,13 +202,17 @@ class Rows:
 
     def __init__(self, room, L):
         self.n = 0
-        one = {"action": np.uint8, "logp": np.float32, "value": np.float32, "adv": np.float32, "ret": np.float32, "place": np.uint8, "damage": np.uint8, "stray": np.uint8, "tried": np.uint8}
+        one = {"action": np.uint8, "logp": np.float32, "value": np.float32, "adv": np.float32, "ret": np.float32, "heed": np.float32, "place": np.uint8, "damage": np.uint8, "stray": np.uint8, "tried": np.uint8}
         self.at = {"floats": np.empty((room, L["OBS_FLOATS"]), np.float16), "cards": np.empty((room, L["OBS_CARDS"]), np.int16),
                    "mask": np.empty((room, L["N_ACTIONS"]), bool), "bias": np.empty((room, L["N_ACTIONS"]), np.float16),
                    **{k: np.empty(room, t) for k, t in one.items()}}
 
     def clear(self):
         self.n = 0
+
+    def release(self):
+        """Gives the memory back until samples are written again; no arena may be at it."""
+        self.n, self.at = 0, {k: np.empty_like(x) for k, x in self.at.items()}
 
     def reserve(self, n, settle):
         """The first row for `n` samples that an arena writes later. `settle()` waits for those at it."""

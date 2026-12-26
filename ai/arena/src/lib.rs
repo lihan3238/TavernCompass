@@ -151,6 +151,8 @@ struct Rec {
     value: f32,
     /// Not the policy's own choice (`set_stray`).
     stray: bool,
+    /// How far the guide it plays by was foretold to be kept to (`Arena::set_heed`); none when it plays by none.
+    heed: Option<f32>,
     /// A buff's target, each tried out in the engine: `bias` says what they came to.
     tried: bool,
 }
@@ -221,6 +223,10 @@ struct Slot {
     track: [Option<usize>; SEATS],
     /// Per seat: the guide of the arena's book it plays by, and the turn it is picked on (`set_book`).
     guide: [Option<(usize, u32)>; SEATS],
+    /// Per seat that takes over a real player's game: whether it goes on by the guide that suits it (`suits`).
+    suited: [bool; SEATS],
+    /// Per seat: how far its boards were the guide's, added up, and of how many turns (`HEEDED_FROM`).
+    kept: [(f32, u32); SEATS],
     /// Per seat: the turn it is given tavern tiers for free, and how many (`set_gifts`).
     gift: [Option<(u32, u8)>; SEATS],
     /// The deal seat 0 is given in this game (`set_deals`).
@@ -239,6 +245,7 @@ struct Rules<'a> {
     deals: &'a [Arc<comp::Comp>],
     deal_at: (u32, u8),
     marks: &'a [u32],
+    book: &'a [Arc<comp::Comp>],
 }
 
 impl Slot {
@@ -257,11 +264,20 @@ impl Slot {
         for p in take_over(&mut self.game, &self.start, rules.starts) {
             // What the seat did before has nothing to do with how this game ends.
             self.recs.retain(|r| r.seat as usize != p);
+            if self.suited[p] {
+                self.guide[p] = suits(&self.game, p, rules.book).map(|i| (i, turn as u32));
+            }
         }
         if turn == rules.deal_at.0 && let Some(i) = self.deal {
             deal(&mut self.game, &rules.deals[i], rules.deal_at.1);
         }
         self.hp.push((turn, health(&self.game)));
+        for p in 0..SEATS {
+            if let Some((i, picked)) = self.guide[p] && self.game.players[p].alive && turn as u32 >= HEEDED_FROM.max(picked + 2) {
+                let k = &mut self.kept[p];
+                *k = (k.0 + rules.book[i].kept(&self.game, p), k.1 + 1);
+            }
+        }
         if rules.marks.contains(&turn) {
             self.marked.push(boards(&self.game));
         }
@@ -309,6 +325,13 @@ fn take_over(g: &mut Game, start: &[Option<(u32, u64)>; SEATS], sides: &BTreeMap
         changed.push(p);
     }
     changed
+}
+
+/// The guide of `book` that seat `p`'s board is the most of (`Comp::kept`), of those its lobby can play: none when it is hardly any's.
+fn suits(g: &Game, p: usize, book: &[Arc<comp::Comp>]) -> Option<usize> {
+    let playable = |c: &comp::Comp| c.tribes.0 & !g.lobby_races.0 == 0 && c.possible(g, p);
+    let fits = book.iter().enumerate().filter(|(_, c)| playable(c)).map(|(i, c)| (i, c.kept(g, p)));
+    fits.filter(|x| x.1 >= SUITS).max_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0)
 }
 
 /// Raise the tavern tier of the seats whose turn for it this is (up to the top tier), as if they had levelled.
@@ -459,11 +482,19 @@ struct Done {
     /// decisions, then its placement, each weighed by a lambda of its own (`Lambda`).
     adv: f32,
     ret: f32,
+    /// As `ret`, for how far its guide is kept to; no number when it plays by none.
+    heed: f32,
 }
 
 /// How far ahead a sample looks: what the surprises of the seat's later decisions count, times this for every decision between
 /// that is of the same turn, and for every one that is of the next.
 type Lambda = (f32, f32);
+
+/// A guide suits a board that is at least this much its own: three of its tribe in seven places.
+const SUITS: f32 = 0.2;
+
+/// The first turn whose board has to be the guide's: until then a game is survived with whatever comes.
+const HEEDED_FROM: u32 = 8;
 
 /// What each placement is worth, unless `set_utility` says otherwise: 1 for first evenly down to -1
 /// for eighth (tcai.model.UTILITY).
@@ -481,6 +512,8 @@ struct Arena {
     book: Vec<Arc<comp::Comp>>,
     guided: f32,
     midway: f32,
+    suited: f32,
+    heed: f32,
     pace: Option<Arc<comp::Comp>>,
     /// Turns whose boards each game keeps for `take_games`.
     marks: Vec<u32>,
@@ -497,6 +530,8 @@ struct Arena {
     /// Games finished, for `take_games`.
     games: Vec<Ended>,
     stuck: u64,
+    /// How far their guides were kept to, one number a seat of the games that ended (`take_kept`).
+    kept: Vec<f32>,
     /// Seats that follow real players, and the players (`set_real_seats`).
     real_seats: [bool; SEATS],
     tracks: Vec<Track>,
@@ -553,6 +588,8 @@ impl Arena {
             marked: vec![],
             track: self.pick_tracks(s, &start),
             guide,
+            kept: [(0.0, 0); SEATS],
+            suited: std::array::from_fn(|p| start[p].is_some() && (mix(s, 0x5017 + p as u64) % 10_000) as f32 / 10_000.0 < self.suited),
             gift: self.pick_gifts(s),
             deal: (!self.deals.is_empty()).then(|| i % self.deals.len()),
             start,
@@ -701,8 +738,9 @@ fn put_real(g: &mut Game, p: usize, s: &side::SideIn, health: bool) {
 /// The samples of a finished game's decisions, backwards per seat: with v' the value at its next decision (after the last, the
 /// placement's utility) and a' what is surprising from there on, a = v' - v + l a', and the return is v' + l a'. What comes of
 /// a stray action is laid to it alone: the decisions before it look as far as the value there.
-fn learned(recs: Vec<Rec>, hp: &[(u32, [i32; SEATS])], last: [i32; SEATS], place: [u8; SEATS], lam: [Lambda; 2], utility: &[f32; SEATS]) -> Vec<Done> {
+fn learned(recs: Vec<Rec>, hp: &[(u32, [i32; SEATS])], last: [i32; SEATS], place: [u8; SEATS], lam: [Lambda; 2], utility: &[f32; SEATS], kept: &[(f32, u32); SEATS], heed: f32) -> Vec<Done> {
     let mut to = vec![[0f32; 2]; recs.len()];
+    let (mut heeded, mut then) = (vec![[0.0, f32::NAN]; recs.len()], [None::<(u16, f32, [f32; 2])>; SEATS]);
     let mut next: [Option<(u16, f32, [f32; 2])>; SEATS] = [None; SEATS];
     for (i, rec) in recs.iter().enumerate().rev() {
         let p = rec.seat as usize;
@@ -711,15 +749,24 @@ fn learned(recs: Vec<Rec>, hp: &[(u32, [i32; SEATS])], last: [i32; SEATS], place
         });
         to[i] = [v - rec.value + a[0], v + a[1]];
         next[p] = Some((rec.turn, rec.value, if rec.stray { [0.0; 2] } else { [to[i][0], to[i][1] - rec.value] }));
+        // The same once more, for how far the guide is kept to: a stream of its own, so that its weight may change without the
+        // values having to learn anew (AlphaStar's pseudo-rewards; Leenders et al., arXiv 2610.11663).
+        if let Some(value) = rec.heed {
+            let (v, a) = then[p].map_or((kept[p].0 / kept[p].1.max(1) as f32, [0.0; 2]), |(turn, v, a)| {
+                (v, std::array::from_fn(|k| a[k] * if turn == rec.turn { lam[k].0 } else { lam[k].1 }))
+            });
+            heeded[i] = [v - value + a[0], v + a[1]];
+            then[p] = Some((rec.turn, value, if rec.stray { [0.0; 2] } else { [heeded[i][0], heeded[i][1] - value] }));
+        }
     }
-    let sample = |(rec, [adv, ret]): (Rec, [f32; 2])| {
+    let sample = |((rec, [adv, ret]), [more, kept]): ((Rec, [f32; 2]), [f32; 2])| {
         let p = rec.seat as usize;
         let i = hp.iter().position(|x| x.0 == rec.turn as u32);
         let before = i.map_or(last[p], |i| hp[i].1[p]);
         let after = i.and_then(|i| hp.get(i + 1)).map_or(last[p], |x| x.1[p]);
-        Done { rec, placement: place[p], damage: damage_bin(before - after), adv, ret }
+        Done { rec, placement: place[p], damage: damage_bin(before - after), adv: adv + heed * more, ret, heed: kept }
     };
-    recs.into_iter().zip(to).map(sample).collect()
+    recs.into_iter().zip(to).zip(heeded).map(sample).collect()
 }
 
 #[pymethods]
@@ -737,6 +784,8 @@ impl Arena {
             book: vec![],
             guided: 0.0,
             midway: 0.0,
+            suited: 0.0,
+            heed: 0.0,
             pace: None,
             marks: vec![],
             learn,
@@ -750,6 +799,7 @@ impl Arena {
             done: vec![],
             games: vec![],
             stuck: 0,
+            kept: vec![],
             real_seats: [false; SEATS],
             tracks: vec![],
             gifts: 0.0,
@@ -767,7 +817,7 @@ impl Arena {
     /// Step 1: the seats that must act now: {"n", "game" u32 [n], "seat" u8 [n], "count" u8 [n]: the cards
     /// in the columns `present` (first, end) of each one's observation}.
     fn ask<'py>(&mut self, py: Python<'py>, present: Vec<(usize, usize)>) -> PyResult<Bound<'py, PyDict>> {
-        let rules = Rules { tracks: &self.tracks, starts: &self.starts, deals: &self.deals, deal_at: self.deal_at, marks: &self.marks };
+        let rules = Rules { tracks: &self.tracks, starts: &self.starts, deals: &self.deals, deal_at: self.deal_at, marks: &self.marks, book: &self.book };
         let (book, pace, tac, seed) = (&self.book, &self.pace, &self.tactics, self.seed);
         let slots = &mut self.slots;
         self.roots = py.detach(|| {
@@ -858,8 +908,8 @@ impl Arena {
         Ok(())
     }
 
-    /// Step 3: each seat plays by row `rows[i]` of `logits` (f32) and `values` (f32: the position's expected
-    /// utility, -1 to 1). `learn` u8 [n]: 0 for a seat whose decisions are not kept (an older network's).
+    /// Step 3: each seat plays by row `rows[i]` of `logits` (f32) and `values` (f32 [.., 2]: the position's expected
+    /// utility, -1 to 1, and how far the seat's guide will be kept to, 0 to 1). `learn` u8 [n]: 0 for a seat whose decisions are not kept (an older network's).
     #[pyo3(signature = (rows, logits, values, learn=None))]
     fn play(&mut self, py: Python<'_>, rows: PyBuffer<u8>, logits: PyBuffer<u8>, values: PyBuffer<u8>, learn: Option<PyBuffer<u8>>) -> PyResult<()> {
         let (rows, logits, values) = (numbers::<i64>(&rows)?, numbers::<f32>(&logits)?, numbers::<f32>(&values)?);
@@ -868,13 +918,14 @@ impl Arena {
         by_game.resize_with(self.slots.len(), Vec::new);
         let first: Vec<usize> = by_game.iter().scan(0, |n, r| Some(std::mem::replace(n, *n + r.len()))).collect();
         let n: usize = by_game.iter().map(Vec::len).sum();
-        if rows.len() != n || learn.as_ref().is_some_and(|l| l.len() != n) || rows.iter().any(|&r| r as usize >= values.len() || (r as usize + 1) * N_ACTIONS > logits.len()) {
+        if rows.len() != n || learn.as_ref().is_some_and(|l| l.len() != n) || rows.iter().any(|&r| 2 * r as usize + 1 >= values.len() || (r as usize + 1) * N_ACTIONS > logits.len()) {
             return Err(PyValueError::new_err("the answers do not match who was asked"));
         }
         let (rows, logits, values, learn) = (&*rows, &*logits, &*values, learn.as_deref());
         let (seed, lam, keep, once, utility) = (self.seed, [self.lam, self.value_lam], self.learn, self.once, self.utility);
         let stray = if keep { self.stray } else { 0.0 };
-        let rules = Rules { tracks: &self.tracks, starts: &self.starts, deals: &self.deals, deal_at: self.deal_at, marks: &self.marks };
+        let rules = Rules { tracks: &self.tracks, starts: &self.starts, deals: &self.deals, deal_at: self.deal_at, marks: &self.marks, book: &self.book };
+        let heed = self.heed;
         let slots = &mut self.slots;
         let finished: Vec<(Vec<Done>, Option<[u8; SEATS]>, bool)> = py.detach(|| {
             self.pool.install(|| {
@@ -897,7 +948,7 @@ impl Arena {
                             let draw = keep || s.trial.is_some();
                             let mut action = best(legal.clone().map(|a| (a, l[a] + if draw { gumbel(&mut s.rng) } else { 0.0 })));
                             if let Some(t) = &mut s.trial && legal.clone().count() > 1 {
-                                t.see(s.game.turn, values[row]);
+                                t.see(s.game.turn, values[2 * row]);
                                 action = t.first.take().unwrap_or(action);
                             }
                             let mut strayed = false;
@@ -909,7 +960,8 @@ impl Arena {
                             // A forced move teaches nothing.
                             if keep && legal.count() > 1 && learn.is_none_or(|x| x[first + i] != 0) {
                                 s.recs.push(Rec { seat: r.seat as u8, turn: s.game.turn as u16, floats: r.floats, cards: r.cards, bias: halves(&r.bias),
-                                                  action: action as u8, logp: log_prob(&l, &r.mask, action), value: values[row], stray: strayed, tried: r.tried, mask: r.mask });
+                                                  action: action as u8, logp: log_prob(&l, &r.mask, action), value: values[2 * row], stray: strayed,
+                                                  heed: s.guide[r.seat].filter(|x| s.game.turn as u32 >= x.1).map(|_| values[2 * row + 1]), tried: r.tried, mask: r.mask });
                             }
                             plays.push((r.seat, action));
                         }
@@ -932,13 +984,16 @@ impl Arena {
                         }
                         let place: [u8; SEATS] = std::array::from_fn(|p| g.players[p].placement);
                         s.over = once;
-                        (learned(std::mem::take(&mut s.recs), &s.hp, health(&s.game), place, lam, &utility), Some(place), false)
+                        (learned(std::mem::take(&mut s.recs), &s.hp, health(&s.game), place, lam, &utility, &s.kept, heed), Some(place), false)
                     })
                     .collect()
             })
         });
         for (i, (done, place, stuck)) in finished.into_iter().enumerate() {
             self.done.extend(done);
+            if place.is_some() {
+                self.kept.extend(self.slots[i].kept.iter().filter(|k| k.1 > 0).map(|k| k.0 / k.1 as f32));
+            }
             if let Some(place) = place {
                 let s = &mut self.slots[i];
                 let tribes = (0..Races::NAMES.len()).filter(|t| s.game.lobby_races.0 >> t & 1 == 1).map(|t| Races::NAMES[t]).collect();
@@ -960,7 +1015,7 @@ impl Arena {
     }
 
     /// Those decisions, into rows `at`.. of arrays (as bytes): floats f16 [OBS_FLOATS], cards i16 [OBS_CARDS],
-    /// mask u8 and bias f16 [N_ACTIONS], action u8, logp f32, value f32, adv f32, ret f32, place u8 (1 to 8), damage u8
+    /// mask u8 and bias f16 [N_ACTIONS], action u8, logp f32, value f32, adv f32, ret f32, heed f32 (`set_heed`; NaN without a guide), place u8 (1 to 8), damage u8
     /// (damage_bin), stray u8 (`set_stray`), tried u8 (`set_tried`).
     fn take(&mut self, py: Python<'_>, into: BTreeMap<String, PyBuffer<u8>>, at: usize) -> PyResult<()> {
         let done = std::mem::take(&mut self.done);
@@ -980,6 +1035,7 @@ impl Arena {
         column!("value", f32, |d| d.rec.value);
         column!("adv", f32, |d| d.adv);
         column!("ret", f32, |d| d.ret);
+        column!("heed", f32, |d| d.heed);
         column!("place", u8, |d| d.placement);
         column!("damage", u8, |d| d.damage);
         column!("stray", u8, |d| d.rec.stray as u8);
@@ -1036,6 +1092,18 @@ impl Arena {
         self.stray = share;
     }
 
+    /// Seats that play by a guide are also to keep to it: how far their boards are the guide's, on average over the turns from
+    /// `HEEDED_FROM` on (`Comp::kept`, 0 to 1), counts this much beside what the placement is worth. By the placement alone they
+    /// learnt to play against the bias, and to go back to what they knew (2026-12-26).
+    fn set_heed(&mut self, weight: f32) {
+        self.heed = weight;
+    }
+
+    /// How far each seat of the games that ended kept to its guide (`set_heed`), of those that had one and lived to see it count.
+    fn take_kept(&mut self) -> Vec<f32> {
+        std::mem::take(&mut self.kept)
+    }
+
     /// Turns whose boards `take_games` is to give from now on.
     fn set_marks(&mut self, turns: Vec<u32>) {
         self.marks = turns;
@@ -1054,13 +1122,15 @@ impl Arena {
 
     /// The network's seats play as the overlay plays: `share` of them by a guide of `book` (any their lobby can play) picked on
     /// turn 1, or `midway` of those on turn 4 to 9; the others, and those before they pick, by none, at `pace`. `book`: a JSON list of comps, as taverncompass.sim.comp_request writes them.
+    /// `suited`: of the seats that take over a real player's game (`set_starts`), so many go on by the guide their board is the most of.
     /// Starts the arena's games over. Returns the ids the engine does not have.
-    fn set_book(&mut self, book: &str, pace: &str, share: f32, midway: f32) -> PyResult<Vec<String>> {
+    #[pyo3(signature = (book, pace, share, midway, suited=0.0))]
+    fn set_book(&mut self, book: &str, pace: &str, share: f32, midway: f32, suited: f32) -> PyResult<Vec<String>> {
         let bad = |e: serde_json::Error| PyValueError::new_err(e.to_string());
         let read = |v: &serde_json::Value| comp::Comp::from_json(v);
         let guides: Vec<_> = serde_json::from_str::<Vec<serde_json::Value>>(book).map_err(bad)?.iter().map(read).collect();
         self.pace = Some(Arc::new(read(&serde_json::from_str(pace).map_err(bad)?).0));
-        (self.guided, self.midway) = (share, midway);
+        (self.guided, self.midway, self.suited) = (share, midway, suited);
         let unknown = guides.iter().flat_map(|g| g.1.clone()).collect();
         self.book = guides.into_iter().map(|g| Arc::new(g.0)).collect();
         self.restart();

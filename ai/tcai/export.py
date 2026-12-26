@@ -43,11 +43,11 @@ def load_checkpoint(path: str) -> tuple[dict, dict]:
 
 
 def fold(sd: dict) -> dict:
-    """The tensors bgsim reads: the card table with the text prior added, no text buffer, no damage head."""
+    """The tensors bgsim reads: the card table with the text prior added, no text buffer, no head that only learning needs."""
     sd = {k: v.float() for k, v in sd.items()}
     text, proj = sd.pop("text"), sd.pop("text_proj.weight")
     sd["card.weight"] = sd["card.weight"] + text.double().matmul(proj.double().T).float()
-    return {k: v for k, v in sd.items() if not k.startswith("damage.")}
+    return {k: v for k, v in sd.items() if not k.startswith(("damage.", "heed."))}
 
 
 def write(path: Path, tensors: dict, meta: dict, dtype=torch.float16):
@@ -124,7 +124,7 @@ def check(path: Path, bgsim: str, checkpoint: str | None = None, n: int = 64):
     L = layout(bgsim)
     net = reference(path, L)
     f, c = random_obs(L, n)
-    logits, v, _ = net(f, c)
+    logits, v, *_ = net(f, c)
     rust = bgsim_infer(bgsim, path, f, c)
     rl = torch.tensor([r["logits"] for r in rust])
     rv = torch.tensor([r["value"] for r in rust])
