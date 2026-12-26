@@ -216,6 +216,27 @@ class RealReconnectTest(unittest.TestCase):
         self.assertEqual(len(self.g.reconnected_at), 1)
         self.assertEqual(self.g.reconnected_at[0] - self.g.started_at, 6 * 60 + 43)  # 15:04:38 -> 15:11:21
 
+    def test_the_player_may_be_listed_by_another_name(self):
+        """As in a game of 2026-12-15: the lines went on naming the player as before, and the Gold was read as 0."""
+        lines = fixture_bytes(RECONNECT).decode("utf-8").splitlines(keepends=True)
+        back = [i for i, x in enumerate(lines) if "GameState" in x and "CREATE_GAME" in x][1]
+        name = next(i for i in range(back, len(lines)) if "PlayerID=3, PlayerName=" in lines[i])
+        lines[name] = lines[name].split("PlayerName=")[0] + "PlayerName=UNKNOWN HUMAN PLAYER\n"
+        _, events = replay(lines, folder=RECONNECT_FOLDER)
+        self.assertEqual(summarize(events), summarize(self.events))
+
+        def golds(lines):
+            t, out = Tracker(), []
+            t.set_log_path(RECONNECT_FOLDER)
+            t.feed_lines(lines[:back + 6000])
+            for i in range(back + 6000, len(lines), 400):
+                t.feed_lines(lines[i:i + 400])
+                out.append((t.recruit_snapshot({}) or {}).get("gold"))
+            return out
+        named = golds(fixture_bytes(RECONNECT).decode("utf-8").splitlines(keepends=True))
+        self.assertGreater(len({g for g in named if g}), 2)
+        self.assertEqual(golds(lines), named)
+
     def test_state_across_the_reconnect(self):
         self.assertEqual([f"{m.card_id}:{m.atk}/{m.health}" for m in self.g.final_board],
                          ["BG37_012:10/12", "BG37_009:2/2", "BG37_009:2/2", "BG35_432:4/3", "BG34_638t:6/4",

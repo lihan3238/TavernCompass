@@ -72,8 +72,8 @@ pub(crate) fn legal(g: &Game) -> Vec<bool> {
     choices(g, 0)
 }
 
-/// Takes out the actions that kill our own hero: cards and Refreshes paid with Health, a Demon played
-/// next to Wrath Weaver. All stay when nothing else is left.
+/// Takes out the actions that kill our own hero: a Demon played next to Wrath Weaver, a Refresh paid with
+/// Health (cards that would kill are refused by the game itself). All stay when nothing else is left.
 fn spare_life(g: &Game, mask: &mut [bool]) {
     let life = |g: &Game| g.players[0].health + g.players[0].armor;
     if life(g) > 10 {
@@ -510,14 +510,23 @@ mod tests {
         assert_eq!(buy(&g), 1.0);
         (g.players[0].health, g.players[0].armor) = (8, 0);
         assert!((buy(&g) - 1.0 / 3.0).abs() < 1e-6, "5 left of the 15 that make it safe");
+        g.players[0].health = 3;
+        assert!(!legal(&g)[A_BUY], "the game refuses what would kill us");
+    }
+
+    #[test]
+    fn a_demon_beside_wrath_weaver_does_not_kill_us() {
+        let play = hsbg_engine::actions::A_PLAY;
+        let mut g = state(0, "W", &[], &["BG21_029"], &["BGS_004"]);
         let left = |g: &Game| {
             let mut m = legal(g);
             spare_life(g, &mut m);
-            m[A_BUY]
+            m[play]
         };
+        (g.players[0].health, g.players[0].armor) = (2, 0);
         assert!(left(&g));
-        g.players[0].health = 3;
-        assert!(legal(&g)[A_BUY] && !left(&g), "it would kill us");
+        g.players[0].health = 1;
+        assert!(legal(&g)[play] && !left(&g), "it would kill us");
     }
 
     #[test]

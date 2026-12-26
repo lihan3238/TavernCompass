@@ -15,6 +15,7 @@ mod complex_interactions;
 mod feedback;
 mod games;
 mod mechanics;
+mod options;
 mod order;
 mod p3_cards_a;
 mod p3_cards_b;

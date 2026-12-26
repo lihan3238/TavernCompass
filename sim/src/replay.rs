@@ -270,6 +270,56 @@ fn audit(item: &Value, seed: u64) -> Value {
 const FEW: u64 = 4;
 const MANY: u64 = 256;
 
+/// What the engine lets the player do now, for tools/optioncheck.py to compare with what the game lists: the
+/// buttons, the snapshot's cards that can be bought, and per card in hand, Hero Power and minion on board, null (it
+/// cannot be used), true (it can, without a target) or the targets it takes, each [zone, the snapshot's index].
+fn legal(item: &Value, seed: u64) -> Value {
+    let Some(snap) = serde_json::from_value::<Snapshot>(item["state"].clone()).ok() else { return json!({"drop": "bad state"}) };
+    let Some(b) = build(&snap, seed).ok().filter(|b| complete(b, &snap)) else { return json!({"drop": "state not buildable"}) };
+    let g = &b.game;
+    let pl = &g.players[0];
+    if !pl.pending.is_empty() {
+        return json!({"drop": "a choice is open"});
+    }
+    let m = g.legal_mask(0);
+    let place = |e: u32| {
+        let at = |z: &str, ix: &[usize], k: Option<usize>| k.map(|k| json!([z, ix[k]]));
+        at("board", &b.board_ix, pl.board.iter().position(|x| x.eid == e))
+            .or_else(|| at("shop", &b.shop_ix, pl.shop.iter().position(|x| x.sid == e)))
+            .or_else(|| at("hand", &b.hand_ix, pl.hand.iter().position(|x| x.hid == e)))
+    };
+    let of = |a: Action| {
+        let a = a.encode();
+        if !m[a] {
+            return Value::Null;
+        }
+        let mut after = g.clone();
+        if after.apply_index(0, a).is_err() {
+            return Value::Null;
+        }
+        match after.players[0].pending.last() {
+            Some(Pending::Target { options, .. }) => json!(options.iter().filter_map(|&e| place(e)).collect::<Vec<_>>()),
+            Some(Pending::ChooseOne { .. }) => json!("a mode"),
+            _ => json!(true),
+        }
+    };
+    // On a full board there is still the minion to attach it to.
+    let magnetic = |hand: usize| (0..pl.board.len()).any(|board| m[Action::Magnetize { hand, board }.encode()]);
+    // Of two alike the one that can still be used.
+    let mut powers = serde_json::Map::new();
+    for (i, h) in pl.powers.iter().enumerate() {
+        let v = powers.entry(db().get(h.card).id.clone()).or_insert(Value::Null);
+        if v.is_null() {
+            *v = of(Action::HeroPower(i));
+        }
+    }
+    json!({"refresh": m[A_REFRESH], "freeze": m[A_FREEZE], "upgrade": m[A_UPGRADE],
+           "buy": (0..pl.shop.len()).filter(|&i| m[Action::Buy(i).encode()]).map(|i| b.shop_ix[i]).collect::<Vec<_>>(),
+           "hand": (0..pl.hand.len()).map(|h| (b.hand_ix[h].to_string(), if magnetic(h) { json!(true) } else { of(Action::Play { hand: h, pos: 0 }) })).collect::<serde_json::Map<_, _>>(),
+           "board": (0..pl.board.len()).map(|i| (b.board_ix[i].to_string(), of(Action::Activate(i)))).collect::<serde_json::Map<_, _>>(),
+           "powers": powers})
+}
+
 /// What the action leaves the player with, once per seed: Gold, prices, hand, Tavern (card, price, stats) and
 /// the choice then open; before it, `was`. What tools/offercheck.py compares with the log: the numbers
 /// one by one, the cards drawn as distributions.
@@ -338,6 +388,9 @@ pub fn replay(v: &Value) -> Value {
     debug_assert_eq!(N_ACTIONS, 245);
     if v["audit"].as_bool().unwrap_or(false) {
         return json!(items.iter().map(|x| audit(x, seed)).collect::<Vec<_>>());
+    }
+    if v["legal"].as_bool().unwrap_or(false) {
+        return json!(items.iter().map(|x| legal(x, seed)).collect::<Vec<_>>());
     }
     if let Some(n) = v["offers"].as_u64() {
         // Each decision its own seeds: draws shared by all would lean their sum the same way.

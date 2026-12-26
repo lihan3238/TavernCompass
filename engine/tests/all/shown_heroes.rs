@@ -7,6 +7,7 @@ use hsbg_engine::cards::{CardId, cid, db};
 use hsbg_engine::script::Shown;
 use hsbg_engine::state::Pending;
 use hsbg_engine::{Game, RulesConfig};
+use crate::common::{set_board, stats};
 
 fn game(seed: u64) -> Game {
     let mut g = Game::new(seed, RulesConfig::default());
@@ -186,6 +187,27 @@ fn kragg_and_cthun_improve_each_turn() {
         text(&mut g, cthun).as_deref(),
         Some("At end of turn, give a friendly minion +1/+1. Repeat 2 times. (Improves each turn!)")
     );
+    // It works by itself, and there is nothing to press.
+    assert!(!g.hero_power_usable(0, 0));
+    set_board(&mut g, 0, &["BG25_001"]);
+    let before = stats(&g, 0)[0];
+    g.apply(0, Action::EndTurn).unwrap();
+    assert_eq!(stats(&g, 0)[0], (before.0 + 3, before.1 + 3));
+}
+
+#[test]
+fn a_power_the_client_shows_no_cost_for_has_no_button() {
+    use hsbg_engine::script::{flag, script};
+    let pressed = |c: &CardId| script(*c).is_some_and(|s| s.hero_power.is_some() && !s.has_flag(flag::PASSIVE));
+    let (mut n, mut wrong) = (0, vec![]);
+    for c in db().iter().filter(|c| c.no_cost && c.reachable) {
+        n += 1;
+        if pressed(&c.cid) {
+            wrong.push(&c.id);
+        }
+    }
+    assert!(n > 40, "the card file marks them: {n}");
+    assert!(wrong.is_empty(), "{wrong:?}");
 }
 
 #[test]

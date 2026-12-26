@@ -182,6 +182,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                 }),
                 spell_target: TargetSpec::FriendlyRace(Races::DEMON),
+                flags: flag::NEEDS_TAVERN_MINION,
                 ..E
             },
         ),
@@ -212,6 +213,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 spell: Some(|c, me, t| consume_n(c, me.side, t, me.num(0) as usize, 1)),
                 spell_target: TargetSpec::FriendlyRace(Races::DEMON),
+                flags: flag::NEEDS_TAVERN_MINION,
                 ..E
             },
         ),

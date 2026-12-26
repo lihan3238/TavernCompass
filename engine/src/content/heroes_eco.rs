@@ -498,19 +498,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             }),
         ),
         // C'Thun: at end of turn, give a friendly minion +1/+1, repeated once more for each
-        // turn so far (improves each turn).
+        // turn so far (improves each turn). It has no button (a real game, 2026-12-26).
         (
             "TB_BaconShop_HP_104",
-            Script {
-                hero_power: Some(|_, _, _| {}),
+            passive(Script {
                 end_of_turn: Some(|c, me| {
-                    let used = c
-                        .player_ref(me.side)
-                        .and_then(|p| p.power_of(me.card))
-                        .is_some_and(|h| h.uses_turn > 0);
-                    if !used {
-                        return;
-                    }
                     for _ in 0..c.g.turn {
                         if let Some(t) = c.random_friendly(me.side, |_| true) {
                             c.buff(t, me.num(0), me.num(1));
@@ -521,7 +513,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // turn!)": one buff per turn so far, the first is not a repeat.
                 shown: Some(|c, sh| vec![sh.num(0), sh.num(1), c.g.turn.max(1) as i32 - 1]),
                 ..E
-            },
+            }),
         ),
         // Greybough: minions you summon during combat get +1/+2 and Taunt.
         (

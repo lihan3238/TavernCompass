@@ -137,6 +137,7 @@ fn other_kind(logits: &[f32], mask: &[bool], drawn: usize, rng: &mut Rng) -> Opt
 }
 
 /// A decision kept to learn from.
+#[derive(Clone)]
 struct Rec {
     seat: u8,
     turn: u16,
@@ -154,6 +155,56 @@ struct Rec {
     tried: bool,
 }
 
+/// A game that goes on from another's position, to see what an action there comes to (`Arena::branch`).
+#[derive(Clone)]
+struct Trial {
+    /// The action to begin with, until it is played.
+    first: Option<usize>,
+    turn: u32,
+    /// The values at that position, at the seat's next decision, at its last of that turn, and at its first of a later turn; NaN: there was none.
+    seen: [f32; 4],
+    /// The last value seen and its turn, and the advantage of the first action by each of the ways asked for: (the lambda inside a turn, the one
+    /// from turn to turn, `Arena::beyond`), what the next surprise counts, the advantage so far. As `learned` has it.
+    at: (u32, f32),
+    ways: Vec<([f32; 3], f32, f32)>,
+}
+
+impl Trial {
+    /// The next value of the game, or what its end is worth (`turn` 0).
+    fn judge(&mut self, turn: u32, value: f32) {
+        let (before, last) = self.at;
+        if !last.is_nan() {
+            for ([inside, across, beyond], counts, sum) in &mut self.ways {
+                let ends = turn != before;
+                if ends && before == self.turn {
+                    *counts *= *beyond;
+                }
+                *sum += *counts * (value - last);
+                *counts *= if ends { *across } else { *inside };
+            }
+        }
+        self.at = (turn, value);
+    }
+
+    fn see(&mut self, turn: u32, value: f32) {
+        self.judge(turn, value);
+        let [now, next, end, later] = &mut self.seen;
+        if now.is_nan() {
+            (self.turn, *now, *end) = (turn, value, value);
+            return;
+        }
+        if next.is_nan() {
+            *next = value;
+        }
+        if turn == self.turn {
+            *end = value;
+        } else if later.is_nan() {
+            *later = value;
+        }
+    }
+}
+
+#[derive(Clone)]
 struct Slot {
     game: Game,
     episode: u64,
@@ -178,6 +229,7 @@ struct Slot {
     start: [Option<(u32, u64)>; SEATS],
     /// Its one game has ended (`once`).
     over: bool,
+    trial: Option<Trial>,
 }
 
 /// What a game needs of its arena while it runs.
@@ -425,6 +477,9 @@ struct Done {
 /// that is of the same turn, and for every one that is of the next.
 type Lambda = (f32, f32);
 
+/// The first turn whose values tell its good actions from its bad ones (`Arena::set_beyond`).
+const SEEN: u16 = 3;
+
 /// What each placement is worth, unless `set_utility` says otherwise: 1 for first evenly down to -1
 /// for eighth (tcai.model.UTILITY).
 fn by_place() -> [f32; SEATS] {
@@ -445,6 +500,7 @@ struct Arena {
     once: bool,
     lam: Lambda,
     value_lam: Lambda,
+    beyond: f32,
     stray: f32,
     utility: [f32; SEATS],
     pool: Arc<rayon::ThreadPool>,
@@ -513,6 +569,7 @@ impl Arena {
             deal: (!self.deals.is_empty()).then(|| i % self.deals.len()),
             start,
             over: false,
+            trial: None,
         }
     }
 
@@ -641,17 +698,26 @@ fn put_real(g: &mut Game, p: usize, s: &side::SideIn, health: bool) {
 
 /// The samples of a finished game's decisions, backwards per seat: with v' the value at its next decision (after the last, the
 /// placement's utility) and a' what is surprising from there on, a = v' - v + l a', and the return is v' + l a'. What comes of
-/// a stray action is laid to it alone: the decisions before it look as far as the value there.
-fn learned(recs: Vec<Rec>, hp: &[(u32, [i32; SEATS])], last: [i32; SEATS], place: [u8; SEATS], lam: [Lambda; 2], utility: &[f32; SEATS]) -> Vec<Done> {
+/// a stray action is laid to it alone: the decisions before it look as far as the value there. `beyond`: see `Arena::set_beyond`.
+fn learned(recs: Vec<Rec>, hp: &[(u32, [i32; SEATS])], last: [i32; SEATS], place: [u8; SEATS], lam: [Lambda; 2], beyond: f32, utility: &[f32; SEATS]) -> Vec<Done> {
     let mut to = vec![[0f32; 2]; recs.len()];
     let mut next: [Option<(u16, f32, [f32; 2])>; SEATS] = [None; SEATS];
+    let mut within = [0f32; SEATS]; // the advantage at the seat's next decision, of what comes in its own turn
     for (i, rec) in recs.iter().enumerate().rev() {
         let p = rec.seat as usize;
+        let ends = next[p].is_none_or(|x| x.0 != rec.turn);
         let (v, a) = next[p].map_or((utility[place[p].max(1) as usize - 1], [0.0; 2]), |(turn, v, a)| {
             (v, std::array::from_fn(|k| a[k] * if turn == rec.turn { lam[k].0 } else { lam[k].1 }))
         });
         to[i] = [v - rec.value + a[0], v + a[1]];
         next[p] = Some((rec.turn, rec.value, if rec.stray { [0.0; 2] } else { [to[i][0], to[i][1] - rec.value] }));
+        if beyond != 1.0 {
+            let a = if ends { beyond * to[i][0] } else { v - rec.value + lam[0].0 * within[p] };
+            within[p] = if rec.stray { 0.0 } else { a };
+            if rec.turn >= SEEN {
+                to[i][0] = a;
+            }
+        }
     }
     let sample = |(rec, [adv, ret]): (Rec, [f32; 2])| {
         let p = rec.seat as usize;
@@ -682,6 +748,7 @@ impl Arena {
             once,
             lam,
             value_lam,
+            beyond: 1.0,
             stray: 0.0,
             utility: by_place(),
             pool: self::threads(threads)?,
@@ -811,7 +878,7 @@ impl Arena {
             return Err(PyValueError::new_err("the answers do not match who was asked"));
         }
         let (rows, logits, values, learn) = (&*rows, &*logits, &*values, learn.as_deref());
-        let (seed, lam, keep, once, utility) = (self.seed, [self.lam, self.value_lam], self.learn, self.once, self.utility);
+        let (seed, lam, beyond, keep, once, utility) = (self.seed, [self.lam, self.value_lam], self.beyond, self.learn, self.once, self.utility);
         let stray = if keep { self.stray } else { 0.0 };
         let rules = Rules { tracks: &self.tracks, starts: &self.starts, deals: &self.deals, deal_at: self.deal_at, marks: &self.marks };
         let slots = &mut self.slots;
@@ -833,7 +900,12 @@ impl Arena {
                             }
                             let l: Vec<f32> = logits[row * N_ACTIONS..(row + 1) * N_ACTIONS].iter().zip(&r.bias).map(|(l, b)| l + b).collect();
                             let legal = (0..N_ACTIONS).filter(|&a| r.mask[a]);
-                            let mut action = best(legal.clone().map(|a| (a, l[a] + if keep { gumbel(&mut s.rng) } else { 0.0 })));
+                            let draw = keep || s.trial.is_some();
+                            let mut action = best(legal.clone().map(|a| (a, l[a] + if draw { gumbel(&mut s.rng) } else { 0.0 })));
+                            if let Some(t) = &mut s.trial && legal.clone().count() > 1 {
+                                t.see(s.game.turn, values[row]);
+                                action = t.first.take().unwrap_or(action);
+                            }
                             let mut strayed = false;
                             if stray > 0.0 && learn.is_none_or(|x| x[first + i] != 0) && (s.rng.next_u64() >> 40) as f32 / (1u64 << 24) as f32 <= stray {
                                 if let Some(a) = other_kind(&l, &r.mask, action, &mut s.rng) {
@@ -866,7 +938,7 @@ impl Arena {
                         }
                         let place: [u8; SEATS] = std::array::from_fn(|p| g.players[p].placement);
                         s.over = once;
-                        (learned(std::mem::take(&mut s.recs), &s.hp, health(&s.game), place, lam, &utility), Some(place), false)
+                        (learned(std::mem::take(&mut s.recs), &s.hp, health(&s.game), place, lam, beyond, &utility), Some(place), false)
                     })
                     .collect()
             })
@@ -877,7 +949,9 @@ impl Arena {
                 self.games.push((i, place, std::mem::take(&mut self.slots[i].marked)));
             }
             self.stuck += stuck as u64;
-            if stuck || place.is_some() && !self.once {
+            if stuck && self.slots[i].trial.is_some() {
+                self.slots[i].over = true; // with no place
+            } else if stuck || place.is_some() && !self.once {
                 self.slots[i] = self.fresh(i, self.slots[i].episode + 1);
             }
         }
@@ -964,6 +1038,13 @@ impl Arena {
     /// times in half of those positions, and so never found out what that is worth (2026-12-25).
     fn set_stray(&mut self, share: f32) {
         self.stray = share;
+    }
+
+    /// What follows a turn's last decision, the combat first, counts this share in the advantages of that turn: its actions are
+    /// judged by the value they end the turn with, not by the luck after it. In turns 1 and 2 that value tells nothing yet,
+    /// and all counts (EXPERIMENTS.md, 2026-12-26).
+    fn set_beyond(&mut self, share: f32) {
+        self.beyond = share;
     }
 
     /// Turns whose boards `take_games` is to give from now on.
@@ -1055,6 +1136,67 @@ impl Arena {
     /// seat's (tavern tier, board, its minions' stats added up) as the turn began).
     fn take_games(&mut self) -> Vec<(usize, Vec<u8>, Vec<Marked>)> {
         std::mem::take(&mut self.games).into_iter().map(|(i, p, m)| (i, p.to_vec(), m)).collect()
+    }
+
+    /// Adds games that go on from where games of `from` stand, asked but not answered yet, each [game, action, seed]: the seat asked
+    /// plays the action, from there on all luck is the seed's, and the policy draws its actions. An arena made as `from` was, with
+    /// `once`; `take_trials` tells what came of them. A game added without an action keeps the position for later. `ways` to reckon the
+    /// action's advantage, each (the lambda inside a turn, the one from turn to turn, `set_beyond`'s share).
+    #[pyo3(signature = (from, picks, ways=vec![]))]
+    fn branch(&mut self, from: PyRef<Self>, picks: Vec<(usize, Option<usize>, u64)>, ways: Vec<[f32; 3]>) -> PyResult<()> {
+        if picks.iter().any(|x| x.0 >= from.slots.len() || x.1.is_some_and(|a| a >= N_ACTIONS)) || !self.once {
+            return Err(PyValueError::new_err("no such game or action, or an arena not made with `once`"));
+        }
+        self.slots.extend(picks.into_iter().map(|(i, first, seed)| {
+            let mut s = Slot { recs: vec![], marked: vec![], over: false, ..from.slots[i].clone() };
+            if first.is_some() {
+                s.trial = Some(Trial { first, turn: 0, seen: [f32::NAN; 4], at: (0, f32::NAN), ways: ways.iter().map(|&w| (w, 1.0, 0.0)).collect() });
+                (s.game.rng, s.rng, s.episode) = (Rng::new(mix(seed, 0x9A3E)), Rng::new(mix(seed, 0xA5A5)), seed & 0xFFFF_FFFF);
+            }
+            s
+        }));
+        Ok(())
+    }
+
+    /// The two likeliest actions of every seat asked, by the policy it is to play (rows and logits as `play` takes them, the comp's and
+    /// the tactics' additions counted): (game, turn, action, its probability, the second, its probability).
+    fn leads(&self, rows: PyBuffer<u8>, logits: PyBuffer<u8>) -> PyResult<Vec<(usize, u32, usize, f32, usize, f32)>> {
+        let (rows, logits) = (&*numbers::<i64>(&rows)?, &*numbers::<f32>(&logits)?);
+        let asked: Vec<(usize, &Root)> = self.roots.iter().enumerate().flat_map(|(i, x)| x.iter().map(move |r| (i, r))).collect();
+        if rows.len() != asked.len() || rows.iter().any(|&r| (r as usize + 1) * N_ACTIONS > logits.len()) {
+            return Err(PyValueError::new_err("the answers do not match who was asked"));
+        }
+        let lead = |((i, r), &row): ((usize, &Root), &i64)| {
+            let (g, mut bias) = (&self.slots[i].game, r.bias.clone());
+            if let Some(c) = &r.comp {
+                c.bias(g, r.seat, &mut bias, &r.mask);
+            }
+            let l: Vec<f32> = logits[row as usize * N_ACTIONS..][..N_ACTIONS].iter().zip(&bias).map(|(l, b)| l + b).collect();
+            let legal = |not: usize| (0..N_ACTIONS).filter(move |&a| r.mask[a] && a != not).map(|a| (a, l[a]));
+            let a = best(legal(N_ACTIONS));
+            let b = if legal(a).next().is_some() { best(legal(a)) } else { a };
+            (i, g.turn, a, log_prob(&l, &r.mask, a).exp(), b, log_prob(&l, &r.mask, b).exp())
+        };
+        Ok(asked.into_iter().zip(rows).map(lead).collect())
+    }
+
+    /// Games not over yet.
+    #[getter]
+    fn running(&self) -> usize {
+        self.slots.iter().filter(|s| !s.over).count()
+    }
+
+    /// Of every game begun by `branch`, in their order: (seat 0's place, 0 if it got stuck, the values its `Trial` saw, the advantage
+    /// of its first action by each of the ways).
+    fn take_trials(&self) -> Vec<(u8, [f32; 4], Vec<f32>)> {
+        let of = |s: &Slot| {
+            let (mut t, place) = (s.trial.clone()?, s.game.players[0].placement);
+            if place > 0 {
+                t.judge(0, self.utility[place as usize - 1]);
+            }
+            Some((place, t.seen, t.ways.iter().map(|w| w.2).collect()))
+        };
+        self.slots.iter().filter_map(of).collect()
     }
 
     #[getter]

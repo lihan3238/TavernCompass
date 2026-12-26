@@ -56,6 +56,7 @@ class Opponent:
     hero_name: str = ""
     tier: int = 1
     place: int | None = None
+    drawn: int | None = None  # the place the game's leaderboard shows it at: `place` as this turn's shop opened
     board: list = field(default_factory=list)  # [Minion] when combat last started against them
     board_turn: int = 0
     health: int | None = None  # HEALTH + ARMOR - DAMAGE of the seat's leaderboard hero

@@ -254,7 +254,7 @@ impl Game {
             if let Some((price, health, _)) = self.slot_price(p, i) {
                 let cast =
                     script(pl.shop[i].item.card()).is_some_and(|x| x.has_flag(flag::CAST_ON_BUY));
-                m[A_BUY + i] = (!hand_full || cast) && (pl.gold >= price || health);
+                m[A_BUY + i] = (!hand_full || cast) && self.can_pay(p, price, health);
             }
         }
         for i in 0..pl.board.len().min(N_BOARD) {
@@ -310,6 +310,9 @@ impl Game {
         if s.has_flag(flag::NEXT_COMBAT | flag::ONE_PENDING)
             && self.players[p].effects.iter().any(|x| x.card == card)
         {
+            return false;
+        }
+        if s.has_flag(flag::NEEDS_TAVERN_MINION) && !self.players[p].shop.iter().any(|x| x.item.as_minion().is_some()) {
             return false;
         }
         if s.spell_target == TargetSpec::None {
@@ -375,7 +378,8 @@ impl Game {
             TargetSpec::AnyRace(r) => any(&|m| m.is(r)),
             TargetSpec::AnyRaceOther(r) => any(&|m| m.is(r) && other(m)),
             TargetSpec::AnyTyped => any(&|m| !m.races.is_none()),
-            TargetSpec::AnyNoDivineShield => any(&|m| !m.has(crate::types::Kw::DIVINE_SHIELD)),
+            TargetSpec::AnyWithout(k) => any(&|m| !m.has(k)),
+            TargetSpec::FriendlyNonGolden => board(&|m| !m.golden),
             TargetSpec::BuddyNonGolden => any(&|m| other(m) && gildable_buddy(m)),
             TargetSpec::Hand => pl.hand.iter().any(crate::recruit::discardable),
             TargetSpec::HandMinion => pl.hand.iter().any(|h| h.item.as_minion().is_some()),

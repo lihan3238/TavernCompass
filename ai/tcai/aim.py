@@ -24,6 +24,8 @@ from __future__ import annotations
 import argparse
 import json
 import time
+import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -37,6 +39,8 @@ from .model import UTILITY, expected_utility, net_of
 from .play import Rows, Turns, finite, player
 
 TURN = 0  # where the observation's floats have the turn, over 20
+GAME = 190  # decisions of a seat in a game, about
+PIECE = 4096  # rows
 # The surprises after a decision: its own, the rest of its turn's, the one from the turn's end to the next turn's start
 # (the combat, the new shop), and so on.
 PIECES = ("own", "turn", "combat", "turn+1", "combat+1", "turn+2, combat+2", "later")
@@ -107,25 +111,69 @@ def surprises(x):
     return x["ret"].astype(np.float64) - x["value"], last, np.rint(x["floats"][:, TURN].astype(np.float64) * 20).astype(int)
 
 
+def save(path, arrays):
+    """A batch in one file, some fifty times smaller: most of an observation is zeros. As it is, the disk held the games up
+    (1.3 GB a batch). Each array is an empty one, which tells its kind, and its rows deflated piece by piece."""
+    def deflated(k, i):
+        return f"{k}.{i:09}", np.frombuffer(zlib.compress(arrays[k][i:i + PIECE].tobytes(), 1), np.uint8)
+    with ThreadPoolExecutor(6) as pool:
+        parts = pool.map(deflated, *zip(*((k, i) for k, x in arrays.items() for i in range(0, len(x), PIECE))))
+        np.savez(path, **{k: x[:0] for k, x in arrays.items()}, **dict(parts))
+
+
+def load(path, names=None):
+    """The arrays of `save`, or those of `names`."""
+    out, jobs = {}, []
+    with np.load(path) as z:
+        kept = [k.split(".") for k in z.files]
+        for k in names or [k[0] for k in kept if len(k) == 1]:
+            at, kind = [int(i[0]) for name, *i in kept if name == k and i], z[k]
+            jobs += [(k, i, z[f"{k}.{i:09}"]) for i in sorted(at)]
+            last = np.frombuffer(zlib.decompress(jobs[-1][2]), kind.dtype).reshape(-1, *kind.shape[1:])
+            out[k] = np.empty((max(at) + len(last), *kind.shape[1:]), kind.dtype)
+
+    def inflate(job):
+        k, i, x = job
+        to = out[k][i:i + PIECE]
+        to[:] = np.frombuffer(zlib.decompress(x, bufsize=to.nbytes), to.dtype).reshape(to.shape)
+    with ThreadPoolExecutor(6) as pool:
+        list(pool.map(inflate, jobs))
+    return out
+
+
 def play(args, net, L, folder):
-    """Batches of decisions, each a folder of arrays."""
+    """Batches of decisions, a file each (`save`)."""
     exams = Exams(args.human, args.guides)
     rooms = arenas(exams.train, bend_of(args.human), exams.book, 0, args.games, 2, value_lam=(0.0, 0.0), seed=args.seed, threads=args.threads, players=2000, vary=0.15,
-                   hard=args.hard, starts=args.starts, starts_turns=args.starts_turns)["real"]
+                   hard=[(args.hard, 1.0)], starts=args.starts, starts_turns=args.starts_turns)["real"]
     for a in rooms:
         a.set_utility(UTILITY.tolist())
-    turns, rows, fn, t = Turns([[(a, 0)] for a in rooms], net, L), Rows(args.decisions + args.decisions // 8, L), player(net), time.time()
-    for b in range(-1, args.batches):  # the first is left out: its games began together, the short ones are over first
+    turns, fn, t = Turns([[(a, 0)] for a in rooms], net, L), player(net), time.time()
+    rows, other = (Rows(args.decisions + args.decisions // 8, L) for _ in range(2))  # one is written to the disk while the other fills
+
+    def write(rows, b):
+        save(folder / f"{b:03}.npz", {k: rows[k] for k in rows.at})
+        print(json.dumps({"played": b, "n": rows.n, "seconds": round(time.time() - t)}), flush=True)
+
+    def fill():
         rows.clear()
         while rows.n < args.decisions:
             turns.step((fn, None), rows)
         turns.settle()
-        if b >= 0:
-            to = folder / f"{b:03}"
-            to.mkdir(parents=True)
-            for k in rows.at:
-                np.save(to / f"{k}.npy", rows[k])
-            print(json.dumps({"played": b, "n": rows.n, "seconds": round(time.time() - t)}), flush=True)
+        return rows.n
+
+    left = 2.5 * GAME * args.games  # left out: the games began together, the short ones are over first
+    while left > 0:
+        left -= fill()
+    folder.mkdir(parents=True)
+    with ThreadPoolExecutor(1) as disk:
+        written = disk.submit(int)
+        for b in range(args.batches):
+            fill()
+            written.result()
+            written = disk.submit(write, rows, b)
+            rows, other = other, rows
+        written.result()
 
 
 class PerRow:
@@ -176,7 +224,7 @@ def products(net, folders, groups=16, micro=192):
     batches put together to `groups` groups: every gradient kept takes 200 MB."""
     per, kept, names, ns, t, groups = PerRow(net), [], None, [], time.time(), min(groups, len(folders))
     for b, at in enumerate(folders[:len(folders) // groups * groups]):
-        x = {f.stem: np.load(f, mmap_mode="r") for f in at.glob("*.npy")}
+        x = load(at)
         w = ways(x)
         names, n = list(w), len(x["action"])
         w = torch.from_numpy(np.stack(list(w.values()), 1).astype(np.float32)).cuda()
@@ -253,7 +301,7 @@ def main():
     ap.add_argument("--batches", type=int, default=16)
     ap.add_argument("--decisions", type=int, default=131_072, help="a batch's")
     ap.add_argument("--iteration", type=int, default=524_288, help="the decisions to foretell `aim` for")
-    ap.add_argument("--games", type=int, default=288)
+    ap.add_argument("--games", type=int, default=1152, help="played at once: 288 are two thirds as fast, 2304 a sixth faster but twice as long to begin")
     ap.add_argument("--win", type=float, default=0.5)
     ap.add_argument("--hard", type=float, default=1.0, help="the lobbies it plays in, as tcai.ppo's: which of them teach the most")
     ap.add_argument("--starts", type=float, default=0.5)
@@ -279,7 +327,7 @@ def main():
         for path in ["as played", *args.values]:
             told, other = [], of(path) if path != "as played" else None
             for at in folders:
-                x = {f.stem: np.load(f, mmap_mode="r") for f in at.glob("*.npy")}
+                x = load(at)
                 d, last, turn = surprises(x)
                 v = values(other, x) if other else np.asarray(x["value"])
                 told.append((np.where(last, x["ret"], np.append(v[1:], 0)).astype(np.float64) - v, last, turn, v.astype(np.float64)))

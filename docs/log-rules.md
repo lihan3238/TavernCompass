@@ -7,7 +7,7 @@
 - **只跟名字最大的 `Logs\Hearthstone_<时间>` 目录**，否则会把旧对局当直播重放。客户端退出时 `Power.log` 改名为 `Power_old.log`。
 - **日志设置**：`log.config` 的 `[Power]` 需要 `LogLevel=1`、`FilePrinting=True`、`Verbose=True`；安装目录的 `client.config` 还要有 `[Log]` `FileSizeLimit.Int=-1`（HDT 和 Firestone 都写），否则 `Power.log` 到约 10 MB 就不再写，浮窗停在那一刻。
 - **意外中断**：客户端崩溃或退出时日志就停在那里；再启动会新建目录，`Power.log` 要到进了对局才有。新目录一出现就算客户端重启了，没打完的对局标为 `interrupted`；重连回同一局就接着显示（`GameResumed`），进了别的对局，旧的那局不入库（`tests/test_tail.py`）。
-- **重连**（夹具 `bg_reconnect`）：同一 `GAME_SEED` 再来一个 CREATE_GAME，重发全部状态。HDT 把重连时刻记成这局的 StartTime，按开局时间找 HDT 记录时要把重连时刻也算上。
+- **重连**（夹具 `bg_reconnect`）：同一 `GAME_SEED` 再来一个 CREATE_GAME，重发全部状态。HDT 把重连时刻记成这局的 StartTime，按开局时间找 HDT 记录时要把重连时刻也算上。重连后 `DebugPrintGame` 列出的本方名字可能和后面各行用的不是同一个（见过一次），所以同一局里本方用过的名字都算本方（`Game.own_names`），否则金币会记到对手的占位玩家头上。
 - **一份日志有多局**：按 CREATE_GAME 分段，本方 PlayerID 每局都会变。`GAME_SEED` 每局唯一，是数据库主键。
 - **换账号不用管**：换号要重开炉石，是一份新日志，本方按 `GameAccountId` 的 `hi` 不是 0 认。只有排位分数跟着账号走，而浮窗不显示分数；战绩按设备记，不分账号（用户决定，2026-12-26）。新号先打的教学（`GT_TUTORIAL`，以及 `GT_VS_AI` 的场景 3539，即酒馆战棋教学）当别的模式。
 - **观战**：`Begin Spectating`（不含“2nd”）到 `End Spectator` 之间开始的对局不入库。行的格式取自 Firestone 的 MIT 转换器，还没在真实日志里见过：第一次观战后核对并做夹具。
@@ -29,7 +29,7 @@
 - **下一个对手**看本地玩家实体的 `NEXT_OPPONENT_PLAYER_ID`；第一个对手的这个标签在 CREATE_GAME 的玩家块里，早于 GameType 行。
 - **血量** = `HEALTH` + `ARMOR` − `DAMAGE`，护甲分开显示；降到 0 以下即出局。
 - **幽灵**：只剩奇数个玩家时会和已出局玩家的旧阵容打（英雄 `TB_BaconShop_HERO_KelThuzad`，带那个座位的 `PLAYER_ID`）；幽灵不掉血。
-- **排行榜重排**：名次同一秒里来回跳几十次，所以全体对手面板每批输入只更新一次（`LobbyChanged`）。
+- **排行榜重排**：名次同一秒里来回跳几十次，所以全体对手面板每批输入只更新一次（`LobbyChanged`）。买牌阶段中途也会重排（有人加了护甲或掉了血，每局一两次），但**游戏里的排行榜不跟着动**：2026-12-26 的截图里，服务器重排之后，头像顺序和血条都还是旧的。所以悬停卡和全体对手按 `Opponent.drawn` 排，它只在买牌阶段开始的 3 秒内更新。没有验证的：会不会是鼠标停在排行榜上才不动。
 - **自己的酒馆等级**：重开客户端后写在英雄实体的创建里，没有标签变化，所以每次变化都看一眼英雄的 `PLAYER_TECH_LEVEL`。
 - **异常规则**是 `BACON_GLOBAL_ANOMALY_DBID`。
 
@@ -54,6 +54,7 @@
 - **双方的手牌都要传给模拟**：服务器布阵时也把对手战斗要用的手牌随从放进它的 HAND（夹具 `bg_hand_scout`：对手场上空着，只有手牌里的好斗的斥候，开战时召唤复制）。对手是哪一边按它在 PLAY 区的英雄认，不能靠它的随从。
 - **几个英雄技能**：
   - 塔隆·血魔的技能指着的随从带附魔 `BG25_HERO_103pe`；技能的 `TAG_SCRIPT_DATA_ENT_1` 是一份放在一边的复制，不是装填的随从（`game.AIMED_POWERS`）。
+  - 时空扭曲盗墓贼（`BG37_Giant_825e`）消灭了哪个随从读不出来：附魔的数是那个随从的实体编号，对手的在日志里别处没有出现过，所以它的亡语不算进模拟。116 局里只有一个玩家用过；拿到自己用它的原始日志再看能不能读。
   - 对手阿卡扎曼扎拉克的奥秘在布阵时放进它的 SECRET 区，不在 PLAY 区（`Game.in_secret`，夹具 `bg_akazamzarak_secret`）。
   - 对手塔维什（子弹上膛）装填的随从不在日志里（`TAG_SCRIPT_DATA_ENT_1` 指着的实体没出现过）。开战时技能召唤一份复制（`CREATOR` 是技能），用它补进这场的输入（`Tracker._fired_load`，夹具 `bg_tavish_loaded`）。
 - **神明**（大厅有畸变怪时才生效）：大厅的神明是 GameEntity 的 `BACON_GLOBAL_OLD_GOD_DBID`。每个玩家有一个隐藏的 `BG_OldGod`，它的 `BACON_EVOLUTION_CARD_ID` 是哪个神明（战后会被改写，开战时的才对）；对手每场另建一个，建在本方名下、布阵前才交给对手（`Tracker._deity_of` 按当前控制者取最新的）。大小在玩家实体的 `BACON_OLD_GOD_ATTACK`/`HEALTH`，对手的写在假玩家上、战后归 0。模拟必须带上双方神明和回合数（范达尔的技能第 7 回合起才复制），缺一样就会把输的战斗算成必胜（`tests/test_sim.py` 的 `BgsimTest`）。

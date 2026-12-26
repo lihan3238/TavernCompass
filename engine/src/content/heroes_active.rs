@@ -255,7 +255,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     });
                     shop_insert(c, me.side, pos, outgoing);
                 }),
-                hero_power_target: TargetSpec::FriendlyNonGoldenMaxTier(7),
+                hero_power_target: TargetSpec::FriendlyNonGolden,
                 ..E
             },
         ),

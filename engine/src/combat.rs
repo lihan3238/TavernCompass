@@ -167,7 +167,9 @@ fn run(ctx: &mut Ctx) -> CombatOutcome {
     start_of_combat(ctx);
     ctx.flush_waiting();
     ctx.frame();
-    // Decided once, before Start of Combat.
+    // Counted again: what Start of Combat summoned or killed decides too. In 1263 real fights the side with
+    // fewer minions before it attacked first 32 times, with fewer after it once (a minion we could not see).
+    ctx.first = first_attacker(ctx);
     let mut side = ctx.first;
     let mut attacks = 0u32;
     let mut truncated = false;
@@ -252,8 +254,8 @@ fn first_attacker(ctx: &mut Ctx) -> Side {
     }
 }
 
-/// Start of Combat, stage by stage (see the order below); the side that attacks first resolves
-/// first within each stage.
+/// Start of Combat, stage by stage (see the order below); the side with more minions resolves first
+/// within each stage.
 fn start_of_combat(ctx: &mut Ctx) {
     let first = ctx.first;
     let order = [first, 1 - first];

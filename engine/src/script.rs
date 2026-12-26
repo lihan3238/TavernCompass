@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 use crate::cards::{CardId, db};
 use crate::engine::Ctx;
 use crate::event::Event;
-use crate::types::{EntityId, Races, Side};
+use crate::types::{EntityId, Kw, Races, Side};
 
 /// Identity of the thing whose hook is running.
 #[derive(Clone, Copy, Debug)]
@@ -88,7 +88,8 @@ pub enum TargetSpec {
     HandMinion,
     /// A Tavern spell in the owner's hand that gives stats (Squirky BG37_862).
     HandStatSpell,
-    /// Friendly board minion that has the given hook (Battlecry / Rally / Deathrattle).
+    /// Friendly board minion other than the source that has the given hook (Battlecry / Rally / Deathrattle /
+    /// end of turn effect).
     FriendlyHas(Hook),
     /// Friendly or tavern minion of tier <= n (Duplicating Lens).
     AnyMaxTier(u8),
@@ -99,9 +100,11 @@ pub enum TargetSpec {
     AnyRaceOther(Races),
     /// Friendly or tavern minion that has a type (Lost Staff of Hamuul).
     AnyTyped,
-    /// Friendly or tavern minion without Divine Shield (Boon of Light: the client offers none that
-    /// has one).
-    AnyNoDivineShield,
+    /// Friendly or tavern minion without that keyword (Boon of Light, Reborn Rites: the client offers none
+    /// that has it).
+    AnyWithout(Kw),
+    /// A friendly minion that is not Golden, though it may have no Golden form (Jandice's swap).
+    FriendlyNonGolden,
     /// A Buddy, friendly or in the Tavern, that is not Golden and has a Golden form, other
     /// than the source (Talent Scout: "Make a Buddy Golden").
     BuddyNonGolden,
@@ -141,6 +144,7 @@ pub enum Hook {
     Battlecry,
     Rally,
     Deathrattle,
+    EndOfTurn,
 }
 
 impl Hook {
@@ -150,6 +154,7 @@ impl Hook {
             Hook::Battlecry => s.battlecry.is_some() && !s.choose_one,
             Hook::Rally => s.rally.is_some(),
             Hook::Deathrattle => s.deathrattle.is_some(),
+            Hook::EndOfTurn => s.end_of_turn.is_some(),
         }
     }
 }
@@ -357,6 +362,8 @@ pub mod flag {
     pub const TURN_USES: u32 = 1 << 13;
     /// Rally triggers an extra time (37.2 BG34_Giant_376 golden text: three times).
     pub const EXTRA_RALLY: u32 = 1 << 15;
+    /// A spell that cannot be cast while the Tavern has no minion (Methodical Madness).
+    pub const NEEDS_TAVERN_MINION: u32 = 1 << 16;
     /// "... and improve this": the minion's `counter` is how far its effect has grown, in steps of
     /// the normal card's base amount. The effect is base x (1 + counter) on the normal card and
     /// base x (2 + counter) on the Golden one, whose own improvements count two steps each. Kept in

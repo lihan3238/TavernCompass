@@ -186,6 +186,8 @@ pub struct CardDef {
     pub pool_tag: u8,
     /// Explicitly reachable from current pool roots (tokens, generated cards...).
     pub reachable: bool,
+    /// Hero Power: the client shows no cost, for it cannot be pressed. A few passive ones do not say so.
+    pub no_cost: bool,
     pub hero_power: Option<CardId>,
     /// Spellcraft minion: the temporary spell it gives (BACON_SPELLCRAFT_ID).
     pub spellcraft: Option<CardId>,
@@ -293,6 +295,8 @@ struct RawCard {
     pool_tag: u8,
     #[serde(default)]
     reachable: bool,
+    #[serde(default)]
+    no_cost: bool,
     #[serde(default)]
     hero_power: String,
     #[serde(default)]
@@ -449,6 +453,7 @@ impl CardDb {
                     text_zh: c.text_zh.clone(),
                     pool_tag: c.pool_tag,
                     reachable: c.reachable,
+                    no_cost: c.no_cost,
                     hero_power: lookup(&c.hero_power),
                     spellcraft: lookup(&c.spellcraft),
                     spellcraft_spell: c.spellcraft_spell,

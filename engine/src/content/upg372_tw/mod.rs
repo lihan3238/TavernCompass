@@ -1203,11 +1203,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // Timewarped Amalgam of the Deep: Activate (1): choose another friendly minion;
-        // Discover a (golden: 2) minion(s) of its type.
+        // Discover a (golden: 2) minion(s) of its type. One without a type cannot be chosen.
         (
             "BG37_Giant_911",
             Script {
-                activate: Some((TargetSpec::FriendlyOther, amalgam)),
+                activate: Some((TargetSpec::FriendlyRaceOther(Races::ALL), amalgam)),
                 ..E
             },
         ),

@@ -34,7 +34,7 @@ class Odds:
     lethal_them: float  # they die
     unknown: list  # card ids the engine lacks (left out) or has no effect for (plain bodies): not to be shown
     unmatched: list = field(default_factory=list)  # cards whose grown numbers bgsim could not map (ran as printed)
-    dealt: tuple | None = None  # damage we deal when we win: 10th to 90th percentile (HDT's "AVG" range)
+    dealt: tuple | None = None  # damage we deal when we win: `spread`
     taken: tuple | None = None  # damage we take when we lose, the same way
 
 
@@ -60,12 +60,13 @@ MINION_KEYS = ("card", "atk", "hp", "max_hp", "golden", "kw", "data", "parts", "
 
 
 def spread(hist: list, cap: int | None) -> tuple | None:
-    """10th and 90th percentile of a damage histogram (count per damage), held to the cap."""
+    """1st and 99th percentile of a damage histogram (count per damage), held to the cap. What it leaves out must
+    not come up: with HDT's 10th and 90th "29–34" was read as all that can happen, and 24 came (8% of the fights)."""
     total = sum(hist)
     if not total:
         return None
     out = []
-    for q in (0.1, 0.9):
+    for q in (0.01, 0.99):
         seen = 0
         for d, c in enumerate(hist):
             seen += c

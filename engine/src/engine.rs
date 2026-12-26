@@ -2097,9 +2097,9 @@ impl<'g> Ctx<'g> {
 
     /// Remove dead minions, trigger death events, deathrattles, reborn and deity; repeat until the
     /// boards are stable. Order inside one batch of deaths: the deaths are announced, then
-    /// Deathrattles, then Reborn, then Avenge. "When you have space" summons asked for meanwhile
-    /// (an Avenge that summons, a Deity) wait in the queue until the outermost resolution has
-    /// settled (after Deathrattles, then Reborn).
+    /// Deathrattles, then a Deity wakes, then Reborn, then Avenge. "When you have space" summons asked
+    /// for meanwhile (an Avenge that summons, a Deity with no room) wait in the queue until the outermost
+    /// resolution has settled.
     pub fn resolve_deaths(&mut self) {
         // In the Tavern no triple frees a slot between the Deathrattles and the Reborn of a batch:
         // the whole resolution, nested effects and waiting summons included, is one batch. Calls
@@ -2147,7 +2147,8 @@ impl<'g> Ctx<'g> {
             // (`alloc_eid` hands out `next_eid` itself). Bodies this batch makes, by its death
             // events, Deathrattles or Reborn, did not see them.
             let born = self.g.next_eid.saturating_add(1);
-            for (s, pos, m) in &dead {
+            let mut wakes: [Option<usize>; 2] = [None; 2]; // the death that wakes each side's Deity
+            for (i, (s, pos, m)) in dead.iter().enumerate() {
                 let (s, pos) = (*s, *pos);
                 self.cs[s].deaths += 1;
                 let name = m.name();
@@ -2155,6 +2156,9 @@ impl<'g> Ctx<'g> {
                 self.g.log(|| format!("{who}'s {name} dies"));
                 if m.races.intersects(Races::ABERRATION) {
                     self.cs[s].aberration_deaths += 1;
+                    if self.cs[s].aberration_deaths >= self.deity_threshold(s) {
+                        wakes[s].get_or_insert(i);
+                    }
                 }
                 self.cs[s].dead.push(DeadRecord {
                     eid: m.eid,
@@ -2271,10 +2275,23 @@ impl<'g> Ctx<'g> {
                     pos + summoned
                 })
                 .collect();
+            // A Deity wakes where the minion that woke it died, before any Reborn: that comes back to its
+            // right and has no share of C'Thun's stats (46 wakes in the logs of 2026-12, all of them).
+            let mut deity = [(usize::MAX, 0); 2];
+            if self.combat {
+                for s in [self.first, 1 - self.first] {
+                    if let Some(&p) = wakes[s].and_then(|i| at.get(i)) {
+                        let before = self.boards[s].len();
+                        self.check_deity(s, p);
+                        deity[s] = (p, self.boards[s].len().saturating_sub(before));
+                    }
+                }
+            }
             let mut back = [0usize; 2];
             for ((s, _, m), &p) in dead.iter().zip(at.iter()) {
                 if m.has(Kw::REBORN) {
                     let before = self.boards[*s].len();
+                    let p = p + if p >= deity[*s].0 { deity[*s].1 } else { 0 };
                     self.reborn(*s, p + back[*s], m);
                     back[*s] += self.boards[*s].len().saturating_sub(before);
                 }
@@ -2283,11 +2300,6 @@ impl<'g> Ctx<'g> {
             // deaths that created them; the existing birth cutoff still applies.
             for (s, _, _) in &dead {
                 self.avenge_tick(*s, born);
-            }
-            if self.combat {
-                for s in [self.first, 1 - self.first] {
-                    self.check_deity(s);
-                }
             }
             dead.clear();
             self.dead_buffer = dead;
@@ -2481,7 +2493,8 @@ impl<'g> Ctx<'g> {
         self.cs[side].deity_waiting = false;
     }
 
-    fn check_deity(&mut self, side: Side) {
+    /// Wakes the side's Deity at `pos` when enough Aberrations have died.
+    fn check_deity(&mut self, side: Side, pos: usize) {
         // N'Zoth can reawaken in the same combat; this cap only guards an effect loop.
         if self.cstats[side].deity_wakes >= 16 {
             return;
@@ -2505,7 +2518,7 @@ impl<'g> Ctx<'g> {
         if d.reborn {
             m.give(Kw::REBORN);
         }
-        let pos = self.boards[side].len();
+        let pos = pos.min(self.boards[side].len());
         if self.board_full(side) {
             self.cs[side].waiting.push(SpaceReq::Deity(m));
             return;
@@ -4875,7 +4888,8 @@ impl<'g> Ctx<'g> {
             TargetSpec::AnyRace(r) => self.any_where(side, |m| m.is(r)),
             TargetSpec::AnyRaceOther(r) => self.any_where(side, |m| m.is(r) && m.eid != source),
             TargetSpec::AnyTyped => self.any_where(side, |m| !m.races.is_none()),
-            TargetSpec::AnyNoDivineShield => self.any_where(side, |m| !m.has(Kw::DIVINE_SHIELD)),
+            TargetSpec::AnyWithout(k) => self.any_where(side, |m| !m.has(k)),
+            TargetSpec::FriendlyNonGolden => b.iter().filter(|m| !m.golden).map(|m| m.eid).collect(),
             TargetSpec::BuddyNonGolden => self.any_where(side, |m| {
                 m.eid != source && crate::script::gildable_buddy(m)
             }),

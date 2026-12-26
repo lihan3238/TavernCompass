@@ -228,7 +228,7 @@ def lethal_rows(o) -> list:
 
 
 def damage_text(o, ghost: bool = False) -> str:
-    """e.g. "赢了打 4–9 · 输了掉 5–12": the middle 80% of the simulated damage. Against a ghost (a
+    """e.g. "赢了打 4–9 · 输了掉 5–12": 98% of the simulated damage. Against a ghost (a
     dead player's last board) only what you take: nobody takes the damage you deal."""
     def band(r):
         return str(r[0]) if r[0] == r[1] else f"{r[0]}–{r[1]}"

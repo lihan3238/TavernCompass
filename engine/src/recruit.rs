@@ -1612,6 +1612,13 @@ impl Game {
         }
     }
 
+    /// Whether the player can pay it, in Gold or in Health: never the last of that (at 3 left the client
+    /// refused Desperate Dig, at 4 it did not).
+    pub fn can_pay(&self, p: PlayerId, price: i32, health: bool) -> bool {
+        let pl = &self.players[p];
+        if health { price == 0 || pl.health + pl.armor > price } else { pl.gold >= price }
+    }
+
     pub fn minion_price(&self, p: PlayerId) -> i32 {
         let pl = &self.players[p];
         // Aranna Starseeker (unlocked: counter reached 14): first minion each turn is free.
@@ -1780,7 +1787,7 @@ impl Game {
         }
         let is_minion = matches!(s.item, Item::Minion(_));
         let (price, health_cost, rule) = self.slot_price(p, slot).ok_or("no such tavern slot")?;
-        if pl.gold < price && !health_cost {
+        if !self.can_pay(p, price, health_cost) {
             return Err("not enough gold");
         }
         let slot_item = self.players[p].shop.remove(slot);

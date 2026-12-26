@@ -37,7 +37,7 @@ class OddsTest(unittest.TestCase):
         capped = odds(ans, US, THEM, cap=5)
         self.assertEqual((capped.lethal_us, capped.lethal_them), (0.0, 0.0))
         self.assertEqual(odds(ans, US, THEM, cap=None, ghost=True).lethal_them, 0.0)  # a ghost cannot die
-        self.assertEqual((o.dealt, o.taken), ((12, 13), (6, 8)))  # 10th to 90th percentile of each histogram
+        self.assertEqual((o.dealt, o.taken), ((12, 13), (6, 8)))  # 1st to 99th percentile of each histogram
         self.assertEqual((capped.dealt, capped.taken), ((5, 5), (5, 5)))
         self.assertEqual((ingame.odds_text(o), ingame.damage_text(o)), ("胜 50%  平 10%  负 40%", "赢了打 12–13  输了掉 6–8"))
 
@@ -375,13 +375,15 @@ class BgsimTest(unittest.TestCase):
         try:
             def rates(a, b, turn):
                 ans = sim.run(a, b, 500, 1, False, turn)
+                hits.update({turn: ans["dmg_loss"]})
                 return ans["win"] / ans["n"], ans["loss"] / ans["n"]
+            hits = {}
             no_deity = [{k: v for k, v in s.items() if k != "deity"} for s in (us, them)]
             self.assertEqual(rates(*no_deity, 7), (1.0, 0.0))  # what we showed before
-            win, loss = rates(us, them, 7)
-            self.assertLess(win, 0.1)
-            self.assertGreater(loss, 0.3)
-            self.assertGreater(rates(us, them, 6)[0], 0.3)  # before turn 7 Vanndar copies nothing
+            self.assertEqual(rates(us, them, 7), (0.0, 1.0))
+            # 10 was lost: N'Zoth wakes where the third Aberration died and strikes before the Brain Rotter
+            self.assertGreater(hits[7][10], 150)
+            self.assertLess(rates(us, them, 6)[1], 0.7)  # before turn 7 Vanndar copies nothing
         finally:
             sim.close()
 

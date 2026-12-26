@@ -9,10 +9,11 @@ from pathlib import Path
 
 from taverncompass import events as ev
 from taverncompass.events import base_hero_id
+from taverncompass.game import Tracker
 from taverncompass.panels import between, hero, ingame, lobby, tiers
 from taverncompass.store import Store
 
-from .helpers import fixture_bytes, replay
+from .helpers import LAST_LEAVES, LAST_LEAVES_FOLDER, fixture_bytes, replay
 
 
 class StoreTest(unittest.TestCase):
@@ -237,6 +238,24 @@ class ViewTest(unittest.TestCase):
         self.assertNotIn("神明", text)  # small, and no Aberrations on the board
         live = replay()[0]
         self.assertEqual(live.game.counters, {})  # the game clears them at the end
+
+    def test_the_leaderboard_keeps_its_order_while_the_shop_is_open(self):
+        """Turn 5 of this game: 40 s into the shop somebody's health changes and the server puts four seats in other places;
+        the game draws them as before until the next shop opens (a screenshot, 2026-12-26)."""
+        lines = fixture_bytes(LAST_LEAVES).decode().splitlines(keepends=True)
+        t = Tracker()
+        t.set_log_path(LAST_LEAVES_FOLDER)
+        opened = {tag: next(i for i, x in enumerate(lines) if f"Entity=GameEntity tag=TURN value={tag} " in x) for tag in (9, 10, 11)}
+        order = lambda: [lobby.seat_at(t.game, slot) for slot in range(8)]  # noqa: E731
+        logged = lambda: [next((o.player_id for o in t.game.opponents.values() if o.place == n), None) for n in range(1, 9)]  # noqa: E731
+        t.feed_lines(lines[:opened[9] + 400])
+        drawn = order()
+        self.assertEqual(drawn, logged())
+        t.feed_lines(lines[opened[9] + 400:opened[10]])
+        self.assertNotEqual(logged(), drawn)
+        self.assertEqual(order(), drawn)
+        t.feed_lines(lines[opened[10]:next(i for i in range(opened[11], len(lines)) if "tag=STEP value=MAIN_ACTION" in lines[i])])
+        self.assertEqual(order(), logged())
 
     def test_leaderboard_hover(self):
         self.assertEqual(lobby.leaderboard_slot(1920, 1080, 280, 170), 0)  # 4:3 area starts at x=240

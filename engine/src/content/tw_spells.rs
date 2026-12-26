@@ -312,7 +312,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         // Tiers 4, 5 and 6 (one each; unlike Chef's Choice it may be the same minion).
         (
             "BG34_Treasure_940",
-            tsp(ANY, |c, me, t| {
+            tsp(TargetSpec::AnyTyped, |c, me, t| {
                 let Some(r) = c.find_any(t).map(|m| m.races) else {
                     return;
                 };

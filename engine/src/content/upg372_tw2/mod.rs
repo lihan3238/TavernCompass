@@ -672,8 +672,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ("BG34_Giant_210_Gt", tsp(TargetSpec::FriendlyOrTavern, spell_210)),
         ("BG34_Giant_212t", tsp(TargetSpec::FriendlyOrTavern, spell_212)),
         ("BG34_Giant_212_Gt", tsp(TargetSpec::FriendlyOrTavern, spell_212)),
-        ("BG34_Giant_324t", tsp(TargetSpec::FriendlyOrTavern, spell_324)),
-        ("BG34_Giant_324_Gt", tsp(TargetSpec::FriendlyOrTavern, spell_324)),
+        ("BG34_Giant_324t", tsp(TargetSpec::AnyTyped, spell_324)),
+        ("BG34_Giant_324_Gt", tsp(TargetSpec::AnyTyped, spell_324)),
         ("BG26_502t", tsp(TargetSpec::FriendlyOrTavern, spell_deep_blues)),
         ("BG26_502_Gt", tsp(TargetSpec::FriendlyOrTavern, spell_deep_blues)),
         // Start of Combat: copy all friendly Rallies (except other Stoneshells).

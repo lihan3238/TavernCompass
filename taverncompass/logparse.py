@@ -66,6 +66,7 @@ class Game:
         self.game_entity_id: int | None = None
         self.players: dict[int, dict] = {}  # player_id -> {entity_id, account_hi, name}
         self.names: dict[str, int] = {}  # player name -> player entity id
+        self.was: tuple[str | None, set[str]] = (None, set())  # the game before this one: its seed, its `own_names`
         self.card_names: dict[str, str] = {}  # cardId -> localized name, learned from entity refs
         self.choices: dict[int, Choice] = {}
 
@@ -90,13 +91,19 @@ class Game:
                and (e := self.entities.get(p["entity_id"])) is not None and e.tag("BACON_DUMMY_PLAYER") == "1"]
         return ids[0] if len(ids) == 1 else None
 
+    def seed(self) -> str | None:
+        """What tells one game from another (the GameEntity's GAME_SEED)."""
+        return self.entity(self.game_entity_id).tag("GAME_SEED") if self.game_entity_id else None
+
     def player_entity(self, pid: int | None) -> Entity | None:
         if pid is None or pid not in self.players or "entity_id" not in self.players[pid]:
             return None
         return self.entities.get(self.players[pid]["entity_id"])
 
-    def local_name(self) -> str:
-        return self.players.get(self.local_player_id, {}).get("name", "")
+    def own_names(self) -> set[str]:
+        """What the log calls the local player. A reconnect may list another name than the lines go on using."""
+        listed = self.players.get(self.local_player_id, {}).get("name", "")
+        return ({listed} | (self.was[1] if self.was[0] == self.seed() else set())) - {""}
 
 
 class PowerLog:
@@ -206,8 +213,11 @@ class PowerLog:
         if ref == "GameEntity":
             return g.game_entity_id
         eid = g.names.get(ref)
-        if eid is None and (eid := g.dummy_entity_id()) is not None:
-            g.names[ref] = eid
+        if eid is None:
+            me = g.player_entity(g.local_player_id) if ref in g.own_names() else None
+            eid = me.id if me is not None else g.dummy_entity_id()
+            if eid is not None:
+                g.names[ref] = eid
         return eid
 
     def _set(self, e: Entity, tag: str, value: str, notify: bool) -> None:
@@ -246,7 +256,9 @@ class PowerLog:
     def _power(self, body: str):
         if body == "CREATE_GAME":
             self._end_block()
-            self.game = Game()
+            old, self.game = self.game, Game()
+            if old is not None:
+                self.game.was = old.seed(), old.own_names()
             self._call("on_game_created")
             return
         g = self.game

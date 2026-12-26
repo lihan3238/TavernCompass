@@ -588,20 +588,39 @@ struct HpLimits {
     start_only: bool,
     /// "On Turn N,...": pointless to gain on Turn N or later (0: none).
     on_turn: u32,
+    /// Puts a card in the hand as it is pressed: refused while that is full.
+    takes_card: bool,
 }
 
+/// Refused with ten cards in hand (REQ_HAND_NOT_FULL in the client's options: Alexstrasza, Death Speaker
+/// Blackthorn, Heistbaron Togwaggle); the others by analogy, as are the Rat King's forms.
+const HP_TAKES_CARD: [&str; 16] = [
+    "TB_BaconShop_HP_064",
+    "BG20_HERO_103p",
+    "BG23_HERO_305p",
+    "BG20_HERO_101p",      // Xyrella
+    "TB_BaconShop_HP_068", // Maiev
+    "TB_BaconShop_HP_049", // Lich Baz'hial
+    "TB_BaconShop_HP_040", // Pyramad
+    "TB_BaconShop_HP_015", // Millificent
+    "TB_BaconShop_HP_047", // Elise
+    "TB_BaconShop_HP_072", // Patches
+    "TB_BaconShop_HP_074", // Eudora
+    "BG21_HERO_010p",      // Scabbs
+    "BG25_HERO_105p",
+    "BG28_HERO_801p",
+    "BG31_HERO_003p",
+    "BG36_HERO_002p",
+];
+
 /// Per-card rule ids for `HpLimits::special`, resolved from the card ids once.
-const HP_SPECIAL: [(&str, u8); 18] = [
+const HP_SPECIAL: [(&str, u8); 15] = [
     ("TB_BaconShop_HP_040", 7), // Pyramad: needs a Tavern minion (official 36.6 fix)
     ("TB_BaconShop_HP_022", 1), // Shudderwock: unlocks on Turn 3 (not in its text)
     ("BG20_HERO_283p", 2),      // Galewing: only with no flightpath in progress
     ("BG25_HERO_100p", 3),      // Professor Putricide: 3 Creations per game
     ("TB_BaconShop_HP_102", 9), // Zephrys: 3 Wishes per game; needs a pair
     ("TB_BaconShop_HP_077", 8), // Tess: the last opponent had minions (official 27.0)
-    // Card-taking powers need room in the hand.
-    ("BG20_HERO_101p", 6),      // Xyrella
-    ("TB_BaconShop_HP_068", 6), // Maiev
-    ("TB_BaconShop_HP_049", 6), // Lich Baz'hial
     // Unavailable with nothing to act on (simulator assumption).
     ("TB_BaconShop_HP_081", 10), // Lord Barov: a combat to bet on
     ("TB_BaconShop_HP_020", 11), // Akazamzarak: a Secret not in play
@@ -649,6 +668,7 @@ fn hp_limits(hp: CardId) -> HpLimits {
                         .iter()
                         .find(|(id, _)| *id == c.id)
                         .map_or(0, |x| x.1),
+                    takes_card: HP_TAKES_CARD.contains(&c.id.as_str()) || heroes_active::is_rat_king(c.cid),
                 }
             })
             .collect()
@@ -695,7 +715,7 @@ pub fn hero_power_available(g: &Game, p: PlayerId, hp: CardId) -> bool {
     if pl.tier < l.tier || g.turn < l.turn {
         return false;
     }
-    if l.once && pl.power_of(hp).is_some_and(|h| h.uses_game > 0) {
+    if l.once && pl.power_of(hp).is_some_and(|h| h.uses_game > 0) || l.takes_card && pl.hand.len() >= g.cfg.hand_size {
         return false;
     }
     match l.special {
@@ -703,7 +723,6 @@ pub fn hero_power_available(g: &Game, p: PlayerId, hp: CardId) -> bool {
         2 => pl.power_of(hp).is_some_and(|h| h.counter <= 0),
         3 => pl.power_of(hp).is_some_and(|h| h.uses_game < 3),
         4 => pl.board.len() < g.cfg.board_size,
-        6 => pl.hand.len() < g.cfg.hand_size,
         7 => pl.shop.iter().any(|s| s.item.as_minion().is_some()),
         8 => g
             .last_fought(p)

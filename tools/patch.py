@@ -160,6 +160,8 @@ def derive(c: dict, zh: dict, ids: dict, was: dict, never: list) -> dict:
            "pools": pools_of(c, kind, was.get("pools", []), never), "text": clean(c.get("text")), "text_zh": clean(zh.get("text"))}
     if kind == "minion" and own:
         row["bg_cost"] = int(own[1])
+    if row["kind"] == "hero_power":
+        row["no_cost"] = bool(c.get("hideCost"))  # the client shows none: it cannot be pressed
     return row | c.get("timewarp", {})
 
 

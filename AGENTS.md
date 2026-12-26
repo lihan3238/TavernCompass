@@ -53,7 +53,7 @@
 
 | 改了什么 | 还要做什么 |
 | --- | --- |
-| 引擎的脚本 | 先 `python3 tools/patch.py scripts`。真实对局的两张报告（`real-fights`、`real-offers`）不算失败，要自己看：多出来的对不上，查到原因再提交；看过、不改的写在 `tools/enginecheck.py` 和 `tools/offercheck.py` 开头 |
+| 引擎的脚本 | 先 `python3 tools/patch.py scripts`。真实对局的三张报告（`real-options`、`real-fights`、`real-offers`）不算失败，要自己看：多出来的对不上，查到原因再提交；看过、不改的写在各自工具的开头（`tools/optioncheck.py`、`enginecheck.py`、`offercheck.py`）。`real-options` 拿游戏自己列出的“能点什么、能指谁”核对引擎，现在一处不差 |
 | 只为提速 | 结果逐字节不变：打牌用 `python3 -m tcai.same` 比新旧两份编译，学习那一半见 `ai/README.md` |
 | 解析或状态 | 用改前改后的代码跑同一批日志，比对战斗输入、回合记录、名次、对手；补丁后跑 `tools/unread.py`，看日志里有什么会变而我们没有读 |
 | 界面 | `tools/preview.py` 出图，亲眼看一遍；网页在手机宽度也看一遍 |

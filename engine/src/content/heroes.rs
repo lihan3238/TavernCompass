@@ -75,7 +75,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             // Boon of Light: give a minion Divine Shield - not one that has it (the client's
             // targets leave them out).
             "TB_BaconShop_HP_010",
-            active(TargetSpec::AnyNoDivineShield, |c, _me, t| {
+            active(TargetSpec::AnyWithout(Kw::DIVINE_SHIELD), |c, _me, t| {
                 c.give_kw(t, Kw::DIVINE_SHIELD)
             }),
         ),
@@ -129,7 +129,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         // The Lich King: give a minion Reborn until next turn.
         (
             "TB_BaconShop_HP_024",
-            active(TargetSpec::Friendly, |c, _me, t| {
+            active(TargetSpec::AnyWithout(Kw::REBORN), |c, _me, t| {
                 c.give_kw_temp(t, Kw::REBORN)
             }),
         ),

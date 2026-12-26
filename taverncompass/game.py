@@ -24,6 +24,7 @@ CATEGORY_BY_SOURCE = {"BG34_BlackMarket": "timewarp", "TB_BaconShop_Triples_01":
 # Tags of a seat's leaderboard hero shown in the lobby table. The places flap while the client
 # re-sorts the leaderboard, so lobby changes are reported once per input batch.
 REROLL, FREEZE = "TB_BaconShop_8p_Reroll_Button", "TB_BaconShopLockAll_Button"
+REDRAW = 3  # seconds: the places jump about as a shop opens, for up to one. Later in it the leaderboard on screen stays
 LOBBY_TAGS = {"PLAYER_TECH_LEVEL", "PLAYER_LEADERBOARD_PLACE", "HEALTH", "DAMAGE", "ARMOR", "PLAYER_TRIPLES"}
 GHOST_HERO = "KelThuzad"  # TB_BaconShop_HERO_KelThuzad: stands in for a dead player in combat
 STALE_OPPONENT_TAGS = ("TAVERN_SPELL_ATTACK_INCREASE", "TAVERN_SPELL_HEALTH_INCREASE",
@@ -284,6 +285,7 @@ class Tracker:
         self._out: list[ev.Event] = []
         self._used: tuple = (0, "", 0, "", 0)  # our last card, button or power: turn, kind, entity, card, target (_opened_by)
         self._used_offers = 0  # how many choices there had been before it
+        self._redrawn = 0  # the log's clock when the game last drew the leaderboard anew: a shop opened, a reconnect
         self._elementals = 0  # Elementals played this game when the turn began
         self._frozen: list = []  # cards the last turn left frozen, not back in the Tavern yet
         self._kept: set = set()  # Tavern cards (entity ids) a Freeze kept from the turn before
@@ -373,12 +375,15 @@ class Tracker:
         else:
             self._out.append(cls(g, state))
 
+    def _clock(self) -> int:
+        h, m, s = map(int, self.parser.clock.split(":"))
+        return h * 3600 + m * 60 + s
+
     def now(self) -> float:
         """Wall time of the line being processed (the real clock without a dated log folder)."""
         if self._log_day is None:
             return time.time()
-        h, m, s = map(int, self.parser.clock.split(":"))
-        secs = h * 3600 + m * 60 + s
+        secs = self._clock()
         if self._last_secs is not None and secs + 12 * 3600 < self._last_secs:
             self._days += 1  # crossed midnight
         self._last_secs = secs
@@ -459,6 +464,7 @@ class Tracker:
                 # Reconnect: the server resends the whole game. Keep what we learned so far.
                 prev.game_type = value
                 prev.reconnected_at.append(self.now())
+                self._redrawn = self._clock()
                 if prev.interrupted:
                     prev.interrupted = False
                     self._emit(ev.GameResumed)
@@ -488,7 +494,7 @@ class Tracker:
 
     def on_choices(self, game: Game, c: Choice):
         bg = self.game
-        if bg is None or bg.finished or (game.local_name() and c.player != game.local_name()):
+        if bg is None or bg.finished or (own := game.own_names()) and c.player not in own:
             return
         opts = [(game.entity(e).card_id, game.entity(e).name) for e in c.entity_ids]
         src = game.entities.get(c.source_id) if c.source_id is not None else None
@@ -578,6 +584,9 @@ class Tracker:
                     self._board_changed = True
                     self._combat_ends(game, (int(new) - 1) // 2)
                     bg.turns.setdefault((int(new) + 1) // 2, ev.TurnRecord((int(new) + 1) // 2))
+                    self._redrawn = self._clock()
+                    for o in bg.opponents.values():
+                        o.drawn = o.place
                 t = (int(new) + 1) // 2
                 if t != bg.turn:
                     bg.turn = t
@@ -660,7 +669,7 @@ class Tracker:
                 bg.placement = 1
                 for o in bg.opponents.values():  # the last one dies now; its place tag stays 1
                     if o.place == 1:
-                        o.place = 2
+                        o.place = o.drawn = 2
                 self._finish(game_over=True)
             else:
                 self._place_at_loss = bg.placement or 8
@@ -1090,6 +1099,8 @@ class Tracker:
         if leaderboard:
             if place and place.isdigit():
                 o.place = int(place)
+                if not bg.turn or (self._clock() - self._redrawn) % 86400 <= REDRAW:
+                    o.drawn = o.place
             if _num(e, "HEALTH") > 0:
                 o.health = _num(e, "HEALTH") + _num(e, "ARMOR") - _num(e, "DAMAGE")
                 o.armor = _num(e, "ARMOR")

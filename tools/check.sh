@@ -43,6 +43,7 @@ if touches "$rules"; then
    check "sim-tests" bash -c 'cargo_in sim test --release --no-fail-fast') &
   (check "build-complab" bash -c 'cargo_in tools/complab build --release'
    if [ -d "$HOME/.local/share/taverncompass/games" ]; then
+     check "real-options" python3 tools/optioncheck.py
      check "real-fights" python3 tools/enginecheck.py --show 3
      check "real-offers" python3 tools/offercheck.py --show 3
      tail -n 40 "$logs"/real-* 2> /dev/null

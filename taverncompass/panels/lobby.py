@@ -14,7 +14,7 @@ def lobby(game: BgGame, shown: int | None = None) -> Panel | None:
     if not game.opponents or not game.hero_card or game.finished:
         return None
     rows = []
-    ops = sorted(game.opponents.values(), key=lambda o: (o.dead_turn is not None, o.place or 9, o.player_id))
+    ops = sorted(game.opponents.values(), key=lambda o: (o.dead_turn is not None, o.drawn or o.place or 9, o.player_id))
     shown = game.next_opponent if shown is None else shown
     for o in ops:
         dead = o.dead_turn is not None
@@ -52,9 +52,9 @@ def slot_top(height: int, slot: int) -> float:
 
 
 def seat_at(game: BgGame, slot: int) -> int | None:
-    """The opponent seat in a leaderboard slot (slots go by place); None for ours or unknown."""
+    """The opponent seat the game draws in a leaderboard slot (slots go by place); None for ours or unknown."""
     for o in sorted(game.opponents.values(), key=lambda o: o.player_id):
-        if o.place == slot + 1:
+        if (o.drawn or o.place) == slot + 1:
             return o.player_id
     return None
 

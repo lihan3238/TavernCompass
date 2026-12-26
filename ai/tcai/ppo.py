@@ -31,6 +31,7 @@ import random
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from itertools import chain
 from pathlib import Path
 
 import numpy as np
@@ -134,6 +135,12 @@ def optimizers(net, lr, added=ADDED, scale=1.0):
             torch.optim.AdamW([{"params": rest}, {"params": new, "lr": lr * scale, "scale": scale}], lr=lr, weight_decay=0.01, fused=True)]
 
 
+def rung(x):
+    """--hard's "0.6:0.3": (strength, share); without a share, all of them."""
+    strength, _, share = x.partition(":")
+    return float(strength), float(share or 1)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("run", help="the run's folder")
@@ -147,7 +154,8 @@ def main():
     ap.add_argument("--players", type=int, default=2000, help="how many players the real seats are drawn from, all made of the same boards: "
                                                                 "few of them can be learnt by heart")
     ap.add_argument("--vary", type=float, default=0.15, help="and how much the stats of their boards vary, as a share")
-    ap.add_argument("--hard", type=float, default=1.0, help="below 1 the real players are stronger than the ones real games meet (lobbies.met)")
+    ap.add_argument("--hard", type=rung, nargs="+", default=[(1.0, 1.0)], metavar="STRENGTH:SHARE",
+                    help="how strong the real players of a lobby are and the share of such lobbies: 1 as the ones real games meet, below it stronger (lobbies.met)")
     ap.add_argument("--league", type=float, default=0.25, help="share of --games with an earlier network on seats 4-7")
     ap.add_argument("--gifts", type=float, default=0.2, help="share of the network's seats given 1 or 2 tavern tiers for free "
                                                              "on a turn from 3 to 10, to learn the higher tiers (Arena.set_gifts)")
@@ -170,9 +178,10 @@ def main():
                                                                  "they start from zero, and at --lr stayed near it")
     ap.add_argument("--target-kl", type=float, default=0.003, help="KL an iteration should move the policy (0: --lr stays)")
     ap.add_argument("--clip", type=float, default=0.2)
-    ap.add_argument("--lam", type=float, nargs=2, default=(0.99, 0.99), metavar=("INSIDE", "ACROSS"),
+    ap.add_argument("--lam", type=float, nargs=2, default=(0.9, 0.9), metavar=("INSIDE", "ACROSS"),
                     help="how far advantages look: a later decision's surprise counts this times for every decision between of the same turn, and of a next one")
-    ap.add_argument("--value-lam", type=float, nargs=2, default=(0.99, 0.99), metavar=("INSIDE", "ACROSS"), help="the same for the value's targets")
+    ap.add_argument("--value-lam", type=float, nargs=2, default=(0.9, 0.9), metavar=("INSIDE", "ACROSS"), help="the same for the value's targets")
+    ap.add_argument("--beyond", type=float, default=1.0, help="share of what follows a turn's last decision, the combat first, in the advantages of that turn (Arena.set_beyond)")
     ap.add_argument("--critic", action="store_true", help="measure what is learnt against a critic that knows the opponents' coming boards, a network of its own (model.critic_of)")
     ap.add_argument("--critic-lr", type=float, default=1e-4)
     ap.add_argument("--critic-first", type=int, default=8, help="iterations a new critic learns alone")
@@ -183,7 +192,7 @@ def main():
     ap.add_argument("--entropy", type=float, default=0.002)
     ap.add_argument("--magnet", type=float, default=0.02, help="weight of KL(policy || average network)")
     ap.add_argument("--ema", type=float, default=0.995, help="the average network's decay per update")
-    ap.add_argument("--value", type=float, nargs=2, default=(0.5, 0.5), metavar=("PLACE", "RETURN"), help="weights of the value's two losses: against the "
+    ap.add_argument("--value", type=float, nargs=2, default=(0.1, 5.0), metavar=("PLACE", "RETURN"), help="weights of the value's two losses: against the "
                                                                                           "placement, and against the return (--value-lam)")
     ap.add_argument("--aux", type=float, default=0.1, help="weight of the damage loss")
     ap.add_argument("--place-smoothing", type=float, default=0.1,
@@ -234,10 +243,11 @@ def main():
     exams = Exams(args.human, args.guides)
     kinds = arenas(exams.train, bend_of(args.human), exams.book, args.games, args.real_games, args.groups, args.gifts,
                    args.starts, args.starts_top, args.starts_turns, args.lam, args.value_lam, args.seed + 1000 * it, args.threads, args.players, args.vary, args.hard)
-    for a in kinds["self"] + kinds["real"]:
+    for a in chain(*kinds.values()):
         a.set_marks(TIER_TURNS)
         a.set_utility(UTILITY.tolist())
         a.set_stray(args.stray)
+        a.set_beyond(args.beyond)
     league = int(args.games // args.groups * args.league)
     groups = [[(a, league if name == "self" else 0) for name in kinds for a in kinds[name][j:j + 1]] for j in range(args.groups)]
     turns, rows, feed = Turns(groups, net, L), Rows(args.decisions + args.decisions // 16, L), Feed(args.micro, L)
@@ -349,7 +359,7 @@ def main():
             old.load_state_dict(load(random.choice(sorted((run / "pool").glob("*.pt")))))
             opponent = old_fn
         turns.settle()
-        for a in kinds["self"] + kinds["real"]:
+        for a in chain(*kinds.values()):
             a.set_tried(args.tried if it >= args.tried_from else 1.0)
         SPENT.clear()
         rows.clear()

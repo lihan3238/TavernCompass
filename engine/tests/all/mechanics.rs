@@ -341,6 +341,46 @@ fn deity_awakens_after_four_aberration_deaths() {
 }
 
 #[test]
+fn a_deity_wakes_where_the_last_one_died_before_its_reborn() {
+    // As in every wake of the logs of 2026-12: with N'Zoth at the right end a fight of 2026-12-15 lost 8, not 10.
+    let mut g = game(12);
+    let board: Vec<_> = ["BGS_004", "BG36_098", "BGS_004"].map(|c| minion(&mut g, 0, c)).into();
+    g.players[0].board = board;
+    g.players[0].board[1].give(hsbg_engine::types::Kw::REBORN);
+    g.players[0].deity = Some(hsbg_engine::state::DeityState { card: cid("BGFYM_000"), atk: 4, hp: 4, golden: false, reborn: false }); // C'Thun
+    let mut c = combat_ctx(&mut g);
+    c.cs[0].aberration_deaths = 3;
+    let was: Vec<_> = c.boards[0].iter().map(|m| (m.atk, m.hp)).collect();
+    c.boards[0][1].hp = 0;
+    c.resolve_deaths();
+    let ids: Vec<_> = c.boards[0].iter().map(|m| m.card).collect();
+    assert_eq!(ids, ["BGS_004", "BGFYM_000", "BG36_098", "BGS_004"].map(cid));
+    let now = |i: usize| (c.boards[0][i].atk, c.boards[0][i].hp);
+    assert_eq!((now(0), now(3)), ((was[0].0 + 2, was[0].1 + 2), (was[2].0 + 2, was[2].1 + 2)), "it shares its stats out as it wakes");
+    assert_eq!(now(2), (was[1].0, 1), "the Reborn one was not back yet");
+}
+
+#[test]
+fn what_start_of_combat_summons_counts_for_who_attacks_first() {
+    let first = |seed: u64, tentacle: bool| {
+        let mut g = game(seed);
+        if tentacle {
+            g.players[0].set_hero_power(0, cid("BG23_HERO_201p"));
+        }
+        g.players[0].board = vec![minion(&mut g, 0, "BGS_004")];
+        g.players[1].board = vec![minion(&mut g, 1, "BGS_004"), minion(&mut g, 1, "BGS_004")];
+        g.cfg.record_log = true;
+        g.log.clear();
+        fight(&mut g);
+        let l = g.log.iter().find(|l| l.contains(" attacks ")).unwrap();
+        usize::from(l.contains("p1's"))
+    };
+    let of = |tentacle: bool| (0..40).filter(|&s| first(s, tentacle) == 0).count();
+    assert_eq!(of(false), 0, "one against two");
+    assert!((8..32).contains(&of(true)), "two each once Ozumat's Tentacle is there: by chance");
+}
+
+#[test]
 fn combat_reports_the_deity_and_what_yshaarj_brings_back() {
     // Diagnostics of a combat (CombatStats): the Deity awakened, and the largest minion
     // Y'Shaarj's Deathrattle summoned back, with the stats it had at its best.
