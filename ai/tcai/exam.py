@@ -1,6 +1,6 @@
 """How well a network plays: its first choices, one seat among seven that hold real players' boards.
 
-  python -m tcai.exam NET... --human DIR [--kinds fair unseen hard start guided] [--games 2048] [--seeds 32 33 34 35]
+  python -m tcai.exam NET... --human DIR [--kinds fair unseen hard start guided midway] [--games 2048] [--seeds 32 33 34 35]
 
 - fair: opponents as strong, turn by turn, as those real games met (lobbies.met, bent by tcai.calibrate); the
   network by no guide, as the overlay plays when the player picks none;
@@ -10,7 +10,8 @@
   nearly won;
 - start: it takes over a held-out player's side of a turn from 5 to 10;
 - guided: as fair, by a guide drawn from those the lobby can play, as when the player picks one: `own`, how often the guide's
-  tribe is its main one in the end, and `core`, how much of the guide's core it has then, say whether it is followed.
+  tribe is its main one in the end, and `core`, how much of the guide's core it has then, say whether it is followed;
+- midway: the guide is picked on turn 4 to 9, with a board that has nothing to do with it.
 
 `leaning`: of the lobbies that have a tribe, in how many it is the network's main one in the end, the three highest. Near 1 it
 has stopped looking at anything else (win5 at 576: mechs in 26 of 26, 2026-12-26).
@@ -38,7 +39,8 @@ from .lobbies import HUMAN, LIVE_RULES, REAL_MIN, TACTICS, bend_of, book_of, car
 from .model import net_of
 from .play import finish, finite, player
 
-KINDS = ("fair", "unseen", "hard", "start", "guided")
+KINDS = ("fair", "unseen", "hard", "start", "guided", "midway")
+LED = ("guided", "midway")
 MAIN = 3  # so many of a tribe, and more than of any other, make it the main one
 HARD = 0.35  # lobbies.met's `hard`: 0.6 is first place in two games of five, 0.2 in one of twelve (2026-12-26)
 MARKS = [6, 8, 10, 12, 14]
@@ -53,13 +55,13 @@ class Exams:
         bend = bend_of(human)
         self.opponents = {"fair": met(everyone, seed=2, bend=bend), "unseen": met(self.held, seed=7, bend=bend, least=4),
                           "hard": met(everyone, seed=3, bend=bend, hard=HARD), "start": carried_on(self.held, everyone)}
-        self.opponents["guided"] = self.opponents["fair"]
+        self.opponents["guided"] = self.opponents["midway"] = self.opponents["fair"]
 
     def arena(self, kind, games, seed, threads=0):
         a = tcarena.Arena(games, seed, LIVE_RULES, once=True, threads=threads)
         a.set_real_seats(self.opponents[kind], list(range(1, 8)), REAL_MIN)
         a.set_marks(MARKS)
-        a.set_book(*self.book, 1.0 if kind == "guided" else 0.0)
+        a.set_book(*self.book, float(kind in LED), float(kind == "midway"))
         a.set_tactics(**TACTICS)
         if kind == "start":
             a.set_starts(on_turns(self.held, 5, 10), 1.0)
@@ -161,7 +163,7 @@ def main():
         TACTICS.update({**live, **state.get("args", {}).get("tactics", {}), **args.tactics})
         for kind in args.kinds:  # the seeds of a kind at once: more at a time only take more memory
             got = exams.sit(net, player(net), L, [kind], args.seeds, args.games, args.threads)[kind]
-            out = summary(*zip(*got.values()), book=json.loads(exams.book[0]) if kind == "guided" else None)
+            out = summary(*zip(*got.values()), book=json.loads(exams.book[0]) if kind in LED else None)
             mine = np.concatenate([p for p, *_ in got.values()]).astype(float)
             d = mine - first.setdefault(kind, mine)
             better = {"better": round(-float(d.mean()), 3), "better_se": round(float(d.std() / len(d) ** 0.5), 3)} if d.any() else {}

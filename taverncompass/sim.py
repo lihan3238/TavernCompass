@@ -269,11 +269,11 @@ class LatestWorker:
 # without it would never level.
 PACE = {"tier": 6, "turn": 10}
 # How hard a comp the player picked pulls (sim/src/comp.rs), in logits: its core cards, levelling to its schedule,
-# refreshing for what is missing, and minions of its tribes against those of others. In the network's own games from the first turn of 20
-# real lobbies, each with a guide of a tribe other than mechs, the network's own favourites (2026-12-26): 4, 6, 2, 0 ended
-# with 1% of the core and never as the comp's tribe; these with 31%, and as its tribe in 95%. Pulled harder still, or
-# without the last, it did worse at both.
-FOLLOW = {"weight": 30, "level": 14, "refresh": 12, "kin": 14}
+# refreshing for what is missing, minions of its tribes, and against those of others. Found on the network's own games by a
+# random guide (2026-12-26, 1280 each, picked on turn 1 / on turn 4 to 9; with none it places 1.65): these place 2.40 / 2.12,
+# 57% / 44% end as the comp's tribe, with 18% of the core. 30, 14, 12, 14, 14 placed 3.09 / 2.69 for 77% / 57% and 26%:
+# with nothing of the comp in the Tavern it refreshed all its Gold away. Of that, refusing other tribes cost most.
+FOLLOW = {"weight": 20, "level": 10, "refresh": 0, "kin": 14, "stray": 4}
 
 
 def comp_request(comp) -> dict:

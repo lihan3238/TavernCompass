@@ -219,8 +219,8 @@ struct Slot {
     marked: Vec<Marked>,
     /// Per seat: the real player it follows (an index into Arena::tracks), if any; a seat with a `start` until then.
     track: [Option<usize>; SEATS],
-    /// Per seat: the guide of the arena's book it plays by, as if picked on turn 1 (`set_book`).
-    guide: [Option<usize>; SEATS],
+    /// Per seat: the guide of the arena's book it plays by, and the turn it is picked on (`set_book`).
+    guide: [Option<(usize, u32)>; SEATS],
     /// Per seat: the turn it is given tavern tiers for free, and how many (`set_gifts`).
     gift: [Option<(u32, u8)>; SEATS],
     /// The deal seat 0 is given in this game (`set_deals`).
@@ -480,6 +480,7 @@ struct Arena {
     /// play by.
     book: Vec<Arc<comp::Comp>>,
     guided: f32,
+    midway: f32,
     pace: Option<Arc<comp::Comp>>,
     /// Turns whose boards each game keeps for `take_games`.
     marks: Vec<u32>,
@@ -576,15 +577,17 @@ impl Arena {
         })
     }
 
-    /// The guides picked in the game of seed `s`: any of the book's that its lobby can play. A seat that takes over a
+    /// The guides picked in the game of seed `s`, and when: any of the book's that its lobby can play. A seat that takes over a
     /// real player's game has cards of its own already: none.
-    fn pick_guides(&self, s: u64, g: &Game, start: &[Option<(u32, u64)>; SEATS]) -> [Option<usize>; SEATS] {
+    fn pick_guides(&self, s: u64, g: &Game, start: &[Option<(u32, u64)>; SEATS]) -> [Option<(usize, u32)>; SEATS] {
         std::array::from_fn(|p| {
             let r = mix(s, 0x6D1D + p as u64);
             let picks = (r % 10_000) as f32 / 10_000.0 < self.guided && !self.real_seats[p] && start[p].is_none();
             let playable = |i: &usize| picks && self.book[*i].tribes.0 & !g.lobby_races.0 == 0 && self.book[*i].possible(g, p);
             let fit: Vec<usize> = (0..self.book.len()).filter(playable).collect();
-            fit.get((r >> 20) as usize % fit.len().max(1)).copied()
+            let late = mix(r, 1);
+            let turn = if (late % 10_000) as f32 / 10_000.0 < self.midway { 4 + (late >> 20) as u32 % 6 } else { 1 };
+            fit.get((r >> 20) as usize % fit.len().max(1)).map(|&i| (i, turn))
         })
     }
 
@@ -733,6 +736,7 @@ impl Arena {
             slots: vec![],
             book: vec![],
             guided: 0.0,
+            midway: 0.0,
             pace: None,
             marks: vec![],
             learn,
@@ -788,7 +792,7 @@ impl Arena {
                                     mask[A_END] = true;
                                 }
                                 let dealt = s.deal.filter(|_| p == 0 && g.turn >= rules.deal_at.0).map(|i| rules.deals[i].clone());
-                                let comp = dealt.or_else(|| s.guide[p].map(|i| book[i].clone()).or_else(|| pace.clone()));
+                                let comp = dealt.or_else(|| s.guide[p].filter(|x| g.turn as u32 >= x.1).map(|x| book[x.0].clone()).or_else(|| pace.clone()));
                                 let o = observe(g, p, comp.as_deref());
                                 let mut bias = vec![0.0; N_ACTIONS];
                                 if !tactics::aims(g, p) {
@@ -938,7 +942,7 @@ impl Arena {
             if let Some(place) = place {
                 let s = &mut self.slots[i];
                 let tribes = (0..Races::NAMES.len()).filter(|t| s.game.lobby_races.0 >> t & 1 == 1).map(|t| Races::NAMES[t]).collect();
-                self.games.push((i, place.to_vec(), std::mem::take(&mut s.marked), tribes, s.guide[0]));
+                self.games.push((i, place.to_vec(), std::mem::take(&mut s.marked), tribes, s.guide[0].map(|x| x.0)));
             }
             self.stuck += stuck as u64;
             if stuck && self.slots[i].trial.is_some() {
@@ -1048,15 +1052,15 @@ impl Arena {
         self.tried = share;
     }
 
-    /// The network's seats play as the overlay plays: `share` of them by a guide of `book` picked on turn 1 (any their lobby can
-    /// play), the others by none, at `pace`. `book`: a JSON list of comps, as taverncompass.sim.comp_request writes them.
+    /// The network's seats play as the overlay plays: `share` of them by a guide of `book` (any their lobby can play) picked on
+    /// turn 1, or `midway` of those on turn 4 to 9; the others, and those before they pick, by none, at `pace`. `book`: a JSON list of comps, as taverncompass.sim.comp_request writes them.
     /// Starts the arena's games over. Returns the ids the engine does not have.
-    fn set_book(&mut self, book: &str, pace: &str, share: f32) -> PyResult<Vec<String>> {
+    fn set_book(&mut self, book: &str, pace: &str, share: f32, midway: f32) -> PyResult<Vec<String>> {
         let bad = |e: serde_json::Error| PyValueError::new_err(e.to_string());
         let read = |v: &serde_json::Value| comp::Comp::from_json(v);
         let guides: Vec<_> = serde_json::from_str::<Vec<serde_json::Value>>(book).map_err(bad)?.iter().map(read).collect();
         self.pace = Some(Arc::new(read(&serde_json::from_str(pace).map_err(bad)?).0));
-        self.guided = share;
+        (self.guided, self.midway) = (share, midway);
         let unknown = guides.iter().flat_map(|g| g.1.clone()).collect();
         self.book = guides.into_iter().map(|g| Arc::new(g.0)).collect();
         self.restart();

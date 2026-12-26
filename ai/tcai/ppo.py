@@ -39,7 +39,7 @@ import torch
 import torch.nn.functional as F
 
 import tcarena
-from .exam import KINDS, Exams, as_players, summary
+from .exam import KINDS, LED, Exams, as_players, summary
 from .lobbies import HUMAN, LIVE_RULES, TACTICS, arenas, bend_of
 from .model import UTILITY, critic_of, expected_utility, net_of
 from .play import SPENT, Rows, Turns, compiled, finish, finite, player, tick, tokens_for
@@ -150,6 +150,7 @@ def main():
     ap.add_argument("--guides", default="../guides", help="the guides the network's seats can play by")
     ap.add_argument("--guided", type=float, default=0.0, help="share of the network's seats that play by a guide picked at the start, as "
                     "when the player picks one; the others by none")
+    ap.add_argument("--midway", type=float, default=0.5, help="share of those that pick it on turn 4 to 9 instead")
     ap.add_argument("--text", default="runs/cardtext.npy")
     ap.add_argument("--games", type=int, default=72, help="lobbies of the network alone")
     ap.add_argument("--real-games", type=int, default=576, help="lobbies with seven seats following real players")
@@ -243,7 +244,7 @@ def main():
     UTILITY.copy_(UTILITY * (1 - args.win) + args.win * torch.tensor([1.0] + [-1.0] * 7))  # expected_utility's too
     exams = Exams(args.human, args.guides)
     kinds = arenas(exams.train, bend_of(args.human), exams.book, args.games, args.real_games, args.groups, args.gifts,
-                   args.starts, args.starts_top, args.starts_turns, args.lam, args.value_lam, args.seed + 1000 * it, args.threads, args.players, args.vary, args.hard, args.guided)
+                   args.starts, args.starts_top, args.starts_turns, args.lam, args.value_lam, args.seed + 1000 * it, args.threads, args.players, args.vary, args.hard, args.guided, args.midway)
     for a in chain(*kinds.values()):
         a.set_marks(TIER_TURNS)
         a.set_utility(UTILITY.tolist())
@@ -263,9 +264,9 @@ def main():
         got = exams.sit(ema, ema_fn, L, KINDS, [EVAL_SEED], n, args.threads)
         out = {}
         for kind, x in got.items():
-            out.update(summary(*([y] for y in x[EVAL_SEED]), f"{kind}_", json.loads(exams.book[0]) if kind == "guided" else None))
+            out.update(summary(*([y] for y in x[EVAL_SEED]), f"{kind}_", json.loads(exams.book[0]) if kind in LED else None))
         a = tcarena.Arena(n // 2, EVAL_SEED, LIVE_RULES, once=True, threads=args.threads)
-        a.set_book(*exams.book, 0.0)
+        a.set_book(*exams.book, 0.0, 0.0)
         a.set_tactics(**TACTICS)
         (places, *_), = finish([(a, n // 2)], ema, (ema_fn, ref_fn), L)
         mine = places[:, :4].mean(1)

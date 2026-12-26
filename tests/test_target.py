@@ -107,7 +107,7 @@ class FollowTest(unittest.TestCase):
                                  "comp": {"core": [], "tier": 6, "turn": 7, "refresh": 40}})
                 # Tribes alone: the shop's dragon is bought, and with another tribe's comp not one of its minions.
                 kin = [sim.ask({"advise": snap, "net": str(net), "seed": 1, "ms": 2000, "comp": {"core": [], "tribes": [t], "level": 0,
-                                "refresh": 0, "kin": 40}})["cands"] for t in ("DRAGON", "MURLOC")]
+                                "refresh": 0, "kin": 40, "stray": 40}})["cands"] for t in ("DRAGON", "MURLOC")]
                 bad = sim.ask({"advise": snap, "net": str(net), "comp": {"core": ["NOPE_1"]}})
             finally:
                 sim.close()

@@ -19,8 +19,9 @@
 //! still judges the placement, so a search leaves the comp where following it costs more than the bias
 //!
 //! That is a nudge. A guide the player picked is to be followed (taverncompass.sim.FOLLOW): a heavier weight, and `kin`,
-//! for minions of its tribes and from turn 5 on against those of others. Without it the network bought mechs whatever
-//! was added to the comp's own cards.
+//! for minions of its tribes, with a light `stray` from turn 5 on against those of others. Without them the network bought
+//! mechs whatever was added to the comp's own cards; with a heavy `stray` or `refresh` it bought nothing at all while the
+//! Tavern had nothing of the comp.
 
 use std::sync::LazyLock;
 
@@ -56,6 +57,8 @@ pub struct Comp {
     /// Added to buying and choosing a minion of the comp's tribes (`tribes`) that it does not name, and taken off
     /// selling one.
     pub kin: f32,
+    /// Taken off buying and choosing a minion of other tribes from turn `STRAYS_FROM` on.
+    pub stray: f32,
     pub tribes: Races,
     /// The tavern tier it is together at (the guide's, else its highest core card's).
     pub tier: u8,
@@ -63,7 +66,7 @@ pub struct Comp {
     pub turn: u32,
 }
 
-/// From this turn on a comp with `kin` turns down minions of other tribes.
+/// From this turn on a comp turns down minions of other tribes (`Comp::stray`).
 const STRAYS_FROM: u32 = 5;
 
 /// What the network sees after the engine's observation (`observe`): each card's worth to the comp
@@ -300,11 +303,11 @@ impl Comp {
         };
         let (core, support) = (ids(core), ids(support));
         let tier = core.iter().map(|&c| db().get(c).tier).max().unwrap_or(0);
-        (Comp { core, support, early: vec![], trinkets: vec![], weight, level: weight * 1.5, refresh: weight * 0.5, kin: 0.0, tribes: Races::NONE, tier, turn: 0 }, unknown)
+        (Comp { core, support, early: vec![], trinkets: vec![], weight, level: weight * 1.5, refresh: weight * 0.5, kin: 0.0, stray: 0.0, tribes: Races::NONE, tier, turn: 0 }, unknown)
     }
 
     /// From `{"core": [ids], "support": [ids], "early": [ids], "trinkets": [ids], "tier": 6,
-    /// "turn": 10, "weight": 2.0, "level": 3.0, "refresh": 1.0, "kin": 1.0, "tribes": ["DRAGON"]}`
+    /// "turn": 10, "weight": 2.0, "level": 3.0, "refresh": 1.0, "kin": 1.0, "stray": 1.0, "tribes": ["DRAGON"]}`
     /// (all but core optional; taverncompass.sim.comp_request), and the ids the engine does not have.
     pub fn from_json(v: &Value) -> (Comp, Vec<String>) {
         let ids = |k: &str| -> Vec<String> {
@@ -321,7 +324,7 @@ impl Comp {
         if let Some(t) = v["tier"].as_u64().filter(|&t| (1..=7).contains(&t)) {
             c.tier = t as u8;
         }
-        for (k, x) in [("level", &mut c.level), ("refresh", &mut c.refresh), ("kin", &mut c.kin)] {
+        for (k, x) in [("level", &mut c.level), ("refresh", &mut c.refresh), ("kin", &mut c.kin), ("stray", &mut c.stray)] {
             if let Some(w) = v[k].as_f64() {
                 *x = w as f32;
             }
@@ -371,10 +374,11 @@ impl Comp {
         2 * self.core.iter().filter(|&&c| !g.universe.contains(&c) && !owned(g, p, c)).count() <= self.core.len()
     }
 
-    /// Whether a Refresh can show something the comp wants: a missing core card at or below the
-    /// tavern's tier (any, for a comp that names none).
+    /// Whether a Refresh can show something the comp wants and the player can still buy: a missing core card at or below
+    /// the tavern's tier (any, for a comp that names none).
     fn wants(&self, g: &Game, p: usize) -> bool {
-        self.core.is_empty() || self.missing(g, p).any(|c| db().get(c).tier <= g.players[p].tier)
+        let left = g.players[p].gold - if g.players[p].free_refreshes > 0 { 0 } else { g.refresh_price(p) };
+        self.core.is_empty() || left >= g.minion_price(p) && self.missing(g, p).any(|c| db().get(c).tier <= g.players[p].tier)
     }
 
     /// The worth of option `i` of seat `p`'s open choice.
@@ -396,7 +400,7 @@ impl Comp {
         } else if r.intersects(self.tribes) {
             self.kin
         } else if turn >= STRAYS_FROM {
-            -self.kin
+            -self.stray
         } else {
             0.0
         }
@@ -491,7 +495,10 @@ mod tests {
         let c = Comp { core: vec![absent.unwrap()], ..Default::default() };
         assert!(!c.wants(&g, 0) && !c.possible(&g, 0) && c.missing(&g, 0).next().is_none());
         let c = Comp { core: vec![own], ..Default::default() };
+        g.players[0].gold = g.refresh_price(0) + g.minion_price(0);
         assert!(c.wants(&g, 0) && c.possible(&g, 0));
+        g.players[0].gold -= 1; // shown, it could not be bought
+        assert!(!c.wants(&g, 0));
         // A core card Magnetized onto a minion is still owned.
         let (magnet, host) = (db().find("BG32_172").unwrap(), db().find("BG26_146").unwrap());
         let c = Comp { core: vec![magnet], ..Default::default() };

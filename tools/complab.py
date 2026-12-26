@@ -49,9 +49,9 @@ EXE = ROOT / "tools" / "complab" / "target" / "release" / "complab"
 # COMPLAB_HOST: a Windows SSH host to run complab on, in its WSL (glibc 2.34 or later): this
 # Linux build is copied to %USERPROFILE%\complab when it changed. A mingw build there was half as
 # fast (its malloc, on many threads). Without a host complab runs here, at nice 19 on 4 threads:
-# the game may be running on this machine.
+# the game may be running on this machine. The other machine is shared too: 12 of its 20 threads.
 HOST = os.environ.get("COMPLAB_HOST")
-THREADS = int(os.environ.get("COMPLAB_THREADS", "20" if HOST else "4"))
+THREADS = int(os.environ.get("COMPLAB_THREADS", "12" if HOST else "4"))
 
 
 def ssh(*cmd: str, **kw) -> subprocess.CompletedProcess:
