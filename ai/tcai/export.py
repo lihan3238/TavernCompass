@@ -46,7 +46,11 @@ def fold(sd: dict) -> dict:
     """The tensors bgsim reads: the card table with the text prior added, no text buffer, no head that only learning needs."""
     sd = {k: v.float() for k, v in sd.items()}
     text, proj = sd.pop("text"), sd.pop("text_proj.weight")
-    sd["card.weight"] = sd["card.weight"] + text.double().matmul(proj.double().T).float()
+    table = sd["card.weight"].double() + text.double().matmul(proj.double().T)
+    if "about" in sd:
+        x = sd.pop("about").double().matmul(sd.pop("words.0.weight").double().T) + sd.pop("words.0.bias").double()
+        table = table + torch.nn.functional.silu(x).matmul(sd.pop("words.2.weight").double().T)
+    sd["card.weight"] = table.float()
     return {k: v for k, v in sd.items() if not k.startswith(("damage.", "heed."))}
 
 
@@ -83,6 +87,8 @@ def read(path: Path) -> tuple[dict, dict]:
 
 
 def export(sd: dict, args: dict, out: Path, f32: bool = False):
+    if "blocks.0.again" in sd:
+        raise SystemExit("bgsim (sim/src/net.rs) goes through each layer once: teach it the second time first")
     meta = {"format": "tcnet-1", **size_of(sd), "iteration": args.get("iteration", 0)}
     write(out, fold(sd), meta, torch.float32 if f32 else torch.float16)
     print(f"{out}: {out.stat().st_size / 1e6:.1f} MB, d={meta['d']}, {meta['layers']} layers, iteration {meta['iteration']}")

@@ -381,15 +381,23 @@ impl Comp {
         self.core.is_empty() || left >= g.minion_price(p) && self.missing(g, p).any(|c| db().get(c).tier <= g.players[p].tier)
     }
 
-    /// How far seat `p`'s board is the comp's, 0 to 1: each of its seven places by its minion's worth, one of the comp's tribes that
+    /// How much seat `p`'s board is like the comp's, 0 to 1: each of its seven places by its minion's worth, one of the comp's tribes that
     /// it does not name half.
     #[allow(dead_code)] // the arena's
-    pub fn kept(&self, g: &Game, p: usize) -> f32 {
+    pub fn like(&self, g: &Game, p: usize) -> f32 {
         let of = |m: &Minion| {
             let r = db().get(normal(m.card)).races;
             self.worth(m.card, 0).max(if r != Races::NONE && r.intersects(self.tribes) { 0.5 } else { 0.0 })
         };
         g.players[p].board.iter().map(of).sum::<f32>() / N_BOARD as f32
+    }
+
+    /// How far seat `p` has got with the comp, 0 to 1: the share of its core that is on the board. The tribe alone counts nothing: a
+    /// network that was paid for it filled the board with it, and got no further (2026-12-26).
+    #[allow(dead_code)] // the arena's
+    pub fn kept(&self, g: &Game, p: usize) -> f32 {
+        let has = |c: &&CardId| g.players[p].board.iter().any(|m| normal(m.card) == **c);
+        self.core.iter().filter(has).count() as f32 / self.core.len().max(1) as f32
     }
 
     /// The worth of option `i` of seat `p`'s open choice.

@@ -47,7 +47,7 @@ from .run import begin, print_to
 
 EVAL_SEED = 31
 TIER_TURNS = [8, 10]  # the tavern tiers a log line reports
-ADDED = ("heed", "goal", "worth", "copies", "gift", "more", "grown", "tally", "seen", "theirs")  # the inputs sim/src/comp.rs observe adds, and --heed's head
+ADDED = ("words", "heed", "goal", "worth", "copies", "gift", "more", "grown", "tally", "seen", "theirs")  # the inputs sim/src/comp.rs observe adds, and --heed's head, what is written on the cards
 
 
 class Batch:
@@ -129,8 +129,9 @@ def optimizers(net, lr, added=ADDED, scale=1.0):
     """`added`: the layers that start from nothing, and learn `scale` times as fast."""
     named = list(net.named_parameters())
     hidden = [p for n, p in named if p.ndim == 2 and n.startswith("blocks.")]
-    new = [p for n, p in named if n.startswith(added)]
-    rest = [p for n, p in named if not (p.ndim == 2 and n.startswith("blocks.")) and not n.startswith(added)]
+    fresh = lambda n: n.startswith(added) or n.endswith(".again")  # noqa: E731
+    new = [p for n, p in named if fresh(n)]
+    rest = [p for n, p in named if not (p.ndim == 2 and n.startswith("blocks.")) and not fresh(n)]
     return [torch.optim.Muon(hidden, lr=lr, weight_decay=0.01, adjust_lr_fn="match_rms_adamw"),
             torch.optim.AdamW([{"params": rest}, {"params": new, "lr": lr * scale, "scale": scale}], lr=lr, weight_decay=0.01, fused=True)]
 
@@ -158,6 +159,8 @@ def main():
     ap.add_argument("--kept", type=float, default=0.0, help="--heed is only where that weight begins: it rises while such seats keep to their guides less "
                     "than this on average (0 to 1), and falls while they do more, by a tenth of how far off they are; 0: it stays")
     ap.add_argument("--text", default="runs/cardtext.npy")
+    ap.add_argument("--strange", type=float, default=0.0, help="share of the cards whose number the networks do not see, others in every game: they are "
+                    "to play them by what is written on them, as they must those of a new patch (Arena.set_strange)")
     ap.add_argument("--games", type=int, default=72, help="lobbies of the network alone")
     ap.add_argument("--real-games", type=int, default=576, help="lobbies with seven seats following real players")
     ap.add_argument("--players", type=int, default=2000, help="how many players the real seats are drawn from, all made of the same boards: "
@@ -260,6 +263,7 @@ def main():
         a.set_marks(TIER_TURNS)
         a.set_utility(UTILITY.tolist())
         a.set_stray(args.stray)
+        a.set_strange(args.strange)
     league = int(args.games // args.groups * args.league)
     groups = [[(a, league if name == "self" else 0) for name in kinds for a in kinds[name][j:j + 1]] for j in range(args.groups)]
     heed_weight = state.get("heed", args.heed)

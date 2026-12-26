@@ -225,7 +225,7 @@ struct Slot {
     guide: [Option<(usize, u32)>; SEATS],
     /// Per seat that takes over a real player's game: whether it goes on by the guide that suits it (`suits`).
     suited: [bool; SEATS],
-    /// Per seat: how far its boards were the guide's, added up, and of how many turns (`HEEDED_FROM`).
+    /// Per seat: how much of the guide's core its boards had, added up, and of how many turns (`HEEDED_FROM`).
     kept: [(f32, u32); SEATS],
     /// Per seat: the turn it is given tavern tiers for free, and how many (`set_gifts`).
     gift: [Option<(u32, u8)>; SEATS],
@@ -233,6 +233,8 @@ struct Slot {
     deal: Option<usize>,
     /// Per seat: the turn it takes over a real player's game, and the draw of which (`set_starts`).
     start: [Option<(u32, u64)>; SEATS],
+    /// Of the cards of this game, the share that shows no number (`set_strange`), and the draw of which.
+    strange: (f64, u64),
     /// Its one game has ended (`once`).
     over: bool,
     trial: Option<Trial>,
@@ -246,6 +248,17 @@ struct Rules<'a> {
     deal_at: (u32, u8),
     marks: &'a [u32],
     book: &'a [Arc<comp::Comp>],
+}
+
+/// A card as a network is told of it: its number, or, if it is a stranger in this game (`Arena::set_strange`), the number past
+/// all others by which the network finds only what is written on it. A card and its golden form are strangers together.
+fn told(x: i32, (share, key): (f64, u64)) -> u16 {
+    if x == 0 || share == 0.0 {
+        return x as u16;
+    }
+    let c = db().normal_of(hsbg_engine::cards::CardId(x as u32 - 1));
+    let stranger = (mix(key, c.idx() as u64) >> 11) as f64 / (1u64 << 53) as f64;
+    (x as usize + if stranger < share { db().len() + 1 } else { 0 }) as u16
 }
 
 impl Slot {
@@ -327,10 +340,10 @@ fn take_over(g: &mut Game, start: &[Option<(u32, u64)>; SEATS], sides: &BTreeMap
     changed
 }
 
-/// The guide of `book` that seat `p`'s board is the most of (`Comp::kept`), of those its lobby can play: none when it is hardly any's.
+/// The guide of `book` that seat `p`'s board is the most like (`Comp::like`), of those its lobby can play: none when it is hardly any's.
 fn suits(g: &Game, p: usize, book: &[Arc<comp::Comp>]) -> Option<usize> {
     let playable = |c: &comp::Comp| c.tribes.0 & !g.lobby_races.0 == 0 && c.possible(g, p);
-    let fits = book.iter().enumerate().filter(|(_, c)| playable(c)).map(|(i, c)| (i, c.kept(g, p)));
+    let fits = book.iter().enumerate().filter(|(_, c)| playable(c)).map(|(i, c)| (i, c.like(g, p)));
     fits.filter(|x| x.1 >= SUITS).max_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0)
 }
 
@@ -522,6 +535,8 @@ struct Arena {
     lam: Lambda,
     value_lam: Lambda,
     stray: f32,
+    /// The share of the cards that show no number, on average over the games (`set_strange`).
+    strange: f64,
     utility: [f32; SEATS],
     pool: Arc<rayon::ThreadPool>,
     /// Who must act (`ask`), by game.
@@ -578,7 +593,9 @@ impl Arena {
         let s = mix(mix(self.seed, i as u64), episode);
         let (start, game) = (self.pick_starts(s), Game::new(s, self.cfg.clone()));
         let guide = self.pick_guides(s, &game, &start);
+        let draw = (mix(s, 0x57A6) >> 11) as f64 / (1u64 << 53) as f64;
         Slot {
+            strange: (2.0 * self.strange * draw, mix(s, 0x57A7)),
             game,
             episode,
             recs: vec![],
@@ -620,12 +637,16 @@ impl Arena {
         std::array::from_fn(|p| {
             let r = mix(s, 0x6D1D + p as u64);
             let picks = (r % 10_000) as f32 / 10_000.0 < self.guided && !self.real_seats[p] && start[p].is_none();
-            let playable = |i: &usize| picks && self.book[*i].tribes.0 & !g.lobby_races.0 == 0 && self.book[*i].possible(g, p);
-            let fit: Vec<usize> = (0..self.book.len()).filter(playable).collect();
+            let fit = if picks { self.playable(g, p) } else { vec![] };
             let late = mix(r, 1);
             let turn = if (late % 10_000) as f32 / 10_000.0 < self.midway { 4 + (late >> 20) as u32 % 6 } else { 1 };
             fit.get((r >> 20) as usize % fit.len().max(1)).map(|&i| (i, turn))
         })
+    }
+
+    /// The guides of the book that the lobby of `g` can play.
+    fn playable(&self, g: &Game, p: usize) -> Vec<usize> {
+        (0..self.book.len()).filter(|&i| self.book[i].tribes.0 & !g.lobby_races.0 == 0 && self.book[i].possible(g, p)).collect()
     }
 
     /// The free tiers of the game of seed `s`: 1 or 2, on turn 3 to 10.
@@ -793,6 +814,7 @@ impl Arena {
             lam,
             value_lam,
             stray: 0.0,
+            strange: 0.0,
             utility: by_place(),
             pool: self::threads(threads)?,
             roots: vec![],
@@ -848,7 +870,7 @@ impl Arena {
                                 if !tactics::aims(g, p) {
                                     tactics::lean(tac, g, p, comp.as_deref(), 0, &mut bias, &mask, Spread);
                                 }
-                                Root { seat: p, floats: sight(&o, g, p, track), cards: o.cards.iter().map(|&x| x as u16).collect(), mask, comp, bias, tried: false }
+                                Root { seat: p, floats: sight(&o, g, p, track), cards: o.cards.iter().map(|&x| told(x, s.strange)).collect(), mask, comp, bias, tried: false }
                             })
                             .collect()
                     })
@@ -1092,7 +1114,15 @@ impl Arena {
         self.stray = share;
     }
 
-    /// Seats that play by a guide are also to keep to it: how far their boards are the guide's, on average over the turns from
+    /// This share of the cards shows no number: in each game that begins from now on others, and from none of them to twice as
+    /// many. They are to be played by what is written on them, as those of a new patch must be: with every number there to be learnt
+    /// by heart, a network hardly read the texts (2026-12-26). A game keeps its strangers to the end, for what is learnt from it later.
+    fn set_strange(&mut self, share: f64) {
+        self.strange = share;
+        self.restart();
+    }
+
+    /// Seats that play by a guide are also to keep to it: how much of the guide's core their boards have, on average over the turns from
     /// `HEEDED_FROM` on (`Comp::kept`, 0 to 1), counts this much beside what the placement is worth. By the placement alone they
     /// learnt to play against the bias, and to go back to what they knew (2026-12-26).
     fn set_heed(&mut self, weight: f32) {
@@ -1206,6 +1236,26 @@ impl Arena {
                 s.trial = Some(Trial { first, turn: 0, seen: [f32::NAN; 4], at: (0, f32::NAN), ways: ways.iter().map(|&w| (w, 1.0, 0.0)).collect() });
                 (s.game.rng, s.rng, s.episode) = (Rng::new(mix(seed, 0x9A3E)), Rng::new(mix(seed, 0xA5A5)), seed & 0xFFFF_FFFF);
             }
+            s
+        }));
+        Ok(())
+    }
+
+    /// Of every game, the guides of the book its lobby can play.
+    fn fits(&self) -> Vec<Vec<usize>> {
+        self.slots.iter().map(|s| self.playable(&s.game, 0)).collect()
+    }
+
+    /// Adds games that go on from where games of `from` stand, each [game, guide, seed]: seat 0 by that guide of the book from this turn
+    /// on, or by none, and from here on all luck is the seed's. An arena made as `from` was, with `once`; `take_games` tells how they ended.
+    fn led(&mut self, from: PyRef<Self>, picks: Vec<(usize, Option<usize>, u64)>) -> PyResult<()> {
+        if picks.iter().any(|x| x.0 >= from.slots.len() || x.1.is_some_and(|i| i >= self.book.len())) || !self.once {
+            return Err(PyValueError::new_err("no such game or guide, or an arena not made with `once`"));
+        }
+        self.slots.extend(picks.into_iter().map(|(i, guide, seed)| {
+            let mut s = Slot { recs: vec![], marked: vec![], over: false, trial: None, suited: [false; SEATS], ..from.slots[i].clone() };
+            s.guide[0] = guide.map(|k| (k, s.game.turn as u32));
+            (s.game.rng, s.rng, s.episode) = (Rng::new(mix(seed, 0x9A3E)), Rng::new(mix(seed, 0xA5A5)), seed & 0xFFFF_FFFF);
             s
         }));
         Ok(())

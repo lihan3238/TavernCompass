@@ -51,7 +51,8 @@ MARKS = [6, 8, 10, 12, 14]
 class Exams:
     """The exams, from the real boards in `human` and the guides in `guides`."""
 
-    def __init__(self, human, guides):
+    def __init__(self, human, guides, strange=0.0):
+        self.strange = strange
         self.train, self.held, everyone = real_boards(human)
         self.book = book_of(guides)
         bend = bend_of(human)
@@ -64,6 +65,7 @@ class Exams:
         a = tcarena.Arena(games, seed, LIVE_RULES, once=True, threads=threads)
         a.set_real_seats(self.opponents[kind], list(range(1, 8)), REAL_MIN)
         a.set_marks(MARKS)
+        a.set_strange(self.strange)
         a.set_book(*self.book, float(kind in LED), float(kind == "midway"), float(kind == "suited"))
         a.set_tactics(**TACTICS)
         if kind in ("start", "suited"):
@@ -153,12 +155,14 @@ def main():
     ap.add_argument("--games", type=int, default=2048)
     ap.add_argument("--seeds", type=int, nargs="+", default=[32, 33, 34, 35])
     ap.add_argument("--tactics", type=json.loads, default={}, help="other weights for lobbies.TACTICS, for every network: '{\"target\": 0}' for what they know by themselves")
+    ap.add_argument("--strange", type=float, default=0.0, help="share of the cards that show no number, in each game others, the same for every "
+                    "network (Arena.set_strange): how each would fare in a new patch")
     ap.add_argument("--gpu-mem", type=float, default=0.4)
     ap.add_argument("--threads", type=int, default=0)
     args = ap.parse_args()
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.cuda.set_per_process_memory_fraction(args.gpu_mem)
-    L, exams, text = tcarena.layout(), Exams(args.human, args.guides), np.load(args.text)
+    L, exams, text = tcarena.layout(), Exams(args.human, args.guides, args.strange), np.load(args.text)
     first, live = {}, dict(TACTICS)
     for path in args.nets:
         state, t = torch.load(path, map_location="cpu", weights_only=False), time.time()

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from taverncompass import events as ev
 from taverncompass.panels import hero, ingame
-from taverncompass.guides import GuideBook, parse
+from taverncompass.guides import RETIRED, GuideBook, parse
 from taverncompass.report import print_guides
 
 from .helpers import fixture_bytes
@@ -348,6 +348,23 @@ class SourcesTest(unittest.TestCase):
             (mine / "mine.txt").write_text(base.replace("评级：T1", "评级：T2") + f"基于：{first}\n", encoding="utf-8")
             book.refresh()
             self.assertEqual([(c.rating, c.parent) for c in book.comps], [("T2", first)])  # the revision only
+
+    def test_the_program_retires_a_guide_by_its_id_wherever_the_copy_is(self):
+        with tempfile.TemporaryDirectory() as d:
+            mine, builtin, community = Path(d) / "攻略", Path(d) / "guides", Path(d) / "攻略" / "社区"
+            for f in (builtin, community):
+                f.mkdir(parents=True)
+            (builtin / "a.txt").write_text(SAMPLE, encoding="utf-8")
+            (community / "x.txt").write_text(SAMPLE, encoding="utf-8")
+            book = GuideBook(mine, builtin=builtin)
+            book.refresh()
+            gone, *rest = [c.id for c in book.comps]
+            (builtin / RETIRED).write_text(f"# why\n{gone} 机械发射机：旧了\n", encoding="utf-8")
+            self.assertTrue(book.refresh())  # the list alone changed
+            self.assertEqual([c.id for c in book.comps], rest)
+            (mine / "mine.txt").write_text(SAMPLE, encoding="utf-8")
+            book.refresh()
+            self.assertIn(gone, [c.id for c in book.comps])  # the player's own always shows
 
 
 class StripWidthTest(unittest.TestCase):

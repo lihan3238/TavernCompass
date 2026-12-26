@@ -43,7 +43,7 @@
   - 日志里有玩家的 BattleTag：打印日志行的命令先遮掉（`sed -E 's/[^ =\[]+#[0-9]+/<ME>/g'`），或者经我们的解析器只打印需要的字段。进仓库的夹具必须先过 `tools/make_fixture.py`。
   - 浮窗不读 HDT 的文件；核对工具只读它的 `BgsLastGames.xml`，其中 `Player` 属性是账号编号，不打印。
   - 上传给节点的只有 `share.game_record` 里的字段和决策轨迹。加字段先想清楚能不能认出人，并同步改 `docs/protocol.md` 和 `commons/items.py` 的 `check_record`。
-- **别人的攻略只供导入者自用**：进社区节点或仓库的 `guides/` 要作者本人发布并声明许可，仓库里只收 CC0；`guides/匿名.txt` 的内容不改（`docs/guide-research.md`）。
+- **别人的攻略只供导入者自用**：进社区节点或仓库的 `guides/` 要作者本人发布并声明许可，仓库里只收 CC0；`guides/匿名.txt` 里留着的攻略内容不改，作废的整篇删（`docs/guide-research.md`）。
 
 ## 检查
 

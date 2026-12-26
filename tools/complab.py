@@ -9,6 +9,16 @@ Usage:
   python3 tools/complab.py improve OUT.txt NAME... [--guides DIR] [--seeds 3] [--keep 1]
                                                             the same, grown from two cards of each of these guides,
                                                             beside the guide as it is
+  python3 tools/complab.py evolve FOUND.json [--minutes 15] [--size 7] [--guides DIR]
+                                                            the strongest comp of every tribe, for each of three grades
+                                                            of how hard it is to find; goes on from FOUND.json. With
+                                                            --size 4, the strongest four cards, the rest bought in play.
+                                                            --around CARD...: instead, the strongest with each of these;
+                                                            --without CARD...: none of these, to get another mechanism
+  python3 tools/complab.py judge FOUND.json [--out JUDGED.json]
+                                                            the best of those played by the look-ahead pilot, against
+                                                            real boards the search has not seen
+  python3 tools/complab.py swaps CARD... [--hold SPELL]     which cards could stand in for each card of a board
 
 `check` deals the comp on turn 9 to the look-ahead pilot (tools/complab/src/expert.rs), which plays
 it and the REFERENCES to turn 16; their boards fight each other and real ones. It says what the comp
@@ -26,12 +36,14 @@ import hashlib
 import json
 import math
 import os
+import random
 import re
 import statistics
 import subprocess
 import sys
 import tempfile
-from collections import defaultdict
+import time
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -51,7 +63,7 @@ EXE = ROOT / "tools" / "complab" / "target" / "release" / "complab"
 # fast (its malloc, on many threads). Without a host complab runs here, at nice 19 on 4 threads:
 # the game may be running on this machine. The other machine is shared: a tenth of it stays free, and ten busy threads already read as all of it.
 HOST = os.environ.get("COMPLAB_HOST")
-THREADS = int(os.environ.get("COMPLAB_THREADS", "8" if HOST else "4"))
+THREADS = int(os.environ.get("COMPLAB_THREADS", "6" if HOST else "4"))
 
 
 def ssh(*cmd: str, **kw) -> subprocess.CompletedProcess:
@@ -313,12 +325,14 @@ def book_of(folder: Path | None) -> dict[str, Comp]:
 
 
 def every_guide(folder: str | None, names: list[str]) -> list[Comp]:
-    """The guides of a folder, revised ones too: all of them, or those of these names or ids."""
+    """The guides of a folder: those in use, or those of these names or ids, whether in use or not."""
+    if not names:
+        return list(book_of(Path(folder) if folder else None).values())
     comps = {c.id: c for f in sorted(Path(folder or ROOT / "guides").glob("*.txt")) if not f.name.startswith("_")
              for c in parse(f.read_text(encoding="utf-8-sig"), f.name)}
     if missing := set(names) - {x for c in comps.values() for x in (c.name, c.id)}:
         raise SystemExit(f"没有这些攻略：{'、'.join(missing)}")
-    return [c for c in comps.values() if not names or c.name in names or c.id in names]
+    return [c for c in comps.values() if c.name in names or c.id in names]
 
 
 def by_turn(lines: list[dict], plan: int, refs: list[int]) -> str:
@@ -495,6 +509,192 @@ def explore(tribes: list[str], book: dict[str, Comp], seeds: int, keep: int, of:
     return out[:keep]
 
 
+GRADES = 3  # of how hard a comp is to find
+TRIES = (8, 24, 64)  # games of the rule bot a comp gets: all of them the first; the others while it may be the best of its cell
+
+
+class Archive:
+    """The comps tried, and the best of each cell: a tribe and a grade of `refreshes`, whose bounds are the thirds of what was
+    tried of that tribe (MAP-Elites with sliding boundaries, Fontaine et al. 2019, arXiv 1904.10656, found many good Hearthstone
+    decks where a search for the best one finds that one). A cell's best comes from chance as well as from strength,
+    so whatever might be it plays more games, others than those that made it look good."""
+
+    def __init__(self, path: Path, around: list[str] = ()):
+        self.path, self.of, self.around = path, {}, list(around)  # `around`: a cell for each of these cards instead
+        if path.exists():
+            self.of = {tuple(x["board"]): x for x in json.loads(path.read_text())["tried"]}
+        self.races = cards.races_by_name()
+
+    @staticmethod
+    def main(n: Counter, size: int) -> str:
+        return next((t for t, k in n.most_common(1) if k >= min(3, (size + 1) // 2)), "")
+
+    def tribe(self, board) -> str:
+        return self.main(Counter(t for c in board for t in set(self.races.get(c, ())) - {"ALL"}), len(board))
+
+    def add(self, board, hold, scores) -> dict:
+        x = self.of.setdefault(tuple(board), {"board": list(board), "hold": hold, "tribe": self.tribe(board), "refreshes": refreshes(board), "games": 0, "score": 0.0})
+        for got, n in scores:
+            x["score"] = (x["score"] * x["games"] + got * n) / (x["games"] + n)
+            x["games"] += n
+        return x
+
+    def cells(self) -> dict[tuple[str, int], list[dict]]:
+        """(tribe, grade) -> its comps, the best first: by the score less what luck may have given it."""
+        out = defaultdict(list)
+        tribes = defaultdict(list)
+        for i, n in enumerate(self.around):
+            out[n, i] = [x for x in self.of.values() if n in x["board"]]
+        for x in self.of.values() if not self.around else ():
+            tribes[x["tribe"]].append(x)
+        for t, xs in tribes.items():
+            at = sorted(x["refreshes"] for x in xs)
+            cuts = [at[len(at) * k // GRADES] for k in range(1, GRADES)]
+            for x in xs:
+                out[t, sum(x["refreshes"] >= c for c in cuts)].append(x)
+        return {k: sorted(v, key=lambda x: -self.sure(x)) for k, v in out.items()}
+
+    @staticmethod
+    def sure(x: dict) -> float:
+        return x["score"] - 0.35 / max(x["games"], 1) ** 0.5  # a game's score varies by about 0.35
+
+    def save(self) -> None:
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"tried": list(self.of.values())}, ensure_ascii=False))
+        tmp.replace(self.path)
+
+
+def evolve(path: Path, book: list[Comp], minutes: float, size: int = 7, around: list[str] = (), without: list[str] = (),
+           batch: int = 160) -> Archive:
+    """Strong comps of every tribe, bred from the guides' and from the boards of real players who did well: cards of one of a
+    cell's best are exchanged for others, or for those of another of its tribe, and the rule bot plays it. The boards it is
+    measured by are of half of the real players; `judge` takes the others."""
+    rng, rows = random.Random(time.time_ns()), real_boards()
+    pnl, races, arc = bench(rows, 0, 4), cards.races_by_name(), Archive(path, around)
+    every = [c for c in catalog() if c["pool"] != "timewarp" and 1 <= c["tier"] <= 6 and c["name"] not in without]
+    spells = {c["name"] for c in every if c["pool"] == "spell"}
+    minions = {c["name"] for c in every} - spells
+    of_tribe = lambda t: [n for n in minions if t in races.get(n, ())]  # noqa: E731
+    neutral = [n for n in minions if not races.get(n) or "ALL" in races[n]]
+    seed = int(time.time()) % 10**6 * 1000
+
+    def plan(board, hold, tribe):
+        return dealt("", [tribe] if tribe else [], list(board), hold=hold)
+
+    def play(xs: list[tuple], n: int) -> None:
+        nonlocal seed
+        seed += 1000
+        for (b, h), g in zip(xs, screen([plan(b, h, arc.tribe(b)) for b, h in xs], pnl, n, seed)):
+            arc.add(b, h, [(g, n)])
+
+    def whole(names) -> tuple | None:
+        b = tuple(sorted(n for n in names if n in minions))
+        return b if len(b) == size and max(Counter(b).values()) <= 2 and (not around or set(b) & set(around)) else None
+
+    def filled(names, tribe):
+        """A board of `size` from one of another: what is missing comes from its tribe and from no tribe."""
+        names = [n for n in names if n in minions]
+        names = rng.sample(names, size) if len(names) > size else names
+        return whole(names + rng.sample(of_tribe(tribe) + neutral if tribe else sorted(minions), size - len(names)))
+
+    if not arc.of:
+        first = [(filled(final_board(c), next((t for t in c.tribes if t != "ALL"), "")), held_spells(c)[:1]) for c in book for _ in range(3 if size == 7 else 8)]
+        for r in rows:
+            if r["place"] and r["place"] <= 4 and r["turn"] >= 11:
+                names = [cards.name_of(m["card"]) for m in r["side"]["minions"]]
+                first.append((filled(names, arc.tribe(names)), []))
+        for n in around:  # with cards of its tribe, or of any one
+            first += [(filled([n] * rng.choice((1, 1, 2)), next(iter(races.get(n) or ()), "") or rng.choice(list(TRIBES.values()))), []) for _ in range(60)]
+        first = list({b: (b, h) for b, h in first if b}.values())
+        print(f"起步：{len(first)} 套（攻略和真人前四名的）", flush=True)
+        play(first, TRIES[0])
+    t0, k = time.time(), 0
+    while time.time() - t0 < minutes * 60:
+        cells = arc.cells()
+        new = {}
+        for _ in range(batch * 4):
+            if len(new) >= batch:
+                break
+            at = rng.choice(list(cells))
+            t = arc.tribe(rng.choice(cells[at][:3])["board"]) if around else at[0]
+            mum = rng.choice(cells[at][:3])
+            board, hold = list(mum["board"]), list(mum["hold"])
+            if rng.random() < 0.25:  # some of another's of its tribe
+                dad = rng.choice((cells.get((t, rng.randrange(GRADES))) or cells[at])[:40 if around else None])
+                cut = rng.randrange(1, size)
+                board, hold = rng.sample(board, cut) + rng.sample(dad["board"], size - cut), rng.choice([hold, dad["hold"]])
+            for _ in range(1 + (rng.random() < 0.5) + (rng.random() < 0.25)):
+                pick = rng.random()
+                board[rng.randrange(size)] = rng.choice(board if pick < 0.15 else of_tribe(t) if t and pick < 0.7 else neutral)
+            if rng.random() < 0.05:
+                hold = [] if hold else [rng.choice(sorted(spells))]
+            if (b := whole(board)) and b not in arc.of:
+                new[b] = (b, hold)
+        play(list(new.values()), TRIES[0])
+        for n in TRIES[1:]:  # those that may be a cell's best, and the best itself, on games of their own
+            again = [x for v in arc.cells().values() for x in sorted(v, key=lambda x: -x["score"])[:3] if n // 3 <= x["games"] < n * 4]
+            if again:
+                play([(tuple(x["board"]), x["hold"]) for x in again], n)
+        k += 1
+        if k % 10 == 0:
+            arc.save()
+            best = sorted((v[0] for v in arc.cells().values()), key=lambda x: -x["score"])
+            print(f"{(time.time() - t0) / 60:.0f} 分钟，试过 {len(arc.of)} 套；各格最好的平均 {statistics.mean(x['score'] for x in best):.3f}，"
+                  f"最高 {best[0]['score']:.3f}（{best[0]['games']} 局）", flush=True)
+    arc.save()
+    return arc
+
+
+def judge(path: Path, book: dict[str, Comp], games: int = 12, each: int = 2) -> list[dict]:
+    """The best comps of every cell of an archive (two, when they differ by nearly half), played by the look-ahead pilot beside
+    the references: the search went by the rule bot's games, which are cheap and which it has fitted itself to."""
+    refs, asked = references(book), []
+    for (t, g), xs in sorted(Archive(path).cells().items()):
+        took: list[dict] = []
+        for x in xs:
+            if x["games"] >= TRIES[-1] and all(sum((Counter(x["board"]) & Counter(o["board"])).values()) <= len(x["board"]) // 2 + 1 for o in took):
+                took.append(x)
+            if len(took) == each:
+                break
+        asked += [x | {"grade": g} for x in took]
+    lines = pilot(refs + [dealt("", [x["tribe"]] if x["tribe"] else [], x["board"], hold=x["hold"]) for x in asked], games, seed=77)
+    ids = list(range(len(refs)))
+    for i, x in enumerate(asked, len(refs)):
+        x["strength"], x["error"] = average(strength(lines, i, ids))
+        mine = {r["turn"]: r for r in lines if r["plan"] == i}
+        x["real"] = {t: statistics.mean(r["real"]) for t, r in sorted(mine.items())}
+        x["paid"] = mine[PILOT_SNAPS[-1]].get("paid", 0) if PILOT_SNAPS[-1] in mine else 0
+    print("  参照攻略：" + "  ".join(f"{n} {average(strength(lines, q, ids))[0]:.0%}" for q, n in enumerate(REFERENCES)))
+    return sorted(asked, key=lambda x: -x["strength"])
+
+
+def swaps(board: list[str], hold: list[str], games: int = 48) -> dict[str, list[tuple[str, float, float]]]:
+    """card -> the cards that could take its place on this board, with how much the board is worth with each (the rule bot's score)
+    and without either: a card whose absence costs nothing has no stand-ins, it has no part. Each is looked for with few
+    games and measured with others."""
+    races = cards.races_by_name()
+    tribe = Archive.main(Counter(t for n in board for t in set(races.get(n, ())) - {"ALL"}), len(board))
+    every = [c for c in catalog() if c["pool"] not in ("timewarp", "spell") and 1 <= c["tier"] <= 6]
+    names = [n for n in dict.fromkeys(c["name"] for c in every) if not races.get(n) or {tribe, "ALL"} & set(races[n])]
+    pnl = bench(real_boards(), 1, 4)
+
+    def plan(b: list[str]) -> dict:
+        return dealt("", [tribe] if tribe else [], b, hold=hold)
+
+    out: dict[str, list[tuple[str, float, float]]] = {}
+    asked = list(dict.fromkeys(board))
+    rest = {c: board[:board.index(c)] + board[board.index(c) + 1:] for c in asked}
+    whole, *gone = screen([plan(board)] + [plan(rest[c]) for c in asked], pnl, 4 * games, 1)
+    print(f"  整套 {whole:.3f}")
+    for c, without in zip(asked, gone):
+        some = [n for n in names if n != c and rest[c].count(n) < 2]
+        first = screen([plan(rest[c] + [n]) for n in some], pnl, games // 4, 1000)
+        top = [n for _, n in sorted(zip(first, some), reverse=True)[:12]]
+        out[c] = sorted(((n, v, without) for n, v in zip(top, screen([plan(rest[c] + [n]) for n in top], pnl, 4 * games, 2000))), key=lambda x: -x[1])
+        print(f"  {c}：不带 {without:.3f}；换成 " + "、".join(f"{n} {v:.3f}" for n, v, _ in out[c][:6]), flush=True)
+    return out
+
+
 def draft(found: list[dict]) -> str:
     """The comps found as a guide file: for `check`, and to be finished by hand (its core, how to get there)."""
     zh = {v: k for k, v in reversed(TRIBES.items())}
@@ -530,8 +730,37 @@ def main() -> None:
     a.add_argument("--guides")
     a.add_argument("--seeds", type=int, default=3)
     a.add_argument("--keep", type=int, default=1)
+    a = sub.add_parser("evolve")
+    a.add_argument("out")
+    a.add_argument("--minutes", type=float, default=15)
+    a.add_argument("--size", type=int, default=7)
+    a.add_argument("--around", nargs="*", default=[])
+    a.add_argument("--without", nargs="*", default=[])
+    a.add_argument("--guides")
+    a = sub.add_parser("judge")
+    a.add_argument("found")
+    a.add_argument("--games", type=int, default=12)
+    a.add_argument("--out")
+    a = sub.add_parser("swaps")
+    a.add_argument("cards", nargs="+")
+    a.add_argument("--hold", nargs="*", default=[])
     args = ap.parse_args()
-    if args.cmd == "check":
+    zh = {v: k for k, v in reversed(TRIBES.items())}
+    if args.cmd == "judge":
+        res = judge(Path(args.found), book_of(None), args.games)
+        if args.out:
+            Path(args.out).write_text(json.dumps(res, ensure_ascii=False))
+        for x in res:
+            print(f"强度 {x['strength']:.0%} ± {x['error']:.0%}  真人前两名 {'/'.join(f'{v:.0%}' for v in x['real'].values())}  "
+                  f"{zh.get(x['tribe'], '混合')} 难度 {x['grade'] + 1}（{x['refreshes']:.0f} 次）  规则机器人 {x['score']:.2f}  {'、'.join(x['board'])}"
+                  + (f"；留着 {x['hold'][0]}" if x["hold"] else "") + (f"；自伤 {x['paid']:.1f}" if x["paid"] >= 1 else ""))
+    elif args.cmd == "swaps":
+        swaps(args.cards, args.hold)
+    elif args.cmd == "evolve":
+        for (t, g), v in sorted(evolve(Path(args.out), every_guide(args.guides, []), args.minutes, args.size, args.around, args.without).cells().items()):
+            x = v[0]
+            print(f"{zh.get(t, t or '混合')} 难度 {g + 1}（刷齐 {x['refreshes']:.0f} 次） {x['score']:.3f}（{x['games']} 局） {'、'.join(x['board'])}" + (f"；留着 {x['hold'][0]}" if x["hold"] else ""))
+    elif args.cmd == "check":
         res = check(every_guide(args.guides, args.names), book_of(None), args.hold, args.tries, args.games, args.quick)
         if args.out:
             Path(args.out).write_text(json.dumps(res, ensure_ascii=False))

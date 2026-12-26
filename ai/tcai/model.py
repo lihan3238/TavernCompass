@@ -27,9 +27,13 @@ def symlog(x):
 
 
 class Block(nn.Module):
-    def __init__(self, d, heads):
+    """`twice`: gone through a second time before the next one, by the same weights (the layer loop of Loopie, 2607.16051); `again`
+    says how much of the second time counts, for each dimension, and begins at none."""
+
+    def __init__(self, d, heads, twice=False):
         super().__init__()
         self.heads = heads
+        self.again = nn.Parameter(torch.zeros(d)) if twice else None
         self.n1, self.n2 = nn.RMSNorm(d), nn.RMSNorm(d)
         self.qkv = nn.Linear(d, 3 * d, bias=False)
         self.qn, self.kn = nn.RMSNorm(d // heads), nn.RMSNorm(d // heads)
@@ -39,6 +43,10 @@ class Block(nn.Module):
         self.down = nn.Linear(hidden, d, bias=False)
 
     def forward(self, x, keep):
+        x = self.once(x, keep)
+        return x if self.again is None else x + self.again * (self.once(x, keep) - x)
+
+    def once(self, x, keep):
         B, T, D = x.shape
         q, k, v = self.qkv(self.n1(x)).view(B, T, 3, self.heads, D // self.heads).unbind(2)
         q, k, v = self.qn(q).transpose(1, 2), self.kn(k).transpose(1, 2), v.transpose(1, 2)
@@ -49,7 +57,8 @@ class Block(nn.Module):
 
 
 class Net(nn.Module):
-    def __init__(self, L: dict, d: int = 256, layers: int = 6, heads: int = 8, text=None, knows: bool = False, heeds: bool = False):
+    def __init__(self, L: dict, d: int = 256, layers: int = 6, heads: int = 8, text=None, knows: bool = False, heeds: bool = False,
+                 twice: bool = False, about=None):
         super().__init__()
         g_in = L["GLOBAL_F"] + L["N_QUESTS"] * L["QUEST_F"] + L["PENDING_KINDS"]
         self.card = nn.Embedding(L["N_CARDS"], d, padding_idx=0)
@@ -58,6 +67,12 @@ class Net(nn.Module):
         self.text_proj = nn.Linear(self.text.shape[1], d, bias=False)
         if text is not None:
             nn.init.normal_(self.card.weight, std=0.002)
+        # What cardtext.py `about` knows of each card, through two layers: what a card is worth when its number says nothing.
+        self.register_buffer("about", None if about is None else torch.as_tensor(about, dtype=torch.float32))
+        self.words = None
+        if about is not None:
+            self.words = nn.Sequential(nn.Linear(self.about.shape[1], d), nn.SiLU(), nn.Linear(d, d, bias=False))
+            nn.init.zeros_(self.words[2].weight)
         self.glob = nn.Linear(g_in, d)
         self.minion = nn.Linear(L["MINION_F"], d)
         self.item = nn.Linear(L["ITEM_F"], d)
@@ -86,7 +101,7 @@ class Net(nn.Module):
         if knows:
             nn.init.zeros_(self.known.weight)
         self.slot = nn.Parameter(torch.randn(N_TOKENS, d) * 0.02)
-        self.blocks = nn.ModuleList(Block(d, heads) for _ in range(layers))
+        self.blocks = nn.ModuleList(Block(d, heads, twice) for _ in range(layers))
         self.norm = nn.RMSNorm(d)
         self.fixed = nn.Linear(d, 8)  # end turn, refresh, freeze, upgrade, 2 hero powers, Dark Gift, cancel
         self.buy = nn.Linear(d, 1)
@@ -115,6 +130,13 @@ class Net(nn.Module):
             self.cs[name] = (c, c + n)
             c += n
 
+    def table(self):
+        """Every card as the network sees it, and after them each again by what is written on it alone (Arena.set_strange),
+        [2 N_CARDS, d]."""
+        t = self.text_proj(self.text)
+        t = t if self.words is None else t + self.words(self.about)
+        return torch.cat([self.card.weight + t, t])
+
     def present(self, cards):
         """[B, N_TOKENS]: the tokens that stand for something (torch or numpy). Nobody attends to the
         others, and no legal action points at them."""
@@ -127,7 +149,7 @@ class Net(nn.Module):
         x = symlog(floats)
         seg = lambda n: x[:, self.fs[n][0]:self.fs[n][1]]  # noqa: E731
         cid = lambda n: cards[:, self.cs[n][0]:self.cs[n][1]]  # noqa: E731
-        table = self.card.weight + self.text_proj(self.text)  # once a call: a row looks up over 200 cards
+        table = self.table()  # once a call: a row looks up over 200 cards
         emb = lambda i: F.embedding(i, table, padding_idx=0)  # noqa: E731
         player = self.glob(seg("glob")) + emb(cid("player")).sum(1)
         missing = (emb(cid("goal")) * (cid("goal") > 0).unsqueeze(-1)).sum(1)
@@ -193,7 +215,7 @@ def size_of(sd):
 
 def net_of(sd, L, text):
     """The network of a checkpoint's weights, of whatever size."""
-    net = Net(L, **size_of(sd), text=text, knows="known.weight" in sd, heeds="heed.0.weight" in sd)
+    net = Net(L, **size_of(sd), text=text, knows="known.weight" in sd, heeds="heed.0.weight" in sd, twice="blocks.0.again" in sd, about=sd.get("about"))
     net.load_state_dict(sd)
     return net
 

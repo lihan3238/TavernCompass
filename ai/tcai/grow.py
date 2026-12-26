@@ -28,7 +28,7 @@ from .play import Rows, Turns, compiled, finite, player
 
 
 @torch.no_grad()
-def enlarged(sd, L, text, d, layers):
+def enlarged(sd, L, text, d, layers, twice=False, about=None):
     """The weights `sd` inside a larger network that answers just as theirs does. What writes to the new dimensions, and what the
     new heads and hidden units write, is zero; what reads them is not, so all of it learns from the start. Heads stay as wide as
     they were, there are more of them; the layers added come last."""
@@ -36,13 +36,14 @@ def enlarged(sd, L, text, d, layers):
     d0, dh = was["d"], was["d"] // was["heads"]
     if d < d0 or d % dh or layers < was["layers"]:
         raise SystemExit(f"from {was} to d={d}, {layers} layers: neither may shrink, and d must be a multiple of {dh}")
-    net = Net(L, d=d, layers=layers, heads=d // dh, text=text, knows="known.weight" in sd)
+    net = Net(L, d=d, layers=layers, heads=d // dh, text=text, knows="known.weight" in sd,
+              twice=twice or "blocks.0.again" in sd, about=sd.get("about", about))
     hid0, hid = len(sd["blocks.0.up.weight"]) // 2, 8 * d // 3
     thin = (d0 / d) ** 0.5  # the mean square of a vector that is zero in the new dimensions is less by this, squared
     reads = {"fixed", "buy", "board_act", "choose", "play"}
     for name, new in net.state_dict().items():
         old, part = sd.get(name), name.rsplit(".", 1)[0]
-        if old is None:  # a layer added: nothing comes of it yet
+        if old is None:  # a layer added, a second time through one, what is written on the cards: nothing comes of it yet
             if part.endswith((".out", ".down")):
                 new.zero_()
             continue
@@ -61,7 +62,7 @@ def enlarged(sd, L, text, d, layers):
         elif part in reads:
             new.normal_(0, spread)
             new[:, :d0] = old
-        elif part in ("mag_h", "value.0", "damage.0", "opp_board.0") and old.ndim == 2:
+        elif part in ("mag_h", "value.0", "damage.0", "opp_board.0", "words.0") and old.ndim == 2:
             new.normal_(0, spread)
             new[:d0, :old.shape[1]] = old / thin if part == "mag_h" else old  # its product is divided by the root of d
         elif part == "mag_b":
@@ -92,6 +93,8 @@ def main():
     ap.add_argument("--text", default="runs/cardtext.npy")
     ap.add_argument("--d", type=int, default=384)
     ap.add_argument("--layers", type=int, default=8)
+    ap.add_argument("--twice", action="store_true", help="with --exact: every layer is gone through twice (model.Block)")
+    ap.add_argument("--about", help="with --exact: what is written on the cards (tcai.cardtext --about), if the old network has none")
     ap.add_argument("--exact", action="store_true", help="put the old weights into the new network instead of teaching it")
     ap.add_argument("--decisions", type=float, default=12e6)
     ap.add_argument("--round", type=int, default=131_072)
@@ -105,7 +108,7 @@ def main():
         L, text = tcarena.layout(), np.load(args.text)
         state = torch.load(args.init, map_location="cpu", weights_only=False)
         sd = state.get("raw", state["net"])
-        net = enlarged(sd, L, text, args.d, args.layers)
+        net = enlarged(sd, L, text, args.d, args.layers, args.twice, np.load(args.about) if args.about else None)
         off = check(net_of(sd, L, text), net, L)
         if not off < 1e-2:
             raise SystemExit(f"it answers otherwise than the old network: by up to {off:.3g}")

@@ -301,6 +301,7 @@ def fit(comp: Comp, owned: set) -> float:
             + 0.1 * sum(1 for n in owned if tribes & set(of.get(n, ()))))
 
 
+RETIRED = "_作废.txt"  # beside the guides that ship: the ids of those no longer offered, wherever a copy comes from, each with why
 COMMUNITY_DIR = "社区"  # subfolder the community sync fills (taverncompass.share); the player's files stay apart
 
 
@@ -308,7 +309,7 @@ class GuideBook:
     """The player's guide files, the community ones synced into its subfolder, and the guides
     that ship with the program (`builtin`): re-read when any file changes. One comp text read
     from several places counts once, the player's copy first. A guide the ratings retire
-    (taverncompass.ratings.REASONS) is left out,
+    (taverncompass.ratings.REASONS) or the program does (`RETIRED`) is left out,
     unless it is the player's own: those always show, with why. Before the first ratings, a comp
     another loaded comp revises ("基于") steps aside for it."""
 
@@ -342,8 +343,9 @@ class GuideBook:
 
     def refresh(self) -> bool:
         files = self._files()
+        gone = [p for p in [self.builtin and self.builtin / RETIRED] if p and p.exists()]
         try:
-            stamp = tuple((str(p), p.stat().st_mtime, p.stat().st_size) for p in files)
+            stamp = tuple((str(p), p.stat().st_mtime, p.stat().st_size) for p in files + gone)
         except OSError:
             return False
         try:
@@ -375,11 +377,14 @@ class GuideBook:
         for c in comps.values():
             r = learned.get(c.id) if isinstance(learned, dict) else None
             c.learned = r if isinstance(r, dict) else None
-        revised = {c.parent for c in comps.values()}
+        revised = {c.parent for c in comps.values()} - {""}
+        retired = {line.split()[0] for p in gone for line in p.read_text(encoding="utf-8-sig").splitlines() if line.strip() and line[0] != "#"}
 
         def shown(c):
             if c.own:
                 return True
+            if c.id in retired:
+                return False
             if c.learned and c.learned.get("status"):
                 return c.learned["status"] != "retired"
             return c.id not in revised
