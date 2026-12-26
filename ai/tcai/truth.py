@@ -122,6 +122,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("net")
     ap.add_argument("out", nargs="+")
+    ap.add_argument("--values", metavar="NET", help="judge this network's values, NET still choosing every action: the games are the same ones whatever is judged")
     ap.add_argument("--human", default=str(HUMAN))
     ap.add_argument("--guides", default="../guides")
     ap.add_argument("--text", default="runs/cardtext.npy")
@@ -144,7 +145,8 @@ def main():
         net = net_of(state["net"], L, np.load(args.text)).cuda().eval()
         UTILITY.copy_(UTILITY * (1 - args.win) + args.win * torch.tensor([1.0] + [-1.0] * 7))
         TACTICS.update(state.get("args", {}).get("tactics", {}))
-        fn, rng, parts = player(net), np.random.default_rng(args.seed), []
+        judged = net_of(torch.load(args.values, map_location="cpu", weights_only=False)["net"], L, np.load(args.text)).cuda().eval() if args.values else None
+        fn, rng, parts = player(net, judged), np.random.default_rng(args.seed), []
         for kind in args.kinds:
             kept, at = positions(exams, kind, args.games, fn, net, L, args, rng)
             few = np.sort(rng.permutation(len(at))[:args.positions])

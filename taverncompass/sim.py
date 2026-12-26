@@ -3,7 +3,7 @@
 A request is two sides as Tracker._snapshot_combat records them; the answer counts wins, ties
 and losses over n simulated fights and the damage of each. `Odds` turns that into what the
 overlay shows, with the early-game damage cap and both heroes' health applied. The same helper
-answers the advisor (AdviceWorker) and the plan (PlanWorker) with the network's weights beside it
+answers the advisor (AdviceWorker) with the network's weights beside it
 (NET; ai/tcai/export.py).
 """
 from __future__ import annotations
@@ -94,7 +94,7 @@ def odds(answer: dict, us: dict, them: dict, cap: int | None, ghost: bool = Fals
 class Simulator:
     """One bgsim process, started on first use; requests are serialised."""
 
-    WAIT = 60  # seconds for an answer: the longest, a plan, takes 4 on a slow machine
+    WAIT = 60  # seconds for an answer: tools ask for more than the overlay does, which has them within one
 
     def __init__(self, exe: Path, rules: str = ""):
         """`rules`: a version of the rules other than the newest bgsim has (engine/src/cards.rs `db`)."""
@@ -265,28 +265,32 @@ class LatestWorker:
                 self._running = False
 
 
-# A real player's levelling, for a comp that says nothing of it: the network's own cards are of low
-# tiers, and by them alone it would never level.
+# With no comp picked the network chooses by itself, but for a real player's levelling: it learnt with it (ai/), and
+# without it would never level.
 PACE = {"tier": 6, "turn": 10}
+# How hard a comp the player picked pulls (sim/src/comp.rs), in logits: its core cards, levelling to its schedule,
+# refreshing for what is missing, and minions of its tribes against those of others. In the network's own games from the first turn of 20
+# real lobbies, each with a guide of a tribe other than mechs, the network's own favourites (2026-12-26): 4, 6, 2, 0 ended
+# with 1% of the core and never as the comp's tribe; these with 31%, and as its tribe in 95%. Pulled harder still, or
+# without the last, it did worse at both.
+FOLLOW = {"weight": 30, "level": 14, "refresh": 12, "kin": 14}
 
 
 def comp_request(comp) -> dict:
-    """What bgsim plays toward (sim/src/comp.rs): a guide's comp (guides.Comp), its core, support
-    and early cards and trinkets by id, and the tier and turn it is together by when it says so; the
-    network's planned comp, or None (no comp yet), at a real player's levelling (PACE)."""
+    """What bgsim plays toward (sim/src/comp.rs): the comp of the guide the player picked (guides.Comp), its
+    core, support and early cards and trinkets by id, its tribes, and the tier and turn it is together by when it
+    says so; or None (none picked: PACE)."""
     if comp is None:
         return {"core": [], **PACE}
     ids = cards.ids_by_name()
     tier, turn = comp.shape
     out = {"core": [ids[n] for n in comp.core if n in ids],
-           "support": [ids[n] for n in comp.extra if n in ids and n not in comp.early]}
+           "support": [ids[n] for n in comp.extra if n in ids and n not in comp.early], "tribes": comp.tribes, **FOLLOW}
     if comp.early:
         out["early"] = [ids[n] for n in comp.early if n in ids]
     if comp.trinkets:
         tr = cards.trinket_ids_by_name()
         out["trinkets"] = [cid for n in comp.trinkets for cid in tr.get(n, [])]
-    if not comp.file:
-        out.update(PACE)
     if tier:
         out["tier"] = tier
     if turn:
@@ -307,21 +311,3 @@ class AdviceWorker(LatestWorker):
     def request(self, payload) -> dict:
         snap, comp = payload
         return {"advise": snap, "net": self.net, "ms": self.ms, "seed": 1, **({"comp": comp} if comp else {})}
-
-
-class PlanWorker(LatestWorker):
-    """This game's plan (sim/src/plan.rs): the network's own rollouts from a recruit snapshot to
-    the end of the game. Its cost (about 0.15 s a rollout) is hidden when it is
-    asked as the log reaches the shop phase: the client animates the combat for 12-45 s more."""
-
-    name = "planner"
-
-    def __init__(self, sim: Simulator, net: Path, rollouts: int = 16, ms: int = 15000):
-        self.net, self.rollouts, self.ms = str(net), rollouts, ms
-        super().__init__(sim)
-
-    def request(self, payload) -> dict:
-        """payload: (snapshot, comp): as AdviceWorker's."""
-        snap, comp = payload
-        return {"plan": snap, "net": self.net, "rollouts": self.rollouts, "ms": self.ms, "seed": 1,
-                **({"comp": comp} if comp else {})}

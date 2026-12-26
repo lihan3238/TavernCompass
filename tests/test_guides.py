@@ -141,10 +141,8 @@ class BookTest(unittest.TestCase):
         g.golden = ["拔线机"]  # golden already: nothing to buy, reroll
         self.assertEqual(lit(g), [])
         g.shop, g.golden = ["报废废铁回收机", "小鬼"], []
-        self.assertNotIn("辅助", text)  # the support cards only for a comp you picked
-        g.shop = ["吵吵模组", "小鬼"]  # ... or the ones for sale: those stand out less than core cards
+        g.shop = ["吵吵模组", "小鬼"]  # a support card for sale stands out less than a core card
         self.assertEqual(lit(g), [("辅助", "②吵吵模组", "gold")])
-        self.assertNotIn("坎格尔", block(g, self.book.matches(g.lobby_races, g.owned)).text())
         mech = self.book.matches(g.lobby_races, g.owned)[0].comp.key
         self.assertEqual(lit(g, pinned=mech), [("辅助", "②吵吵模组", "gold")])  # picked: the whole list, one lit
         self.assertIn("坎格尔", block(g, self.book.matches(g.lobby_races, g.owned, pinned=mech),
@@ -181,11 +179,11 @@ class BookTest(unittest.TestCase):
         listed = block(g, auto, None, True)
         picks = list(dict.fromkeys(c.action for r in listed.rows for c in r if c.action.startswith("guide:")))
         self.assertEqual(picks[-3:], ["guide:auto", f"guide:pick:{auto[0].comp.key}", f"guide:pick:{pirates}"])
-        self.assertIn("✓ 自动选", listed.text())
+        self.assertIn("✓ AI 自由选", listed.text())
         empty = ev.BgGame(hero_card="H", hero_name="我", turn=2, tier=1)
         empty.confirmed_races.update(lobby)
         first = block(empty, self.book.matches(lobby, [], limit=None))
-        self.assertIn("攻略 选一篇 ▾", first.text())  # nothing owned: no comp pushed yet
+        self.assertIn("阵容 AI 自由选  换", first.text())  # none picked
         self.assertNotIn("缺", first.text())
         mine = self.book.matches(lobby, [], limit=None, pinned=auto[0].comp.key)
         self.assertIn("辅助 ②吵吵模组 |  ⑤坎格尔的学徒", block(empty, mine, auto[0].comp.key, False).text())
@@ -208,31 +206,18 @@ class BookTest(unittest.TestCase):
         g2 = [i for i, line in enumerate(lines) if "CREATE_GAME" in line][1]
         cut = next(i for i in range(g2, len(lines)) if "tag=TURN value=17" in lines[i])  # game 2 (mechs), turn 9 shop
         s.feed(lines[:cut + 3000])
-        self.assertIn("攻略 机械发射机", s.guide_panel.text())
-        self.assertIn("3/4", s.guide_panel.text())
+        self.assertIn("阵容 选一篇 ▾", s.guide_panel.text())  # three of a guide's four core cards: still the player's to pick
         s.action("guide:list")
-        self.assertIn("✓ 自动选", s.guide_panel.text())
+        self.assertIn("✓ 不选", s.guide_panel.text())  # no network here to choose by itself
+        self.assertIn("机械发射机  3/4", s.guide_panel.text())
         pick = next(c.action for r in s.guide_panel.rows for c in r if "海盗" in c.text and c.action)
         s.action(pick)
         self.assertIn("攻略 海盗  0/1", s.guide_panel.text())
         s.feed(lines[cut + 3000:cut + 3200])
         self.assertIn("攻略 海盗", s.guide_panel.text())  # stays picked while the game goes on
-        s.action(pick)  # clicked again: back to automatic
-        self.assertIn("攻略 机械发射机", s.guide_panel.text())
+        s.action(pick)  # clicked again: none
+        self.assertIn("阵容 选一篇 ▾", s.guide_panel.text())
         store.close()
-
-    def test_a_thin_guide_is_never_taken_up_by_itself(self):
-        """A guide with one core card, that card owned: complete, but not followed; two cards of another are."""
-        from types import SimpleNamespace
-        from taverncompass.session import Session
-        s = Session.__new__(Session)
-        s.guides, s._guide_pin, s._adopted, s._matched, s._trace = self.book, None, None, None, lambda *_: None
-        g = SimpleNamespace(lobby_races=["PIRATE", "MECHANICAL"], owned=["顶尖大盗"], game_seed=1, turn=5)
-        self.assertIsNone(s._chosen(g))
-        g.owned = ["顶尖大盗", "拔线机"]  # one core card and its tribe: not yet
-        self.assertIsNone(s._chosen(g))
-        g.owned = ["顶尖大盗", "拔线机", "吵吵模组"]
-        self.assertEqual(s._chosen(g).comp.name, "机械发射机")
 
     def test_review_stops_plain_mistakes_only(self):
         from taverncompass.guides import Comp, review
@@ -249,7 +234,7 @@ class BookTest(unittest.TestCase):
         self.assertEqual([m.comp.name for m in self.book.matches([], [])], ["海盗", "机械发射机"])
 
     def test_guide_trace(self):
-        """Live, the comp followed and the cards lit go to the trace when they change."""
+        """Live, the comp picked and the cards lit go to the trace when they change."""
         import json
         from taverncompass.session import Session
         from taverncompass.stats import JsonFileStats
@@ -259,8 +244,11 @@ class BookTest(unittest.TestCase):
         s.set_log_path("Hearthstone_2026_12_14_11_13_03")
         s.caught_up()
         lines = fixture_bytes().decode("utf-8").splitlines(keepends=True)
+        key = next(c.key for c in self.book.comps if c.name == "机械发射机")
         for line in lines:
             s.feed([line])
+            if s._guide_pin is None and s.tracker.game is not None and s.tracker.game.hero_card:  # every game anew
+                s.action(f"guide:pick:{key}")
         store.close()
         s.trace.close()
         rows = [json.loads(x) for x in (self.folder / "t.jsonl").read_text(encoding="utf-8").splitlines()]

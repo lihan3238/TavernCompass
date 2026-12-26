@@ -27,7 +27,7 @@
 //!          "unmatched": [cards whose shown numbers no counter reproduces]}. Damage is uncapped
 //! (tier + surviving minion tiers); the caller applies the early-game cap.
 //! Side a is "us": win means a won.
-//! Other requests: `infer`, `advise` and `plan` (below), `replay` (replay.rs: a player's recorded
+//! Other requests: `infer` and `advise` (below), `replay` (replay.rs: a player's recorded
 //! decisions as training samples).
 
 use std::collections::HashMap;
@@ -43,7 +43,6 @@ mod comp;
 mod grown;
 mod kernel;
 mod net;
-mod plan;
 mod recruit;
 mod replay;
 mod side;
@@ -264,19 +263,6 @@ fn advise(nets: &mut Nets, v: &Value) -> Result<Value, String> {
     Ok(out)
 }
 
-/// `{"plan": SNAPSHOT, "net": PATH, "ms": 15000, "rollouts": 16, "seed": 1, "comp": COMP}`: the
-/// network's rollouts from the snapshot to the end of the game (plan.rs), following the comp when
-/// there is one.
-fn plan(nets: &mut Nets, v: &Value) -> Result<Value, String> {
-    let snap: recruit::Snapshot = serde_json::from_value(v["plan"].clone()).map_err(|e| format!("bad snapshot: {e}"))?;
-    let seed = v["seed"].as_u64().unwrap_or(1);
-    let built = recruit::build(&snap, seed)?;
-    let net = nets.get(v["net"].as_str().ok_or("no net")?)?;
-    let (ms, rollouts) = (v["ms"].as_u64().unwrap_or(15000), v["rollouts"].as_u64().unwrap_or(16) as usize);
-    let budget = plan::Budget { ms, rollouts, seed, comp: comp_of(v).0 };
-    Ok(plan::plan(net, &built, &budget))
-}
-
 fn handle(nets: &mut Nets, line: &str) -> Value {
     let v: Value = match serde_json::from_str(line) {
         Ok(v) => v,
@@ -287,8 +273,6 @@ fn handle(nets: &mut Nets, line: &str) -> Value {
             infer(nets, &v).unwrap_or_else(|e| json!({"error": e}))
         } else if v.get("advise").is_some() {
             advise(nets, &v).unwrap_or_else(|e| json!({"error": e}))
-        } else if v.get("plan").is_some() {
-            plan(nets, &v).unwrap_or_else(|e| json!({"error": e}))
         } else if v.get("replay").is_some() {
             replay::replay(&v)
         } else {

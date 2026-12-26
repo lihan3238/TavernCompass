@@ -73,11 +73,6 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
         save_config(cfg)
         session.set_advise(cfg["advise"])
 
-    def toggle_plan():
-        cfg["plan"] = not cfg.get("plan", True)
-        save_config(cfg)
-        session.set_plan(cfg["plan"])
-
     def reset_positions():
         """A window dragged by mistake: forget every saved position and put the windows back."""
         forget_positions()
@@ -108,8 +103,6 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
                 ("随从表", cfg.get("show_tiers", False), toggle_tiers)]
         if session.advisor is not None:
             rows.append(("出牌建议", cfg.get("advise", True), toggle_advice))
-        if session.planner is not None:
-            rows.append(("推荐阵容", cfg.get("plan", True), toggle_plan))
         rows += [("指头像看阵容", cfg.get("hover_boards", True), toggle_hover),
                  ("指卡名看卡图", cfg.get("card_art", True), toggle_art),
                  ("自动识别种族", cfg.get("read_memory", True), toggle_memory)]
@@ -134,7 +127,6 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
 
     session.odds_strip = cfg.get("show_fight", True)
     session.set_advise(cfg.get("advise", True))
-    session.set_plan(cfg.get("plan", True))
     popup = PopupMenu(tk.Toplevel(root), cfg)  # the right-click menu, one for every window
     ov = Overlay(root, cfg, on_move=on_move, menu=menu, on_action=on_action, buttons=buttons, popup=popup)
     # Made now, not when a game starts: a new window could take focus from the game.

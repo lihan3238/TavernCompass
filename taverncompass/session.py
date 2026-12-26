@@ -12,7 +12,7 @@ from . import events as ev
 from .events import base_hero_id
 from .game import Tracker
 from .gamelog import lobby_id
-from .guides import GuideBook, review
+from .guides import GuideBook
 from .panels import base, between, hero, ingame, lobby, tiers
 from .store import Store
 
@@ -25,7 +25,7 @@ class Session:
     GUIDE_CHECK = 10.0  # seconds between looks at the guides folder (edited by hand, rarely)
 
     def __init__(self, store: Store, stats, record=True, trace_path=None, problem=None,
-                 guides: GuideBook | None = None, odds=None, memory=None, advisor=None, planner=None, keeper=None,
+                 guides: GuideBook | None = None, odds=None, memory=None, advisor=None, keeper=None,
                  notice=()):
         self.tracker = Tracker()
         self.keeper = keeper  # gamelog.Keeper, or None: finished games' logs are not kept
@@ -38,15 +38,9 @@ class Session:
         self._odds_seen = 0
         self.advisor = advisor  # sim.AdviceWorker, or None: no network beside bgsim
         self.advise_on = True  # the player wants the advice (config "advise")
-        self._ask = True  # something the advice or the plan is asked with may have changed
+        self._ask = True  # something the advice is asked with may have changed
         self._advice_key = None  # the recruit snapshot asked about
         self._advice = None  # (the advisor's answer, fresh): fresh False while a newer one is coming
-        self.planner = planner  # sim.PlanWorker, or None: the guides fill the right strip
-        self.plan_on = True  # the player wants the plan in the guide's place (config "plan")
-        self._plan_key = None  # what the last plan request was made for (see _request_plan)
-        self._plan_seen = None  # the recruit snapshot at the last poll, until it is asked about
-        self._plans = []  # (key, answer) of the last two plans: a combat on screen shows the one before
-        self._plan_taken = None  # the planner's last answer, once handled (it keeps returning it)
         self._matched = None  # (what the guides were matched with, the matches)
         self.guides = guides
         self._guides_checked = 0.0
@@ -69,7 +63,6 @@ class Session:
         self._fight_waits = False  # no answer to it yet
         self._guide_pin: str | None = None  # Comp.key of the comp the player picked this game
         self._guide_list = False  # listing the comps that fit, to pick one (True: the closest, "all")
-        self._adopted: tuple | None = None  # (game seed, Comp.key) of the guide chosen for the player
         self._game_shown: str | None = None  # seed of the past game whose final board is spelled out
         # What the windows draw: another object once it changed, the same one until then.
         self.panel = self._waiting()
@@ -112,9 +105,8 @@ class Session:
         if self.tracker.other_mode != mode and self.live:
             self._trace({"event": "OtherMode", "mode": self.tracker.other_mode})  # None: back to Battlegrounds
         if lines or self._ask:
-            self._ask = bool(lines)  # the plan waits for a second look at the same shop (_request_plan)
+            self._ask = False
             self._request_advice()
-            self._request_plan()
 
     def close(self) -> None:
         for e in self.tracker.close():
@@ -149,20 +141,6 @@ class Session:
             done = self.advisor.result()
             if done is not None and done[0] == self._advice_key and self._advice != (done[1], True):
                 self._advice = (done[1], True)
-                self.refresh()
-        if self.planner is not None:
-            done = self.planner.result()
-            if done is not None and done is not self._plan_taken:
-                self._plan_taken = done
-                if done[1] is None:  # no plan came of it: the panel stops waiting (_guide)
-                    self.refresh()
-                    return
-                self._plans = self._plans[-1:] + [done]
-                a = done[1]
-                self._trace({"event": "Plan", "seed": done[0][0], "turn": done[0][1], "places": a.get("places"),
-                             "core": a.get("core"), "tribes": a.get("tribes"),
-                             "complete": a.get("complete"), "ms": a.get("ms")})  # for evaluation, not shown
-                self._request_advice()  # it plays toward the plan's comp
                 self.refresh()
         if self.memory is not None:
             self._read_memory()
@@ -227,7 +205,7 @@ class Session:
                 self._trace_panel(None, "Redraw")  # odds came in, a click, an edited guide
 
     def _in_game(self, g):
-        """The shop phase: the left strip (returned), the guide (or the plan) and the banner."""
+        """The shop phase: the left strip (returned), the guide and the banner."""
         self._request_odds(g)
         odds = self._odds_shown if self.odds is not None and self._odds_key is not None else None
         m = self._target(g)
@@ -238,52 +216,16 @@ class Session:
         self._set_marks([("shop", *m) for m in buy + [m for m in marks if m[0] not in taken]])
         return ingame.left_block(g, ingame.fresh(g, odds), comp=follow, advice=self._advice)
 
-    ADOPT = 1.5  # a guide is taken up at this fit (guides.fit: a core card and a support card, say)
-    SWITCH = 1.0  # and left for one that fits this much better
-
-    # On 285 real players' boards, with a player's own folder of 29 guides, 1.5 took one up for 90
-    # (the median on turn 8), 62% of whom ended with 2 of its core cards; 1.0, one core card, for 135,
-    # 50%. Of the 49 that ended with 3 core cards of one guide, 26 and 28 followed it (2026-12-23).
-    def _chosen(self, g):
-        """The guide the overlay plays toward, a guides.Match: the pinned one, else the one taken up
-        for the player once it fits, kept until another fits clearly better; None before that."""
-        matches = self._matches(g)
-        if self._guide_pin is not None:
-            return next((m for m in matches if m.comp.key == self._guide_pin), None)
-        now = None
-        if self._adopted is not None and self._adopted[0] == g.game_seed:
-            now = next((m for m in matches if m.comp.key == self._adopted[1]), None)
-        best = next((m for m in matches if not review(m.comp)[0]), None)
-        if best is not None and best.fit >= (self.ADOPT if now is None else now.fit + self.SWITCH):
-            now = best
-            self._adopted = (g.game_seed, best.comp.key)
-            self._trace({"event": "GuideTaken", "seed": g.game_seed, "turn": g.turn, "guide": best.comp.key,
-                         "fit": round(best.fit, 1)})
-        return now
-
     def _target(self, g):
-        """What the panels, the shop marks and the advice all play toward: the guide (_chosen), else
-        the comp of the network's plan, else None."""
-        m = self._chosen(g)
-        plan = self._plan_of(g) if m is None and self._planning() else None
-        return ingame.plan_target(g, plan) if plan is not None else m
+        """What the panels, the shop marks and the advice all play toward: the guide the player picked, a
+        guides.Match; None while they have picked none, and the network chooses by itself."""
+        if self._guide_pin is None:
+            return None
+        return next((m for m in self._matches(g) if m.comp.key == self._guide_pin), None)
 
     def _guide(self, g):
         """The right strip."""
-        failed = self._plan_taken is not None and self._plan_taken[0] == self._plan_key and self._plan_taken[1] is None
-        planning = self._planning() and not failed
-        return ingame.target_block(g, self._target(g), self._matches(g), self._guide_pin, self._guide_list,
-                                   self._plan_of(g) if planning and self._chosen(g) is None else None, planning)
-
-    def _planning(self) -> bool:
-        """The network plans the game while no guide is followed (until bgsim fails)."""
-        return self.planner is not None and self.plan_on and not self.planner.error
-
-    def _plan_of(self, g):
-        """The latest plan made for this game by its turn: a combat still on screen does not show
-        the plan made after it (from the health it left)."""
-        return next((answer for key, answer in reversed(self._plans)
-                     if key[0] == g.game_seed and key[1] <= g.turn), None)
+        return ingame.target_block(g, self._target(g), self._matches(g), self._guide_pin, self._guide_list, self.advisor is not None)
 
     def _set_marks(self, marks: list):
         if marks != self.marks:
@@ -347,33 +289,6 @@ class Session:
             if self._advice is not None and self._advice[1]:
                 self._advice = (self._advice[0], False)
                 self.refresh()
-
-    def set_plan(self, on: bool):
-        self.plan_on = on
-        self._request_plan()
-        self.refresh()
-
-    def _request_plan(self):
-        """Ask for this game's plan once a turn, as soon as the log is in its shop phase (12-45 s
-        before the screen, which still animates the combat), and again if the hero or the known
-        tribes change. The phase begins with a burst of lines a poll can split (Gold, then the
-        Tavern card by card, over up to 0.6 s): asked once the Tavern is there and the snapshot is
-        the same as at the poll before."""
-        g = self.tracker.game
-        if (self.planner is None or not self.plan_on or not self.live or g is None or g.finished or g.won_already
-                or not g.hero_card):
-            return
-        if self._chosen(g) is not None:
-            return
-        key = (g.game_seed, g.turn, g.hero_card, tuple(sorted(g.confirmed_races)))
-        if key == self._plan_key:
-            return
-        snap = self.tracker.recruit_snapshot()
-        seen = json.dumps(snap, sort_keys=True) if snap is not None and snap["shop"] else None
-        if seen is not None and seen == self._plan_seen:
-            self._plan_key = key
-            self.planner.want(key, (snap, sim.comp_request(None)))
-        self._plan_seen = seen
 
     def _fight_panel(self):
         """A combat being animated: the game as it began, its odds in the banner."""
@@ -449,7 +364,6 @@ class Session:
                      "secs": round(time.monotonic() - self._catchup["started"], 3)})
         self._trace_panel(None)
         self._request_advice()
-        self._request_plan()
 
     # --- events -> panels ---------------------------------------------------------------
     def _handle(self, e: ev.Event):
@@ -488,7 +402,7 @@ class Session:
         if isinstance(e, (ev.GameStarted, ev.TurnChanged)):
             self._seat_shown = None  # back to following the next opponent
         if isinstance(e, ev.GameStarted):
-            self._guide_pin, self._guide_list, self._adopted = None, False, None
+            self._guide_pin, self._guide_list = None, False
         self._set_lobby(lobby.lobby(g, self._seat_shown) or (between.review(g) if g.finished else None), e)
         if isinstance(e, (ev.GameStarted, ev.TierChanged)):
             self._tier_shown = None
@@ -528,7 +442,6 @@ class Session:
             key = name[11:] if name.startswith("guide:pick:") else None
             self._guide_pin = None if key == self._guide_pin else key
             self._guide_list = False
-            self._request_plan()
             self._request_advice()
             self.refresh()
         elif name.startswith("game:"):  # a game of the session: its final board, or fold it

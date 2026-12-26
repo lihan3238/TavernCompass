@@ -1,6 +1,6 @@
 //! A comp to follow (a guide's core and support cards), as a bias on the network's logits toward
-//! the actions that build it. The player's pinned guide steers the advice and the plan with it
-//! (advise.rs, plan.rs), and ai/arena plays a guide with it to measure the guide.
+//! the actions that build it. The guide the player picked steers the advice with it (advise.rs), and
+//! ai/arena plays a guide with it to measure the guide.
 //!
 //! Buying a comp card, or taking one from a Discover or the Timewarped Tavern, adds `weight` to
 //! copies count as the normal card. Early cards (the guide's early list) get half the weight until the
@@ -17,6 +17,10 @@
 //! 2.85 (net b1) and 2.21 / 2.24 / 2.36 / 2.59 (f1); refresh 4 cost 0.6. With 6, 2 the advice levels
 //! 12% of the times it can and refreshes 11-15%: more has to be learnt, not added. Nothing else changes: the value
 //! still judges the placement, so a search leaves the comp where following it costs more than the bias
+//!
+//! That is a nudge. A guide the player picked is to be followed (taverncompass.sim.FOLLOW): a heavier weight, and `kin`,
+//! for minions of its tribes and from turn 5 on against those of others. Without it the network bought mechs whatever
+//! was added to the comp's own cards.
 
 use std::sync::LazyLock;
 
@@ -24,6 +28,7 @@ use hsbg_engine::Game;
 use hsbg_engine::actions::{A_CANCEL, A_FREEZE, A_MOVE, Action, N_BOARD, N_CHOICE, N_HAND, N_SHOP};
 use hsbg_engine::cards::{CardId, db};
 use hsbg_engine::state::{Item, Minion, Pending};
+use hsbg_engine::types::Races;
 use serde_json::Value;
 
 use crate::grown;
@@ -48,11 +53,18 @@ pub struct Comp {
     /// for a comp that names none) is at or below the tavern's tier.
     pub level: f32,
     pub refresh: f32,
+    /// Added to buying and choosing a minion of the comp's tribes (`tribes`) that it does not name, and taken off
+    /// selling one.
+    pub kin: f32,
+    pub tribes: Races,
     /// The tavern tier it is together at (the guide's, else its highest core card's).
     pub tier: u8,
     /// The turn it is together by (0: the guide does not say).
     pub turn: u32,
 }
+
+/// From this turn on a comp with `kin` turns down minions of other tribes.
+const STRAYS_FROM: u32 = 5;
 
 /// What the network sees after the engine's observation (`observe`): each card's worth to the comp
 /// it plays by (board, hand, shop, choice options), how many normal copies of each are owned (the
@@ -288,11 +300,11 @@ impl Comp {
         };
         let (core, support) = (ids(core), ids(support));
         let tier = core.iter().map(|&c| db().get(c).tier).max().unwrap_or(0);
-        (Comp { core, support, early: vec![], trinkets: vec![], weight, level: weight * 1.5, refresh: weight * 0.5, tier, turn: 0 }, unknown)
+        (Comp { core, support, early: vec![], trinkets: vec![], weight, level: weight * 1.5, refresh: weight * 0.5, kin: 0.0, tribes: Races::NONE, tier, turn: 0 }, unknown)
     }
 
     /// From `{"core": [ids], "support": [ids], "early": [ids], "trinkets": [ids], "tier": 6,
-    /// "turn": 10, "weight": 2.0}`
+    /// "turn": 10, "weight": 2.0, "level": 3.0, "refresh": 1.0, "kin": 1.0, "tribes": ["DRAGON"]}`
     /// (all but core optional; taverncompass.sim.comp_request), and the ids the engine does not have.
     pub fn from_json(v: &Value) -> (Comp, Vec<String>) {
         let ids = |k: &str| -> Vec<String> {
@@ -309,19 +321,20 @@ impl Comp {
         if let Some(t) = v["tier"].as_u64().filter(|&t| (1..=7).contains(&t)) {
             c.tier = t as u8;
         }
-        for (k, x) in [("level", &mut c.level), ("refresh", &mut c.refresh)] {
+        for (k, x) in [("level", &mut c.level), ("refresh", &mut c.refresh), ("kin", &mut c.kin)] {
             if let Some(w) = v[k].as_f64() {
                 *x = w as f32;
             }
         }
         c.turn = v["turn"].as_u64().unwrap_or(0) as u32;
+        c.tribes = v["tribes"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).fold(Races::NONE, |r, t| Races(r.0 | Races::from_name(t).0));
         (c, unknown)
     }
 
     /// How close seat `p`'s cards (board, hand and Magnetized, each once) are to the comp of the tribes
     /// `tribes`, as the overlay picks a guide (taverncompass.guides.fit).
     #[allow(dead_code)] // the arena's
-    pub fn fit(&self, g: &Game, p: usize, tribes: hsbg_engine::types::Races) -> f32 {
+    pub fn fit(&self, g: &Game, p: usize, tribes: Races) -> f32 {
         use hsbg_engine::state::Item;
         let pl = &g.players[p];
         let hand = pl.hand.iter().filter(|h| matches!(h.item, Item::Minion(_))).map(|h| h.item.card());
@@ -332,7 +345,7 @@ impl Comp {
         own.iter()
             .map(|c| {
                 let r = db().get(*c).races;
-                let kin = r != hsbg_engine::types::Races::ALL && r.intersects(tribes);
+                let kin = r != Races::ALL && r.intersects(tribes);
                 let named = self.support.contains(c) || self.early.contains(c);
                 (if self.core.contains(c) { 1.0 } else if named { 0.5 } else { 0.0 }) + if kin { 0.1 } else { 0.0 }
             })
@@ -395,19 +408,36 @@ impl Comp {
         }
     }
 
+    /// The bias of having card `c`, on `turn`: a minion of tribes the comp has nothing to do with is one less place for
+    /// its own, but is what the first turns are survived with.
+    fn pull(&self, c: CardId, turn: u32) -> f32 {
+        let (w, r) = (self.weight * self.worth(c, turn), db().get(normal(c)).races);
+        if w != 0.0 || self.tribes == Races::NONE || r == Races::NONE || r == Races::ALL {
+            w
+        } else if r.intersects(self.tribes) {
+            self.kin
+        } else if turn >= STRAYS_FROM {
+            -self.kin
+        } else {
+            0.0
+        }
+    }
+
     /// The bias of action `a` for seat `p` of `g`.
     pub fn bonus(&self, g: &Game, p: usize, a: usize) -> f32 {
         let (pl, turn) = (&g.players[p], g.turn);
-        let w = match Action::decode(a) {
-            Some(Action::Buy(i)) => pl.shop.get(i).map(|s| self.worth(s.item.card(), turn)),
+        match Action::decode(a) {
+            Some(Action::Buy(i)) => pl.shop.get(i).map_or(0.0, |s| self.pull(s.item.card(), turn)),
             // Selling an early card is what it is for.
-            Some(Action::Sell(i)) => pl.board.get(i).map(|m| if self.early.contains(&normal(m.card)) { 0.0 } else { -self.worth(m.card, turn) }),
-            Some(Action::Choose(i)) => self.choice_worth(g, p, i),
-            Some(Action::Upgrade) => return if pl.tier < self.tier_for(turn) { self.level } else { 0.0 },
-            Some(Action::Refresh) => return if self.wants(g, p) { self.refresh } else { 0.0 },
-            _ => None,
-        };
-        self.weight * w.unwrap_or(0.0)
+            Some(Action::Sell(i)) => pl.board.get(i).map_or(0.0, |m| if self.early.contains(&normal(m.card)) { 0.0 } else { -self.pull(m.card, turn).max(0.0) }),
+            Some(Action::Choose(i)) => match pl.pending.last() {
+                Some(Pending::Discover { options, .. }) => options.get(i).map_or(0.0, |x| self.pull(x.card(), turn)),
+                _ => self.weight * self.choice_worth(g, p, i).unwrap_or(0.0),
+            },
+            Some(Action::Upgrade) if pl.tier < self.tier_for(turn) => self.level,
+            Some(Action::Refresh) if self.wants(g, p) => self.refresh,
+            _ => 0.0,
+        }
     }
 
     /// Adds the bias to the legal actions' logits.

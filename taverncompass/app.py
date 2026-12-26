@@ -148,13 +148,11 @@ def main(argv=None):
     written = fix_log_config(hs)  # as HDT and Firestone do; a running game reads them at its next start
     problem = log_config_problem(hs) or (None if hs else "找不到炉石的安装目录：在 %APPDATA%\\TavernCompass\\config.json"
                                                        ' 里写炉石所在的文件夹，比如 "hs_dir": "D:/Hearthstone"')
-    from .sim import EXE, NET, AdviceWorker, OddsWorker, PlanWorker, Simulator
+    from .sim import EXE, NET, AdviceWorker, OddsWorker, Simulator
     sim_exe = Path(__file__).resolve().parent.parent / EXE  # deploy.sh puts it beside the package
     odds = OddsWorker(Simulator(sim_exe)) if cfg.get("simulate", True) and sim_exe.is_file() else None
     net = sim_exe.parent / NET
-    networked = sim_exe.is_file() and net.is_file()
-    advisor = AdviceWorker(Simulator(sim_exe), net) if networked else None
-    planner = PlanWorker(Simulator(sim_exe), net) if networked else None
+    advisor = AdviceWorker(Simulator(sim_exe), net) if sim_exe.is_file() and net.is_file() else None
     from . import memory
     notice = []  # shown on the idle panel until the first game starts
     if written and memory.IS_WIN and memory.find_pid():
@@ -175,7 +173,7 @@ def main(argv=None):
             follow.start_waiter()
     watcher = memory.Watcher().start() if memory.IS_WIN and cfg.get("read_memory", True) else None
     session = Session(store, stats, trace_path=args.trace, problem=problem,
-                      guides=guides, odds=odds, memory=watcher, advisor=advisor, planner=planner,
+                      guides=guides, odds=odds, memory=watcher, advisor=advisor,
                       keeper=Keeper(APP_DIR / LOGS_DIR) if cfg.get("keep_logs", True) else None, notice=notice)
     tail = Tail(hs) if hs else None
     from .guides import COMMUNITY_DIR

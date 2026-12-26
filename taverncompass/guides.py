@@ -271,7 +271,7 @@ class Match:
 
 def review(comp: Comp) -> tuple[list, list]:
     """(mistakes, things to look at) of a guide, by its text alone. Lenient: a mistake is something no
-    comp can have, and such a guide is followed only when the player picks it; the rest are hints to
+    comp can have, and such a guide is listed last; the rest are hints to
     its author (the community site shows them). ai/tcai/audit.py adds how its core plays."""
     bad, look = [], []
     if len(comp.core) < 2:

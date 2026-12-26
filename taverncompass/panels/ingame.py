@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .. import cards, ratings
 from ..events import KEYWORD_ZH, RACE_ZH, BgGame
-from ..guides import Comp, Match
+from ..guides import Match
 from ..pool import refresh_any
 from .base import (SEP, TEXT_CHARS, Cell, Panel, ago_text, board_summary, card_rows, hp_text, pct, text_rows,
                    text_width, watched)
@@ -19,9 +19,9 @@ def choice_rows(choices) -> list:
 LISTED = 6  # guides to pick from before "全部"
 
 
-def target_list(matches, picked: str | None, everything: bool = False) -> list:
-    """What to play toward, to pick one: chosen for you (Session._target), or one of the guides that fit this lobby, the closest first (`picked`: a Comp.key):
-    the core cards you have of how many, and the tier when there is one. Of several of one name (an
+def target_list(matches, picked: str | None, everything: bool = False, networked: bool = True) -> list:
+    """What to play toward, to pick one: nothing (the network chooses by itself), or one of the guides that fit this lobby, the
+    closest first (`picked`: a Comp.key): the core cards you have of how many, and the tier when there is one. Of several of one name (an
     original and its new version) only the closest, and LISTED of them until `everything`."""
     first: dict = {}
     for m in matches:
@@ -35,45 +35,36 @@ def target_list(matches, picked: str | None, everything: bool = False) -> list:
         guides.append((f"guide:pick:{m.comp.key}", f"{name if short.count(name) == 1 else m.comp.name}"
                        f"  {len(m.have)}/{m.core}{f'  {r}' if r else ''}", m.comp.key == picked))
     rows = [[Cell("选阵容", "bold", "guide:list"), Cell("收起", "dim", "guide:list")],
-            *choice_rows([("guide:auto", "自动选", picked is None)]),
+            *choice_rows([("guide:auto", "AI 自由选" if networked else "不选", picked is None)]),
             [], [Cell("攻略", "dim"), Cell("已有核心", "dim")], *choice_rows(guides)]
     if len(shown) < len(first):
         rows += text_rows("", f"全部 {len(first)} 篇 ▾", "dim", "guide:all")
     return rows
 
 
-def plan_target(game: BgGame, plan: dict) -> Match:
-    """The comp of the network's plan, as a guide's Match."""
-    c = plan_comp(plan)
-    return Match(c, [n for n in c.core if n in game.owned], [n for n in c.core if n not in game.owned])
-
-
 def target_block(game: BgGame, m: Match | None, matches=(), pinned: str | None = None, listing: bool | str = False,
-                 plan: dict | None = None, planning: bool = False) -> Panel | None:
-    """The right strip: what to play toward (`m`, session.Session._target; None: nothing yet, and
-    `planning` while the network's plan is being made): its core cards owned and missing, those
-    in the shop now lit (buy before you refresh), the chance one refresh shows a missing one, the
+                 networked: bool = True) -> Panel | None:
+    """The right strip: the comp the player picked (`m`, session.Session._target): its core cards owned and
+    missing, those in the shop now lit (buy before you refresh), the chance one refresh shows a missing one, the
     supporting cards in the shop, and when it is usually together. A click on its name lists what
-    else there is (`listing`: True, or "all" the guides)."""
+    else there is (`listing`: True, or "all" the guides). None picked: the network chooses by itself, if
+    there is one (`networked`)."""
     if listing and matches:
-        rows = target_list(matches, pinned, listing == "all")
+        rows = target_list(matches, pinned, listing == "all", networked)
     elif m is not None:
-        rows = target_rows(game, m, m.comp.key == pinned, bool(matches), plan)
-    elif planning:
-        rows = [[Cell("计算中…", "dim")] + ([Cell("换", "dim", "guide:list")] if matches else [])]
+        rows = target_rows(game, m, bool(matches))
     elif matches:
-        rows = [[Cell("攻略", "dim", "guide:list"), Cell("选一篇 ▾", "", "guide:list")]]
+        rows = [[Cell("阵容", "dim", "guide:list"), Cell("AI 自由选  换" if networked else "选一篇 ▾", "", "guide:list")]]
     else:
         return None
     return Panel("guide", "推荐阵容", rows=rows, compact=True)
 
 
-def target_rows(game: BgGame, m: Match, chosen: bool, more: bool, plan: dict | None) -> list:
+def target_rows(game: BgGame, m: Match, more: bool) -> list:
     c = m.comp
     r = ratings.text(c.learned, c.rating)
-    name = f"{c.name}  {len(m.have)}/{m.core}{f'  {r}' if r else ''}" if c.file else c.name
-    rows = text_rows("攻略" if c.file else "阵容", name + ("  换" if more else ""), "gold" if chosen else "bold",
-                     "guide:list" if more else None)
+    name = f"{c.name}  {len(m.have)}/{m.core}{f'  {r}' if r else ''}"
+    rows = text_rows("攻略", name + ("  换" if more else ""), "gold", "guide:list" if more else None)
     lit = {n for n in game.shop if wanted(game, c, n)}
     rows += card_rows("有", m.have, "good", lit)  # on the board or in hand
     rows += card_rows("缺", m.missing, "", lit)
@@ -83,15 +74,12 @@ def target_rows(game: BgGame, m: Match, chosen: bool, more: bool, plan: dict | N
     # Core cards of tribes this lobby does not have: they cannot come (guessed tribes: may not)
     rows += card_rows("本局没有" if game.races_certain else "可能没有", m.gone, "dim")
     # Support cards in the shop stand out less than core ones: worth a look, not a sure buy. Early
-    # cards (过渡) only until the comp should be together. All of them for a guide you picked.
+    # cards (过渡) only until the comp should be together.
     support = c.support_at(game.turn)
     extra = {n for n in game.shop if n in support and n not in game.golden}
-    if chosen or extra:
-        rows += card_rows("辅助", support if chosen else [n for n in support if n in extra], "dim", extra, "gold")
+    rows += card_rows("辅助", support, "dim", extra, "gold")
     if c.timing:
         rows += text_rows("成型", c.timing)
-    elif plan is not None and (plan.get("complete") or 0) > game.turn:
-        rows += text_rows("成型", f"第 {plan['complete']} 回合")
     return rows
 
 
@@ -102,28 +90,6 @@ def target_marks(game: BgGame, m: Match | None) -> list[tuple[int, int, str]]:
         return []
     n = len(game.shop_slots)
     return [(k, n, "核心") for k, name in enumerate(game.shop_slots) if wanted(game, m.comp, name)]
-
-
-# A supporting card of the plan: on this share of the good rollouts' final boards (not a core one).
-PLAN_SUPPORT = 0.25
-
-
-def plan_comp(plan: dict) -> Comp:
-    """The plan (sim/src/plan.rs) as a comp, for what reads one (wanted, timewarp_rows): its core
-    cards, the supporting ones, its main tribes, by name."""
-    def names(ids):
-        return [n for n in map(cards.name_of, ids) if n]
-    core = plan.get("core", [])
-    support = [c["card"] for c in plan.get("cards", []) if c["card"] not in core and c["share"] >= PLAN_SUPPORT]
-    return Comp(name=plan_tribes(plan), tribes=[t for t, m in plan.get("tribes", []) if m >= 1.5], core=names(core),
-                extra=names(support))
-
-
-def plan_tribes(plan: dict) -> str:
-    """e.g. "龙 机械": the tribes a good final board has two or more of. Not how many: "海盗×3" read as
-    three of a card (2026-12-23)."""
-    main = [(t, m) for t, m in plan.get("tribes", []) if m >= 1.5][:2]
-    return " ".join(RACE_ZH.get(t, t) for t, _ in main) or "混合"
 
 
 def wanted(game: BgGame, comp, name: str) -> bool:

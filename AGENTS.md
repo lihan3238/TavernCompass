@@ -8,7 +8,7 @@
 
 一份规则，一份日志解析，到处共用：
 
-- `engine/`（规则）→ `sim/`（`bgsim`：胜率、出牌建议、推演）→ 浮窗；`engine/` + `sim/src` → `ai/arena`（训练）和 `tools/complab`（推演攻略）。
+- `engine/`（规则）→ `sim/`（`bgsim`：胜率、出牌建议）→ 浮窗；`engine/` + `sim/src` → `ai/arena`（训练）和 `tools/complab`（推演攻略）。
 - `taverncompass/`（日志、对局状态、浮窗）里的 `commons/`、`share.py`、`ratings.py` 也是社区节点 `node/compassnode` 的底子，`ai/tcai` 用它读真实对局。改这几处，两边都会变。
 
 | 要改什么 | 先读 |

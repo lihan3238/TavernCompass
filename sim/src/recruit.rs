@@ -246,7 +246,7 @@ fn stand_ins(g: &mut Game, seed: u64) {
         }
     }
     if has(g, "TB_BaconShop_HP_081") {
-        crate::plan::pair_now(g, &mut rng);
+        pair_now(g, &mut rng);
     }
     if let Some(i) = g.players[0].powers.iter().position(|h| db().get(h.card).id == "BG23_HERO_306p") {
         // Both sides' minions count (Reclaimed Souls offered the opponent's in 3 logged games).
@@ -682,6 +682,31 @@ fn later(g: &Game, source: CardId, by: Option<&By>, nth: usize, tier: u8) -> (Ve
     let each = asked.len().max(1);
     asked.truncate(each - 1 - nth % each);
     (asked, times.saturating_sub(1 + (nth / each) as u32))
+}
+
+/// This turn's pairs with the opponent the snapshot names (the built game has none yet, and the
+/// engine would draw them): us against the next opponent (or the ghost), the rest at random.
+fn pair_now(g: &mut Game, rng: &mut Rng) {
+    let me = &g.players[0];
+    let first = match (me.next_opponent, me.next_is_ghost) {
+        (Some(k), _) if g.players[k].alive => (0, Some(k)),
+        (_, true) => (0, None),
+        _ => return,
+    };
+    let mut rest: Vec<usize> = (1..g.players.len()).filter(|&p| g.players[p].alive && Some(p) != first.1).collect();
+    rng.shuffle(&mut rest);
+    let mut pairs = vec![first];
+    for two in rest.chunks(2) {
+        pairs.push((two[0], two.get(1).copied()));
+    }
+    for &(a, b) in &pairs {
+        g.players[a].next_opponent = b;
+        g.players[a].next_is_ghost = b.is_none();
+        if let Some(b) = b {
+            g.players[b].next_opponent = Some(a);
+        }
+    }
+    g.pairs = pairs;
 }
 
 #[cfg(test)]
