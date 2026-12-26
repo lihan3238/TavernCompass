@@ -31,5 +31,7 @@ VOLUME /data
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s CMD ["python", "-c", \
     "import urllib.request as u; u.build_opener(u.ProxyHandler({})).open('http://127.0.0.1:8000/healthz', timeout=4)"]
+# Not /app: `python -m` looks in the working directory first, and would mix the image's modules with the running program's.
+WORKDIR /data
 # No access log: it would keep visitors' addresses.
 CMD ["python", "/app/node/run.py", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
