@@ -5,8 +5,8 @@ Replays a fixture through the real Session and draws each panel with the real Ov
 (tkinter) class, then captures each window with ImageMagick's `import`. Run under an X
 display (WSLg works). Chinese text uses Microsoft YaHei from the Windows fonts folder when it
 is there, at 125% scaling (a common 1080p desktop setting), so sizes match the real overlay:
-  python3 tools/preview.py OUT_DIR [--guides DIR] [--advisor NET] [--readme]
-The README's picture: python3 tools/preview.py OUT_DIR --guides guides --readme
+  python3 tools/preview.py OUT_DIR [--guides DIR] [--pick COMP] [--advisor NET] [--readme]
+The README's picture: python3 tools/preview.py OUT_DIR --guides guides --pick 圣盾机械 --advisor NET --readme
 --advisor: the advice of a network (ai/tcai/export.py) from the built bgsim at each shop moment.
 """
 import argparse
@@ -22,7 +22,9 @@ sys.path.insert(0, str(ROOT))
 WIN_FONTS = Path("/mnt/c/Windows/Fonts")
 FONTS_CONF = """<?xml version="1.0"?>
 <!DOCTYPE fontconfig SYSTEM "fonts.dtd">
-<fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include><dir>{dir}</dir></fontconfig>
+<fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include><dir>{dir}</dir>
+<match target="font"><edit name="embeddedbitmap" mode="assign"><bool>false</bool></edit>
+<edit name="antialias" mode="assign"><bool>true</bool></edit></match></fontconfig>
 """
 
 
@@ -112,6 +114,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
     ap.add_argument("--guides", help="a guides folder to show comps from")
+    ap.add_argument("--pick", metavar="COMP", help="the guide the player has picked, by name, from turn 4 on")
     ap.add_argument("--readme", action="store_true", help="also write docs/images/overlay.png (the turn-9 screen)")
     ap.add_argument("--advisor", help="the advisor's network (safetensors) for the built sim/target/release/bgsim")
     args = ap.parse_args()
@@ -156,10 +159,12 @@ def main():
     for name, upto in moments(lines, g2):
         s.feed(lines[fed:upto])
         fed = upto
+        if args.pick and name.startswith("3"):
+            s.action("guide:pick:" + next(c.key for c in guides.comps if c.name == args.pick))
         if advisor is not None:  # what the live overlay asks once it has caught up with the log
             import time
             s.live = True
-            s.feed([])
+            s.set_advise(True)
             while advisor.pending():
                 time.sleep(0.01)
             s.tick()
