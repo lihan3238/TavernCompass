@@ -147,7 +147,9 @@ def main():
     ap.add_argument("--init", help="begin a new run from this checkpoint, or from this run, whose earlier networks come along")
     ap.add_argument("--ref", help="the checkpoint to play head to head (ref_place)")
     ap.add_argument("--human", default=str(HUMAN), help="tcai.human's output for one version of the rules")
-    ap.add_argument("--guides", default="../guides", help="the guides the network's seats play by, as the overlay does")
+    ap.add_argument("--guides", default="../guides", help="the guides the network's seats can play by")
+    ap.add_argument("--guided", type=float, default=0.0, help="share of the network's seats that play by a guide picked at the start, as "
+                    "when the player picks one; the others by none")
     ap.add_argument("--text", default="runs/cardtext.npy")
     ap.add_argument("--games", type=int, default=72, help="lobbies of the network alone")
     ap.add_argument("--real-games", type=int, default=576, help="lobbies with seven seats following real players")
@@ -181,7 +183,6 @@ def main():
     ap.add_argument("--lam", type=float, nargs=2, default=(0.9, 0.9), metavar=("INSIDE", "ACROSS"),
                     help="how far advantages look: a later decision's surprise counts this times for every decision between of the same turn, and of a next one")
     ap.add_argument("--value-lam", type=float, nargs=2, default=(0.9, 0.9), metavar=("INSIDE", "ACROSS"), help="the same for the value's targets")
-    ap.add_argument("--beyond", type=float, default=1.0, help="share of what follows a turn's last decision, the combat first, in the advantages of that turn (Arena.set_beyond)")
     ap.add_argument("--critic", action="store_true", help="measure what is learnt against a critic that knows the opponents' coming boards, a network of its own (model.critic_of)")
     ap.add_argument("--critic-lr", type=float, default=1e-4)
     ap.add_argument("--critic-first", type=int, default=8, help="iterations a new critic learns alone")
@@ -242,12 +243,11 @@ def main():
     UTILITY.copy_(UTILITY * (1 - args.win) + args.win * torch.tensor([1.0] + [-1.0] * 7))  # expected_utility's too
     exams = Exams(args.human, args.guides)
     kinds = arenas(exams.train, bend_of(args.human), exams.book, args.games, args.real_games, args.groups, args.gifts,
-                   args.starts, args.starts_top, args.starts_turns, args.lam, args.value_lam, args.seed + 1000 * it, args.threads, args.players, args.vary, args.hard)
+                   args.starts, args.starts_top, args.starts_turns, args.lam, args.value_lam, args.seed + 1000 * it, args.threads, args.players, args.vary, args.hard, args.guided)
     for a in chain(*kinds.values()):
         a.set_marks(TIER_TURNS)
         a.set_utility(UTILITY.tolist())
         a.set_stray(args.stray)
-        a.set_beyond(args.beyond)
     league = int(args.games // args.groups * args.league)
     groups = [[(a, league if name == "self" else 0) for name in kinds for a in kinds[name][j:j + 1]] for j in range(args.groups)]
     turns, rows, feed = Turns(groups, net, L), Rows(args.decisions + args.decisions // 16, L), Feed(args.micro, L)
@@ -263,11 +263,11 @@ def main():
         got = exams.sit(ema, ema_fn, L, KINDS, [EVAL_SEED], n, args.threads)
         out = {}
         for kind, x in got.items():
-            out.update(summary([x[EVAL_SEED][0]], [x[EVAL_SEED][1]], f"{kind}_"))
+            out.update(summary(*([y] for y in x[EVAL_SEED]), f"{kind}_", json.loads(exams.book[0]) if kind == "guided" else None))
         a = tcarena.Arena(n // 2, EVAL_SEED, LIVE_RULES, once=True, threads=args.threads)
-        a.set_book(*exams.book)
+        a.set_book(*exams.book, 0.0)
         a.set_tactics(**TACTICS)
-        (places, _), = finish([(a, n // 2)], ema, (ema_fn, ref_fn), L)
+        (places, *_), = finish([(a, n // 2)], ema, (ema_fn, ref_fn), L)
         mine = places[:, :4].mean(1)
         return {**out, "ref_place": round(float(mine.mean()), 3), "ref_se": round(float(mine.std() / len(mine) ** 0.5), 3),
                 **as_players(ema, args.human), "eval_s": round(time.perf_counter() - t)}
@@ -389,7 +389,7 @@ def main():
                "spent": {k: round(x, 1) for k, x in SPENT.items()}}
         for name, of in kinds.items():
             mine = 4 if name == "self" else 1
-            pl, marks = zip(*[x[1:] for a in of for x in a.take_games()] or [((), ())])
+            pl, marks = zip(*[x[1:3] for a in of for x in a.take_games()] or [((), ())])
             tiers = [[t for g in marks if len(g) > j for t, *_ in g[j][:mine]] for j in range(len(TIER_TURNS))]
             rec[name] = {"games": len(pl), "place": round(float(np.mean([list(p[:mine]) for p in pl])), 2) if pl else None,
                          **{f"tier{t}": round(float(np.mean(x)), 2) if x else None for t, x in zip(TIER_TURNS, tiers)},

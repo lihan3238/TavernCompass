@@ -181,18 +181,18 @@ class Turns:
 
 def finish(arenas, net, fns, L):
     """Arenas made with `once` play their games to the end, answered by `fns` (Group.answer): [(placements [lobbies, 8],
-    the boards of each lobby's marks)] in the order of `arenas` (as Group's), lobby by lobby."""
+    the boards of each lobby's marks, (its tribes, the guide of seat 0))] in the order of `arenas` (as Group's), lobby by lobby."""
     turns = Turns([[x] for x in arenas], net, L)
     out = {id(a): {} for a, _ in arenas}
 
     def done(g):
         (a, _), = g.arenas
-        out[id(a)].update((i, (bytes(p), m)) for i, p, m in a.take_games())
+        out[id(a)].update((i, (bytes(p), m, about)) for i, p, m, *about in a.take_games())
         return len(out[id(a)]) == a.lobbies
 
     while turns.queue:
         turns.step(fns, done=done)
-    return [(np.frombuffer(b"".join(x[i][0] for i in sorted(x)), np.uint8).reshape(-1, 8), [x[i][1] for i in sorted(x)]) for x in out.values()]
+    return [(np.frombuffer(b"".join(x[i][0] for i in sorted(x)), np.uint8).reshape(-1, 8), *([x[i][k] for i in sorted(x)] for k in (1, 2))) for x in out.values()]
 
 
 class Rows:

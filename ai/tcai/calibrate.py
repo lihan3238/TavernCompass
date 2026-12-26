@@ -42,9 +42,9 @@ def play(net, fn, L, opponents, games, seed, book):
     a = tcarena.Arena(games, seed, LIVE_RULES, once=True)
     a.set_real_seats(opponents, list(range(1, 8)), REAL_MIN)
     a.set_marks(MARKS)
-    a.set_book(*book)
+    a.set_book(*book, 0.0)
     a.set_tactics(**TACTICS)
-    (places, marks), = finish([(a, 0)], net, (fn, None), L)
+    (places, marks, _), = finish([(a, 0)], net, (fn, None), L)
     return places[:, 0], alive(marks)
 
 

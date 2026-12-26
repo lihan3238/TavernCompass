@@ -52,7 +52,7 @@ def digests(a, L):
 def main():
     L, lines = tcarena.layout(), real_boards(HUMAN)[0]
     for seed in map(int, sys.argv[1:] or (5, 6)):
-        for kind, (a,) in arenas(lines, bend_of(HUMAN), book_of("../guides"), games=24, real_games=96, groups=1, seed=seed).items():
+        for kind, (a,) in arenas(lines, bend_of(HUMAN), book_of("../guides"), games=24, real_games=96, groups=1, seed=seed, guided=0.5).items():
             a.set_marks([8, 10])
             print(seed, kind, *digests(a, L), flush=True)
     sys.stdout.flush()

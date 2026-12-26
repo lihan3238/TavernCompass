@@ -331,27 +331,6 @@ impl Comp {
         (c, unknown)
     }
 
-    /// How close seat `p`'s cards (board, hand and Magnetized, each once) are to the comp of the tribes
-    /// `tribes`, as the overlay picks a guide (taverncompass.guides.fit).
-    #[allow(dead_code)] // the arena's
-    pub fn fit(&self, g: &Game, p: usize, tribes: Races) -> f32 {
-        use hsbg_engine::state::Item;
-        let pl = &g.players[p];
-        let hand = pl.hand.iter().filter(|h| matches!(h.item, Item::Minion(_))).map(|h| h.item.card());
-        let merged = pl.board.iter().flat_map(|m| m.attached.iter().copied()).filter(|&c| db().get(c).kind == hsbg_engine::cards::CardKind::Minion);
-        let mut own: Vec<CardId> = pl.board.iter().map(|m| m.card).chain(merged).chain(hand).map(normal).collect();
-        own.sort();
-        own.dedup();
-        own.iter()
-            .map(|c| {
-                let r = db().get(*c).races;
-                let kin = r != Races::ALL && r.intersects(tribes);
-                let named = self.support.contains(c) || self.early.contains(c);
-                (if self.core.contains(c) { 1.0 } else if named { 0.5 } else { 0.0 }) + if kin { 0.1 } else { 0.0 }
-            })
-            .sum()
-    }
-
     /// Whether the comp should be together by turn `turn`.
     fn together(&self, turn: u32) -> bool {
         self.turn > 0 && turn >= self.turn

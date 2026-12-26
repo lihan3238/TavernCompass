@@ -17,6 +17,7 @@ Looked at and left (2026-12-26, 6 of 9168 actions): 9496c03d turns 12 and 13, tw
 the trace names each kind once (1 Health); 9c49345a turn 6, chance; f1dac15c turn 7, a Smuggler that answered a
 Reverb Whelp once more (3 Health); a9c720b6 turn 11, a Golden Amalgam's first pick made its triple before the second
 Discover, with the same end; b6cc8672 turn 6, a combat's Attack still on as the Timewarp opens.
+Growth: c3ad9394 turn 7, +10/+10 that no fight gave: Incubation doubled its minion as the next turn began.
 Needs sim/ and tools/complab built (cargo build --release).
 """
 from __future__ import annotations

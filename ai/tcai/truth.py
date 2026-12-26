@@ -31,7 +31,7 @@ from .play import Group, Turns, player
 
 END, FIRST = 0, 3  # the action that ends the turn; the turn from which values tell anything
 SEEN = {"next decision": 1, "turn's end": 2, "next turn": 3}  # of what Trial.seen holds
-JUDGES = {  # the lambda inside a turn, the one from turn to turn, the share of what follows the turn's last decision (tcai.ppo --lam, --beyond)
+JUDGES = {  # the lambda inside a turn, the one from turn to turn, the share of what follows the turn's last decision (tcai.ppo --lam)
     "0.99": (0.99, 0.99, 1), "0.9": (0.9, 0.9, 1), "1, then 0.9": (1, 0.9, 1), "1, then 0": (1, 0, 1),
     **{f"{x}, 0.1 beyond": (x, 0.9, 0.1) for x in (0.8, 0.9, 0.95, 0.98, 1)}, "1, 0.3 beyond": (1, 0.9, 0.3), "1, 0 beyond": (1, 0.9, 0)}
 AT_ONCE, ARENAS = 2400, 3

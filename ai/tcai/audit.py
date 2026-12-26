@@ -89,9 +89,9 @@ def play(net, fn, L, comp, minions, games: int, seed: int, rows: str) -> dict:
     rules["lobby_types"] = sorted({t for t in comp.tribes if t != "ALL"} | far)[:5]
     a = tcarena.Arena(games, seed, json.dumps(rules), once=True)
     a.set_real_seats(rows, list(range(1, 8)), REAL_MIN)
-    a.set_book("[]", json.dumps(comp_request(None)))
+    a.set_book("[]", json.dumps(comp_request(None)), 0.0)
     unknown = a.set_deals(json.dumps(deals), TURN, TIER)
-    (places, _), = finish([(a, 0)], net, (fn, None), L)
+    (places, *_), = finish([(a, 0)], net, (fn, None), L)
     of = np.arange(games) % len(deals)  # the lobbies take the deals in turn
     mine = places[of % 2 == 0, 0].astype(float)
     sets = np.array([places[of == d, 0].mean() for d in range(1, len(deals), 2)])
