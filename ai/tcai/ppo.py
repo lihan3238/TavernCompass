@@ -48,6 +48,7 @@ from .run import begin, print_to
 EVAL_SEED = 31
 TIER_TURNS = [8, 10]  # the tavern tiers a log line reports
 SIZE_TURNS = [8, 10, 12, 14]  # and the boards, in doublings
+FILL = 64  # --sure: the policy's rows in a micro-batch are a multiple of this, as each new number of them is a compilation
 ADDED = ("words", "tavern", "copies", "gift", "more", "grown", "tally", "seen", "theirs")  # the inputs that came after the engine's own (sim/src/view.rs), and what is written on the cards
 
 
@@ -85,10 +86,11 @@ class Feed:
 
     def gather(self, b, idx, slot):
         slot[1].synchronize()  # the card has read what was there
-        b.rows.gather(idx, {k: slot[0][k].numpy() for k in b.rows.SEEN})
+        here = {k: x[:len(idx)] for k, x in slot[0].items()}
+        b.rows.gather(idx, {k: here[k].numpy() for k in b.rows.SEEN})
         for k, x in b.of.items():
-            np.take(x, idx, 0, slot[0][k].numpy(), "clip")
-        return slot
+            np.take(x, idx, 0, here[k].numpy(), "clip")
+        return here, slot[1]
 
     def __call__(self, b, parts):
         """For each of `parts` (indices into `b`), in order: the rows on the card."""
@@ -106,6 +108,15 @@ class Feed:
             event.record()
             yield (finite(x["floats"]), x["cards"].long(), x["mask"], x["action"].long(), x["logp"], x["bias"].float(), x["adv"], x["ret"],
                    x["place"].long() - 1, x["damage"].long())
+
+
+def unsure(b, groups, each, half, sure):
+    """--sure: the policy's rows of each update (`groups`) without those of actions it was sure of, and how many of them make
+    one of its `each` micro-batches, at most `half`. That is one number for the whole pass, so a few of the sure stay to fill
+    up, those with the fewest tokens; `losses` gives them no weight."""
+    known = [b.of["logp"][x] >= math.log(sure) for x in groups]
+    h = min(half, math.ceil(max(1, *(np.sum(~k) for k in known)) / each / FILL) * FILL)
+    return [np.concatenate([x[~k], b.by_tokens(x[k])])[:h * each] for x, k in zip(groups, known)], h
 
 
 def explained(b):
@@ -158,6 +169,8 @@ def main():
                                                            "board comes second or third most games, and what would win them costs places while it is learned")
     ap.add_argument("--decisions", type=int, default=524_288, help="an iteration's")
     ap.add_argument("--keep", type=float, default=0.25, help="share of the decisions the policy learns from, by |advantage|")
+    ap.add_argument("--sure", type=float, default=0.0, help="the policy does not learn from actions it took with this probability or more: they hardly "
+                                                            "change it and are half of --keep once it is trained. The values learn from as many as ever (0: off)")
     ap.add_argument("--batch", type=int, default=4096)
     ap.add_argument("--micro", type=int, default=1024, help="rows a backward pass takes at once, half for the policy (gradients add up to --batch of each)")
     ap.add_argument("--lr", type=float, default=3e-5)
@@ -244,9 +257,14 @@ def main():
                 **as_players(ema, args.human), "eval_s": round(time.perf_counter() - t)}
 
     def losses(batch, tokens):
-        """The policy's loss (the first half of the rows), the value heads' (the rest) and their parts."""
-        h = len(batch[0]) // 2
+        """The policy's loss (the first rows, half of them without --sure), the value heads' (the last half of --micro) and their parts."""
+        half = args.micro // 2
+        h = len(batch[0]) - half
         f, c, m, action, logp0, bias, adv, ret, place, dmg = batch
+        mean = torch.mean
+        if args.sure:  # over as many rows as without it: none weighs more for those left out
+            w = (logp0[:h] < math.log(args.sure)).float()
+            mean = lambda x: (x * w).sum() / half  # noqa: E731
         with torch.autocast("cuda", torch.bfloat16):
             logits, v, d = train_fn(f, c, tokens)
             with torch.no_grad():  # how far the policy moved, over decisions like any other
@@ -258,10 +276,10 @@ def main():
         lp, lpm = (F.log_softmax((x.float() + bias).masked_fill(~m, -1e9), -1) for x in (logits, lm))
         p, logp = lp.exp(), lp.gather(1, action[:, None]).squeeze(1)
         ratio = (logp - logp0).exp()
-        s = {"moved": moved, "pg": -torch.min(ratio * adv, ratio.clamp(1 - args.clip, 1 + args.clip) * adv).mean(),
-             "ent": -(p * lp.masked_fill(~m, 0)).sum(-1).mean(), "mag": (p * (lp - lpm).masked_fill(~m, 0)).sum(-1).mean(),
+        s = {"moved": moved, "pg": -mean(torch.min(ratio * adv, ratio.clamp(1 - args.clip, 1 + args.clip) * adv)),
+             "ent": -mean((p * lp.masked_fill(~m, 0)).sum(-1)), "mag": mean((p * (lp - lpm).masked_fill(~m, 0)).sum(-1)),
              "vl": F.cross_entropy(v, place[h:], label_smoothing=args.place_smoothing), "tl": F.mse_loss(expected_utility(v), ret[h:]),
-             "dl": F.cross_entropy(d, dmg[h:]), "clipped": ((ratio - 1).abs() > args.clip).float().mean()}
+             "dl": F.cross_entropy(d, dmg[h:]), "clipped": mean(((ratio - 1).abs() > args.clip).float())}
         return s["pg"] - args.entropy * s["ent"] + args.magnet * s["mag"] + args.value[0] * s["vl"] + args.value[1] * s["tl"] + args.aux * s["dl"], s
 
     def learn(b):
@@ -271,10 +289,13 @@ def main():
         np.random.shuffle(order)
         anyone = np.random.permutation(b.n)[:len(order)]  # for the value heads
         half, parts, acc = args.micro // 2, [], defaultdict(list)
-        for i in range(0, len(order), args.batch):
-            mine, theirs = b.by_tokens(order[i:i + args.batch]), b.by_tokens(anyone[i:i + args.batch])
-            parts += [np.concatenate([mine[j:j + half], theirs[j:j + half]]) for j in range(0, args.batch, half)]
-        each = args.batch // half
+        each, h = args.batch // half, half
+        groups = [order[i:i + args.batch] for i in range(0, len(order), args.batch)]
+        if args.sure:
+            groups, h = unsure(b, groups, each, half, args.sure)
+        for i, mine in enumerate(groups):
+            mine, theirs = b.by_tokens(mine), b.by_tokens(anyone[i * args.batch:(i + 1) * args.batch])
+            parts += [np.concatenate([mine[j * h:(j + 1) * h], theirs[j * half:(j + 1) * half]]) for j in range(each)]
         net.train()
         for o in opts:
             o.zero_grad(set_to_none=True)
@@ -294,6 +315,8 @@ def main():
                     torch._foreach_lerp_(list(ema.parameters()), list(net.parameters()), 1 - args.ema)
         net.eval()
         acc = {k: torch.stack(x).float().cpu().numpy() for k, x in acc.items()}
+        if args.sure:  # what the rows left out would have added, their ratio being 1: a constant, so that the log reads as without --sure
+            acc["pg"] -= b.of["adv"][order[b.of["logp"][order] >= math.log(args.sure)]].sum() / len(order)
         return acc, float(acc["moved"][-4 * each:].mean())
 
     if it == 0 and not log.tell():  # not again when a run starts over before its first save
