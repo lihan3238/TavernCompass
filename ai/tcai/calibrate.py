@@ -85,7 +85,7 @@ def main():
     args = ap.parse_args()
     torch.cuda.set_per_process_memory_fraction(args.gpu_mem)
     L = tcarena.layout()
-    net = net_of(torch.load(args.net, map_location="cpu", weights_only=False)["net"], L, np.load(args.text)).cuda().eval()
+    net = net_of(torch.load(args.net, map_location="cpu", weights_only=True)["net"], L, np.load(args.text)).cuda().eval()
     fn = player(net)
     file = Path(args.human) / "bend.json"
     out = {}

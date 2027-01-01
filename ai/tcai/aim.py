@@ -311,7 +311,7 @@ def main():
     L, text = tcarena.layout(), np.load(args.text)
 
     def of(path):
-        state = torch.load(path, map_location="cpu", weights_only=False)
+        state = torch.load(path, map_location="cpu", weights_only=True)
         return net_of(state.get("raw", state["net"]), L, text).cuda().eval()
 
     net = of(args.net)

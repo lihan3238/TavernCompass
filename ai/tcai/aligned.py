@@ -92,7 +92,7 @@ def load(path, text):
     import torch
 
     from .model import net_of
-    L, sd = tcarena.layout(), torch.load(path, map_location="cpu", weights_only=False)
+    L, sd = tcarena.layout(), torch.load(path, map_location="cpu", weights_only=True)
     return net_of(sd.get("net", sd), L, np.load(text)).eval(), L
 
 

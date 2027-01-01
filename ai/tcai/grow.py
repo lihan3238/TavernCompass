@@ -82,7 +82,7 @@ def main():
     ap.add_argument("--about", help="what is written on the cards (tcai.cardtext --about), if the old network has none")
     args = ap.parse_args()
     L, text = tcarena.layout(), np.load(args.text)
-    state = torch.load(args.init, map_location="cpu", weights_only=False)
+    state = torch.load(args.init, map_location="cpu", weights_only=True)
     sd = state.get("raw", state["net"])
     net = enlarged(sd, L, text, args.d, args.layers, np.load(args.about) if args.about else None)
     off = check(net_of(sd, L, text), net, L)

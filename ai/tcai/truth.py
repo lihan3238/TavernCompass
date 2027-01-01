@@ -140,11 +140,11 @@ def main():
     if args.net != "-":
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.cuda.set_per_process_memory_fraction(args.gpu_mem)
-        L, exams, state = tcarena.layout(), Exams(args.human), torch.load(args.net, map_location="cpu", weights_only=False)
+        L, exams, state = tcarena.layout(), Exams(args.human), torch.load(args.net, map_location="cpu", weights_only=True)
         net = net_of(state["net"], L, np.load(args.text)).cuda().eval()
         UTILITY.copy_(UTILITY * (1 - args.win) + args.win * torch.tensor([1.0] + [-1.0] * 7))
         TACTICS.update(state.get("args", {}).get("tactics", {}))
-        judged = net_of(torch.load(args.values, map_location="cpu", weights_only=False)["net"], L, np.load(args.text)).cuda().eval() if args.values else None
+        judged = net_of(torch.load(args.values, map_location="cpu", weights_only=True)["net"], L, np.load(args.text)).cuda().eval() if args.values else None
         fn, rng, parts = player(net, judged), np.random.default_rng(args.seed), []
         for kind in args.kinds:
             kept, at = positions(exams, kind, args.games, fn, net, L, args, rng)

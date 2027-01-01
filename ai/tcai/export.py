@@ -36,7 +36,7 @@ def layout(bgsim: str) -> dict:
 
 def load_checkpoint(path: str) -> tuple[dict, dict]:
     """(state dict, ppo.py's args or {})."""
-    state = torch.load(path, map_location="cpu", weights_only=False)
+    state = torch.load(path, map_location="cpu", weights_only=True)
     if "net" in state:
         return state["net"], {**state["args"], "iteration": state["iteration"]}
     return state, {}

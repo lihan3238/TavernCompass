@@ -62,7 +62,7 @@ def load(path, L, text):
     if path.is_dir():
         sd, args = read(path / "model.safetensors")[0], json.loads((path / "config.json").read_text()).get("training", {})
     else:
-        state = torch.load(path, map_location="cpu", weights_only=False)
+        state = torch.load(path, map_location="cpu", weights_only=True)
         sd, args = state.get("net", state), state.get("args", {})
     return net_of(sd, L, text).cuda().eval(), args.get("tactics", {})
 

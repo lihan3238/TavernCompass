@@ -32,7 +32,7 @@ def clean(row):
 
 
 def give(path, out, run=None, about=None):
-    state = torch.load(path, map_location="cpu", weights_only=False)
+    state = torch.load(path, map_location="cpu", weights_only=True)
     sd, L = state.get("net", state), tcarena.layout()
     net = net_of(sd, L, np.zeros((L["N_CARDS"], sd["text"].shape[1]), np.float32))
     out.mkdir(parents=True, exist_ok=True)

@@ -220,7 +220,7 @@ def main():
                 p = sat.places[name][kind]
                 tell(name, kind, place=round(float(p.mean()), 3), first=round(float((p == 1).mean()), 3), top4=round(float((p <= 4).mean()), 3))
             continue
-        state, t = torch.load(path, map_location="cpu", weights_only=False), time.time()
+        state, t = torch.load(path, map_location="cpu", weights_only=True), time.time()
         net = net_of(state.get("net", state), L, text).cuda().eval()
         TACTICS.clear()
         TACTICS.update({**live, **state.get("args", {}).get("tactics", {}), **args.tactics})  # each plays with what it learnt to play with

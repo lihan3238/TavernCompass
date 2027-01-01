@@ -222,7 +222,7 @@ def main():
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.cuda.set_per_process_memory_fraction(args.gpu_mem)
     L, text = tcarena.layout(), np.load(args.text)
-    load = lambda p: torch.load(p, map_location="cuda", weights_only=False)  # noqa: E731
+    load = lambda p: torch.load(p, map_location="cuda", weights_only=True)  # noqa: E731
     new = lambda sd: net_of(sd, L, text).cuda()  # noqa: E731
     ckpt = run / "net.pt"
     if not ckpt.is_file():
