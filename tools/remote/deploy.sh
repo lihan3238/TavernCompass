@@ -30,7 +30,8 @@ fi
 stage=$(mktemp -d) && trap 'rm -rf "$stage"' EXIT
 tar cf - --exclude=__pycache__ taverncompass guides TavernCompass.pyw run-console.bat README.md LICENSE | tar xf - -C "$stage"
 date -u +%Y%m%d.%H%M > "$stage/BUILD"
-sim_exe=sim/target/x86_64-pc-windows-gnu/release/bgsim.exe  # cd sim && cargo build --release --target x86_64-pc-windows-gnu
+sim_exe=sim/target/x86_64-pc-windows-gnu/release/bgsim.exe
+(cd sim && cargo build --release --target x86_64-pc-windows-gnu 2>&1 | tail -1)  # nothing to do when it is up to date
 # The advisor's network (ai/tcai/export.py), when there is one. TC_NET names another file: a network
 # on trial in this copy only (tools/release.py ships ai/advisor.safetensors to every player).
 net=${TC_NET:-ai/advisor.safetensors}

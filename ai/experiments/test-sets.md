@@ -59,7 +59,20 @@ Among 578 real games (rules 260747, 2027-01-02):
 | DeepMind, ChessBench (2402.04494) | Mark a value for every move in every position and test whether the choice is right; state how much training and exam overlap | The shape of decision questions; but chess has standard answers, we do not |
 | tinyBenchmarks (2402.14992) | Remove questions that do not separate strength and test far fewer | Remove decided positions |
 
+## The day the sets changed (2027-01-02)
+
+The 172 whole held-out games were split in two by lobby: the 44 of the old exam and 42 others are public, 86 are in use. How much better one network is than another, in places (`fair`, `hard`, `start`, `taken`; paired by table, standard error 0.02–0.03):
+
+| | Old exam (`runs/human-zb`) | Public set | Set in use |
+| --- | --- | --- | --- |
+| `zero-b` over `zero`, round 1920 | 0.14, 0.21, 0.06, 0.07 | not examined | 0.10, 0.19, 0.10, 0.09 |
+| `zero` over `long-b2` | 0.13, 0.13, 0.01, 0.05 | 0.13, 0.14, −0.01, 0.08 | 0.11, 0.04, 0.00, 0.06 |
+| `long-b2` over `long-b` | 0.14, 0.23, 0.09, 0.11 | 0.13, 0.17, 0.11, 0.14 | not examined |
+
+- **The order is the same in all three sets**, and most differences agree within their errors. What was decided by the old exam stands.
+- **How hard a set is depends on its games far more than on the network**: `zero` comes 2.0 in `fair` of the public set and 2.6 in the one in use, though both were calibrated the same way. So a place without the name of its set says nothing, and a bar is written as a difference.
+- One set of 86 games can move a difference by about 0.1 in `hard` (`zero` over `long-b2`: 0.14 and 0.04). A decision that hangs on less than that needs both sets, or new seeds and real games.
+
 ## Not proven
 
-- Whether the old orderings of higher and lower still hold on the new test set: only known from retesting on the day it is swapped in.
 - Removing decided positions was measured with four networks of the old family; stronger networks may be able to come back after turn 11. Measure again with every new set.

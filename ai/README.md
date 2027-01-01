@@ -23,7 +23,7 @@ One network for the recruit phase, trained for all heroes and tribes at once: it
 | `tcai/grow.py`, `cardtext.py`, `export.py` | Another size of network (old weights put into a larger one, playing the same); what the cards say; export for `bgsim` |
 | `tcai/run.py`, `same.py` | One name belongs to one run; proof that a speed-up changed no game |
 | `tcai/hub.py` | A run as a folder to publish, and a published one back into a checkpoint |
-| `tcai/top4.py` | Top4Bench, the public score: seven tracks and a ladder |
+| `tcai/top4.py` | Top4Bench, the public score: six tracks and a ladder |
 | `tcai/aim.py` | Measures without training: can the value network tell two steps of one turn apart (`--values`, very exact); how exact the update's direction is for each λ and each way to choose samples (needs much data, and has not told them apart yet) |
 | `tcai/truth.py` | A table of true values: for doubtful decisions, the two best actions played to the end over a hundred times each with the same random numbers, to see how many places lie between them and whether the network's estimate knows it |
 | `tcai/mine.py`, `audit.py` | For guides |

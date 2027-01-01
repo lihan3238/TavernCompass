@@ -22,7 +22,7 @@ You need nobody's permission. One consumer graphics card and a few hours are a h
 | --- | --- |
 | The strongest network of the last generation | training further, or as an opponent or teacher |
 | [Short trials that did not pass](https://huggingface.co/TavernCompass/TavernCompass-BG1-Ablations) | ideas we put down after a few hours of training. Nobody knows what they would become with more |
-| Test sets (the first is being prepared and comes within days) | cleaned real games, with every network's place at every table: examine yours on them and the results compare directly |
+| [The test set](https://huggingface.co/datasets/TavernCompass/Top4Bench) | cleaned real games, with every network's place at every table: examine yours on them and the results compare directly |
 | [Leaderboard](https://huggingface.co/spaces/TavernCompass/Top4Bench) | tag your model `top4bench` and it appears there |
 
 **Four steps**:

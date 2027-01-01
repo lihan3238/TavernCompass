@@ -22,7 +22,7 @@
 | --- | --- |
 | 上一代最强的网络 | 接着练，或者当对手、当老师 |
 | [没过线的短训](https://huggingface.co/TavernCompass/TavernCompass-BG1-Ablations) | 我们只练了几小时就放下的想法。练得久了会不会不一样，没有人知道 |
-| 测试集（第一套正在整理，这几天放出） | 清洗过的真实对局，和各个网络在上面每一桌的名次。拿它考，你的成绩能直接和我们的比 |
+| [测试集](https://huggingface.co/datasets/TavernCompass/Top4Bench) | 清洗过的真实对局，和各个网络在上面每一桌的名次。拿它考，你的成绩能直接和我们的比 |
 | [排行榜](https://huggingface.co/spaces/TavernCompass/Top4Bench) | 你的模型打上 `top4bench` 标签就会出现在上面 |
 
 **四步**：

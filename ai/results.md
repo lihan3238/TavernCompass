@@ -4,22 +4,31 @@ Change this page after every new exam. The numbers of each experiment are under 
 
 ## Scores
 
-Arena `3673055`, 2026-12-30, 307 real games, exams from the 30% held out (`runs/human-zb`). Each cell is the mean place over 8192 games, standard error 0.014–0.024, seeds 32–35. `zero-b` at rounds 1440 and 1920 and `zero` at round 1920 were examined two days later with a newer arena; `long-b2` and `zero-b` at round 960, examined again on it, came out 0.00–0.01 apart.
+Arena `bac18d4`, 2027-01-02, seeds 32–35, 8192 games a cell, standard error 0.014–0.024. Two test sets of 86 games each, none of them seen in training by a network trained from scratch. **The one in use decides**; the public one ([Top4Bench 2027-01-02](https://huggingface.co/datasets/TavernCompass/Top4Bench)) is for comparing with others. A place in one set does not compare with a place in the other: the same network is 0.6 places worse in the one in use. Only differences between networks at the same tables mean something.
+
+**The set in use** (`~/.local/share/taverncompass/tests/260747/2027-01-02`):
 
 | Network | `fair` | `hard` | `start` | `taken` |
 | --- | --- | --- | --- | --- |
-| `long-b2` round 2480 (384 wide, 8 layers; best of the old family) | 1.909 | 3.058 | 4.841 | 2.059 |
-| `zero` round 960 (256 wide, 6 layers, from scratch) | 1.950 | 3.136 | 4.953 | 2.093 |
-| `zero` round 1440 (256 wide, 6 layers, from scratch) | 1.836 | 3.012 | 4.865 | 2.053 |
-| `zero` round 1920 | 1.784 | 2.927 | 4.831 | 2.005 |
-| `zero-b` round 960 (384 wide, 8 layers, from scratch, never saw the exam's games) | 1.864 | 3.031 | 4.927 | 2.073 |
-| `zero-b` round 1440 | 1.754 | 2.875 | 4.841 | 2.003 |
-| **`zero-b` round 1920** (the best; in the overlay now) | **1.647** | **2.719** | **4.775** | **1.939** |
-| `long-b` round 960 (in the overlay before) | 2.046 | 3.290 | 4.930 | 2.168 |
-| `zero` round 160 (control of short trials from scratch) | 2.709 | 4.135 | 5.385 | 2.645 |
+| `big` round 1920 (512 wide, 12 layers) | 2.477 | 4.090 | 5.507 | 2.705 |
+| **`zero-b` round 1920** (384 wide, 8 layers; in the overlay now) | **2.532** | **4.165** | **5.467** | **2.705** |
+| `zero` round 1920 (256 wide, 6 layers), published as BG2-7M | 2.627 | 4.352 | 5.570 | 2.795 |
+| `long-b2` round 2480 (best of the old family), published as BG1-18M v1.2 | 2.734 | 4.394 | 5.570 | 2.849 |
 
-- **`zero-b` at round 1920** is better than `long-b2` at round 2480 by 0.25, 0.34, 0.08 and 0.12 (in the table's order), and under unused seeds (432–435) by 0.21, 0.39, 0.06 and 0.12, standard error 0.017–0.024; better than `long-b`, in the overlay before, by 0.40, 0.57, 0.16 and 0.23. It has been released with the overlay since 2027-01-02 (the user's decision, without waiting for a new line to beat it); `tools/followed.py` will tell how good it is.
-- **All of them play only one way**: with Mechs in the lobby 92–97% of boards end as Mechs, 87–88% for `zero-b` at round 1920; at turn 14 they are on tier 4.3–4.8 on average.
+**The public set**:
+
+| Network | `fair` | `hard` | `start` | `taken` | Top4Bench | Elo |
+| --- | --- | --- | --- | --- | --- | --- |
+| BG2-7M v1.0 | 1.990 | 3.378 | 5.057 | 2.144 | 72.8 | 1674 |
+| BG1-18M v1.2 | 2.118 | 3.522 | 5.047 | 2.225 | 71.1 | 1665 |
+| BG1-18M v1.0 (`long-b` round 960) | 2.249 | 3.689 | 5.158 | 2.363 | 68.7 | 1636 |
+| BG1-7M v1.1 (`long-s` round 960) | 2.268 | 3.693 | 5.198 | 2.354 | 68.8 | 1629 |
+
+`zero`, `long-b2`, `long-b` and `long-s` play with the scaffold they were trained with (`lobbies.SCAFFOLD`), `zero-b` and `big` without. The places at every table are in `runs/testday/`.
+
+- **`zero-b` at round 1920** is the best that is fast enough to be worth it: better than `long-b2` by 0.20, 0.23, 0.10 and 0.14 (in the table's order), than `zero` by 0.10, 0.19, 0.10 and 0.09, standard error 0.02–0.03. It has been released with the overlay since 2027-01-02 (the user's decision, without waiting for a new line to beat it); `tools/followed.py` will tell how good it is.
+- **`big` is better in `fair` and `hard`** by 0.055 ± 0.022 and 0.075 ± 0.028, no better in `start` (−0.039 ± 0.020) and `taken`, for 2.3 times the time a round.
+- **All of them play only one way**: with Mechs in the lobby 92–97% of boards end as Mechs, 88% for `zero-b`; at turn 14 they are on tier 4.3–4.8 on average.
 - **Much steadier with cards it has not seen** (measured before the test set was made anew): with the numbers of 20% of the cards hidden in every game (`--strange 0.2`), `fair`, `hard` and `start` are worse than without by 0.055, 0.126 and 0.074 places for `long-b`, 0.185, 0.369 and 0.155 for `td9`, 0.215, 0.373 and 0.148 for win5.
 - Real players average place 4.4 in real games, and the same boards put into `fair` get 5.3, so the exam is not too easy. What place the network itself would reach in real games is not known.
 - **Real games** (to 2026-12-29): 20 games that followed the advice average 2.45 ± 0.36, top 4 in 90%, first in 30%; 160 games played without it 4.11 ± 0.20. This is only a correlation, and more games are needed. `fair` agrees with it; over 80% of the places lost are lost after turn 12 ([following the advice in real games](experiments/real-games.md)).
