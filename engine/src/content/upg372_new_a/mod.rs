@@ -35,7 +35,7 @@ fn distinct_bonus_keywords(c: &Ctx, side: Side) -> i32 {
 fn random_invocation(c: &mut Ctx, side: Side, n: i32) {
     let tier = c.tier(side);
     for _ in 0..n.max(0) {
-        if let Some(s) = c.random_spell(|d| d.tier <= tier && upg372_tw::INVOCATIONS.contains(&d.id.as_str()))
+        if let Some(s) = c.random_spell_of(|d| d.tier <= tier && upg372_tw::INVOCATIONS.contains(&d.id.as_str()))
         {
             c.give_card(side, s);
         }
@@ -93,7 +93,7 @@ fn battlecry_invocation(c: &mut Ctx, me: Me, _t: EntityId) {
 // ------------------------------------------------------------------ Mission / new systems
 
 /// The two numbers on a Mission card: the goal and "(N left!)".
-fn mission_numbers(c: &Ctx, sh: &crate::script::Shown) -> Vec<i32> {
+pub(crate) fn mission_numbers(c: &Ctx, sh: &crate::script::Shown) -> Vec<i32> {
     let goal = c.mission_goal_of(sh.card).max(0);
     let left = sh
         .minion

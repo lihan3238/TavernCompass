@@ -12,8 +12,11 @@ training, 2 x 2048 lobbies, the same for everybody.
   elite      stronger ones
   takeover   goes on from a real player's board of turn 5 to 10
   newpatch   half of all cards, others in every game, show no number: only their stats and what is written on them
-  barehand   nothing the program else tells it: no bonus for thrift, for whom to buff, for the pace of tiers
+  barehand   the network alone, without what a program adds to its choices: whom to buff, or when to go up and save
   offmeta    the lobbies of `standard` and `elite` that lack the tribe it plays most
+
+A network plays with what it learnt to play with: what its checkpoint or config.json has under `tactics` is added to lobbies.TACTICS
+(BG1 and BG2-7M had lobbies.SCAFFOLD), but on `barehand` and in the ladder, where all are treated alike.
 
 Points: 100 for always first, 0 for always last; the index is the mean of the six. The ladder: every two share 512 lobbies, four
 seats each; Elo by who outlasts whom (Bradley-Terry), the scripted bot at 1000.
@@ -40,7 +43,7 @@ from .play import finish, player
 PLAYED = {"standard": ("fair", 0.0), "elite": ("hard", 0.0), "takeover": ("start", 0.0), "newpatch": ("fair", 0.5), "barehand": ("fair", 0.0)}
 TRACKS = (*PLAYED, "offmeta")
 SEEDS, GAMES, DUELS, THREADS = (540, 541), 2048, 512, 14
-FULL, BARE = dict(TACTICS), {k: 0.0 for k in TACTICS}
+FACTS = dict(TACTICS)
 
 
 class Chance(torch.nn.Module):
@@ -55,12 +58,13 @@ class Chance(torch.nn.Module):
 
 
 def load(path, L, text):
+    """The network, and what a program adds to its choices."""
     if path.is_dir():
-        sd = read(path / "model.safetensors")[0]
+        sd, args = read(path / "model.safetensors")[0], json.loads((path / "config.json").read_text()).get("training", {})
     else:
         state = torch.load(path, map_location="cpu", weights_only=False)
-        sd = state.get("net", state)
-    return net_of(sd, L, text).cuda().eval()
+        sd, args = state.get("net", state), state.get("args", {})
+    return net_of(sd, L, text).cuda().eval(), args.get("tactics", {})
 
 
 def play(who, human, out):
@@ -71,8 +75,8 @@ def play(who, human, out):
 
     def of(name):
         if name not in held:
-            net = load(who[name] if isinstance(who[name], Path) else some, L, text)
-            held[name] = net, player(net) if isinstance(who[name], Path) else Chance(L["N_ACTIONS"])
+            net, adds = load(who[name] if isinstance(who[name], Path) else some, L, text)
+            held[name] = (net, player(net), {**FACTS, **adds}) if isinstance(who[name], Path) else (net, Chance(L["N_ACTIONS"]), {})
         return held[name]
 
     def sit(arena, league, net, fns):
@@ -84,9 +88,9 @@ def play(who, human, out):
             f = out / f"{name}.{track}.json"
             if f.exists():
                 continue
-            t, (net, fn) = time.time(), of(name)
-            bare = track == "barehand" or who[name] is None
-            TACTICS.update(BARE if bare else FULL)
+            t, (net, fn, adds) = time.time(), of(name)
+            TACTICS.clear()
+            TACTICS.update({} if track == "barehand" else adds)
             exams.strange = strange
             row = {"places": [], "tribes": [], "mains": []}
             for seed in SEEDS:
@@ -101,13 +105,14 @@ def play(who, human, out):
             print(f"{name:20} {track:10} place {np.mean(row['places']):.3f} {time.time() - t:.0f} s", flush=True)
         held.clear()
         torch.cuda.empty_cache()
-    TACTICS.update(FULL)
+    TACTICS.clear()
+    TACTICS.update(FACTS)
     for pair in combinations([n for n in who if who[n] is not None], 2):
         a, b = sorted(pair, key=lambda n: (who[n] == "bot", n))  # the bot sits on the seats of the second
         f = out / f"duel.{a}.{b}.json"
         if f.exists() or (out / f"duel.{b}.{a}.json").exists():
             continue
-        t, ((net, first), (_, second)) = time.time(), (of(a), of(b))
+        t, ((net, first, _), (_, second, _)) = time.time(), (of(a), of(b))
         arena = tcarena.Arena(DUELS, 777, LIVE_RULES, once=True, threads=THREADS)
         arena.set_tactics(**TACTICS)
         if who[b] == "bot":

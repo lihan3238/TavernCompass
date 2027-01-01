@@ -131,9 +131,10 @@ def build(g: games.Game, sim: Simulator) -> tuple[dict, Counter]:
     n = len(r["action"])
     table = lambda k, dt: np.array(r[k], dt).reshape(n, -1 if n else 0)  # noqa: E731
     floats = table("floats", np.float16)
-    if g.trace["place"] not in range(1, 9) or not np.isfinite(floats).all():  # learnt from, it would end a training
-        raise ValueError(f"no such game: place {g.trace['place']}, or a number out of reach")
-    return {"floats": floats, "cards": table("cards", np.int16), "masks": table("masks", np.bool_),
+    if g.trace["place"] not in range(1, 9) or np.isnan(floats).any():  # learnt from, it would end a training
+        raise ValueError(f"no such game: place {g.trace['place']}, or something that is no number")
+    most = np.finfo(np.float16).max  # a minion past 655,040 Attack (an opponent's in 1 of 586 games), as play.finite has it
+    return {"floats": np.nan_to_num(floats, posinf=most, neginf=-most), "cards": table("cards", np.int16), "masks": table("masks", np.bool_),
             "action": np.array(r["action"], np.int16), "place": np.uint8(g.trace["place"]), "held": held_out(g.lobby)}, tally
 
 

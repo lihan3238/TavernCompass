@@ -7,7 +7,7 @@ Facts that the network cannot see and that can be computed exactly are turned in
 | Bonus | Result | Verdict |
 | --- | --- | --- |
 | Whom to buff (`target`) | −0.039, −0.048. In 69 undecided fights from real games, picking by it wins 3.3 ± 1.4 points more often than the player's own pick | Adopted |
-| Also net Gold earned (`gold`), sell the weakest first with a full hand (`hand`), keep free refreshes (`save`) | −0.051, −0.026 | Adopted |
+| Also net Gold earned (`gold`), sell the weakest first with a full hand (`hand`), keep free refreshes (`save`) | −0.051, −0.026 | Scaffold only, see below |
 | How much to listen to `target`, how many trial fights, how far to scale a buff up relative to the stats of the whole board (for the overlay, 2026-12-26). On 380 unused real positions, a buff worth 4% of the board's stats was tried on every target, and the boards actually met that turn and the two after decide which is worth most | Win rate lost by choosing wrong: 6.0 points when picking at random; 4.4 with weight 100, 15 fights, scaled up to a quarter; 3.6 with weight 1000, 120 fights, scaled up to 12% (better by 0.9 ± 0.3). With the trinket "double the two lowest-Attack" 6.7 → 3.8 (better by 2.8 ± 0.4): scaled up too far, the lowest is no longer the lowest. Costs 8 ms more | Adopted in the overlay; training and exams still use the old values (8 times the fights is too slow), and the effect on place is not measured |
 | Fewer trial fights for `target` (`ORDER` in `tactics.rs`, 2026-12-26). Each target fights 9 times first, and the top three go on to 15; the opponent's strength is searched in 4 steps starting from the ratio of the two sides' stats, no longer 9 steps from nothing | 1778 positions, compared with the result of 64 fights each: cost of choosing wrong 0.0070 → 0.0078 (0.050 at random), time down by a third. 6 fights first and then keeping three is 0.0094, over 40% less time; not searching the strength at all is 0.013 | Adopted; the overlay's fight count raised to 12 times, with time and accuracy unchanged |
 | Holmes's guess of a minion (`guess`, the Murloc Holmes hero power and Timewarped Holmes): add 30 to the one that was seen on the next opponent | When only one of the two has been seen, it is the right one: 99% at 1 turn apart, 97% at 7 turns apart (2281 real boards). In 5 cases from real games the old advice was right 2 times, with the bonus 4 times; in the other one neither had been seen | Adopted |
@@ -29,7 +29,19 @@ Cause: the public version still recommended playing Them Apples (minions in the 
 - **Them Apples is undertraining**: in 578 games, over the 489 positions with it in hand and not enough Gold to buy anything, `zero-b` at rounds 960, 1440 and 1920 recommends playing it 25, 4 and 0 times (the advice uses time-limited search, so a rerun can differ by one). Nobody taught it; the same recipe just went on training. The case that started this was `long-b` round 960, shipped in the public version then: 51 times, 47 of them gaining nothing. Replaying the user's game (public version, Mac): with no Gold, `long-b` recommends playing it all seven times, `zero-b` round 1920 twice, both on turns 6 and 7 when nearly out, so it is not completely fixed.
 - **Search Through Time (Discover a minion of the current tier) and Enchanted Lasso (steal a random card in the tavern) are not saved by real players either**: of 309 and 307 copies played, 4% each were held for more than one turn, 2% and 6% in top-two games. `zero-b` round 1920 does something else before playing it more often than `long-b` does.
 - **Flighty Scout (can also fight from the hand) is often kept by real players**: of 141 times it was still in hand at end of turn, `long-b` round 960 recommends playing it 69 times, `zero-b` round 1920 95 times. With room on the board, playing it and keeping it are equally strong; the difference is one more body when the board is full later. What keeping it is worth is being measured (`holdcard`, see "Being tried").
-- **The program still has five trade-offs** (`lobbies.PREFERENCES`: leveling up, refreshing, net Gold earned, sell first with a full hand, keep free refreshes). On positions sampled from real games (2312 and 4615), they change the first choice of `zero-b` round 960 in 5.2% and of round 1920 in 5.0%; training twice as long did not reduce it much. The largest is leveling up: round 1920 without them levels up in 1.6% of decisions, with them 2.8%, real players 2.6%. The network always had them as a cushion while training and had no reason to learn these itself, so they cannot be pulled out all at once (`own`, without them from scratch, is 0.22 places worse).
+- **The five trade-offs the program had** (`lobbies.SCAFFOLD`: leveling up, refreshing, net Gold earned, sell first with a full hand, keep free refreshes) **are worth less the longer a network has learned, and nothing in the end**. Each network had learned with them; examined without (`fair` and `hard`, `--kin`, 2048 games each, seeds 32, 33, paired; places worse without them):
+
+  | Network | Rounds | `fair` | `hard` | Average |
+  | --- | --- | --- | --- | --- |
+  | `control-1` | 160 | 0.302 | 0.232 | 0.267 ± 0.028 |
+  | `zero` | 960 | 0.093 | 0.075 | 0.084 ± 0.029 |
+  | `zero` | 1920 | 0.031 | 0.066 | 0.049 ± 0.028 |
+  | `zero-b` | 960 | 0.056 | 0.032 | 0.044 ± 0.029 |
+  | `zero-b` | 1920 | −0.011 | −0.025 | −0.018 ± 0.028 |
+
+  From real positions, `zero-b` at round 1920 does as well without them too: `start` 0.068 ± 0.037 better, `taken` 0.059 ± 0.031 worse.
+
+  The bar was: less than 0.05 worse at round 1920 of `zero-b`, and they go. So they are out of the overlay and of every exam, and the lines already trained go on without them. They stay as a scaffold for training from nothing (`ppo --wean FIRST LAST`), where they help: without them from scratch (`own`) is 0.22 places worse after 160 rounds.
 
 **What others do** (originals read):
 
@@ -38,12 +50,15 @@ Cause: the public version still recommended playing Them Apples (minions in the 
 - **Generals.io** (2606.23348): handmade rewards speed up the early phase, 150 Elo ahead at 24 hours, 90 left at 48 hours (4 seeds); the final superhuman version uses only win or loss.
 - **Leading first and then slowly letting go** is the common practice: JSRL (2204.02372), HuRL (2106.02757; without letting go a bias remains), Action Guidance (2010.03956; better than keeping the handmade reward throughout on two of three tasks).
 
-**The other side**: in those games the handmade parts are rewards or whole actions, while ours are preferences added to the scores, which the network can learn to cancel, so removing them may not make it stronger. The gain from removing them is that rules need no retuning when a patch changes them, and that the way of playing can go where it finds on its own.
+**What it gains**: nothing in places so far (ours were preferences added to the scores, which a network learns to cancel). But no patch makes them wrong, and the way of playing can go where it finds on its own.
 
 ## Training led astray by engine bugs
 
 The network exploits holes in the simulation, so check the engine before blaming training. These are all fixed:
 
+- **What only real positions showed** (found by `tcai.aligned`, 2027-01-02, with every check of the rules passing): each Tavern spell with the number its text shows (input 10, always 0 in the arena: first choices changed in 3.6% of the decisions with such a spell, two decisions in three); Timewarped Hardlight without its Divine Shield; Scarlet Survivor without its shield in the Tavern; its and the Treasure Parrot's Mission as if not begun; a Putricide Creation of Tier 0. With the spells' numbers gone it came out that what Squirky adds to one spell in hand was seen nowhere; it is now, by the same two numbers in both.
+- **Random Tavern spells** (given or cast) included those the client keeps out of them (`no_random`: Robust Evolution, the Bounties, the Invocations, Dragonstorm, 33 of the pool's 78): in 1,500 logged ones there was none. Every engine until 2027-01-02 had it, so what Wandering Willbreaker, Ignition Specialist and the like are worth was learned wrong.
+- **What Tumultuous Growth casts on its minion** was not heard by a Surging Sanctifier or a Gatekeeper Amalgam there (15 of 274 plays gave more than the engine could; 2 now).
 - **Timewarp gave too much**: it guaranteed two minions of the tribe with the most minions on board, while 130 real cases guarantee only one, and only with enough of them. 34% of the network's boards on turn 9 had Timewarped Interpreter, against 5 of 1541 real boards.
 - **Growth lost**: Dragonstorm and Unholy Ritual counted once however many times they were cast; end-of-turn growth was dropped when moving a position. From turn 13 the stats gained per step were only 54% of the log's, 92% after the fix.
 - "5 left" read as fully charged; Deathrattles that had been given away did not summon; 9 cards in the pool, the number of Bounties, the tier cap of three Discover cards, stacking Battlecry discounts.

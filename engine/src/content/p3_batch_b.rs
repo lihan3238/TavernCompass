@@ -49,7 +49,11 @@ pub fn cast_random_tavern_spells(c: &mut Ctx, side: Side, source: EntityId, n: i
         };
         let choose = script(s).is_some_and(|x| x.choose_one);
         let opt = if choose { c.g.rng.below(2) as u8 } else { 0 };
-        c.you_cast(side, s, 0, target, opt);
+        if source != 0 && target == source {
+            c.you_cast_on(side, s, target, opt);
+        } else {
+            c.you_cast(side, s, 0, target, opt);
+        }
     }
 }
 

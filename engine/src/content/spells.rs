@@ -560,6 +560,10 @@ pub fn make_golden(m: &mut Minion) {
     }
     m.triple_reward = true;
     m.activations = 0;
+    // A Mission that is done starts anew (Gloomfog Infiltrator 2 of 2), one under way goes on (Obsessive Artisan).
+    if m.mission_done {
+        (m.mission_progress, m.mission_done) = (0, false);
+    }
     if let Some(s) = script(g) {
         // Uses counted up this turn start again; uses counted down are set by `on_create`.
         if s.has_flag(flag::TURN_USES) {

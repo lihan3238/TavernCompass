@@ -18,7 +18,7 @@ A gap is a lead, not a verdict: the log's next state may come before or after wh
 (a choice still open, the Timewarp's visit), so look at one before changing a rule.
 What cannot be compared is left out: games whose log does not tell all the player did ("lacks" has "plays"), and what
 the cards in UNSEEN offer.
-Looked at and left, 2027-01-02, 726 games; whatever is not here is new:
+Looked at and left, 2027-01-02, 728 games; whatever is not here is new:
   the log      tells a Tavern's bonus twice until the next action begins: 6 Refreshes (a468984d:205, efe040af:259, 7d24d7f2:81,
                c07519d7:220, 659006f6:190, d4216c64:71); lost a purchase (0399dc24:181);
   the clock    ran out, or the player left, and the game chose: visits of 7027cdd6:5, 9c36d121:23/27, 18d7d068:61, 69a36520:18;

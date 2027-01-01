@@ -58,6 +58,7 @@ What it cannot see, and you have to do:
 | Changed | Do as well |
 | --- | --- |
 | Scripts of the engine | `python3 tools/patch.py scripts` first. The three reports on real games (`real-options`, `real-fights`, `real-offers`) never count as failed, so read them: find the cause of every new mismatch before committing. Those looked at and left are listed at the top of each tool (`tools/optioncheck.py`, `enginecheck.py`, `offercheck.py`). `real-options` compares the engine with the game's own list of what can be clicked and aimed at, and has no mismatch now. `real-random` (playing on at random from real positions) and `real-seen` (does the network see what the engine goes by) must pass entirely |
+| What the network is given (`sim/src/side.rs`, `grown.rs`, a script's numbers) | `tcai.aligned`: real positions and the arena fill it in alike (`ai/README.md`, "Adding inputs") |
 | Speed only | The result stays the same to the byte: for playing, compare two builds with `python3 -m tcai.same`; for learning see `ai/README.md` |
 | Parsing or state | Run the same logs through the old and the new code and compare inputs of fights, turn records, places and opponents; after a patch run `tools/unread.py` to see what varies in the log that we do not read |
 | The interface | Draw it with `tools/preview.py` and look at it in both languages (`--lang en`); look at web pages at phone width too |

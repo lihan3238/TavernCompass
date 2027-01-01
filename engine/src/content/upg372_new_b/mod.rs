@@ -670,7 +670,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     |c, me, t| {
                         // Your cast: Forsaken Weavers in the warband hear it (real games).
                         for _ in 0..me.g() {
-                            c.you_cast_on(me.side, cid(UNHOLY_RITUAL), t);
+                            c.you_cast_on(me.side, cid(UNHOLY_RITUAL), t, 0);
                         }
                     },
                 )),

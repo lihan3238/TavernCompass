@@ -20,8 +20,9 @@ use crate::side::{BRANN, KNOCKOFF, LASTING, NEXT_TURN, PRIZES, SLAB, WINNER, WIS
 const N_NUMBERS: usize = 4;
 /// Of a card: those numbers as they stand, how far each is from the printed one, the Attack and Health it gains at the
 /// end of each turn by spells cast on it (Echoing Roar: up to +250/+186 in the network's own games, and it saw only
-/// that one had been cast), what is left of a Mission whose text does not say, or the Gold until a held card can be
-/// played, and how many keywords leave it at the start of the next turn. Then what waits on it (`waits`).
+/// that one had been cast) or, of a spell in hand, what it alone gives more (Squirky), what is left of a Mission whose text
+/// does not say, or the Gold until a held card can be played, and how many keywords leave it at the start of the next
+/// turn. Then what waits on it (`waits`).
 pub const GROWN_F: usize = 2 * N_NUMBERS + 4 + WAITS;
 /// The Attack and Health a won fight adds (Winner's Bread) and those that leave it with the turn; the turns until what was
 /// given to it comes (of what comes every two turns, those counted; 1 for a card that is another each turn), or -1 when it
@@ -194,6 +195,10 @@ pub fn observe(g: &Game, p: usize, out: &mut [f32]) {
     }
     for (h, out) in pl.hand.iter().take(N_HAND).zip(cards.chunks_exact_mut(GROWN_F).skip(N_BOARD)) {
         out[2 * N_NUMBERS + 2] = h.held_gold as f32;
+        // What this spell alone gives more (Squirky), where a minion has what it gains each turn.
+        if let Some(x) = pl.hand_spell_bonus.iter().find(|x| x.0 == h.hid) {
+            (out[2 * N_NUMBERS], out[2 * N_NUMBERS + 1]) = ((x.1 as f32).min(MOST), (x.2 as f32).min(MOST));
+        }
     }
     for &(i, h) in &held {
         let due = pl.scheduled.iter().filter(|s| s.script == h).map(|s| s.turns_left as i32).sum::<i32>();
@@ -289,6 +294,23 @@ mod tests {
         let of = |card: &str| json!({"tier": 5, "minions": [{"card": card, "atk": 4, "hp": 9, "tier": 5, "ench": ["BG37_312e2", "BG37_312e3"], "kw": {"REBORN": 1, "TAUNT": 1}}]});
         assert_eq!(seen(of("BG26_146")).1[2 * N_NUMBERS + 3], 2.0);
         assert_eq!(seen(of("BG37_326")).1[2 * N_NUMBERS + 3], if db().get(db().id("BG37_326")).kw.has(hsbg_engine::types::Kw::TAUNT) { 1.0 } else { 2.0 });
+    }
+
+    #[test]
+    fn what_a_spell_in_hand_gives_more_than_others_is_seen() {
+        let (mut g, _) = seen(json!({"tier": 5}));
+        g.with_recruit(0, |c| {
+            c.add_to_hand(0, Item::Spell { card: db().id("BG28_897"), data: 0 });
+        });
+        let of = |g: &Game| {
+            let mut f = vec![0.0; ALL_F];
+            observe(g, 0, &mut f);
+            f[N_BOARD * GROWN_F + 2 * N_NUMBERS..][..2].to_vec()
+        };
+        assert_eq!(of(&g), [0.0, 0.0]);
+        let hid = g.players[0].hand[0].hid;
+        g.with_recruit(0, |c| c.boost_hand_spell(0, hid, 3, 4));
+        assert_eq!(of(&g), [3.0, 4.0]);
     }
 
     #[test]

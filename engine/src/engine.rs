@@ -202,6 +202,7 @@ impl Game {
         ctx.after_spending(0);
         ctx.sync_riders(0);
         ctx.keep_tavern_full(0);
+        ctx.tavern_missions(0);
         let board = std::mem::take(&mut ctx.boards[0]);
         drop(ctx);
         let pl = &mut *self.players[p];
@@ -4324,11 +4325,11 @@ impl<'g> Ctx<'g> {
     }
 
     /// `you_cast` on the target the player chose for the card that has you cast: a minion's "whenever
-    /// you cast a spell on this" hears it (Scaretaker's Unholy Ritual on Ossifier: a Skeleton, the only
-    /// such cast in 99 logged games).
-    pub fn you_cast_on(&mut self, side: Side, card: CardId, target: EntityId) {
+    /// you cast a spell on this" hears it (Scaretaker's Unholy Ritual on Ossifier: a Skeleton; what a Tumultuous Growth
+    /// casts on its minion: 272 of 274 logged ones come out, 259 where a Surging Sanctifier or Gatekeeper Amalgam does not).
+    pub fn you_cast_on(&mut self, side: Side, card: CardId, target: EntityId, opt: u8) {
         let times = self.spell_cast_times(side, card, 0, target, false);
-        self.cast_times(side, Cast { card, data: 0, target, opt: 0, hand: None, aimed: true }, times);
+        self.cast_times(side, Cast { card, data: 0, target, opt, hand: None, aimed: true }, times);
     }
 
     /// Cast a spell for `side` (not paying; callers handle cost and hand removal).
@@ -4363,7 +4364,7 @@ impl<'g> Ctx<'g> {
         let yours = std::mem::take(&mut self.cast_by_you);
         let counts = hand || yours;
         let prev_cast = (self.in_cast, self.cast_from_hand, self.cast_aimed, self.cast_on_friendly);
-        self.cast_aimed &= !self.in_cast;
+        self.cast_aimed &= !self.in_cast || yours;
         self.in_cast = true;
         self.cast_from_hand = hand;
         self.cast_on_friendly = target != 0
@@ -4762,9 +4763,15 @@ impl<'g> Ctx<'g> {
         None
     }
 
-    /// A random lobby Tavern spell matching `f`, drawn by copies left (effects take copies too).
-    /// With no copies left, uniform: the result is an extra copy.
+    /// A random Tavern spell matching `f`, for an effect to give or cast: none of those marked `no_random` (so in 1,500 logged
+    /// ones; a Discover offers them).
     pub fn random_spell(&mut self, f: impl Fn(&CardDef) -> bool) -> Option<CardId> {
+        self.random_spell_of(|d| !d.no_random && f(d))
+    }
+
+    /// A random one of the lobby's Tavern spells named by `f` (an Elemental Invocation), marked or not, drawn by copies left
+    /// (effects take copies too). With no copies left, uniform: the result is an extra copy.
+    pub fn random_spell_of(&mut self, f: impl Fn(&CardDef) -> bool) -> Option<CardId> {
         let cands = self.spell_cands(f);
         if let Some(&c) = self.weighted_distinct(cands.clone(), 1).first() {
             return Some(c);
@@ -4773,10 +4780,10 @@ impl<'g> Ctx<'g> {
         self.g.rng.pick(&all).copied()
     }
 
-    /// A random Tavern spell for an effect to cast. Never Tumultuous Growth, itself such an effect (37.2.1 notes).
+    /// A random Tavern spell for an effect to cast.
     pub fn random_cast(&mut self, side: Side) -> Option<CardId> {
         let tier = self.tier(side);
-        self.random_spell(|d| d.tier <= tier && d.id != "BG37_901")
+        self.random_spell(|d| d.tier <= tier)
     }
 
     /// A Tavern spell for a Tavern slot: strictly by copies left (none left = no spell).

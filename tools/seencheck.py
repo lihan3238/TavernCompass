@@ -46,7 +46,9 @@ CASTS = "goes on and off with its casts at the end of a turn: it does the same e
 OWED = "on while a choice is open whose price filled its count: what it owes comes with the choice (48 positions of 137,000)"
 ONCE = "it has given since the turn or the fight began"
 UNREAD = {  # card -> which of its numbers, from 0, and why they are of no account
-    "BG20_GEM": ((0,), "the player's gems are in `me.player`"),
+    **dict.fromkeys(("BG20_GEM", "BG20_GEM_Taunt", "BG20_GEM_DivineShield", "BG20_GEM_Reborn"), ((0,), "the player's gems are in `me.player`")),
+    "BG28_810": ((0,), "it gives 1 Gold whatever number it carries"), "EBG_Spell_032": ((0,), "its text has no number"),
+    "BG35_911": ((0,), "half the Attack of a minion in the Tavern, which is there"),
     "BG26_174": ((0, 1), LIFE), "BG32_873": ((2, 3), LIFE), "BG34_Giant_300": ((0, 1), LIFE), "BG34_Giant_596": ((0, 1, 2), LIFE),
     "BG33_823": ((1,), OWED), "BG34_858": ((1,), OWED), "BG37_038": ((1,), OWED),
     "BG30_129": ((2,), ONCE), "BG37_039": ((2,), ONCE),

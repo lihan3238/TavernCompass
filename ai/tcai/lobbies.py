@@ -27,16 +27,18 @@ def test_set() -> Path:
     return max((p for p in TESTS.glob("*/") if (p / "bend.json").exists()), default=HUMAN)
 
 
-# What the program adds to the logits while a network learns (sim/src/tactics.rs TRAINED): it learns to play with it.
-TACTICS = {"level": 6.0, "refresh": 2.0, "gold": 8.0, "hand": 2.0, "target": 100.0, "save": 3.0, "guess": 30.0}
-# Those of them that are a way to play, not a fact it cannot know (what wins with a buff here or there, whom the next opponent was seen with).
-PREFERENCES = ("level", "refresh", "gold", "hand", "save")
+# What the program adds to the logits while a network learns (sim/src/tactics.rs TRAINED): facts it cannot know, what wins with a
+# buff here or there and whom the next opponent was seen with. When to go up, refresh, buy, play and save is the network's.
+TACTICS = {"target": 100.0, "guess": 30.0}
+# A hand to hold for a network that knows nothing yet: how real players do those (`ppo --wean` takes it away again). Worth 0.27 places
+# after 160 rounds and none after 1920 (ai/experiments/tactics.md).
+SCAFFOLD = {"level": 6.0, "refresh": 2.0, "gold": 8.0, "hand": 2.0, "save": 3.0}
 
 
-def weaned(tactics, first, last, it):
-    """`tactics` with the preferences going from all their weight at round `first` to none at round `last`."""
+def scaffold(first, last, it):
+    """`SCAFFOLD` with all its weight up to round `first` and none from round `last`."""
     left = min(max((last - it) / (last - first), 0.0), 1.0)
-    return {k: v * left if k in PREFERENCES else v for k, v in tactics.items()}
+    return {k: v * left for k, v in SCAFFOLD.items()}
 
 
 def power(r):

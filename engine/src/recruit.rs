@@ -395,6 +395,22 @@ impl Ctx<'_> {
         self.full_tavern(side);
     }
 
+    /// A Scarlet Survivor whose Attack reaches 6 in the Tavern has its Divine Shield there (572 of 572 in 728 games).
+    pub(crate) fn tavern_missions(&mut self, side: Side) {
+        let Some(p) = self.owner[side] else { return };
+        let (one, golden) = (crate::cardid!("BG35_814"), crate::cardid!("BG35_814_G"));
+        for s in self.g.players[p].shop.iter_mut() {
+            if let Item::Minion(m) = &mut s.item
+                && (m.card == one || m.card == golden)
+                && !m.mission_done
+                && m.atk >= db().num(m.card, 0)
+            {
+                (m.mission_done, m.mission_progress) = (true, 1);
+                m.give(Kw::DIVINE_SHIELD);
+            }
+        }
+    }
+
     /// A Patron Gatherer in a Tavern of seven minions has its warband full, the Tavern's: they all get its
     /// +2/+1 and its Mission is done (logged f1b416 turn 12, once; never in 388 Taverns of six and a spell).
     fn full_tavern(&mut self, side: Side) {

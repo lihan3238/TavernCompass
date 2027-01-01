@@ -93,7 +93,7 @@ fn raptor(c: &mut Ctx, me: Me, e: &Event) {
 fn mycologist(c: &mut Ctx, me: Me) {
     for _ in 0..me.g() {
         let tier = c.tier(me.side);
-        c.discover_spell(me.side, me.card, 3, |d| d.tier <= tier && !d.no_teach);
+        c.discover_spell(me.side, me.card, 3, |d| d.tier <= tier && !d.no_random);
     }
 }
 

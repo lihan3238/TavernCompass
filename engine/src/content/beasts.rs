@@ -36,12 +36,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG36_763",
             Script {
                 on_merge: Some(|g, parts| {
-                    g.counter = parts
-                        .iter()
-                        .map(|m| m.counter)
-                        .filter(|c| *c < 30)
-                        .max()
-                        .unwrap_or(0);
+                    g.mission_progress = parts.iter().filter(|m| !m.mission_done).map(|m| m.mission_progress).max().unwrap_or(0);
                 }),
                 on_event: Some(|c, me, e| {
                     let Event::Damaged { amount, source, .. } = e else {
@@ -50,15 +45,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if *source != me.eid || *amount <= 0 {
                         return;
                     }
-                    let before = c.minion(me.eid).map(|m| m.counter).unwrap_or(0);
-                    let after = c.counter_perm(me.side, me.eid, *amount);
-                    if before < me.num(0) && after >= me.num(0) {
+                    if c.mission_advance(me.eid, *amount) {
                         give_n(c, me.side, "BG28_830", me.g() as usize);
                     }
                 }),
                 listens: ev::DAMAGED,
                 // "Once this deals 35 damage, get a Golden Touch. (35 left!)"
-                shown: Some(|_, sh| vec![sh.num(0), (sh.num(1) - sh.counter()).max(0)]),
+                shown: Some(super::upg372_new_a::mission_numbers),
                 ..E
             },
         ),

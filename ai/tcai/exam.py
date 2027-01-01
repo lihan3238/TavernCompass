@@ -222,6 +222,7 @@ def main():
             continue
         state, t = torch.load(path, map_location="cpu", weights_only=False), time.time()
         net = net_of(state.get("net", state), L, text).cuda().eval()
+        TACTICS.clear()
         TACTICS.update({**live, **state.get("args", {}).get("tactics", {}), **args.tactics})  # each plays with what it learnt to play with
         for kind in args.kinds:  # the seeds of a kind at once: more at a time only take more memory
             got = exams.sit(net, player(net), L, [kind], args.seeds, args.games, args.threads)[kind]

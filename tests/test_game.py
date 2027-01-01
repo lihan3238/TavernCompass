@@ -48,6 +48,14 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(self.g1.confirmed_races, set(self.g1.lobby_races))
         self.assertEqual(self.g2.confirmed_races, set(self.g2.lobby_races))  # a Demon+Naga card adds no Naga
 
+    def test_a_tribe_on_dual_minions_only_is_not_guessed(self):
+        t = Tracker()
+        t.game = ev.BgGame(hero_card="H")
+        t.parser.game = Game()
+        for n, tribe in enumerate(("NAGA", "UNDEAD"), 1):  # Ominous Seer: a Naga first, a Demon second; no lobby has Naga
+            t.on_entity(t.parser.game, Entity(n, "X", tags={"CARDTYPE": "MINION", "TECH_LEVEL": "2", "CARDRACE": tribe}))
+        self.assertEqual(t.game.lobby_races, ["UNDEAD"])
+
     def test_a_card_of_another_lobby_is_no_sixth_tribe(self):
         t = Tracker()
         t.game = ev.BgGame(hero_card="H", confirmed_races={"ABERRATION", "ELEMENTAL", "MECHANICAL", "MURLOC"})

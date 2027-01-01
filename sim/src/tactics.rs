@@ -1,9 +1,9 @@
 //! What a few candidate moves are worth, worked out in the engine and added to the policy's
-//! logits: the network can still prefer something else. They are things its
-//! input does not show or it has not learnt: the pace at which real players go up a tier, the Gold a card leaves behind, and how much
-//! stronger the board fights with a buff on one minion or another. Shared by bgsim and ai/arena, where they were
-//! measured (ai/README.md): a rule of thumb that lost places there, or changed nothing on real boards,
-//! is not here.
+//! logits: the network can still prefer something else. They are facts its input does not show: how much
+//! stronger the board fights with a buff on one minion or another, and whom the next opponent was seen with. How to play
+//! (when to go up, refresh, buy, play a card or keep it) is for the network to learn: a rule of thumb about that only helps
+//! a network through its first rounds (`SCAFFOLD` in ai/tcai/lobbies.py). Shared by bgsim and ai/arena, where they were
+//! measured (ai/experiments/tactics.md).
 
 use hsbg_engine::Game;
 use hsbg_engine::cards::db;
@@ -16,10 +16,9 @@ use crate::view::tier_for;
 /// The weights, in logits; 0 leaves that part out.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Tactics {
-    /// For going up a tier while below the pace of real players (view.rs `tier_for`). Without it the network never did where
-    /// they do 37% of the time (270 decisions, 2026-12-23).
+    /// Of the scaffold, as the next three and `save`: for going up a tier while below the pace of real players (view.rs `tier_for`).
     pub level: f32,
-    /// For a Refresh: they refresh 23% of the times they could refresh or buy, the network 3%.
+    /// For a Refresh.
     pub refresh: f32,
     /// Per Gold a card of the tavern leaves over: a minion bought, played and sold at once, a spell
     /// bought and cast. Less of it the less life is left, when it costs Health (`SAFE`).
@@ -42,14 +41,14 @@ pub struct Tactics {
 #[allow(dead_code)] // the overlay's; the arena sets its own
 impl Tactics {
     /// What the overlay plays with.
-    pub const LIVE: Tactics = Tactics { level: 6.0, refresh: 2.0, gold: 8.0, hand: 2.0, target: 1000.0, save: 3.0, guess: 30.0, again: 11, raise: 0.12 };
+    pub const LIVE: Tactics = Tactics { target: 1000.0, again: 11, raise: 0.12, ..TRAINED };
 }
 
 /// What the network learnt with (tcai.lobbies TACTICS): where it plays on by itself, in the look-ahead of the advice and
 /// in the plan. Left alone it hardly tells one target from another: its first choice is the engine's in 27 of 100
 /// (2026-12-26).
 #[allow(dead_code)]
-pub const TRAINED: Tactics = Tactics { level: 6.0, refresh: 2.0, gold: 8.0, hand: 2.0, target: 100.0, save: 3.0, guess: 30.0, again: 0, raise: 0.25 };
+pub const TRAINED: Tactics = Tactics { level: 0.0, refresh: 0.0, gold: 0.0, hand: 0.0, save: 0.0, target: 100.0, guess: 30.0, again: 0, raise: 0.25 };
 
 /// How many of the opponents' boards a board is measured against.
 const FOES: usize = 3;

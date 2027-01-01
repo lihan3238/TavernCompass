@@ -1664,7 +1664,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 start_of_turn: Some(|c, me| {
                     let tier = c.tier(me.side);
-                    c.discover_spell(me.side, me.card, 3, |d| d.tier <= tier && !d.no_teach);
+                    c.discover_spell(me.side, me.card, 3, |d| d.tier <= tier && !d.no_random);
                 }),
                 ..E
             },

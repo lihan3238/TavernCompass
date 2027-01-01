@@ -237,12 +237,13 @@ fn stand_ins(g: &mut Game, seed: u64) {
     }
 }
 
-/// A spell in hand that prints more than the engine knows of gives that much extra (Squirky's Activate).
-fn printed_extra(g: &mut Game) {
-    for i in 0..g.players[0].hand.len() {
+/// A spell in hand that shows more than the engine knows of gives that much extra (Squirky's Activate). `shows`: the number
+/// each card of the hand shows. It is not the spell's own (`own_number`): left in there, the network saw on every Tavern
+/// spell of a real game a number that was 0 in all it learnt from (first choices changed in 3.6 % of the decisions with one).
+fn printed_extra(g: &mut Game, shows: &[i32]) {
+    for (i, &data) in shows.iter().enumerate() {
         let h = &g.players[0].hand[i];
-        let (hid, Item::Spell { card, data }) = (h.hid, &h.item) else { continue };
-        let (card, data) = (*card, *data);
+        let (hid, &Item::Spell { card, .. }) = (h.hid, &h.item) else { continue };
         let Some(f) = script(card).and_then(|s| s.shown).filter(|_| data > 0 && is_stat_spell(card)) else { continue };
         g.with_recruit(0, |c| {
             // The first number is the Attack; of a spell that gives none of its own ("+3 Health", then "+2/+5"), all extra.
@@ -315,7 +316,8 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
             g.players[0].hand.push(h);
         }
     }
-    printed_extra(&mut g);
+    let shows: Vec<i32> = hand_ix.iter().map(|&i| s.hand[i]["data"].as_i64().unwrap_or(0) as i32).collect();
+    printed_extra(&mut g, &shows);
     // What only others hold hides no advice; a Tavern card without its effect is left out of it.
     let mut others = vec![];
     for (i, v) in s.shop.iter().enumerate().take(g.cfg.shop_max_cards) {
@@ -908,6 +910,18 @@ mod tests {
         g.apply(0, Action::Play { hand: 0, pos: 0 }).unwrap();
         let _ = g.apply(0, Action::Choose(0));
         assert_eq!((g.players[0].board[0].atk, g.players[0].board[0].hp), (14, 16));
+    }
+
+    /// What a spell's text shows is no number of its own: the network would see in real games what the arena never has.
+    #[test]
+    fn only_a_spell_that_keeps_a_number_has_what_it_shows() {
+        let of = |card: &str, shows: i32| match load(serde_json::json!([{"card": card, "spell": true, "data": shows}])).players[0].hand[0].item {
+            Item::Spell { data, .. } => data,
+            _ => panic!("a spell"),
+        };
+        for (card, shows, own) in [("BG28_897", 5, 0), ("TB_BaconShop_Triples_01", 4, 4), ("BG36_520t", 3, 3), ("BG37_Giant_880", 2, 0), ("BG37_Giant_880", 4, 4)] {
+            assert_eq!(of(card, shows), own, "{card} showing {shows}");
+        }
     }
 
     /// What a Timewarped Scroll has become, a minion or a spell, turns into another card each turn; what only came to

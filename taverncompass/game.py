@@ -641,7 +641,7 @@ class Tracker:
             self._update_opponent(game, e)
             self._combat_hero(game, e)
         race = e.tag("CARDRACE")
-        if race and race not in IGNORED_RACES and e.tag("CARDTYPE") == "MINION" and e.tag("TECH_LEVEL"):
+        if race in cards.lobby_tribes() and e.tag("CARDTYPE") == "MINION" and e.tag("TECH_LEVEL"):
             bg.races[race] += 1
         subsets = [k[len(SUBSET_PREFIX):] for k, v in e.tags.items() if k.startswith(SUBSET_PREFIX) and v != "0"]
         # Not a sixth: "Discover a minion from your warband last game" brings cards of another lobby, to us and to opponents.

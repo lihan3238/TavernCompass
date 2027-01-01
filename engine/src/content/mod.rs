@@ -768,9 +768,9 @@ pub fn hero_power_available(g: &Game, p: PlayerId, hp: CardId) -> bool {
 /// Remove a hand card that only stood for a choice; its pool copies go back. "Whenever you cast a
 /// spell on this": `e` is a spell that `me`'s side played from hand with `me` as the target it
 /// chose - and each time that play is cast (Balinda, Temporal Tampering) - or one that a minion casts
-/// on the target chosen for it (`you_cast_on`). A cast an effect makes
+/// or Tumultuous Growth casts on the target chosen for it (`you_cast_on`). A cast an effect makes
 /// for you with a target of its own (Victorious Geomant's Blood Gems that do not fit, a random
-/// spell's random target, a trinket's Repair Job) is your cast for the spell counters, but you did
+/// spell's own random target, a trinket's Repair Job) is your cast for the spell counters, but you did
 /// not aim it.
 pub fn aimed_at_me(c: &Ctx, me: Me, e: &Event) -> bool {
     c.cast_aimed
@@ -1407,6 +1407,16 @@ pub fn target_type(c: &mut Ctx, races: Races) -> Races {
 /// Whether `side`'s player owns trinket `id`.
 pub fn has_trinket(c: &Ctx, side: Side, id: &str) -> bool {
     c.player_ref(side).is_some_and(|p| p.has_trinket(id))
+}
+
+/// The number of its own (`Item::Spell`'s `data`) of a spell whose text shows `shows`: the Tier a reward was made for, the turns
+/// until a Lockbox opens, the Gold a Piggy Bank holds once that is more than at first. Every other has none, whatever it shows.
+pub fn own_number(card: CardId, shows: i32) -> i32 {
+    match db().get(card).id.as_str() {
+        crate::recruit::TRIPLE_REWARD | "TB_BaconShop_HP_101t2" | LOCKBOX => shows,
+        upg372_tw4::PIGGY_BANK if shows != db().num(card, 0) => shows,
+        _ => 0,
+    }
 }
 
 /// "Get a Lockbox. If you already have one, it opens N turns sooner instead."

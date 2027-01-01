@@ -192,7 +192,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     for t in c.neighbors(me.eid) {
                         if c.minion(t).is_some_and(|m| m.is(Races::MECH)) {
                             for _ in 0..me.g() {
-                                c.you_cast_on(me.side, cid("BG36_624"), t);
+                                c.you_cast_on(me.side, cid("BG36_624"), t, 0);
                             }
                         }
                     }

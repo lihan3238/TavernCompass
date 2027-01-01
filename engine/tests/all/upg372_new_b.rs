@@ -661,20 +661,20 @@ fn bloodfin_scholar_casts_leftmost_hand_spell_copy() {
 fn gorloc_gardener_gives_tier3_spell_after_three_minions() {
     let mut g = game(4501);
     set_board(&mut g, 0, &["BG37_022"]);
-    g.spell_universe = vec![cid("BG37_900")].into(); // Unholy Ritual: a Tier 3 Tavern spell
+    g.spell_universe = vec![cid("BG36_624")].into(); // Repair Job: a Tier 3 Tavern spell
     for _ in 0..2 {
         give(&mut g, 0, "BG20_100");
         play_last(&mut g, 0);
     }
-    assert!(!hand_cards(&g, 0).contains(&cid("BG37_900")), "2 个随从还没触发");
+    assert!(!hand_cards(&g, 0).contains(&cid("BG36_624")), "2 个随从还没触发");
     give(&mut g, 0, "BG20_100");
     play_last(&mut g, 0);
-    assert!(hand_cards(&g, 0).contains(&cid("BG37_900")));
+    assert!(hand_cards(&g, 0).contains(&cid("BG36_624")));
 
     // Golden: two.
     let mut g = game(4502);
     set_board(&mut g, 0, &["BG37_022_G"]);
-    g.spell_universe = vec![cid("BG37_900")].into();
+    g.spell_universe = vec![cid("BG36_624")].into();
     for _ in 0..3 {
         give(&mut g, 0, "BG20_100");
         play_last(&mut g, 0);
@@ -682,7 +682,7 @@ fn gorloc_gardener_gives_tier3_spell_after_three_minions() {
     assert_eq!(
         hand_cards(&g, 0)
             .iter()
-            .filter(|c| **c == cid("BG37_900"))
+            .filter(|c| **c == cid("BG36_624"))
             .count(),
         2
     );

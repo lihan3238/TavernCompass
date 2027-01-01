@@ -65,11 +65,11 @@ TW_POOL, TW_FREE, TW_ANY, TW_WEIGHT, TW_FOUR, TW_MIXED = "4408", "4463", "4462",
 BANNED_WITH = "2703"
 # Minions no Dark Gift goes on.
 GIFTLESS = {"4785", "4955"}
-# Tavern spells no Discover of one to teach a minion offers.
-UNTAUGHT = "3391"
+# Tavern spells no effect gives or casts at random, nor teaches to a minion.
+NOT_RANDOM = "3391"
 NUMBERS = {"11": "UNDEAD", "14": "MURLOC", "15": "DEMON", "17": "MECHANICAL", "18": "ELEMENTAL", "20": "BEAST", "23": "PIRATE",
            "24": "DRAGON", "43": "QUILBOAR", "92": "NAGA", "126": "ABERRATION"}
-TAGGED = ("tw_offered", "tw_types", "tw_free", "tw_any", "tw_weight", "tw_min_minions", "tw_mixed", "banned_with", "no_gift", "no_teach")
+TAGGED = ("tw_offered", "tw_types", "tw_free", "tw_any", "tw_weight", "tw_min_minions", "tw_mixed", "banned_with", "no_gift", "no_random")
 KEYWORDS = r"(?:(?:Divine Shield|Taunt|Reborn|Windfury|Venomous|Stealth|Resilient|Magnetic)\b[,. ]*)+"
 PLAIN = ("Divine Shield", "Taunt", "Reborn", "Windfury", "Venomous", "Stealth", "Resilient", "Magnetic", ",", ".", " ")
 
@@ -157,7 +157,10 @@ def pools_of(c: dict, kind: str, was: list, never: list) -> list:
 def derive(c: dict, zh: dict, ids: dict, was: dict, never: list) -> dict:
     """What HearthstoneJSON says of a card, in the table's terms. ids: dbf -> id."""
     kind = kind_of(c)
-    has = {"RESILIENT" if k == "KEYWORD_RESILIENT" else k for k in c.get("mechanics", [])} & BODY
+    # Those its text begins with too: Timewarped Hardlight's Divine Shield is in no tag there, and every one in a real game has it.
+    begins = re.match(KEYWORDS, clean(c.get("text")) + " ") if kind == "minion" else None
+    says = {k.strip().upper().replace(" ", "_") for k in re.split("[,.]", begins[0])} if begins else set()
+    has = ({"RESILIENT" if k == "KEYWORD_RESILIENT" else k for k in c.get("mechanics", [])} | says) & BODY
     keep = [k for k in was.get("keywords", []) if k not in BODY or k in has or kind != "minion"]
     own = re.search(r"This costs \((\d+)\)", clean(c.get("text")))
     row = {"id": c["id"], "dbf": c["dbfId"], "kind": was.get("kind", kind), "name": c.get("name", ""),
@@ -320,7 +323,7 @@ def tagged(xml: Path) -> dict[str, dict]:
         elif "HERO_POWER" in {t.get("name") for t in tags.values()} and (types or BANNED_WITH in tags):
             row = {"assoc": types, "banned_with": [NUMBERS[tags[BANNED_WITH].get("value")]] if BANNED_WITH in tags else []}
         row["no_gift"] = not GIFTLESS.isdisjoint(tags)
-        row["no_teach"] = UNTAUGHT in tags and tags["202"].get("value") == "42"  # a Tavern spell
+        row["no_random"] = NOT_RANDOM in tags and tags["202"].get("value") == "42"  # a Tavern spell
         if any(row.values()):
             out[e.get("CardID")] = {k: v for k, v in row.items() if v}
         e.clear()

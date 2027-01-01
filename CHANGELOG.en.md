@@ -6,10 +6,18 @@
 
 The play advice and the odds read more of the numbers on cards. And if you open Hearthstone only every few days, the overlay you get is the newest one.
 
+### Improved
+
+- When to level up, refresh, buy, sell and keep a card is now for the network alone to decide; the program no longer leans to either side. Places in simulated games stay the same.
+
 ### Fixed
 
 - A minion whose Mission is done, such as an Obsessive Artisan, is no longer taken for one that has not begun, and what a Timewarped Sergeant or The Nine Frogs have grown by counts.
-- Checked again with 726 real games, which put some ten more rules right: a golden Last One Standing, for one, chooses its minions anew each time it triggers.
+- Checked again with 728 real games, which put some ten more rules right: a golden Last One Standing chooses its minions anew each time it triggers, for one, and a Scarlet Survivor has its Divine Shield in the Tavern once it has 6 Attack.
+- What Tumultuous Growth casts on a Surging Sanctifier or a Gatekeeper Amalgam sets them off too.
+- A random Tavern spell is never Robust Evolution, a Bounty, an Elemental Invocation or one of 23 others; the program thought it could be.
+- The number on a spell in your hand or in the Tavern no longer confuses the play advice: two positions in three have such a spell, and about 4% of their first choices are put right.
+- Where the lobby's tribes cannot be read and are told from the cards seen, Naga, which no lobby has this season, no longer turns up among them.
 - Updates: a version that is downloaded but not yet in use no longer keeps newer ones away.
 
 ## 20270101.1621: Stronger play advice

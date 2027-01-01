@@ -175,6 +175,7 @@ pub fn creation(c: &mut Ctx, side: Side, base: CardId, part: CardId) -> Minion {
     m.give(a.kw);
     m.give(b.kw);
     m.races = m.races.union(a.races).union(b.races); // Nightmare Amalgam, Plagued Tidewalker
+    m.tier = x.tier.max(y.tier); // 7088 of 7088 in real games
     m.attached.push(base);
     m.attached.push(part);
     m

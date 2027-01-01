@@ -790,11 +790,7 @@ pub fn item_of(g: &mut Game, p: usize, v: &serde_json::Value, place: Place, unkn
     if v["spell"].as_bool().unwrap_or(false) {
         let c = find_whole(card, unknown)?;
         return matches!(db().get(c).kind, CardKind::Spell | CardKind::TavernSpell)
-            .then(|| {
-                // The number a Blood Gem shows is its Attack; the engine's says which keyword one carries.
-                let shows = v["data"].as_i64().unwrap_or(0) as i32;
-                Item::Spell { card: c, data: if db().get(c).id == "BG20_GEM" { 0 } else { shows } }
-            });
+            .then(|| Item::Spell { card: c, data: hsbg_engine::content::own_number(c, v["data"].as_i64().unwrap_or(0) as i32) });
     }
     let m: MinionIn = serde_json::from_value(v.clone()).ok()?;
     build_minion(g, p, &m, place, unknown, unmatched).map(Item::Minion)

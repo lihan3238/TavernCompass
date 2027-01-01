@@ -14,13 +14,13 @@ Four things a unit test of one card cannot see:
   life     the hero's Health and Armor each of them cost or gave (cards paid with Health, rewinds).
 Then the fights and the cards that are furthest off. A gap is a lead, not a verdict: fights are random,
 and a trace does not hold everything.
-Looked at and left, 2027-01-02, 726 games; whatever is not here is new.
-Of 142221 actions 12:
-  chance       9 Tumultuous Growths, whose spells have more outcomes than are drawn: with Balinda, a Surging Sanctifier or a
-               Gatekeeper Amalgam, which cast again (19cff559, efe040af, d911adb0 twice, 987f57e2, 96257efa, cbb45dec, 7b1ca99c,
-               94c73ea3);
-  not in the state  4b91e384 turn 8: a card that waited for a place in the full hand; 91b56b6e turn 6: whether the Prize Winner
-               lived through its fight (new recordings tell it);
+Looked at and left, 2027-01-02, 728 games; whatever is not here is new.
+Of 142714 actions 6:
+  not explained  30f0683f turn 8, a33598e4 turn 12: a Tumultuous Growth beside Timecap'n Hooktail and a Timewarped Whelp Smuggler,
+               which answers once more than the engine has it (+3 Health): of the two spells cast within the first, one does not
+               share its answer with Hooktail's;
+  not in the state  4b91e384 turn 8: a card that waited for a place in the full hand; 91b56b6e and a624c9bc turn 6: whether the
+               Prize Winner lived through its fight (new recordings tell it);
   the game     c5f1c773 turn 9: an Easterly Winds due while a choice was open never came; two others did.
 Growth of 8058 fights, 8:
   chance       that 200 fights seldom give: the Crypt Pest (de7cda24 turn 13), a Puzzle Box's spell (5a766024 turn 11, 3c69316d

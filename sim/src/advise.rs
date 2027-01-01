@@ -94,15 +94,13 @@ fn best_legal(logits: &[f32], mask: &[bool]) -> Option<usize> {
 
 /// Whether the network would refresh a Tavern it has just frozen: then freezing only puts the Refresh
 /// off (free, so it scores no worse), and the advice said freeze, then refresh (2026-12-23).
-fn refreshes_next(net: &Net, g: &Game, budget: &Budget) -> bool {
+fn refreshes_next(net: &Net, g: &Game) -> bool {
     let mut c = g.clone();
     if c.apply_index(0, A_FREEZE).is_err() {
         return false;
     }
     let (mask, o) = (legal(&c), observe(&c, 0));
-    let mut logits = net.forward(&[Input { floats: &o.floats, cards: &o.cards, legal: Some(&mask) }], true).remove(0).logits;
-    let pace = Tactics { level: budget.tactics.level, refresh: budget.tactics.refresh, ..Default::default() };
-    lean(&pace, &c, 0, budget.seed, &mut logits, &mask, OneByOne);
+    let logits = net.forward(&[Input { floats: &o.floats, cards: &o.cards, legal: Some(&mask) }], true).remove(0).logits;
     best_legal(&logits, &mask) == Some(A_REFRESH)
 }
 
@@ -335,7 +333,7 @@ fn search(net: &Net, g: &Game, budget: &Budget, ms: u64) -> Option<Found> {
     let mut order: Vec<usize> = (0..mask.len()).filter(|&a| mask[a]).collect();
     if mask[A_FREEZE] && order.len() > 1 {
         evals += 1;
-        if refreshes_next(net, g, budget) {
+        if refreshes_next(net, g) {
             order.retain(|&a| a != A_FREEZE);
         }
     }

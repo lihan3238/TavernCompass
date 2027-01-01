@@ -1896,9 +1896,9 @@ fn treasure_parrot_counts_damage_across_combats() {
     let mut g = game(123);
     set_board(&mut g, 0, &["BG36_763"]); // 5/5
     set_board(&mut g, 1, &["BG36_345"]); // 3/3
-    g.players[0].board[0].counter = 28;
+    g.players[0].board[0].mission_progress = 28;
     g.simulate_combat(0, Some(1), None);
-    assert!(g.players[0].board[0].counter >= 30);
+    assert!(g.players[0].board[0].mission_done);
     assert!(hand_ids(&g, 0).contains(&"BG28_830".to_string()));
 }
 
@@ -1939,15 +1939,15 @@ fn treasure_parrot_fires_once_and_golden_resumes_best_progress() {
     let mut g = game(127);
     g.cfg.triple_copies = 3;
     set_board(&mut g, 0, &["BG36_763", "BG36_763"]);
-    g.players[0].board[0].counter = 40; // already fired
-    g.players[0].board[1].counter = 20;
+    (g.players[0].board[0].mission_progress, g.players[0].board[0].mission_done) = (30, true); // already fired
+    g.players[0].board[1].mission_progress = 20;
     give(&mut g, 0, "BG36_763");
     let hand = g.players[0].hand.clone();
     let golden = hand
         .iter()
         .find_map(|h| h.item.as_minion().filter(|m| m.golden))
         .unwrap();
-    assert_eq!(golden.counter, 20);
+    assert_eq!(golden.mission_progress, 20);
 }
 
 #[test]
@@ -1981,6 +1981,48 @@ fn scarlet_survivor_shield_at_six_attack() {
     g.with_recruit(0, |c| c.buff(e, 2, 0));
     assert!(!g.players[0].board[0].has(Kw::DIVINE_SHIELD));
     g.with_recruit(0, |c| c.buff(e, 1, 0));
+    assert!(g.players[0].board[0].has(Kw::DIVINE_SHIELD));
+}
+
+#[test]
+fn a_scarlet_survivor_has_its_shield_in_the_tavern_too() {
+    let mut g = game(1310);
+    g.players[0].shop.clear();
+    g.put_minion(0, Zone::Shop, cid("BG35_814"), None);
+    let of = |g: &Game| g.players[0].shop[0].item.as_minion().map(|m| (m.atk, m.has(Kw::DIVINE_SHIELD), m.mission_done)).unwrap();
+    g.with_recruit(0, |c| c.buff_tavern(0, 2, 2, Races::NONE));
+    assert_eq!(of(&g), (5, false, false));
+    g.with_recruit(0, |c| c.buff_tavern(0, 1, 1, Races::NONE));
+    assert_eq!(of(&g), (6, true, true));
+}
+
+#[test]
+fn a_mission_made_golden_in_place_starts_anew_when_it_was_done() {
+    use hsbg_engine::content::make_golden;
+    let mut g = game(1311);
+    set_board(&mut g, 0, &["BG37_863", "BG37_001"]);
+    (g.players[0].board[0].mission_progress, g.players[0].board[0].mission_done) = (15, true);
+    g.players[0].board[1].mission_progress = 1;
+    for i in 0..2 {
+        make_golden(&mut g.players[0].board[i]);
+    }
+    let of = |i: usize| (g.players[0].board[i].mission_progress, g.players[0].board[i].mission_done);
+    assert_eq!((of(0), of(1)), ((0, false), (1, false)));
+}
+
+#[test]
+fn a_random_tavern_spell_is_none_the_client_keeps_out() {
+    let mut g = game(1313);
+    let drawn = g.with_recruit(0, |c| (0..400).filter_map(|_| c.random_spell(|_| true)).collect::<std::collections::HashSet<_>>());
+    assert!(drawn.len() > 20 && drawn.iter().all(|c| !db().get(*c).no_random));
+    // A Discover of any Tavern spell still offers them.
+    assert!(db().get(cid("BG30_804")).no_random && db().get(cid("BG37_901")).no_random);
+}
+
+#[test]
+fn a_timewarped_hardlight_comes_with_its_divine_shield() {
+    let mut g = game(1312);
+    set_board(&mut g, 0, &["BG37_176"]);
     assert!(g.players[0].board[0].has(Kw::DIVINE_SHIELD));
 }
 
@@ -5631,7 +5673,7 @@ fn putricide_builds_a_creation_from_two_pools() {
         .expect("a Creation");
     assert_eq!(m.attached, vec![base, part]);
     let (b, p) = (db().get(base), db().get(part));
-    assert_eq!((m.atk, m.max_hp), (b.atk + p.atk, b.hp + p.hp));
+    assert_eq!((m.atk, m.max_hp, m.tier), (b.atk + p.atk, b.hp + p.hp, b.tier.max(p.tier)));
     assert_eq!(
         g.players[0].hand.len(),
         1,
@@ -13678,31 +13720,31 @@ fn poison_murlocs_come_from_hand_with_their_keywords_and_go_back() {
 
 #[test]
 fn golden_made_in_place_restarts_a_fired_treasure_parrot() {
-    // A Treasure Parrot that has dealt its 35 starts again at 0 of 35 when made Golden in place
+    // A Treasure Parrot that has dealt its 30 starts again at 0 of 30 when made Golden in place
     // (Golden Touch, Reno); a count under way is kept; a triple takes the unfired copy closest to
-    // 35.
+    // 30.
     use hsbg_engine::content::make_golden;
     let mut g = game(9410);
     set_board(&mut g, 0, &["BG36_763", "BG36_763"]);
-    g.players[0].board[0].counter = 35;
-    g.players[0].board[1].counter = 20;
+    (g.players[0].board[0].mission_progress, g.players[0].board[0].mission_done) = (30, true);
+    g.players[0].board[1].mission_progress = 20;
     for i in 0..2 {
         make_golden(&mut g.players[0].board[i]);
         assert!(g.players[0].board[i].golden);
     }
-    assert_eq!(g.players[0].board[0].counter, 0, "fired: starts again");
-    assert_eq!(g.players[0].board[1].counter, 20, "under way: kept");
+    assert_eq!(g.players[0].board[0].mission_progress, 0, "fired: starts again");
+    assert_eq!(g.players[0].board[1].mission_progress, 20, "under way: kept");
     // Golden Touch on a fired Parrot in the Tavern goes the same way.
         g.players[0].shop.clear();
     g.put_minion(0, Zone::Shop, cid("BG36_763"), None);
     if let Some(Item::Minion(m)) = g.players[0].shop.last_mut().map(|s| &mut s.item) {
-        m.counter = 35;
+        (m.mission_progress, m.mission_done) = (30, true);
     }
     give(&mut g, 0, "BG28_830");
     play_last(&mut g, 0);
     let m = g.players[0].shop[0].item.as_minion().unwrap();
     assert!(m.golden);
-    assert_eq!(m.counter, 0);
+    assert_eq!((m.mission_progress, m.mission_done), (0, false));
 }
 
 #[test]
@@ -13923,4 +13965,21 @@ fn an_endless_chain_of_effects_ends() {
     g.with_recruit(0, |c| (0..4).for_each(|_| c.play_gem(0, eid)));
     let casts = g.players[0].effects.iter().map(|x| x.stacks).max();
     assert!((10..10_000).contains(&casts.unwrap()), "{casts:?}");
+}
+
+#[test]
+fn what_tumultuous_growth_casts_on_its_minion_is_cast_on_it() {
+    // Surging Sanctifier: after you cast a spell on this, cast Sanctify (+4/+2 to minions with Divine Shield).
+    let mut g = game(1314);
+    set_board(&mut g, 0, &["BG37_173"]);
+    g.spell_universe = vec![cid("EBG_Spell_014")].into(); // Pointy Arrow: +4 Attack
+    g.players[0].hand.clear();
+    g.with_recruit(0, |c| {
+        c.add_to_hand(0, Item::Spell { card: cid("BG37_901"), data: 0 });
+    });
+    g.players[0].gold = 10;
+    g.apply(0, Action::Play { hand: 0, pos: 0 }).unwrap();
+    let _ = g.apply(0, Action::Choose(0));
+    let m = &g.players[0].board[0];
+    assert_eq!((m.atk, m.hp), (4 + 2 * 4 + 3 * 4, 8 + 3 * 2), "the Growth and both Arrows are heard");
 }

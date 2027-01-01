@@ -138,25 +138,23 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
 /// Phase 1 Dragons.
 pub fn scripts_p1() -> Vec<(&'static str, Script)> {
     vec![
-        // Scarlet Survivor: once this reaches 6 Attack, gain Divine Shield (counter = done).
+        // Scarlet Survivor: once this reaches 6 Attack, gain Divine Shield. In the Tavern too (`tavern_missions`), not in
+        // hand; a Golden one, of 6 Attack from the start, has it at once.
         (
             "BG35_814",
             Script {
                 on_stats: Some(|c, me, _| {
-                    if let Some(m) = c.minion_mut(me.eid)
-                        && m.counter == 0
-                        && m.atk >= me.num(0)
-                    {
-                        m.counter = 1;
+                    if c.minion(me.eid).is_some_and(|m| m.atk >= me.num(0)) && c.mission_advance(me.eid, 1) {
                         c.give_kw(me.eid, Kw::DIVINE_SHIELD);
                     }
                 }),
                 on_create: Some(|m| {
                     if m.atk >= db().num(m.card, 0) {
-                        m.counter = 1;
+                        (m.mission_done, m.mission_progress) = (true, 1);
                         m.give(Kw::DIVINE_SHIELD);
                     }
                 }),
+                on_merge: Some(|g, _| (g.mission_done, g.mission_progress) = (true, 1)),
                 ..E
             },
         ),

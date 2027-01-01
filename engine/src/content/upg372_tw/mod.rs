@@ -1127,7 +1127,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                     for _ in 0..me.g() {
                         c.you_cast(me.side, cid("BG28_814"), 0, me.eid, 0);
-                        c.you_cast_on(me.side, cid("BG28_814"), t);
+                        c.you_cast_on(me.side, cid("BG28_814"), t, 0);
                     }
                 })),
                 ..E
