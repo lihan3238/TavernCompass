@@ -7,20 +7,19 @@ on:
     branches: [main]
 permissions:
   contents: read
-concurrency:
-  group: check-${{ github.ref }}
+concurrency:  # a pull request's newest commit alone; on main each is checked to the end, or a push soon after a release marks it as failed
+  group: check-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 jobs:
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: {fetch-depth: 0}
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: {python-version: "3.12"}
-      - uses: astral-sh/setup-uv@v5
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -29,6 +28,6 @@ jobs:
             ai/arena/target
           key: cargo-${{ hashFiles('**/Cargo.lock') }}
       - run: sudo apt-get update -q && sudo apt-get install -yq python3-tk xvfb
-      - run: pip install pyflakes numpy && uv venv -q node/.venv && uv pip install -q -p node/.venv -r node/requirements-dev.txt
+      - run: pip install pyflakes numpy uv && uv venv -q node/.venv && uv pip install -q -p node/.venv -r node/requirements-dev.txt
       - run: corepack enable && cd node/web && pnpm install --frozen-lockfile
       - run: xvfb-run -a tools/check.sh ${{ github.event.pull_request.base.sha || github.event.before }}
