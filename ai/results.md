@@ -4,7 +4,7 @@ Change this page after every new exam. The numbers of each experiment are under 
 
 ## Scores
 
-Arena `bac18d4`, 2027-01-02, seeds 32–35, 8192 games a cell, standard error 0.014–0.024. Two test sets of 86 games each, none of them seen in training by a network trained from scratch. **The one in use decides**; the public one ([Top4Bench 2027-01-02](https://huggingface.co/datasets/TavernCompass/Top4Bench)) is for comparing with others. A place in one set does not compare with a place in the other: the same network is 0.6 places worse in the one in use. Only differences between networks at the same tables mean something.
+Arena `bac18d4`, 2027-01-02, seeds 32–35, 8192 games a cell, standard error 0.014–0.024. Two test sets of 86 games each. None of these networks trained on a game of **the one in use, which decides**; the public one ([Top4Bench 2027-01-02](https://huggingface.co/datasets/TavernCompass/Top4Bench)) is for comparing with others, and `zero`, `long-b`, `long-b2` and `long-s`, older than the split by lobby, had trained against up to 70 of its 650 seats (`zero-b` and `big` against none). A place in one set does not compare with a place in the other: the same network is 0.6 places worse in the one in use. Only differences between networks at the same tables mean something.
 
 **The set in use** (`~/.local/share/taverncompass/tests/260747/2027-01-02`):
 

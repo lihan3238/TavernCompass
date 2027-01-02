@@ -71,6 +71,7 @@ The 172 whole held-out games were split in two by lobby: the 44 of the old exam 
 
 - **The order is the same in all three sets**, and most differences agree within their errors. What was decided by the old exam stands.
 - **How hard a set is depends on its games far more than on the network**: `zero` comes 2.0 in `fair` of the public set and 2.6 in the one in use, though both were calibrated the same way. So a place without the name of its set says nothing, and a bar is written as a difference.
+- **Having trained against a tenth of a set's seats shows no gain so far**: `zero` had met 70 of the public set's 650 seats, `zero-b` none, and `zero-b` is 0.07 (`standard`) and 0.21 (`elite`) better than it there, 0.10 to 0.14 (`fair`) and 0.19 (`hard`) in the set in use, where neither had met any. Before saying that a network never saw a set, count: the players of its training folder (`boards.jsonl`, those not `held`) against the set's `.players.json`.
 - One set of 86 games can move a difference by about 0.1 in `hard` (`zero` over `long-b2`: 0.14 and 0.04). A decision that hangs on less than that needs both sets, or new seeds and real games.
 
 ## Not proven

@@ -20,7 +20,7 @@ import tcarena
 from .export import read, write
 from .model import net_of, size_of
 
-HERE = {"run", "init", "human", "test", "text", "about", "gpu_mem", "threads", "groups"}  # settings that say where, not how
+HERE = {"run", "init", "ref", "guides", "human", "test", "text", "about", "gpu_mem", "threads", "groups"}  # settings that say where, not how
 
 
 def clean(row):
