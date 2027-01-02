@@ -26,7 +26,7 @@ Arena `bac18d4`, 2027-01-02, seeds 32–35, 8192 games a cell, standard error 0.
 
 `zero`, `long-b2`, `long-b` and `long-s` play with the scaffold they were trained with (`lobbies.SCAFFOLD`), `zero-b` and `big` without. The places at every table are in `runs/testday/`.
 
-**A community network, and `zero-b` after the engine was mended** (2027-01-02). [Apotheosis-7M](https://huggingface.co/yangxuupup/Apotheosis-7M) v1.0 by callmecaicai: 256 wide, 6 layers, 3520 rounds. The set in use without the four of its lobbies that network had trained on, seeds 32–35 and 432–435, 16384 games a cell, standard error 0.012–0.017; in brackets the share of first places:
+**A community network, and `zero-b` after the engine was mended** (2027-01-02). [Apotheosis-7M](https://huggingface.co/TavernCompass/Apotheosis-7M) v1.0 by callmecaicai: 256 wide, 6 layers, 3520 rounds. The set in use without the four of its lobbies that network had trained on, seeds 32–35 and 432–435, 16384 games a cell, standard error 0.012–0.017; in brackets the share of first places:
 
 | Network | `fair` | `hard` | `start` | `taken` |
 | --- | --- | --- | --- | --- |
