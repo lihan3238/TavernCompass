@@ -15,7 +15,8 @@ FOLLOW = "follow_hearthstone"  # config.json; TavernCompass.pyw reads the same k
 WAITER = "Local\\TavernCompassWaiter"  # the waiter's mutex (TavernCompass.pyw), on macOS the lock it holds:
 WAITER_LOCK = APP_DIR / "TavernCompassWaiter.lock"
 GRACE = 20  # seconds without a Hearthstone process before the overlay quits
-EVERY = 5  # seconds between looks
+HURRY = 3  # the same while an update waits: a Hearthstone started again at once then finds the new version
+EVERY = 5  # seconds between looks, 1 while an update waits
 ROOT = Path(__file__).resolve().parent.parent
 IS_WIN = sys.platform == "win32"
 IS_MAC = sys.platform == "darwin"
@@ -114,12 +115,13 @@ class Leave:
     def following(self) -> bool:
         return bool(self.on()) and self.waiter()
 
-    def due(self) -> bool:
+    def due(self, waits: bool = False) -> bool:
+        """`waits`: an update does, so HURRY seconds without Hearthstone are enough."""
         now = self.clock()
-        if now - self._looked < EVERY:
+        if now - self._looked < (1 if waits else EVERY):
             return False
         self._looked = now
         if not self.on() or self.running():
             self._seen = now
             return False
-        return now - self._seen >= GRACE and self.waiter()
+        return now - self._seen >= (HURRY if waits else GRACE) and self.waiter()

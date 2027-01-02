@@ -336,6 +336,16 @@ class LeaveTest(unittest.TestCase):
         self.assertFalse(self.at(35))
         self.assertTrue(self.at(40))
 
+    def test_an_update_that_waits_makes_it_quick(self):
+        """Nine seconds from one Hearthstone to the next kept the old version another evening."""
+        self.assertFalse(self.at(5))
+        self.hs = False
+        gone = [t for t in range(6, 14) if setattr(self, "t", t) or self.leave.due(waits=True)]
+        self.assertEqual(gone[0], 8)  # seen last at 5; the waiter starts the new one with the next Hearthstone
+        self.hs = True
+        self.t = 20
+        self.assertFalse(self.leave.due(waits=True))  # not while it runs
+
     def test_only_with_a_waiter_to_start_it_again(self):
         self.hs, self.waiter = False, False
         self.assertFalse(self.at(30))

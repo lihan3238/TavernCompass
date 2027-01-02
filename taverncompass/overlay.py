@@ -99,6 +99,15 @@ def enable_dpi_awareness():
             pass
 
 
+def new_window(root) -> tk.Toplevel:
+    """A window for one of the classes below; on a Mac one that a click leaves in the background (mac.as_panel)."""
+    if not IS_MAC:
+        return tk.Toplevel(root)
+    name = f"w{len(root.winfo_children())}"
+    mac.as_panel(root.tk, f".{name}")
+    return tk.Toplevel(root, name=name)
+
+
 class ForegroundWatch:
     """Is Hearthstone the foreground window? Caches the answer per process id."""
 

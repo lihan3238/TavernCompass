@@ -60,6 +60,41 @@ Method (`heed`, `kept`): the following degree gets its own return, with its own 
 1. Does following a guide, and really having that board, improve placement clearly.
 2. After the other tribes are practiced, does free choice still play Mechs 98% of the time (the exam's `leaning`). If placement is unchanged and it is still Mechs, Mechs really are strongest in this exam setting, and what has to change is the exam setting (whether opponents counter Divine Shield and Poisonous, see "The opponents have no type"), not the way of learning.
 
+## Taking over the board a player has (2027-01-02)
+
+The user reports: whatever board the player has, the advice now turns it into Mechs. Measured on real positions no network has trained on, in lobbies that have Mechs (main tribe: three minions of it and more than of any other).
+
+**It does, far more than players do.**
+
+- **Single steps** (`runs/pick.py`, `picknet.py`; 3197 decisions of 132 games where the main tribe is another and both a card of it and a Mech can be bought): players buy the Mech in 0.4 ± 0.1% and their own in 9.7 ± 0.9%; `zero-b` round 2104 in 1.8 ± 0.5% and 2.0 ± 0.4%, round 2880 in 2.1 ± 0.5% and 3.4 ± 0.6%.
+- **Played to the end** (`runs/takeover.py`, `zero-b` round 2880, 51 positions of another tribe and 40 of none, 48 games; 16 times each, the same luck and `fair` opponents for every way; "no Mechs" neither buys nor chooses one while there is anything else):
+
+  | Taken over on turn | Ends as Mechs | Real players | Place | Worse by with no Mechs | And then without any main tribe |
+  | --- | --- | --- | --- | --- | --- |
+  | another tribe, 6 (9 positions) | 0.90 ± 0.03 | 0.14 (turns 5–6) | 2.06 | 1.54 ± 0.46 | 0.68 |
+  | another tribe, 8 (21) | 0.58 ± 0.06 | 0.11 (turns 7–8) | 2.71 | 0.46 ± 0.14 | 0.57 |
+  | another tribe, 10 (21) | 0.00 | 0.02 (turns 9–10) | 3.16 | 0.09 ± 0.02 | 0.22 |
+  | no tribe yet, 6 (28) | 0.92 ± 0.03 | 0.51 | 2.15 | 1.56 ± 0.18 | 0.63 |
+
+  A mild push does nothing: 3 less on the score of every Mech leaves as many games Mechs.
+- **So for this network the pivot is right, and that says little about the boards**: kept from Mechs it does not build the player's tribe, it ends with no tribe at all. These prices are the most that staying can cost, not what it has to. In lobbies with Mechs it has hardly ever played anything else, so its judgement that the rest is worse is a judgement of its own play.
+- Players' own share of Mechs is swollen by the overlay itself: those positions are of people who use it.
+
+**What was read** (notes: `runs/research_notes/2027-01 接手与架构/`, this machine): no paper has one network go on with a stranger's half-built plan at no cost in a competitive game with much luck. What bears on it:
+
+- A bonus for obeying gets overridden or gamed (ours: `guided`, `heed`, `kept`); two commands that met their quota had changed nothing (microRTS, 2610.11663). Following can only be measured in paired games from one position.
+- **Hindsight labels** (teach "this is how one gets to the board reached four turns later") teach reaching a board, not placing well (2206.03378), and the boards reached were partly reached by luck: in 2048, 0.57 against 0.81 once luck is taken out (2205.15967). Not done.
+- **A plan token inside the network**: on the game's own reward alone the hierarchy "does not outperform flat agents" (NetHack, 2509.00338). Not done.
+- **Being as close to the human as possible unless clearly worse** is what helped real people in shared control (1802.01744, 12 people). So the overlay should go on with the board unless the pivot is worth more than a limit, and say what each costs. That needs values that are right for both.
+
+**The design: staying is a rule of the seat's game, not a wish** (`--closed`, branch `closed`, `Arena.set_closed`). Some of the network's seats may take no more minions of some types: they cannot buy or choose them, and the input says which types are closed. The reward is placement as ever. Of the seats that take over a real board, a share goes on with the types it has two of or more, all others closed; of those from turn 1, a share has types closed at random, so that every tribe gets played in lobbies with Mechs. What differs from what failed:
+
+- `guided`, `heed`, `kept` paid for following, so that the network learnt to earn the pay and go its way; here there is nothing to get around.
+- `practise` did not tell the network what it was made to do, so that its values went wrong; here policy and value both see it.
+- `nomech` and `shade` took Mechs out of whole lobbies; here they are in the lobby, in the pool and in the opponents' hands.
+
+One network then gives V(position, types closed) for both ways, and the difference is the price the overlay can show. The network still knows nothing of guides: what is closed comes from the board alone.
+
 ## The little-bought cards (2026-12-27)
 
 The user suspects: cards used little in training are hard to learn. **Half right: what is missing is not seeing them but how to use them after buying and collecting several.** All measures are in `runs/rare*.py`, network `td9`; the real games are all 142 games, 19319 decisions with something affordable.

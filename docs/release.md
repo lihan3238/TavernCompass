@@ -83,6 +83,6 @@ Overlay and node come from the same release and always match, so a change in `no
 
 ## Starting and stopping with Hearthstone
 
-Asked for by the user: a double click and the start at login both run the waiting process (`Waiter` in `TavernCompass.pyw`). It starts the overlay when Hearthstone appears, and the overlay ends 20 seconds after Hearthstone is gone (`follow.py`). So it is normal in `watch.sh` that the overlay's process comes and goes with Hearthstone.
+Asked for by the user: a double click and the start at login both run the waiting process (`Waiter` in `TavernCompass.pyw`). It starts the overlay when Hearthstone appears, and the overlay ends 20 seconds after Hearthstone is gone, 3 while an update waits, so that a Hearthstone started again at once gets the new version (`follow.py`). So it is normal in `watch.sh` that the overlay's process comes and goes with Hearthstone.
 
 The entry for the start at login (`TavernCompass` under `HKCU\...\Run`; on the Mac a file in `~/Library/LaunchAgents`) is the only thing the program writes outside its own two folders and Hearthstone's log settings.

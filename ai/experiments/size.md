@@ -73,6 +73,15 @@
     - With 2 layers one extra pass helps (0.095 → 0.078), more adds nothing, and it still does not catch up with 4 layers run once, which is also half again as fast. Looping can make up for too few layers, not give more than that: the same as "looping is compression" says.
     - **This ruler cannot measure depth**: truly doubling the layers also comes only 0.0015 closer. So whether long training of looping is worth it rests on the exam of `long-b` and `long-l`: size was no use in long training (see above), looping has even less hope, **so it is not trained**. To retry, first have a set of positions that "need a few more steps of thought to get right, and that more layers get right".
 
+### Is the design in the way? (2027-01-02, originals read, nothing trained)
+
+**No sign of it.** The strongest published network for this game has ours to the number: entity tokens, 384 wide, 8 layers, 18 million (AutoTavern, 2610.33845, tables 3, 7, 8). There 3.5, 8 and 18 million place 3.84, 3.77, 3.67, while opponents calibrated to the real ones alone, from the same start, take the first places from 20.9% to 27.2%. What others changed, and why not here:
+
+- **Experts** gain nothing with PPO (2402.08609, appendix F), **SimBa-style normalisation** is shown for other algorithms, **cures for ageing** treat what we do not have (`runs/ageing.py`).
+- **Memory**: where nothing is hidden a plain network does as well (2505.15040), and Stratego found no gain for its cost in reinforcement learning (2511.07312).
+- **A plan inside the network**: see [one style](one-style.md#taking-over-the-board-a-player-has-2027-01-02).
+- **A bias for pairs of cards in the attention**: +83 ± 18 Elo in chess (2605.19091, table 5), but that is the geometry of the board; what two cards mean to each other ordinary attention holds already. By our own sizes worth at most 0.02 places. Dead if `runs/sizes.py` gives no less than 0.066 from the teacher.
+
 ### How progress goes (2026-12-31, fitted from training records and the same exam)
 
 - **A big network saves rounds; whether it saves time depends on how long it trains.** In the same exam (8192 games a cell, seeds 32–35), how many rounds `zero-b` (18.08 million) needs for the level `zero` (6.47 million parameters) reaches: 171 rounds for the round-160 level (actually slower), 285 rounds for the round-320 level (1.12 times fewer), 709 rounds for the round-960 level (1.35 times fewer). A round takes 33 seconds against 42, so by time the big one pays off only after about round 650. `big` (43.7 million) led from early on: for the training placement level at rounds 72 and 152, `zero-b` needs 82 and 193 rounds (1.14, 1.27 times); but its round takes 90 seconds, 2.1 times `zero-b`'s, so reaching the same level costs 0.7–1 times more time. It is worth training to see the ceiling, not because it is fast.

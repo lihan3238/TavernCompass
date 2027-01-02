@@ -11,7 +11,7 @@ Arena `bac18d4`, 2027-01-02, seeds 32–35, 8192 games a cell, standard error 0.
 | Network | `fair` | `hard` | `start` | `taken` |
 | --- | --- | --- | --- | --- |
 | `big` round 1920 (512 wide, 12 layers) | 2.477 | 4.090 | 5.507 | 2.705 |
-| **`zero-b` round 1920** (384 wide, 8 layers) | **2.532** | **4.165** | **5.467** | **2.705** |
+| **`zero-b` round 1920** (384 wide, 8 layers), published as Lodestar-2-18M | **2.532** | **4.165** | **5.467** | **2.705** |
 | `zero` round 1920 (256 wide, 6 layers), published as Lodestar-2-7M | 2.627 | 4.352 | 5.570 | 2.795 |
 | `long-b2` round 2480 (best of the old family), published as Lodestar-1.1-18M | 2.734 | 4.394 | 5.570 | 2.849 |
 
@@ -19,12 +19,16 @@ Arena `bac18d4`, 2027-01-02, seeds 32–35, 8192 games a cell, standard error 0.
 
 | Network | `fair` | `hard` | `start` | `taken` | Top4Bench | Elo |
 | --- | --- | --- | --- | --- | --- | --- |
-| Lodestar-2-7M | 1.990 | 3.378 | 5.057 | 2.144 | 72.8 | 1674 |
-| Lodestar-1.1-18M | 2.118 | 3.522 | 5.047 | 2.225 | 71.1 | 1665 |
-| Lodestar-1-18M (`long-b` round 960) | 2.249 | 3.689 | 5.158 | 2.363 | 68.7 | 1636 |
-| Lodestar-1-7M (`long-s` round 960) | 2.268 | 3.693 | 5.198 | 2.354 | 68.8 | 1629 |
+| `zero-b` round 2880 | | | | | 77.1 | 1730 |
+| Apotheosis-1-7M | | | | | 77.3 | 1678 |
+| `zero-b` round 2104 | | | | | 76.4 | 1706 |
+| Lodestar-2-18M (`zero-b` round 1920) | 1.911 | 3.233 | 4.959 | 2.075 | 74.7 | 1680 |
+| Lodestar-2-7M | 1.990 | 3.378 | 5.057 | 2.144 | 72.8 | 1648 |
+| Lodestar-1.1-18M | 2.118 | 3.522 | 5.047 | 2.225 | 71.1 | 1636 |
+| Lodestar-1-18M (`long-b` round 960) | 2.249 | 3.689 | 5.158 | 2.363 | 68.7 | 1611 |
+| Lodestar-1-7M (`long-s` round 960) | 2.268 | 3.693 | 5.198 | 2.354 | 68.8 | 1605 |
 
-`zero`, `long-b2`, `long-b` and `long-s` play with the scaffold they were trained with (`lobbies.SCAFFOLD`), `zero-b` and `big` without. The places at every table are in `runs/testday/`.
+`zero`, `long-b2`, `long-b` and `long-s` play with the scaffold they were trained with (`lobbies.SCAFFOLD`), `zero-b` and `big` without. The places at every table are in `runs/testday/`. The Elo is of one ladder in which all of the table met, standard error 6, the scripted bot at 1000.
 
 **A community network, and `zero-b` after the engine was mended** (2027-01-02). [Apotheosis-1-7M](https://huggingface.co/TavernCompass/Apotheosis-1-7M) v1.0 by callmecaicai: 256 wide, 6 layers, 3520 rounds. The set in use without the four of its lobbies that network had trained on, seeds 32–35 and 432–435, 16384 games a cell, standard error 0.012–0.017; in brackets the share of first places:
 
