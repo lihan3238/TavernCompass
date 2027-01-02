@@ -27,7 +27,7 @@ Your own guides go in the `guides` folder beside it, as plain text. The keys wor
 
 After each game one record is sent: the hero, the place, the boards turn by turn, and for each of your actions what you saw and did. It holds **no** nickname, account or exact time, and nothing that links your games to each other. It goes only to the community sites you connect to. Every field is in the [protocol](protocol.md) (in Chinese).
 
-- **What for:** hero stats, guide ratings, and training and examining the play AI. Anyone can fetch what the sites hold; a cleaned part of it goes into the [public test sets on Hugging Face](https://huggingface.co/TavernCompass).
+- **What for:** hero stats, guide ratings, and training and examining the play AI. Anyone can fetch what the sites hold; a cleaned part of it goes into the [public test set on Hugging Face](https://huggingface.co/datasets/TavernCompass/Top4Bench).
 - **To see what would be sent:** `run-console.bat --share-preview`.
 - **To send nothing:** `"share_enabled": false`.
 - **No way to reach a site?** Exchange files: `run-console.bat --export-items FILE` and `--import-items FILE`.

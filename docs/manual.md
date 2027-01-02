@@ -27,7 +27,7 @@
 
 每局结束后上传一份记录：英雄、名次、各回合的阵容，和你每一步看到的局面、做的操作。**没有**昵称、账号、具体时间，也没有能把你的几局连到一起的东西，只传给你连的社区站。完整的字段见[协议](protocol.md)。
 
-- **用在哪**：英雄统计、攻略评级、出牌 AI 的训练和考试。社区站的数据谁都能取；清洗过的一部分会放进 [Hugging Face 上的公开测试集](https://huggingface.co/TavernCompass)。
+- **用在哪**：英雄统计、攻略评级、出牌 AI 的训练和考试。社区站的数据谁都能取；清洗过的一部分会放进 [Hugging Face 上的公开测试集](https://huggingface.co/datasets/TavernCompass/Top4Bench)。
 - **想看会传什么**：`run-console.bat --share-preview`。
 - **不想传**：`"share_enabled": false`。
 - **连不上社区站**，也能用文件交换：`run-console.bat --export-items 文件` 导出，`--import-items 文件` 导入。

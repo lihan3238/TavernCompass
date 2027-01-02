@@ -10,6 +10,7 @@
 | 设置、上传什么、卸载、出了问题 | [使用说明](manual.md)（[English](manual.en.md)） |
 | 每一版有什么变化 | [更新记录](../CHANGELOG.md)（[English](../CHANGELOG.en.md)） |
 | 一起练 AI、改代码、写攻略 | [CONTRIBUTING](../CONTRIBUTING.md)（[English](../CONTRIBUTING.en.md)） |
+| 下载网络和测试集、看排行榜 | [Hugging Face](https://huggingface.co/TavernCompass) |
 | 写攻略的格式 | [guide-format.md](guide-format.md) |
 | 开一个社区站；站之间怎么同步、上传哪些字段；为什么这样去中心化 | [node/README.md](../node/README.md)；[protocol.md](protocol.md)；[decentralization.md](decentralization.md) |
 | 攻略的评级怎么算 | [comp-rating.md](comp-rating.md) |
