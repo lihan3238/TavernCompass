@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import copy
 import re
+import sys
 import time
+import traceback
 from collections import Counter
 from datetime import datetime, timedelta
 
@@ -353,6 +355,7 @@ class Tracker:
 
     def __init__(self):
         self.parser = PowerLog(self)
+        self.lenient, self._faults = False, set()
         self.game: BgGame | None = None
         # The GameType of a game in another mode (Hearthstone's own, Duos included) from its start to
         # the next Battlegrounds game or client launch: the overlay stays out of the way meanwhile.
@@ -407,7 +410,8 @@ class Tracker:
             return
         m = FOLDER_RE.search(str(path))
         self._log_day = datetime(*map(int, m.groups()[:3])) if m else None
-        self._last_secs, self._days = None, 0
+        h, mi, s = map(int, m.groups()[3:]) if m else (0, 0, 0)
+        self._last_secs, self._days = h * 3600 + mi * 60 + s, 0  # the first line may come after midnight
         self.spectating = False  # a new client session; a restart mid-spectate writes no end line
 
     def feed(self, line: str) -> list[ev.Event]:
@@ -417,9 +421,24 @@ class Tracker:
     def feed_lines(self, lines) -> list[ev.Event]:
         """A batch as read from the file: open choice listings are reported at its end."""
         for line in lines:
-            self.parser.feed(line)
+            try:
+                self.parser.feed(line)
+            except Exception:
+                self.fault()
         self.parser.flush()
         return self._take()
+
+    def fault(self):
+        """What to do with an exception: raised, unless an overlay goes on past the line that caused it (`lenient`)."""
+        if not self.lenient:
+            raise
+        kind, _, tb = sys.exc_info()
+        while tb.tb_next is not None:
+            tb = tb.tb_next
+        at = kind, tb.tb_frame.f_code.co_filename, tb.tb_lineno
+        if at not in self._faults:  # each once: a line like it may come every turn
+            self._faults.add(at)
+            traceback.print_exc()
 
     def close(self) -> list[ev.Event]:
         self.parser.close()
@@ -554,6 +573,7 @@ class Tracker:
                 if prev.interrupted:
                     prev.interrupted = False
                     self._emit(ev.GameResumed)
+                self._under_way(game, ge)
                 return
             if self._place_at_loss is not None or self._left:
                 self._conclude()  # the log ended between our loss (or leaving) and the game's end
@@ -577,6 +597,26 @@ class Tracker:
         if ge is not None:
             self._damage_cap(ge)
         self._emit(ev.GameStarted)
+        if _num(ge, "TURN") if ge is not None else 0:  # the overlay was started in the middle of it
+            self._redrawn = self._clock()
+            for e in list(game.entities.values()):  # all came before this line, when there was no game to tell of them
+                self.on_entity(game, e)
+            self._under_way(game, ge)
+
+    def _under_way(self, game: Game, ge):
+        """The client, connected again, was sent the game as it is now: no change of the turn follows, and the screen shows it."""
+        bg, tag = self.game, _num(ge, "TURN") if ge is not None else 0
+        if not tag:
+            return
+        self.turn_tag = tag
+        if self.screen_turn is not None or not bg.turn:
+            self.screen_turn = tag
+            self._emit(ev.ScreenChanged)
+        if (turn := (tag + 1) // 2) != bg.turn:
+            bg.turn = turn
+            bg.turns.setdefault(turn, ev.TurnRecord(turn))
+            self._sync_hero(game)
+            self._emit(ev.TurnChanged)
 
     def on_choices(self, game: Game, c: Choice):
         bg = self.game
@@ -685,7 +725,7 @@ class Tracker:
                     gone = min((o.place for o in bg.opponents.values() if o.dead_turn is not None and o.place), default=9)
                     for o in bg.opponents.values():
                         o.drawn = o.place
-                        if o.place > gone and o.dead_turn is None:  # left the game: behind the dead, with Health
+                        if (o.place or 0) > gone and o.dead_turn is None:  # left the game: behind the dead, with Health
                             o.dead_turn = bg.turn
                 t = (int(new) + 1) // 2
                 if t != bg.turn:

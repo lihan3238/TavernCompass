@@ -23,11 +23,23 @@
 	};
 	// Kept in this browser: the author's name and license, and the text not published yet (of a new
 	// guide, or of the improvement of `base`).
-	const saved = browser ? JSON.parse(localStorage.getItem(KEY) ?? '{}') : {};
+	const kept = () => (browser ? JSON.parse(localStorage.getItem(KEY) ?? '{}') : {});
+	const saved = kept();
+	const begun = (): string => {
+		const draft = kept();
+		return draft.text && draft.base === data.base ? draft.text : data.text;
+	};
 
 	let author = $state<string>(saved.author ?? '');
 	let license = $state<string>(saved.license ?? untrack(() => data.site.licenses[0]));
-	let text = $derived(saved.text && saved.base === data.base ? (saved.text as string) : data.text);
+	// What is being written is the author's: new data (a like somewhere, in another tab) does not touch it, only another guide.
+	let base = untrack(() => data.base);
+	let text = $state(untrack(begun));
+	$effect.pre(() => {
+		if (data.base === base) return;
+		base = data.base;
+		text = untrack(begun);
+	});
 	let agree = $state(false);
 	let check = $state<Check | null>(null);
 	let error = $state('');
@@ -40,8 +52,10 @@
 
 	// The live check: what the text parses to, run a moment after typing stops.
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	let asked = 0; // an answer that comes late is not about what stands there now
 	$effect(() => {
 		const body = { text, author, license };
+		const mine = ++asked;
 		clearTimeout(timer);
 		if (!text.trim()) {
 			check = null;
@@ -49,7 +63,7 @@
 		}
 		timer = setTimeout(async () => {
 			const r = await post<Check>('/api/web/check', body);
-			if (r.ok) check = r.data;
+			if (r.ok && mine === asked) check = r.data;
 		}, 350);
 	});
 
@@ -114,7 +128,7 @@
 		const r = await post<{ id: string }>('/api/web/guides', { author, text, license, agree });
 		busy = false;
 		if (r.status === 201) {
-			localStorage.setItem(KEY, JSON.stringify({ author, license }));
+			text = data.text; // no draft any more
 			await refreshAll();
 			goto(`/guides/${r.data.id}`);
 		} else error = r.data.error ?? r.data.detail ?? t('没发出去（{status}）', { status: r.status });
@@ -233,7 +247,7 @@
 			{#if check.core?.length}
 				<h3>{t('核心')} <span class="faint num">{check.core.length}</span></h3>
 				<div class="chips">
-					{#each check.core as [n, tier] (n)}<span class="pc">
+					{#each check.core as [n, tier], i (i)}<span class="pc">
 							<TierPip {tier} size={16} />{nm(n)}
 						</span>{/each}
 				</div>
@@ -241,7 +255,7 @@
 			{#if check.extra?.length}
 				<h3>{t('辅助')} <span class="faint num">{check.extra.length}</span></h3>
 				<div class="chips">
-					{#each check.extra as [n, tier] (n)}<span class="pc">
+					{#each check.extra as [n, tier], i (i)}<span class="pc">
 							<TierPip {tier} size={16} />{nm(n)}
 						</span>{/each}
 				</div>
@@ -253,13 +267,13 @@
 			{#if check.unknown?.length}
 				<h3 class="bad">{t('认不出的名字')}</h3>
 				<div class="chips">
-					{#each check.unknown as n (n)}<span class="chip unknown">{n}</span>{/each}
+					{#each check.unknown as n, i (i)}<span class="chip unknown">{n}</span>{/each}
 				</div>
 			{/if}
 			{#if check.hints.length}
 				<h3>{t('还可以补')}</h3>
 				<ul class="hints dots">
-					{#each check.hints as h (h)}<li>{h}</li>{/each}
+					{#each check.hints as h, i (i)}<li>{h}</li>{/each}
 				</ul>
 			{/if}
 		</aside>

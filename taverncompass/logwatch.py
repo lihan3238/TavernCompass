@@ -1,6 +1,7 @@
 """Follow the newest Hearthstone Power.log (the client starts a new Logs/Hearthstone_* folder per launch)."""
 from __future__ import annotations
 
+import codecs
 import os
 import re
 import sys
@@ -120,10 +121,19 @@ class Tail:
         return [c.decode("utf-8", "replace") for c in complete], switched
 
 
+def _text(path: Path) -> str:
+    """A settings file as some editor left it: PowerShell writes UTF-16, and a comment may be in the system's own encoding,
+    whose bytes stay as they are when the text is written back (`surrogateescape`)."""
+    data = path.read_bytes()
+    if data[:2] in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE):
+        return data.decode("utf-16", "replace")
+    return data.removeprefix(codecs.BOM_UTF8).decode("utf-8", "surrogateescape")
+
+
 def _ini(path: Path) -> dict | None:
     """{section: {key: value}} of an ini-style file, None if it cannot be read."""
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = _text(path)
     except OSError:
         return None
     out, section = {}, None
@@ -156,8 +166,7 @@ def _set_ini(path: Path, want: dict) -> bool:
     if all(have.get(s, {}).get(k, "").lower() == v.lower() for s, keys in want.items() for k, v in keys.items()):
         return False
     try:
-        with open(path, encoding="utf-8-sig", newline="") as f:  # keep the file's own line ends
-            text = f.read()
+        text = _text(path)  # with the file's own line ends
     except FileNotFoundError:
         text = ""
     nl = "\n" if "\r\n" not in text and ("\n" in text or IS_MAC) else "\r\n"  # the game's own files use CRLF on Windows
@@ -185,7 +194,7 @@ def _set_ini(path: Path, want: dict) -> bool:
             out += [f"[{sec}]"] + [f"{k}={v}" for k, v in keys.items()]
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(nl.join(out) + nl, encoding="utf-8", newline="")
+    tmp.write_bytes((nl.join(out) + nl).encode("utf-8", "surrogateescape"))
     tmp.replace(path)
     return True
 

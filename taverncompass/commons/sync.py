@@ -450,15 +450,19 @@ def compatible(info) -> bool:
     return isinstance(info, dict) and info.get("software") == USER_AGENT
 
 
-def pull(store: Logs, peer: Peer, streams=tuple(it.TILE)) -> Counter:
-    """Bring `store` up to what `peer` has of `streams`: {"new": items}. When the peer's time runs out first, the next pull
+def pull(store: Logs, peer: Peer, streams=tuple(it.TILE), follow: bool = True) -> Counter:
+    """Bring `store` up to what `peer` has of `streams`: {"new": items}. The store follows it from then on; with `follow` False
+    only one it still follows is asked: its owner may have had it forgotten since the round began. When the peer's time runs out first, the next pull
     goes on from there: what came is kept."""
     said = peer.about()
     if not compatible(said):
         raise ValueError("not a node of this protocol")
     own, chosen = said.get("key"), not peer.guarded
     if peer.url:
-        store.add_peer(peer.url, auto=peer.guarded)
+        if follow:
+            store.add_peer(peer.url, auto=peer.guarded)
+        elif all(p["url"] != peer.url for p in store.peers()):
+            return Counter()
         store.meet(peer.url, own, said.get("vouches"), said.get("was"))
     kept = store.proofs(own) if it.is_hex(own, 64) and own != store.key else []  # of its own log
     peer.astray = bool(kept)
@@ -733,12 +737,12 @@ def announce(store: Logs, peer: Peer, own: str | None = None) -> dict | None:
     return out
 
 
-def sync_with(store: Logs, peer: Peer | str, streams=tuple(it.TILE)) -> Counter:
+def sync_with(store: Logs, peer: Peer | str, streams=tuple(it.TILE), follow: bool = True) -> Counter:
     """Pull from one node (a Peer, or the url of a node the owner chose) and note how it went
     (for the peers list)."""
     peer = Peer(peer) if isinstance(peer, str) else peer
     try:
-        got = pull(store, peer, streams)
+        got = pull(store, peer, streams, follow)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         store.peer_checked(peer.url, f"{type(e).__name__}: {e}"[:200])
         raise
@@ -762,10 +766,11 @@ def export_bundle(store: Logs, path: Path) -> int:
         for head in heads:
             for stream, size in it.TILE.items():
                 at, tiles, count = f"{head['key']}/{stream}", head[stream][0] // size, head[stream][0] % size
-                for page in range((tiles + PAGE - 1) // PAGE):
+                here = store.held(head["key"], stream)  # not as many as the head says: anyone can sign any number
+                for page in sorted({tile // PAGE for tile in here}):
                     k = min(PAGE, tiles - page * PAGE)
                     put(f"/chain/{at}/{page}-{k}.bin", store.links(head["key"], stream, page, k))
-                for tile in range(tiles + 1):
+                for tile in (*here, tiles):
                     k = size if tile < tiles else count
                     if k and put(f"/items/{at}/{tile}/0-{k}.bin", store.items(head["key"], stream, tile, 0, k)):
                         n += k

@@ -332,7 +332,15 @@ fn give(g: &mut Game, gifts: &[Option<(u32, u8)>; SEATS]) {
 }
 
 /// One real player's boards, by turn.
-type Track = Vec<(u32, side::SideIn)>;
+type Track = Vec<Fought>;
+
+/// A board a real player fought with.
+struct Fought {
+    turn: u32,
+    side: side::SideIn,
+    /// How many the player had made as that turn began: the leaderboard shows it to everybody.
+    triples: i32,
+}
 
 /// Every seat's (tavern tier, board, each card as the normal one, its minions' stats added up).
 type Marked = Vec<(u8, Vec<String>, i64)>;
@@ -610,13 +618,13 @@ impl Kin {
             s.minions.iter().filter_map(of).collect::<Vec<_>>()
         };
         let mut order: BTreeMap<u32, Vec<(usize, usize)>> = BTreeMap::new();
-        let mut of: Vec<Vec<_>> = tracks.iter().map(|t| t.iter().map(|b| KinBoard { at: 0, races: races(&b.1), weight: 0.0 }).collect()).collect();
+        let mut of: Vec<Vec<_>> = tracks.iter().map(|t| t.iter().map(|b| KinBoard { at: 0, races: races(&b.side), weight: 0.0 }).collect()).collect();
         for (k, t) in tracks.iter().enumerate() {
-            t.iter().enumerate().for_each(|(i, b)| order.entry(b.0).or_default().push((k, i)));
+            t.iter().enumerate().for_each(|(i, b)| order.entry(b.turn).or_default().push((k, i)));
         }
         let lobbies: Vec<Races> = (0..1u16 << TRIBES).filter(|l| l.count_ones() as usize == many.min(TRIBES)).map(Races).collect();
         for boards in order.values_mut() {
-            boards.sort_by_key(|&(k, i)| (power(&tracks[k][i].1), k));
+            boards.sort_by_key(|&(k, i)| (power(&tracks[k][i].side), k));
             let fits: Vec<Vec<bool>> = lobbies.iter().map(|l| boards.iter().map(|&(k, i)| of[k][i].strangers(*l) == 0).collect()).collect();
             for (at, (&(k, i), weight)) in boards.iter().zip(Self::weights(&fits, boards.len())).enumerate() {
                 (of[k][i].at, of[k][i].weight) = (at, weight);
@@ -671,11 +679,11 @@ impl Kin {
 }
 
 /// The board a seat that follows track `k` has on `turn`, and whether the player's own game went on so long.
-fn board_of<'a>(tracks: &'a [Track], kin: Option<&Kin>, k: usize, turn: u32, lobby: Races) -> Option<(&'a side::SideIn, bool)> {
-    let (t, theirs) = (&tracks[k], tracks[k].last().is_some_and(|b| b.0 >= turn));
-    let i = t.iter().rposition(|b| b.0 <= turn)?;
-    let (k, i) = kin.filter(|_| t[i].1.health.is_none()).map_or((k, i), |x| x.instead(t[i].0, k, i, lobby));
-    Some((&tracks[k][i].1, theirs))
+fn board_of<'a>(tracks: &'a [Track], kin: Option<&Kin>, k: usize, turn: u32, lobby: Races) -> Option<(&'a Fought, bool)> {
+    let (t, theirs) = (&tracks[k], tracks[k].last().is_some_and(|b| b.turn >= turn));
+    let i = t.iter().rposition(|b| b.turn <= turn)?;
+    let (k, i) = kin.filter(|_| t[i].side.health.is_none()).map_or((k, i), |x| x.instead(t[i].turn, k, i, lobby));
+    Some((&tracks[k][i], theirs))
 }
 
 /// A seat that follows a real player buys nothing: when it ends its turn, its side becomes the
@@ -687,7 +695,7 @@ fn board_of<'a>(tracks: &'a [Track], kin: Option<&Kin>, k: usize, turn: u32, lob
 /// their boards were strong: they placed 5.5 beside 4 network seats' 3.2 (2026-12-22). After the
 /// player's last combat the seat keeps the arena's, and the network seats must outlast it,
 /// a winner's last board included. The choices it is offered (its hero, a Discover) are the bot's.
-fn real_turn(g: &mut Game, p: usize, board: Option<(&side::SideIn, bool)>) -> bool {
+fn real_turn(g: &mut Game, p: usize, board: Option<(&Fought, bool)>) -> bool {
     if g.phase != Phase::Recruit {
         return bot::play_turn(g, p);
     }
@@ -704,28 +712,39 @@ fn real_turn(g: &mut Game, p: usize, board: Option<(&side::SideIn, bool)>) -> bo
         return guard > 0;
     }
     let last = g.players.iter().enumerate().all(|(q, pl)| q == p || !pl.alive || pl.ended_turn);
-    if let (Some((s, theirs)), true) = (board, last) {
-        put_real(g, p, s, theirs);
+    if let (Some((b, theirs)), true) = (board, last) {
+        follow(g, p, b, theirs);
     }
     if g.apply(p, Action::EndTurn).is_err() {
         return false;
     }
-    if let (Some((s, theirs)), false) = (board, last) {
-        put_real(g, p, s, theirs);
+    if let (Some((b, theirs)), false) = (board, last) {
+        follow(g, p, b, theirs);
     }
     true
 }
 
-/// Seat `p`'s minions come out of the shared pool, a golden one's three copies too: what a real
-/// player holds is not there for the others to find.
+/// Seat `p`'s minions come out of the shared pool: what a real player holds is not there for the others to find. Two copies for a
+/// golden one, which does not say where it came from: made of three it keeps three, given it has one at most (17,282 real Refreshes, 2027-01-02).
 fn hold(g: &mut Game, p: usize) {
     let mut board = std::mem::take(&mut g.players[p].board);
     for m in &mut board {
         let n = hsbg_engine::cards::db().normal_of(m.card);
         m.pool_parts.clear();
-        m.pool_copies = (0..if m.golden { 3 } else { 1 }).filter(|_| g.pool.take(n)).count() as _;
+        m.pool_copies = (0..if m.golden { 2 } else { 1 }).filter(|_| g.pool.take(n)).count() as _;
     }
     g.players[p].board = board;
+}
+
+/// Seat `p` has the board `b` from here on, and what the leaderboard shows of it: its triples, and the health its last fight cost
+/// it. Left out, they are 0 here and not in real games, where 16% of the network's first choices then depend on what it never learnt.
+fn follow(g: &mut Game, p: usize, b: &Fought, theirs: bool) {
+    let left = |g: &Game| g.players[p].health + g.players[p].armor;
+    let before = left(g) + (-g.players[p].stats.last_damage).max(0);
+    put_real(g, p, &b.side, theirs);
+    let lost = if g.turn > 1 { (before - left(g)).max(0) } else { 0 };
+    let stats = &mut g.players[p].stats;
+    (stats.triples, stats.last_damage) = (b.triples, -lost);
 }
 
 /// `health`: keep the real player's health and armor, else the arena's.
@@ -751,6 +770,10 @@ fn put_real(g: &mut Game, p: usize, s: &side::SideIn, health: bool) {
     pl.rewards.clear();
     pl.secrets.clear();
     pl.owed.clear();
+    pl.scheduled.clear();
+    pl.waiting.clear();
+    pl.levels.clear();
+    pl.hats.clear();
     pl.deity = None;
     for (c, n) in returned {
         g.pool.put(c, n);
@@ -1054,15 +1077,15 @@ impl Arena {
         let mut by: BTreeMap<String, Track> = BTreeMap::new();
         for l in lines.lines().filter(|l| !l.trim().is_empty()) {
             let v: serde_json::Value = serde_json::from_str(l).map_err(|e| PyValueError::new_err(e.to_string()))?;
-            let (Some(who), Some(turn)) = (v["who"].as_str(), v["turn"].as_u64()) else {
-                return Err(PyValueError::new_err("a board without its player or turn"));
+            let (Some(who), Some(turn), Some(triples)) = (v["who"].as_str(), v["turn"].as_u64(), v["triples"].as_i64()) else {
+                return Err(PyValueError::new_err("a board without its player, turn or triples"));
             };
             let side = serde_json::from_value(v["side"].clone()).map_err(|e| PyValueError::new_err(e.to_string()))?;
-            by.entry(who.to_string()).or_default().push((turn as u32, side));
+            by.entry(who.to_string()).or_default().push(Fought { turn: turn as u32, side, triples: triples as i32 });
         }
         self.tracks = by.into_values().filter(|t| t.len() >= min_boards).collect();
         for t in &mut self.tracks {
-            t.sort_by_key(|x| x.0);
+            t.sort_by_key(|x| x.turn);
         }
         self.kin = kin.then(|| Kin::new(&self.tracks, self.cfg.lobby_races));
         for p in seats {
@@ -1172,7 +1195,7 @@ impl Arena {
                             && s.game.players[p].ended_turn
                             && let Some((b, theirs)) = board_of(&from.tracks, from.kin.as_ref(), k, now, s.game.lobby_races)
                         {
-                            put_real(&mut s.game, p, b, theirs);
+                            follow(&mut s.game, p, b, theirs);
                         }
                     }
                 }

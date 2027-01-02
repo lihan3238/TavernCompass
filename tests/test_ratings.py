@@ -106,11 +106,28 @@ class RatingTest(unittest.TestCase):
         self.assertEqual(ratings.merge([a, b]), ratings.merge([a]))  # the first stands
 
     def test_weights(self):
-        s = [ratings.Seat("x", "H", 1, None, True, build, day) for build, day in
-             (("4", "2026-12-14"), ("4", "2026-11-30"), ("3", "2026-12-14"), ("2", "2026-12-14"), ("1", "2026-12-14"))]
-        s.append(ratings.Seat("x", "H", 1, None, False, "4", "2026-12-14"))
-        # ages count from the newest day; builds behind among those seen; 3 behind is out; unsettled half
-        self.assertEqual(ratings.weights(s), [1.0, 0.5, 0.5, 0.25, 0.0, 0.5])
+        def seat(build, day, n=0, settled=True):
+            return ratings.Seat(f"{build} {day} {n}", "H", 1, None, settled, build, day)
+        s = [seat("4", "2026-12-14"), seat("4", "2026-11-30"), seat("3", "2026-12-14"), seat("2", "2026-12-14"), seat("1", "2026-12-14"),
+             seat("4", "2026-12-14", 1, settled=False), seat("999999999", "2026-12-14")]
+        days = [seat(b, d, n) for b, d in (("1", "2026-12-01"), ("2", "2026-12-04"), ("3", "2026-12-08"), ("4", "2026-12-11")) for n in range(9, 69)]
+        # ages count from the newest day; builds behind among those the players went over to; 3 behind is out; unsettled half;
+        # a number somebody made up is a game like any other of its day
+        self.assertEqual(ratings.weights(s + days)[:7], [1.0, 0.5, 0.5, 0.25, 0.0, 0.5, 1.0])
+
+    def test_the_players_say_which_build_is_current(self):
+        def games(build, day, n):
+            return [(f"{build}/{day}/{i}", build, day) for i in range(n)]
+        quiet = [g for d in range(10, 20) for g in games("200", f"2026-12-{d}", 9)]
+        made_up = [g for b in range(20) for g in games(str(999999999 - b), f"2026-12-{10 + b % 10}", 1)]
+        self.assertEqual(ratings.builds(quiet + made_up), [200])
+        busy = quiet + games("200", "2026-12-20", 1000) + games("999999999", "2026-12-20", 400)
+        self.assertEqual(ratings.builds(busy), [200])
+        patch = busy + games("210", "2026-12-21", 300) + games("200", "2026-12-21", 200)  # most went over within the day
+        self.assertEqual(ratings.builds(patch), [210, 200])
+        self.assertEqual([ratings.behind(b, [210, 200]) for b in ("999999999", "210", "205", "200", "150")], [0, 0, 1, 1, 2])
+        self.assertEqual(ratings.builds(games("7", "2026-12-01", 3)), [7])  # a few games are all there is
+        self.assertEqual(ratings.builds([]), [])
 
     def test_copies_share_the_games(self):
         """A board counts for every guide it fits best: a copy (same core, other words) or a variant

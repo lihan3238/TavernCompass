@@ -324,6 +324,45 @@ class NodeTest(unittest.TestCase):
             time.sleep(0.02)
         self.assertEqual([g["name"] for g in db.guides()], ["机械圣盾"])
 
+    def test_a_guide_hidden_from_the_shell_is_gone_at_once(self):
+        """The list may be some minutes old; its page and its draft are not made from nothing."""
+        db = self.app.db
+        db.fresh_for = self.app.FRESH
+        gid = publish(self.client)
+        self.assertEqual(guide(self.client, gid)["id"], gid)
+        shell = type(db)(Path(self.tmp.name) / "s.sqlite")
+        shell.hide_guide(gid)
+        shell.close()
+        self.assertEqual([self.client.get(f"/api/web/guides/{gid}{page}").status_code for page in ("", "/draft")], [404, 404])
+
+    def test_a_name_is_listed_once(self):
+        """Some heroes have several ids of one name."""
+        text = GUIDE + "英雄：瓦丝琪女士\n"
+        for heroes in (guide(self.client, publish(self.client, text))["heroes"], self.client.post("/api/web/check", json={"text": text}).json()["heroes"]):
+            self.assertEqual(heroes.count("瓦丝琪女士"), 1)
+
+    def test_readers_do_not_keep_games_out(self):
+        """However many ask for items at once, a game that is sent comes in."""
+        go, asked = threading.Event(), threading.Semaphore(0)
+
+        def items(*_):
+            asked.release()
+            go.wait(20)
+        with mock.patch.object(self.app.db, "items", items), running(self.app.app) as port:
+            node_ = sync.Peer(f"http://127.0.0.1:{port}")
+            readers = [threading.Thread(target=node_.items, args=("a" * 64, "game", 0, 0, 1), daemon=True) for _ in range(6)]
+            for r in readers:
+                r.start()
+            for _ in range(self.app.HEAVY):
+                self.assertTrue(asked.acquire(timeout=10))
+            try:
+                sent = node_.push("game", [it.canonical(r) for r in self.records])
+            finally:
+                go.set()
+            self.assertEqual(set(sent), {"new"})
+            for r in readers:
+                r.join(10)
+
     def test_trace_policy(self):
         """keep: traces like games; relay: RELAY_DAYS of them; drop: none. The node says which."""
         from datetime import date, timedelta

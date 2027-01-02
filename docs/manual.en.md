@@ -21,6 +21,8 @@ In `config.json`, in `%APPDATA%\TavernCompass\` or, on a Mac, `~/Library/Applica
 | `"keep_logs": false` | don't keep anonymized game logs on this computer (up to 300 MB) |
 | `"nodes": ["https://bg.lihan3238.com"]` | the community sites to connect to; `[]` for none |
 
+If the file has a mistake, such as one comma too many, the overlay says so, stays offline, uploads nothing and leaves your file alone. Mend it and open the overlay again.
+
 Your own guides go in the `guides` folder beside it, as plain text. The keys work in English (`Comp:`, `Tribes:`, `Core:`, `Support:`, `Early:`, `Trinkets:`, `Heroes:`, `Timing:`, `Tips:`), and so do card names. The site's "Publish a guide" page checks them as you type.
 
 ## Uploads and privacy

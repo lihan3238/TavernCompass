@@ -2,6 +2,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -280,6 +281,12 @@ class RuntimeUpdateTest(unittest.TestCase):
         self.assertFalse((self.root / ".update/ready").exists())
         self.assertEqual(update.Updater({}, root=self.root).ready, self.RID)  # the window restarts for it
 
+    def test_a_node_that_lags_behind_brings_no_older_runtime(self):
+        (self.root / "BUILD").write_text("20261218.0000")
+        self.assertIsNone(self.check()[0])
+        self.assertEqual(self.fetched, ["latest.json"])
+        self.assertFalse((self.root / "runtime/ready").exists())
+
     def test_the_runtime_in_use_is_not_fetched_again(self):
         (self.root / f"runtime/{self.RID}").mkdir(parents=True)
         (self.root / f"runtime/{self.RID}/pythonw.exe").write_bytes(b"pythonw")
@@ -373,12 +380,102 @@ class LauncherTest(unittest.TestCase):
             if len(calls) == 3:  # the second entry: after the first was swapped
                 raise PermissionError("in use")
             return real(p, target)
-        with mock.patch.object(Path, "rename", rename):
-            self.assertIsNone(self.launcher.apply_staged())
+        with mock.patch.object(Path, "rename", rename), self.assertRaises(OSError):
+            self.launcher.apply_staged()
         self.assertEqual((self.root / "taverncompass/app.py").read_text(), "# old\n")
         self.assertEqual((self.root / "BUILD").read_text(), "20261216.0000")
         self.assertEqual((self.root / ".update/ready").read_text(), "20261217.0100")
         self.assertTrue((self.root / ".update/20261217.0100/taverncompass/app.py").exists())
+        self.assertFalse((self.root / ".update/moving").exists())
+
+    def program(self):
+        """What a start would run: each part's version."""
+        return {n: (self.root / n).read_text() if (self.root / n).is_file() else None
+                for n in ("taverncompass/app.py", "BUILD", "bgsim.exe", "TavernCompass.pyw")}
+
+    def moves(self, do, upto: int = 1000) -> int:
+        """Run `do`, with the power gone after that many changes to files; how many it made."""
+        class Cut(BaseException):
+            pass
+        made = []
+
+        def counted(real):
+            def move(*a, **kw):
+                if len(made) == upto:
+                    raise Cut
+                made.append(a)
+                return real(*a, **kw)
+            return move
+        with mock.patch.object(Path, "rename", counted(Path.rename)), mock.patch("os.replace", counted(os.replace)), \
+                mock.patch("shutil.copy2", counted(shutil.copy2)), mock.patch.object(Path, "write_text", counted(Path.write_text)), \
+                mock.patch.object(Path, "unlink", counted(Path.unlink)):
+            try:
+                do()
+            except Cut:
+                pass
+        return len(made)
+
+    def test_a_power_cut_leaves_one_version_whole(self):
+        """Wherever an update or a roll-back stops, and wherever mending it stops, the next start has the old or the new."""
+        new = self.root / ".update/20261217.0100"
+        (new / "bgsim.exe").write_text("new sim")
+        (new / "TavernCompass.pyw").write_text("new launcher")
+        (self.root / "TavernCompass.pyw").write_text("old launcher")
+        old, v = self.program(), "20261217.0100"
+        then = {"taverncompass/app.py": "# new\n", "BUILD": v, "bgsim.exe": "new sim", "TavernCompass.pyw": "new launcher"}
+
+        def prepare():
+            self.launcher.prepare(None, [], self.root)
+
+        def back_to(folder):
+            shutil.rmtree(self.root)
+            shutil.copytree(folder, self.root)
+        with tempfile.TemporaryDirectory() as d:
+            start, tried = Path(d) / "start", Path(d) / "tried"
+            shutil.copytree(self.root, start)
+            self.launcher.apply_staged()
+            shutil.copytree(self.root, tried)
+            for begin, ends in ((start, then), (tried, old)):  # an update; a version that died on its trial
+                back_to(begin)
+                n = self.moves(prepare)
+                self.assertEqual(self.program(), ends)
+                self.assertGreater(n, 8)
+                for first in range(n):
+                    for second in (0, 1, 2, 4, 7, 1000):
+                        back_to(begin)
+                        self.assertEqual(self.moves(prepare, first), first)
+                        self.assertIsNotNone(self.program()["TavernCompass.pyw"], first)  # something can start
+                        self.moves(prepare, second)
+                        prepare()
+                        self.assertIn(self.program(), (old, then), (first, second))
+                        self.assertFalse((self.root / ".update/moving").exists())
+
+    def test_a_version_found_whole_after_a_power_cut_gets_its_trial(self):
+        write = Path.write_text
+
+        def cut(p, *a, **kw):
+            if p.name == "trial":
+                raise KeyboardInterrupt
+            return write(p, *a, **kw)
+        with mock.patch.object(Path, "write_text", cut), self.assertRaises(KeyboardInterrupt):
+            self.launcher.apply_staged()
+        self.launcher.prepare(None, [], self.root)
+        self.assertEqual((self.root / "BUILD").read_text(), "20261217.0100")
+        self.assertEqual((self.root / ".update/trial").read_text(), "20261217.0100")
+
+    def test_one_restart_for_what_cannot_be_moved_in(self):
+        u = update.Updater({}, root=self.root)
+        self.assertTrue(u.due())
+        with mock.patch.object(update, "restart"):
+            u.restart()
+        with mock.patch.object(Path, "rename", side_effect=PermissionError("in use")):
+            self.launcher.prepare(None, [], self.root)
+        self.assertIn("in use", (self.root / "update.log").read_text())
+        u = update.Updater({}, root=self.root)
+        self.assertEqual((u.ready, u.due()), ("20261217.0100", False))
+        (self.root / ".update/20261218.0100").mkdir()
+        (self.root / ".update/ready").write_text("20261218.0100")
+        self.assertTrue(update.Updater({}, root=self.root).due())  # another one: tried once too
 
 
 class RuntimeLauncherTest(unittest.TestCase):

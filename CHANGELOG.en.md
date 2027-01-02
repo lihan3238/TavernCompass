@@ -9,6 +9,7 @@ The play advice and the odds read more of the numbers on cards. And if you open 
 ### Improved
 
 - When to level up, refresh, buy, sell and keep a card is now for the network alone to decide; the program no longer leans to either side. Places in simulated games stay the same.
+- When a game ends, its record and its decision trace are uploaded together at once; before, closing Hearthstone right after a game kept the trace back until the next start.
 
 ### Fixed
 
@@ -17,8 +18,15 @@ The play advice and the odds read more of the numbers on cards. And if you open 
 - What Tumultuous Growth casts on a Surging Sanctifier or a Gatekeeper Amalgam sets them off too.
 - A random Tavern spell is never Robust Evolution, a Bounty, an Elemental Invocation or one of 23 others; the program thought it could be.
 - The number on a spell in your hand or in the Tavern no longer confuses the play advice: two positions in three have such a spell, and about 4% of their first choices are put right.
+- When a card can be aimed at a minion on your board or at a card in the Tavern or in your hand, the advice no longer leans towards your own board (about 1 choice in 200 was wrong for it).
 - Where the lobby's tribes cannot be read and are told from the cards seen, Naga, which no lobby has this season, no longer turns up among them.
 - Updates: a version that is downloaded but not yet in use no longer keeps newer ones away.
+- After a reconnect, or when the overlay is opened in the middle of a game, advice and panels are back within seconds rather than on the next turn.
+- Something in the log that cannot be read is skipped on its own; the panels and the advice of that game go on.
+- With a mistake in `config.json` the overlay says so, stays offline and leaves the file alone; before, it went online with the default settings and then wrote over it.
+- Updates: a power cut or a file in use while the files change places no longer keeps the overlay from starting; when a version cannot be put in place there is one automatic restart, not one after another.
+- Guide ratings and the community's statistics go by the version most people play; a wrong or made-up version number in a few records no longer changes them.
+- Community site: the list shows even if a guide names a card twice; a half-written guide is not lost, and if the connection fails while publishing you can press the button again; taking a guide back needs both clicks on the same guide.
 
 ## 20270101.1621: Stronger play advice
 

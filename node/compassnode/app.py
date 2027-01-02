@@ -71,7 +71,7 @@ PER_ADDRESS_DAY = {"game": 100, "trace": 300, "post": 50, "guide": 10, "like": 3
 COOKIE = "tckey"
 MAX_PUSH = 1 << 20  # bytes of pushed items, packed (a trace is about 10 KB)
 MAX_PUSHED = 8 << 20  # and unpacked
-HEAVY = 2  # requests that pack or unpack items at a time; the others wait their turn
+HEAVY = 2  # requests that unpack items at a time, and as many that pack them; the others wait their turn
 MAX_JSON = 64 << 10  # bytes of any other request body (sync.ANNOUNCE_PEERS addresses fit)
 STATIC = Path(__file__).parent / "static"  # the built web app (node/web)
 WEB = json.loads(p.read_text())["version"] if (p := STATIC / "_app/version.json").is_file() else ""
@@ -223,13 +223,14 @@ async def _raw(request: Request, limit: int) -> bytes:
     return b"".join(chunks)
 
 
-_heavy = asyncio.Semaphore(HEAVY)
+_taking_in, _reading = asyncio.Semaphore(HEAVY), asyncio.Semaphore(HEAVY)
 
 
-async def _in_turn(do, *args):
+async def _in_turn(turns: asyncio.Semaphore, do, *args):
     """Runs `do` in a thread when it is its turn. It waits without a thread, so whoever sends many of these holds up nothing
-    else, and a slow sender or reader holds up nobody."""
-    async with _heavy:
+    else, and a slow sender or reader holds up nobody. Reading has turns of its own: anybody may ask for as much as they like,
+    and games still come in."""
+    async with turns:
         return await run_in_threadpool(do, *args)
 
 
@@ -338,7 +339,7 @@ def api_chain(key: str, stream: str, page: int, count: int):
 
 @app.get(sync.API + "/items/{key}/{stream}/{tile:int}/{a:int}-{b:int}.bin")
 async def api_items(key: str, stream: str, tile: int, a: int, b: int):
-    return _part(await _in_turn(db.items, key, stream, tile, a, b) if stream in it.TILE and tile < MOST else None)
+    return _part(await _in_turn(_reading, db.items, key, stream, tile, a, b) if stream in it.TILE and tile < MOST else None)
 
 
 def _part(data: bytes | None) -> Response:
@@ -354,7 +355,7 @@ async def api_push(request: Request, stream: str, data: Packed):
     if stream not in it.TILE:
         raise HTTPException(404)
     _spend(request, "push")
-    return await _in_turn(_take_in, request, stream, data)
+    return await _in_turn(_taking_in, _take_in, request, stream, data)
 
 
 def _take_in(request: Request, stream: str, data: bytes) -> JSONResponse:
@@ -411,7 +412,7 @@ def web_guide(request: Request, response: Response, gid: str):
 
 @app.get("/api/web/guides/{gid}/draft")
 def web_draft(gid: str):
-    return views.draft(db, _guide(gid))
+    return views.draft(_guide(gid))
 
 
 @app.post("/api/web/check")

@@ -104,7 +104,10 @@ class Session:
             self.keeper.add(lines)
         mode = self.tracker.other_mode
         for e in self.tracker.feed_lines(lines):
-            self._handle(e)
+            try:
+                self._handle(e)
+            except Exception:
+                self.tracker.fault()
         if self.tracker.other_mode != mode and self.live:
             self._trace({"event": "OtherMode", "mode": self.tracker.other_mode})  # None: back to Battlegrounds
         if self.live:

@@ -198,6 +198,21 @@ fn attachment(ench: &str) -> Option<CardId> {
     (base == "BG34_Giant_671" || d.kind == CardKind::DarkGift || (d.kind == CardKind::Minion && d.kw.has(Kw::MAGNETIC)) || deathrattle).then_some(c)
 }
 
+/// No number of a trace makes more things than this: games come from anyone, and one number must not fill the memory of
+/// whoever trains on them. In 728 real games the most was 42 (hats).
+const MOST: usize = 4096;
+/// How an answer's `unmatched` says that a number made more: the overlay writes it to its error.log, and
+/// tools/randomcheck.py fails, so that it is known when real games come to it.
+pub const OVER: &str = "more than";
+
+/// `n` things of `what`, or MOST, which `unmatched` then says.
+fn most(n: i64, what: &str, unmatched: &mut Vec<String>) -> usize {
+    if n > MOST as i64 {
+        unmatched.push(format!("{OVER} {MOST}: {what} {n}"));
+    }
+    n.clamp(0, MOST as i64) as usize
+}
+
 /// How many copies of Magnetic minion `card` one enchantment stands for: the game merges a second
 /// copy magnetized onto the same minion into the first's enchantment, whose numbers are then the
 /// stats of both (Auto Assembler 2/2: +2/+2, then +4/+4, and its Deathrattle twice). `seen`: as many as the
@@ -242,7 +257,7 @@ fn upgrades(ench: &str, total: i32) -> Vec<CardId> {
     };
     let (mut left, mut out) = (total, vec![]);
     for (k, v) in values.iter().enumerate().rev() {
-        while left >= *v {
+        while left >= *v && out.len() <= MOST { // one more than are taken: it is said then
             out.extend(card(f, k + 1));
             left -= v;
         }
@@ -641,7 +656,7 @@ pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, place: Place, unknown:
             } else {
                 stacked(a, n.0, n.1, m.ench_n.get(i).copied().unwrap_or(0))
             };
-            for _ in 0..copies {
+            for _ in 0..most(copies as i64, e, unmatched) {
                 x.attach(a, 0);
             }
             // Replication, Affinity: every 2 turns, and the log says how many are left.
@@ -660,7 +675,8 @@ pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, place: Place, unknown:
             let script = db().id("BG36_MidGameEffect_000t4");
             g.players[p].scheduled.push(Scheduled { turns_left: left as u32, script, target: x.eid, a: 0, b: 0, if_won: false });
         }
-        for a in upgrades(e, m.ench_data.get(i).copied().unwrap_or(0)) {
+        let bought = upgrades(e, m.ench_data.get(i).copied().unwrap_or(0));
+        for &a in &bought[..most(bought.len() as i64, e, unmatched)] {
             x.attach(a, 0);
         }
         if let Some(a) = GAINS.iter().find(|(k, _)| *k == e.as_str()).and_then(|(_, c)| db().find(c)) {
@@ -1014,10 +1030,10 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
     lasts("BG33_112", tag("CARAPACE_ATK").min(1));
     lasts("BG34_444", i32::from(tag("REFRESH_ATK") > 0)); // Easterly Winds, whose script gives the sum
     let due = |id: &str, a, b| Scheduled { turns_left: 1, script: db().id(id), target: 0, a, b, if_won: false };
-    pl.scheduled.extend((0..tag(NEXT_TURN[0])).map(|_| due(NEXT_TURN[0], 0, 0)));
+    pl.scheduled.extend((0..most(tag(NEXT_TURN[0]).into(), NEXT_TURN[0], unmatched)).map(|_| due(NEXT_TURN[0], 0, 0)));
     // None while it asks, when this turn is not counted yet (`recruit::build`).
     let again = if tag("WINNER_TURNS") > 0 { tag("WINNER_TURNS") as u32 } else { 4 };
-    pl.scheduled.extend((0..tag(WINNER)).map(|_| Scheduled { turns_left: again, ..due(WINNER, 0, 0) }));
+    pl.scheduled.extend((0..most(tag(WINNER).into(), WINNER, unmatched)).map(|_| Scheduled { turns_left: again, ..due(WINNER, 0, 0) }));
     let evidence = db().id(EVIDENCE);
     if tag(EVIDENCE) > 0 && !pl.rewards.contains(&evidence) {
         let now = pl.rewards.first().map(|r| (evidence, r.0 as i32 + 1));
@@ -1050,8 +1066,8 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
     // The hats: one entry each, the minion wearing it (the log has one enchantment with their number, a Golden
     // minion that of each part).
     for (m, x) in &built {
-        let hats: i32 = m.ench.iter().zip(&m.ench_data).filter(|(e, _)| *e == HAT).map(|(_, n)| *n).sum();
-        g.players[p].hats.extend((0..hats).map(|_| x.eid));
+        let hats: i64 = m.ench.iter().zip(&m.ench_data).filter(|(e, _)| *e == HAT).map(|(_, n)| i64::from(*n)).sum();
+        g.players[p].hats.extend((0..most(hats, HAT, unmatched)).map(|_| x.eid));
     }
     for (m, x) in &built {
         for (i, _) in m.ench.iter().enumerate().filter(|(_, e)| *e == BREAD.1) {
@@ -1351,6 +1367,23 @@ mod tests {
         set_side(&mut g, 0, &s, &mut vec![], &mut vec![]);
         g.apply(0, hsbg_engine::actions::Action::Sell(0)).unwrap();
         assert_eq!((g.players[0].board[0].atk, g.players[0].board[0].hp), (4, 6));
+    }
+
+    /// A trace comes from anyone: a number in it makes no more than MOST things, whatever it says.
+    #[test]
+    fn a_made_up_number_fills_no_memory() {
+        const ALL: i32 = i32::MAX;
+        let mut g = blank_game(&[], 1);
+        let s: SideIn = serde_json::from_value(json!({"tier": 5, "player": {NEXT_TURN[0]: ALL, WINNER: ALL}, "minions": [
+            {"card": "BG37_400", "atk": 9, "hp": 9, "ench": [HAT, HAT], "ench_data": [ALL, ALL], "ench_data2": [ALL, ALL]},
+            {"card": "BG31_HERO_801pt", "atk": 9, "hp": 9, "ench": ["BG31_HERO_801ptce"], "ench_data": [ALL]},
+            {"card": "BG26_147", "atk": 9, "hp": 9, "ench": ["BG26_147e"], "ench_data": [ALL], "ench_data2": [ALL]}]})).unwrap();
+        let mut over = vec![];
+        set_side(&mut g, 0, &s, &mut vec![], &mut over);
+        let pl = &g.players[0];
+        assert_eq!((pl.hats.len(), pl.scheduled.len()), (MOST, 2 * MOST));
+        assert_eq!(pl.board[1..].iter().map(|m| m.attached.len()).collect::<Vec<_>>(), [MOST, MOST]);
+        assert_eq!(over.iter().filter(|x| x.starts_with(OVER)).count(), 5, "each of them is said: {over:?}");
     }
 
     #[test]

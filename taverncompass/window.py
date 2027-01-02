@@ -333,10 +333,10 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
             # A log whose last game never ended (the client was closed mid-game) looks like a game going
             # on until the client starts again: with no Hearthstone running there is none. An overlay
             # that follows Hearthstone then quits instead, and its next start applies the update.
-            if updater is not None and updater.ready and updater.enabled and fg.hearthstone_rect() is None:
+            if updater is not None and updater.due() and fg.hearthstone_rect() is None:
                 running = follow.game_running()
                 if session.idle() and running or not running and not (leave is not None and leave.following()):
-                    restart()
+                    updater.restart()
                     root.destroy()
                     return
         except Exception:  # keep the loop alive; the error goes to error.log

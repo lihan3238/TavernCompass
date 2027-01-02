@@ -1,5 +1,7 @@
 """Combat odds: the bgsim answer -> rates, the panel rows, the session's request flow."""
+import contextlib
 import copy
+import io
 import os
 import tempfile
 import unittest
@@ -195,6 +197,32 @@ class ScreenClockTest(unittest.TestCase):
             self.assertEqual(s._shown_game().opponents[seat].health, g.opponents[seat].health)
             store.close()
 
+    def test_a_reconnect_ends_the_combat_on_screen(self):
+        """The connection drops while a combat is animated, and the client comes back in the shop: no line tells of the turn
+        between, only the game as it is now."""
+        from taverncompass.session import Session
+        from taverncompass.stats import JsonFileStats
+        from .helpers import RECONNECT, RECONNECT_FOLDER, fixture_bytes
+        lines = fixture_bytes(RECONNECT).decode("utf-8").splitlines(keepends=True)
+
+        def find(what, since=0):
+            return next(i for i in range(since, len(lines)) if what in lines[i])
+        back = find("CREATE_GAME", find("CREATE_GAME") + 1)
+        fight, shop = find("GameEntity tag=TURN value=8"), find("GameEntity tag=TURN value=9")
+        now = [x.replace("    tag=TURN value=11", "    tag=TURN value=9") for x in lines[back:find("GameEntity tag=TURN value=12", back)]]
+        with tempfile.TemporaryDirectory() as d:
+            store = Store(Path(d) / "g.sqlite")
+            s = Session(store, JsonFileStats(Path(d) / "none.json"), odds=FakeWorker())
+            s.set_log_path(RECONNECT_FOLDER)
+            s.feed(lines[:fight] + [self.ptl(7)])
+            s.caught_up()
+            s.feed(lines[fight:shop + 600] + [self.ptl(8)])
+            self.assertIsNotNone(s._held)
+            s.feed(now)
+            self.assertIsNone(s._held)
+            self.assertEqual((s.tracker.screen_turn, s.tracker.game.turn), (9, 5))
+            store.close()
+
     def test_game_end_waits_for_the_last_combat(self):
         from taverncompass.session import Session
         from taverncompass.stats import JsonFileStats
@@ -338,6 +366,19 @@ BGSIM = Path(__file__).resolve().parent.parent / "sim" / "target" / "release" / 
 
 @unittest.skipUnless(BGSIM.exists(), "bgsim not built (cd sim && cargo build --release)")
 class BgsimTest(unittest.TestCase):
+    def test_a_number_beyond_the_most_is_told_once(self):
+        """The engine takes less of it than there is: error.log says so, and the fight is simulated."""
+        hats = lambda n: {"hero": "TB_BaconShop_HERO_56", "tier": 1, "health": 30, "armor": 0, "minions": [  # noqa: E731
+            {"card": "BGS_004", "atk": 5, "hp": 10, "max_hp": 10, "kw": {}, "ench": ["TB_BaconShop_HP_042e"], "ench_data": [n], "ench_data2": [n]}]}
+        sim, err = Simulator(BGSIM), io.StringIO()
+        self.addCleanup(sim.close)
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(sim.run(hats(4096), hats(1), 10)["n"], 10)
+            self.assertEqual(err.getvalue(), "")
+            for n in (5000, 6000):
+                self.assertEqual(sim.run(hats(n), hats(1), 10)["n"], 10)
+        self.assertEqual(err.getvalue(), "bgsim: more than 4096: TB_BaconShop_HP_042e 5000\n")
+
     def test_resilient_by_the_logs_name(self):
         """Attacked, a Resilient minion takes half: 5/10 against 10/5 lives when the other strikes first."""
         from taverncompass.sim import Simulator

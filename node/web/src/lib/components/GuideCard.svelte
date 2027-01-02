@@ -26,7 +26,7 @@
 		{#if g.status === 'retired'}<span class="gone">{ts(g.why)}</span>{/if}
 	</p>
 	<div class="cards">
-		{#each g.core as [name, tier] (name)}<CardChip {name} {tier} />{/each}
+		{#each g.core as [name, tier], i (i)}<CardChip {name} {tier} />{/each}
 	</div>
 	<footer>
 		<PlaceBars places={g.places} mini label={t('走这个流派的人的名次')} />

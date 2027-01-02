@@ -91,26 +91,57 @@ def wait_for(pid: int, seconds: float = 20):
         time.sleep(0.1)
 
 
-def _swap(src: Path, keep: Path) -> bool:
-    """Move every entry of src into ROOT, what it replaces into keep; all or nothing."""
+def _put_back(src: Path, keep: Path, names: list):
+    """Undo a swap that did not get to its last entry; it may have stopped, and may stop again, between any two moves."""
+    for name in names:
+        if not (src / name).exists() and (ROOT / name).exists():
+            (ROOT / name).rename(src / name)
+        if not (ROOT / name).exists() and (keep / name).exists():
+            (keep / name).rename(ROOT / name)
+
+
+def _swap(src: Path, keep: Path):
+    """Move every entry of src into ROOT, what it replaces into keep; all or nothing. This launcher goes last, and in one step:
+    until then the old one is there to undo a swap that was cut off (`settle`), which .update/moving tells it of."""
     shutil.rmtree(keep, ignore_errors=True)
     keep.mkdir(parents=True)
-    done = []
+    me = ROOT / "TavernCompass.pyw"
+    names = sorted((e.name for e in src.iterdir()), key=lambda n: (n == me.name, n))
+    with open(UPD / "moving", "w", encoding="utf-8") as f:
+        json.dump([src.name, keep.name, names], f)
+        f.flush()
+        os.fsync(f.fileno())
     try:
-        for entry in sorted(src.iterdir()):
-            old = ROOT / entry.name
+        for name in names:
+            old = ROOT / name
+            if name == me.name and old.exists():
+                shutil.copy2(old, keep / name)
+                os.replace(src / name, old)
+                continue
             if old.exists():
-                old.rename(keep / entry.name)
-            done.append(entry.name)
-            entry.rename(old)
+                old.rename(keep / name)
+            (src / name).rename(old)
     except OSError:
-        for name in reversed(done):  # undo: put back what was there
-            if (ROOT / name).exists():
-                (ROOT / name).rename(src / name)
-            if (keep / name).exists():
-                (keep / name).rename(ROOT / name)
-        return False
-    return True
+        _put_back(src, keep, names)
+        _unlink(UPD / "moving")
+        raise
+
+
+def settle() -> str | None:
+    """Undo a swap that the last start did not live to finish (a power cut), or, when its last entry is in place, take it for
+    done. Returns what it found."""
+    try:
+        src, keep, names = json.loads(_read(UPD / "moving") or "null") or ("", "", [])
+    except ValueError:  # cut off while this was written: nothing had moved yet
+        src, keep, names = "", "", []
+    done = None
+    if names and not (UPD / src / names[-1]).exists():
+        done = f"{src} was in place"
+    elif names:
+        _put_back(UPD / src, UPD / keep, names)
+        done = f"{src} was half in place: undone"
+    _unlink(UPD / "moving")
+    return done
 
 
 def apply_staged() -> str | None:
@@ -119,11 +150,11 @@ def apply_staged() -> str | None:
     staged = UPD / v
     if not v or not staged.is_dir() or _key(v) <= _key(_read(ROOT / "BUILD") or "0"):
         return None
-    if not _swap(staged, UPD / "previous"):
-        return None
+    _swap(staged, UPD / "previous")
+    (UPD / "trial").write_text(v, encoding="utf-8")
+    _unlink(UPD / "moving")
     shutil.rmtree(staged, ignore_errors=True)
     (UPD / "ready").unlink()
-    (UPD / "trial").write_text(v, encoding="utf-8")
     return v
 
 
@@ -134,12 +165,12 @@ def roll_back() -> str | None:
     if not v or not prev.is_dir():
         return None
     failed = UPD / "failed"
-    if not _swap(prev, failed):
-        return None
-    shutil.rmtree(failed, ignore_errors=True)
+    _swap(prev, failed)
     with open(UPD / "bad", "a", encoding="utf-8") as f:
         f.write(v + "\n")
     (UPD / "trial").unlink()
+    _unlink(UPD / "moving")
+    shutil.rmtree(failed, ignore_errors=True)
     return v
 
 
@@ -293,11 +324,25 @@ def prepare(came_from: str | None, args: list[str], log_dir: Path):
     """Roll back what failed its trial, then put in use what update.py staged (restarting on
     another runtime when that is needed)."""
     on_trial = (UPD / "trial").exists()
+    try:
+        done = settle()
+    except OSError as e:  # the next start tries again; nothing else may move before that
+        note(f"an update was cut off, and cannot be undone: {e!r}", log_dir)
+        return
+    if done:
+        note(f"an update was cut off: {done}", log_dir)
+        v = _read(UPD / "ready")
+        if v and v == _read(ROOT / "BUILD"):  # all of it is here, and has not run yet: its trial begins now
+            (UPD / "trial").write_text(v, encoding="utf-8")
+            on_trial = False
     back = None
     if on_trial:  # the last run of a new version ended before its trial did
-        v = roll_back()
-        if v:
-            note(f"rolled back {v}: it stopped during its trial", log_dir)
+        try:
+            v = roll_back()
+            if v:
+                note(f"rolled back {v}: it stopped during its trial", log_dir)
+        except OSError as e:
+            note(f"not rolled back: {e!r}", log_dir)
     if (RT / "trial").exists():
         r, back = roll_back_runtime(blame=not on_trial)
         if r:

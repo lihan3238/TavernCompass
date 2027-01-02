@@ -24,7 +24,7 @@
 //! a Reward's or a trinket's NUM_1..3 (`held_counter`).
 //! Answer: {"n", "win", "tie", "loss", "dmg_win": [count per damage], "dmg_loss": [...],
 //!          "truncated", "unknown": [card ids the engine lacks or has no effect for],
-//!          "unmatched": [cards whose shown numbers no counter reproduces]}. Damage is uncapped
+//!          "unmatched": [cards whose shown numbers no counter reproduces, and numbers it took less of: side::OVER]}. Damage is uncapped
 //! (tier + surviving minion tiers); the caller applies the early-game cap.
 //! Side a is "us": win means a won.
 //! Other requests: `infer` and `advise` (below), `replay` (replay.rs: a player's recorded
@@ -233,7 +233,7 @@ fn mark(x: impl std::hash::Hash) -> String {
 /// `{"advise": SNAPSHOT, "net": PATH, "ms": 150, "seed": 1}`: the advisor's answer
 /// (advise.rs); with `"dump": true` instead the engine state the snapshot became; with `"sees": true` a mark of that
 /// state and one of what the network sees of it (tools/seencheck.py); with `"random": 300` so many random actions from
-/// there, and what went wrong, and the cards there the engine lacks (tools/randomcheck.py).
+/// there, and what went wrong, the cards there the engine lacks and the numbers it took less of (tools/randomcheck.py).
 fn advise(nets: &mut Nets, v: &Value) -> Result<Value, String> {
     let snap: recruit::Snapshot = serde_json::from_value(v["advise"].clone()).map_err(|e| format!("bad snapshot: {e}"))?;
     let seed = v["seed"].as_u64().unwrap_or(1);
@@ -249,9 +249,10 @@ fn advise(nets: &mut Nets, v: &Value) -> Result<Value, String> {
         return Ok(json!({"state": mark(text.as_bytes()), "net": mark(seen.as_slice()), "text": v["text"].as_bool().is_some_and(|x| x).then_some(text)}));
     }
     if let Some(steps) = v["random"].as_u64() {
+        let over: Vec<_> = built.unmatched.iter().filter(|x| x.starts_with(side::OVER)).collect();
         let mut g = built.game;
         let (actions, wrong) = hsbg_engine::invariants::play_on(&mut g, seed, steps, |_| None);
-        return Ok(json!({"actions": actions, "turn": g.turn, "wrong": wrong, "unknown": built.unknown}));
+        return Ok(json!({"actions": actions, "turn": g.turn, "wrong": wrong, "unknown": built.unknown, "over": over}));
     }
     let net = nets.get(v["net"].as_str().ok_or("no net")?)?;
     let budget = advise::Budget { ms: v["ms"].as_u64().ok_or("no ms")?, seed, tactics: tactics::Tactics::LIVE, width: 16, fights: 16 };

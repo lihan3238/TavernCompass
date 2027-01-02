@@ -5,8 +5,10 @@ there at all.
 
 Real positions are read by sim/src/side.rs, the arena's come from the engine: a number that one of them fills in and the other
 leaves at 0 is a fault of a script or of the reading, and no check of the rules finds it (on 2027-01-02: every Tavern spell with the
-number its text shows, a minion without its Divine Shield, two Missions kept where their scripts do not look, a Tier of 0).
+number its text shows, a minion without its Divine Shield, two Missions kept where their scripts do not look, a Tier of 0, no opponent
+with triples or a lost fight).
 So is a card that comes up in one only: random spells brought some the game never gives at random.
+The opponents the leaderboard shows and what the player and the Tavern have are looked at likewise.
 Counted by game, for the positions of one are alike. Printed first: cards, then what one side has in a fifth of its games with
 a card and the other in none. The rest differs by how the network plays (it freezes more, likes Magnetic Mechs) and is there to look over.
 Runs on the processor, about two minutes: after the samples are made anew and before anything trains on them.
@@ -28,6 +30,11 @@ ITEM = ["there", "minion", "cost", "locked", "temporary", "combined", "frozen", 
 GROWN = [*(f"number {i}" for i in range(1, 5)), *(f"number {i} over the printed one" for i in range(1, 5)), "Attack a turn", "Health a turn",
          "Mission left", "keywords that leave", "Attack a won fight", "Health a won fight", "Attack that leaves", "Health that leaves", "comes in",
          "ends with the turn", "hats", "Mission done"]
+# What belongs to no card of ours, by the network's own names: the opponents the leaderboard shows (the living apart: one who is out keeps
+# its last numbers), and PLAYER: what the whole Tavern and the player have, by place (engine/src/obs.rs, sim/src/comp.rs, `tally` in sim/src/grown.rs).
+OPPONENT = ["there", "alive", "health", "armor", "tier", "minions seen", "place", "fought last", "fought next"]
+PLAYER = ("glob", "tavern", "tally")
+LOOSE = {"opp": OPPONENT, "theirs": ["health lost in the last fight", "triples"], "seen": ["turns since its board was seen"]}
 
 
 def zones(net):
@@ -39,9 +46,24 @@ def zones(net):
         at += last - c
 
 
-def seen(floats, cards, where, grown):
-    """{(zone, card): which of its inputs were ever not 0} of one game."""
-    out = {}
+def loose(net):
+    """(name, its floats' start, rows, floats a row) of LOOSE and PLAYER."""
+    spans = {k: net.fs[k] for k in (*LOOSE, *PLAYER)}
+    rows = lambda k, n: n // len(LOOSE[k]) if k in LOOSE else 1  # noqa: E731
+    return [(k, f, rows(k, end - f), (end - f) // rows(k, end - f)) for k, (f, end) in spans.items()]
+
+
+def seen(floats, cards, where, grown, others):
+    """{(zone, card): which of its inputs were ever not 0} of one game; of `others` by zone alone, card 0 (-1: of the opponents who are out)."""
+    out, (f, n, w) = {}, next(x[1:] for x in others if x[0] == "opp")
+    alive = floats[:, f:f + n * w].reshape(len(floats), n, w)[:, :, OPPONENT.index("alive")] > 0
+    for name, f, n, w in others:
+        x = floats[:, f:f + n * w].reshape(len(floats), n, w) != 0
+        if name in PLAYER:
+            out[name, 0] = x.any((0, 1))
+        else:
+            out[name, 0] = (x & alive[:, :, None]).any((0, 1))
+            out[name, -1] = (x & ~alive[:, :, None]).any((0, 1))
     for name, f, c, n, w, _, at in where:
         ids = cards[:, c:c + n].astype(int)
         x = np.concatenate([floats[:, f:f + n * w].reshape(len(floats), n, w),
@@ -52,9 +74,9 @@ def seen(floats, cards, where, grown):
 
 
 def real(job):
-    path, where, grown = job
+    path, where, grown, others = job
     with np.load(path) as z:
-        return seen(z["floats"], z["cards"], where, grown)
+        return seen(z["floats"], z["cards"], where, grown, others)
 
 
 def arena(job):
@@ -83,8 +105,10 @@ def arena(job):
         cards.append(c)
         game.append(np.frombuffer(r["game"], np.uint32).copy())
     floats, cards, game = map(np.concatenate, (floats, cards, game))
-    where, grown = list(zones(net)), net.fs["grown"][0]
-    return [seen(floats[game == k], cards[game == k], where, grown) for k in np.unique(game)]
+    kept = floats[:, net.fs["glob"][0] + 1] == 0  # the choice of a hero, which no trace has (engine/src/obs.rs)
+    floats, cards, game = floats[kept], cards[kept], game[kept]
+    where, grown, others = list(zones(net)), net.fs["grown"][0], loose(net)
+    return [seen(floats[game == k], cards[game == k], where, grown, others) for k in np.unique(game)]
 
 
 def load(path, text):
@@ -106,21 +130,22 @@ def main():
     ap.add_argument("--games", type=int, default=264)
     args = ap.parse_args()
     net, _ = load(args.net, args.text)
-    where, grown = list(zones(net)), net.fs["grown"][0]
+    where, grown, others = list(zones(net)), net.fs["grown"][0], loose(net)
     with ProcessPoolExecutor(len(KINDS), mp_context=get_context("spawn")) as pool:
         theirs = pool.map(arena, [(args.net, args.text, args.test, k, 41 + i, args.games // len(KINDS)) for i, k in enumerate(KINDS)])
-        ours = list(map(real, [(p, where, grown) for p in sorted(args.human.glob("*.npz"))]))
+        ours = list(map(real, [(p, where, grown, others) for p in sorted(args.human.glob("*.npz"))]))
         theirs = sum(theirs, [])
-    names = {w[0]: [*w[5], *GROWN] for w in where}
+    names = {w[0]: [*w[5], *GROWN] for w in where} | LOOSE | {k: [f"number {i}" for i in range(net.fs[k][1] - net.fs[k][0])] for k in PLAYER}
     table = json.loads((ROOT / "engine/data/cards.json").read_text())["cards"]
+    called = lambda c: table[c - 1]["name_zh"] if c > 0 else "of the living" if c == 0 else "of those out"  # noqa: E731
     rows = []
     for key in {k for x in ours for k in x} & {k for x in theirs for k in x}:
         u, v = ([x[key] for x in side if key in x] for side in (ours, theirs))
         for j, (p, q) in enumerate(zip(np.sum(u, 0), np.sum(v, 0))):
             a, b = p / len(u), q / len(v)
             if max(a, b) >= 0.1 and max(a, b) > 3 * min(a, b) and (e := fisher_exact([[p, len(u) - p], [q, len(v) - q]])[1]) < 1e-4:
-                rows.append((min(p, q) > 0 or max(a, b) < 0.2, e, f"{key[0]} {table[key[1] - 1]['name_zh']}: {names[key[0]][j]}, real {p} of {len(u)} games, arena {q} of {len(v)}"))
-    often = lambda side: Counter(k for x in side for k in x)  # noqa: E731
+                rows.append((min(p, q) > 0 or max(a, b) < 0.2, e, f"{key[0]} {called(key[1])}: {names[key[0]][j]}, real {p} of {len(u)} games, arena {q} of {len(v)}"))
+    often = lambda side: Counter(k for x in side for k in x if k[1] > 0)  # noqa: E731
     u, v = often(ours), often(theirs)
     only = sorted(((u[k] / len(ours), v[k] / len(theirs), k) for k in {*u, *v} if (u[k] == 0 or v[k] == 0) and table[k[1] - 1]["kind"] != "hero"  # samples begin after that choice
                    and fisher_exact([[u[k], len(ours) - u[k]], [v[k], len(theirs) - v[k]]])[1] < 1e-4), key=lambda x: -max(x[:2]))

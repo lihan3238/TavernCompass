@@ -202,9 +202,14 @@ fn power_slot(g: &Game, source: &str) -> u8 {
 }
 const GENN: &str = "BG35_HERO_001p";
 
-/// The minions we can see hold their pool copy.
+/// The minions we can see hold their pool copies, a Golden one two: one made of three holds three, one that was given none or
+/// one, and the log of a warband does not say which it was. How often the normal card of a Golden minion of ours came in 17,360
+/// real Refreshes, log-likelihood over none held (2027-01-02): one copy +10, two +14, three +6.
 fn take_copies(g: &mut Game, ms: &mut [Minion]) {
-    g.with_recruit(0, |ctx| ms.iter_mut().filter(|m| !m.golden).for_each(|m| ctx.take_pool_copy(m)));
+    for m in ms.iter_mut().filter(|m| m.pool_copies == 0) {
+        let n = db().normal_of(m.card);
+        m.pool_copies = (0..if m.golden { 2 } else { 1 }).filter(|_| g.pool.take(n)).count() as _;
+    }
 }
 
 /// Powers that work on what the log does not tell: the next opponent's warband when we have not met it
@@ -325,7 +330,7 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
             shop_ix.push(i);
             let sid = match &mut item {
                 Item::Minion(m) => {
-                    take_copies(&mut g, std::slice::from_mut(m));
+                    g.with_recruit(0, |c| c.take_pool_copy(m)); // one: a Golden one in the Tavern was given
                     // Its stats were read with what a trinket gives the Tavern.
                     let held = g.players[0].stats.tavern_trinket_bonus;
                     (m.tavern_held_atk, m.tavern_held_hp) = (held, held);
@@ -836,6 +841,20 @@ mod tests {
         let me = serde_json::json!({"hero": "TB_BaconShop_HERO_34", "tier": 3, "minions": [{"card": "BG25_011", "atk": 1, "hp": 4}]});
         let s: Snapshot = serde_json::from_value(serde_json::json!({"turn": 6, "me": me, "hand": hand, "gold": 10})).unwrap();
         build(&s, 1).unwrap().game
+    }
+
+    /// What is on a board, in a hand or in the Tavern is not in the pool.
+    #[test]
+    fn what_is_seen_is_not_in_the_pool() {
+        let plain = serde_json::json!({"card": "BG25_011", "atk": 1, "hp": 4});
+        let golden = serde_json::json!({"card": "BG25_011_G", "golden": true, "atk": 2, "hp": 8});
+        let s: Snapshot = serde_json::from_value(serde_json::json!({"turn": 6, "gold": 10, "hand": [golden.clone()], "shop": [plain.clone()],
+            "me": {"hero": "TB_BaconShop_HERO_34", "tier": 3, "minions": [plain, golden]}})).unwrap();
+        let g = build(&s, 1).unwrap().game;
+        let card = db().id("BG25_011");
+        let all = g.cfg.pool_copies_by_tier[db().get(card).tier as usize - 1];
+        assert_eq!(g.players[0].board.iter().map(|m| m.pool_copies).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(u32::from(g.pool.get(card)), all - 1 - 2 - 2 - 1);
     }
 
     /// What was a Zerus asks at the start of the turn, a Zerus when it is played: the pick is what it becomes.

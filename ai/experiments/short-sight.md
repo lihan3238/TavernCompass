@@ -68,6 +68,35 @@ J at round 96 compared with real games (2026-12-23); not remeasured with new net
 - **Squeezes out this turn's stats**: it refreshes only half as much as real players, and sells multipliers for stats (Brann Bronzebeard sold the same turn 59% of the time, real players 17%).
 - **Cannot chain steps to scrape up Gold**: in 35 positions where real players first sold minions to afford leveling, it says sell in 2.
 
+### A card that pays only after the board is sold
+
+Timewarped Clan Trainer (`BG37_Giant_891`, Activate (3): doubles the two minions with the lowest Attack): sell down to it and one other, and both double every turn. It is the plainest case of short-sightedness met so far, and it is worth no places. Found by callmecaicai in the exam of 24 of Apotheosis's checkpoints ([issue #5](https://github.com/lihan3238/TavernCompass/issues/5), 2027-01-02, with the table): of the 14 points by which Apotheosis's boards double more often from turn 12 to 14 than Lodestar-2-7M's, about 8 are games with this card, 3 Mechs with `BG37_178`, 3 the rest. The change of reward did not pass the bar, so it is not tried here.
+
+- **The rule is right**: 85 activations in our traces, 76 double exactly the two, in the other 9 other cards add 3 Health to each. The engine has offered it all along, in 13% of the games.
+- **Taken where it is offered, or never all game** (`runs/cardworth.py`, `fair`, private set, each network's own games, 160 offers, 12 times each with the same luck; places better if taken, ± one standard error):
+
+  | | would take it | taken where it would | first place there | taken where it would not |
+  | --- | ---: | ---: | ---: | ---: |
+  | Lodestar-2-7M | 4% | (7 offers) | | −0.554 ± 0.050 |
+  | `zero-b` round 2104 | 73% | −0.003 ± 0.084 | +9.0 ± 2.8 points | −0.558 ± 0.133 |
+  | Apotheosis-1-7M | 80% | +0.031 ± 0.087 | +9.8 ± 2.7 points | −0.549 ± 0.188 |
+
+- **Who cannot use it is right not to take it**, and so never learns to: a real valley. Apotheosis crossed it by luck between rounds 280 and 440, first selling down, then taking it more often; `zero-b` crossed it too, by another way (it keeps a full board, only 6% of its games with it have at most one minion beside it on turn 12, Apotheosis's 72%), with the same gain.
+- **Behind the valley there are first places for seconds and thirds, and no better place on average.** So it is not trained for, neither by starting from positions that have it. And the share of boards that double is no measure of strength: `zero-b` round 2104 has 24% against Apotheosis's 30% and places 0.045 ± 0.012 better.
+- **For the next card somebody misses**: first this measurement (half an hour a network), then the thought of training for it.
+
+### Neither carries on better from the other's positions
+
+Would a network learn something from starting where another got to? Positions as turn 9 began in 382 games of each, played to the end by both under the same luck (`runs/handover.py`, `fair`, private set, 2027-01-02):
+
+| Positions of | Apotheosis-1-7M goes on | `zero-b` round 2104 goes on | 2104 better by |
+| --- | ---: | ---: | ---: |
+| Apotheosis-1-7M | 2.383 (first 41.5%) | 2.375 (37.3%) | +0.008 ± 0.031 |
+| `zero-b` round 2104 | 2.391 (38.2%) | 2.336 (38.2%) | +0.056 ± 0.030 |
+
+- **No**: round 2104 carries on as well from Apotheosis's positions as Apotheosis itself, and no card on those boards stands out (the largest difference, −0.47 places, is on 12 positions, where one standard error is 0.18, and some sixty cards were looked at). No training that starts from the other's positions, then.
+- Counting the cards on both networks' boards (`runs/usage.py`) says the same: they build on the same cards, and but for the Clan Trainer neither has one that the other leaves.
+
 ### Won't save for later (asked for by the user, 2026-12-29)
 
 The user: too short-sighted; it will not take a small early loss for the late game, will not keep the Scout to let it grow or save Tavern Coins to spend next turn; some rules that should be learned are written into the program, and some facts that should be computed are left to the network.
@@ -80,6 +109,7 @@ The user: too short-sighted; it will not take a small early loss for the late ga
 - **Thinking it through before choosing does not pay either** (`runs/holdthink.py`, `zero` at round 960, 100 positions where the Scout is held until it can pick a tier 6 card, turn 9 on average, 295 choices): each candidate is played to the end 32 times, the best picked with half the games and checked with the other half: 0.021 ± 0.010 places worse than the network's offhand first choice, which amounts to picking on luck; compared with selling on the spot, keeping and choosing its own way is worse by 0.055 ± 0.045, keeping and choosing with thought is worse by 0.076 ± 0.044. The candidates hardly differ, because the play afterwards is one and the same: whichever tier 6 core it gets, it does not turn around it. So the flaw is not in "which card to pick" but in "whether it will pivot after picking", to be taught when training from scratch (`cards`, `plan`, `worlds`).
 - **Flighty Scout, which fights from the hand too, is not worth keeping there either** (the user, 2027-01-01: clearly a card to keep, why does it say play; `runs/holdcard.py`, `zero-b` at round 1920, `fair`, 160 positions where it is about to play one, 24 times each with the same luck): locked in the hand for the turn 0.057 ± 0.018 places worse, for two 0.064 ± 0.022, for good 0.304 ± 0.033 (every later copy is locked too, and it goes on buying them). With six on the board already the same, 0.058 ± 0.027. The engine does have it fight from the hand. What it plays it for is the Gold (`runs/scoutfate.py`, 256 games): 54 of 96 are sold the turn they are played, and 10 turns end with one in the hand against 69 on the board. Players keep them: 191 turns against 91 (728 games).
 - **Nor are the cards that take a minion by the Tavern Tier** (Enchanted Lasso, Search Through Time; the user, 2027-01-02: why not save them for a higher Tier; the same script and network, 160 positions where it is about to play one, 24 times each with the same luck): locked until Tier 4, 5, 6 it is 0.153 ± 0.029, 0.316 ± 0.036, 0.432 ± 0.043 places worse, for one turn 0.060 ± 0.025. Early it costs most (up to turn 5: 0.254, 0.434, 0.529), and already on Tier 4 waiting for 5 or 6 still costs 0.087 ± 0.047 and 0.196 ± 0.068. Later copies are locked as well, and the Tier waited for is not always reached (98%, 72%, 36% of them are opened by it), so the long waits are also hands that fill up. Nothing came within the bar for doing something about it (0.03 places better). As with the Scout: a card kept is only worth it to somebody who then plays differently.
+- **Vanessa's Hero Power on turn 1 costs next to nothing either way** (a player's complaint, 2027-01-02: the overlay told them to buy, not to use Strategic Edge; `runs/firstpower.py`, `zero-b` round 2104, 200 openings with her, 24 times each with the same luck, `fair`): used first it is 0.026 ± 0.026 places better than as the network likes and 0.031 ± 0.028 better than not using it that turn; where the network wants something else (141 openings), 0.032 ± 0.033. The bar for "it judges wrongly" was 0.05 and two standard errors. It uses the power first in 30% of her openings, the networks before `zero-b` in none of 12 real ones; of 12 real players 5 did. So nothing to do; an answer that looks odd on turn 1 is best checked this way before anything is changed for it.
 - **Real players do play this way** (69 Scouts sold in 43 of 166 games): either cashed at tier 1 (43 of them) or only at tier 5–6 (17, turns 7–10), with only 9 between tiers 2 and 4. The 17 cashed at tier 5–6: average final placement 2.76, 13 in the top three, 8 first; mostly they take the core of a tribe already on board (Tichondrius with Demons, Balinda Stonehearth with Elementals), and 8 stayed to the final board. Only a correlation: few games, and those who hold out that long play well to begin with.
 - **Credit does not travel far**: the advantage's λ is 0.9 per decision, a turn has a dozen or so steps, and of things three turns later only a few percent remain; everything rests on the next turn's value estimate passing it on. This is what the small experiment's `far` tries.
 - **Who should handle it**: see "[Into the program, or left to learning](tactics.md#into-the-program-or-left-to-learning-asked-for-by-the-user-2027-01-02)". What the program should provide and does not is "what my cards become next turn", which the small experiment's `next` gives it:

@@ -503,8 +503,29 @@ class ConfigFileTest(unittest.TestCase):
                 cfg = Path(d) / "TavernCompass" / "config.json"
                 cfg.write_bytes(b'\xef\xbb\xbf{"at": [0.1, 0.2]}')  # what PowerShell 5 and old Notepad write
                 self.assertEqual(config.load_config(), {"at": [0.1, 0.2]})
-                cfg.write_text("{not json", encoding="utf-8")
-                self.assertEqual(config.load_config(), {})
+                left = '{"share_enabled": false, "nodes": [],}'  # one comma too many
+                cfg.write_text(left, encoding="utf-8")
+                got = config.load_config()
+                self.assertEqual((got["share_enabled"], got["auto_update"], config.nodes(got)), (False, False, []))
+                got["show_tiers"] = True
+                config.save_config(got)
+                self.assertEqual(cfg.read_text(encoding="utf-8"), left)  # the player's to mend
+
+                cfg.write_text('{"at": [1, 2], "show_lobby": true}', encoding="utf-8")
+                got = config.load_config()
+                cfg.write_text('{"at": [1, 2], "show_lobby": true, "share_enabled": false}', encoding="utf-8")  # edited meanwhile
+                got["show_tiers"] = True
+                del got["at"]
+                config.save_config(got)
+                self.assertEqual(json.loads(cfg.read_text(encoding="utf-8")),
+                                 {"show_lobby": True, "share_enabled": False, "show_tiers": True})
+                self.assertIs(got["share_enabled"], False)  # in force at once
+                with mock.patch("os.replace", side_effect=PermissionError("in use")):
+                    got["show_tiers"] = False
+                    config.save_config(got)
+                self.assertTrue(json.loads(cfg.read_text(encoding="utf-8"))["show_tiers"])
+                config.save_config(got)
+                self.assertFalse(json.loads(cfg.read_text(encoding="utf-8"))["show_tiers"])
             finally:
                 if old is None:
                     os.environ.pop("APPDATA")

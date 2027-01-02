@@ -247,6 +247,20 @@ class LogConfigTest(unittest.TestCase):
                 else:
                     os.environ["LOCALAPPDATA"] = old
 
+    def test_files_in_another_encoding(self):
+        """PowerShell's > writes UTF-16; a comment may be in the encoding of a Chinese Windows."""
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "client.config"
+            want = b"[Log]\r\nFileSizeLimit.Int=-1\r\n"
+            p.write_bytes("[Other]\r\nA=1\r\n".encode("utf-16"))
+            fix_log_config(Path(d))
+            self.assertEqual(p.read_bytes(), b"[Other]\r\nA=1\r\n" + want)
+            p.write_bytes("; 炉石日志\r\n".encode("gbk"))
+            fix_log_config(Path(d))
+            self.assertEqual(p.read_bytes(), "; 炉石日志\r\n".encode("gbk") + want)
+            p.write_bytes(b"\xef\xbb\xbf" + want)
+            self.assertEqual(fix_log_config(Path(d)), [])
+
     def test_written_like_hdt_and_other_lines_kept(self):
         with tempfile.TemporaryDirectory() as d:
             local, hs = Path(d) / "local", Path(d) / "hs"

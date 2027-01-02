@@ -60,7 +60,7 @@ async function answer(request: Request, event: FetchEvent): Promise<Response> {
 	return kept;
 }
 
-/** Publishing and liking show at once: nothing kept from before them. */
+/** Publishing, liking and taking back show at once: nothing kept from before them. */
 async function post(request: Request): Promise<Response> {
 	const answer = await fetch(request);
 	if (answer.ok) await caches.delete(DATA);
@@ -74,9 +74,10 @@ if (!dev) {
 		const { request } = event;
 		const { origin, pathname } = new URL(request.url);
 		if (origin !== self.location.origin) return;
-		if (request.method === 'POST' && isData(pathname) && !pathname.endsWith('/check'))
-			event.respondWith(post(request));
-		if (request.method !== 'GET') return;
+		if (request.method !== 'GET') {
+			if (isData(pathname) && !pathname.endsWith('/check')) event.respondWith(post(request));
+			return;
+		}
 		if (isData(pathname)) event.respondWith(answer(request, event));
 		else if (request.mode === 'navigate' && isPage(pathname))
 			event.respondWith(caches.match('/', { cacheName: APP }).then((shell) => shell ?? fetch(request)));

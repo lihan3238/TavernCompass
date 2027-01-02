@@ -11,7 +11,7 @@ from tcai import games, human, testset  # noqa: E402
 
 def game(lobby, turns=12, idle=(), **more):
     """A game in which the player buys on every turn but the `idle` ones, and meets one opponent's board on each."""
-    states = [{"turn": t, "gold": 3, "hand": [], "me": {"minions": []}, "opponents": []} for t in range(1, turns + 1)]
+    states = [{"turn": t, "gold": 3, "hand": [], "me": {"minions": []}, "opponents": [{"seat": 1, "board_turn": 0, "triples": t // 4}]} for t in range(1, turns + 1)]
     decisions = [{"s": trace.delta(a, b), "a": {"k": "end"} if b["turn"] in idle else {"k": "buy", "i": 0}} for a, b in zip([{}, *states], states)]
     side = lambda hero: {"hero": hero, "minions": [{"card": "M", "atk": 1, "hp": 1}]}  # noqa: E731
     combats = [{"t": t, "seat": 1, "ghost": False, "place": 5, "sides": [side("H"), side("O")]} for t in range(1, turns + 1)]
@@ -39,6 +39,15 @@ class TestSet(unittest.TestCase):
         boards, positions, *_ = self.made(game("a", conceded=True))
         self.assertEqual({(b["side"]["hero"], b["place"]) for b in boards}, {("H", None), ("O", 5)})
         self.assertEqual(positions, [])
+
+    def test_a_board_says_how_many_triples_its_player_had_made(self):
+        states = [{"turn": t, "gold": 3, "hand": [{"card": human.REWARD}] * n, "me": {"minions": []}, "opponents": [{"seat": 1, "board_turn": 0, "triples": t // 4}]}
+                  for t, n in ((1, 0), (2, 1), (2, 0), (3, 1), (4, 1), (4, 2), (5, 0))]
+        steps = [{"s": trace.delta(a, b), "a": {"k": "end"}} for a, b in zip([{}, *states], states)]
+        # As each turn began: one on turn 2, another on turn 3, and the third came during turn 4.
+        self.assertEqual(human.triples({"decisions": steps}), {1: {None: 0, 1: 0}, 2: {None: 1, 1: 0}, 3: {None: 2, 1: 0}, 4: {None: 2, 1: 1}, 5: {None: 3, 1: 1}})
+        boards, *_ = self.made(game("a"))
+        self.assertEqual([b["triples"] for b in boards if b["side"]["hero"] == "O"], [t // 4 for t in range(1, 13)])
 
     def test_positions_end_where_games_are_decided(self):
         _, positions, *_ = self.made(game("a"))

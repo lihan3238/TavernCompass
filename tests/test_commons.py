@@ -27,7 +27,7 @@ from taverncompass.commons import logs as lg
 from taverncompass.commons import store as st
 from taverncompass.commons import sync
 from taverncompass.commons.logs import Logs
-from taverncompass.commons.store import ItemStore, OverlayStore
+from taverncompass.commons.store import ItemStore, OverlayStore, latest
 from taverncompass.config import LOGS_DIR
 from taverncompass.gamelog import Keeper
 from taverncompass.guides import GuideBook
@@ -930,6 +930,24 @@ class LogTest(Stores):
         with zipfile.ZipFile(path) as z:
             self.assertIn("api/v4/node.bin", z.namelist())
 
+    def test_a_made_up_build_is_not_the_latest(self):
+        """Whoever uploads a game writes its build: the statistics stay those of the build the players are on."""
+        def played(i, build):
+            return record(lobby=f"{i:016x}") | {"build": build}
+        real = [played(i, "260263") for i in range(400)]
+        games_, builds = latest([*real, *(played(1000 + i, "999999") for i in range(100))])
+        self.assertEqual((builds, len(games_)), (["260263"], 500))
+
+    def test_a_bundle_asks_for_what_is_here(self):
+        """Not for as much as a head says there is: anyone can sign one that says anything."""
+        a = self.store()
+        a.append("game", games(3))
+        head, asked = a.heads()[0], []
+        with unittest.mock.patch.object(a, "heads", lambda: [head | {"trace": [1 << 40, *head["trace"][1:]]}]), \
+                unittest.mock.patch.object(a, "links", lambda *at: asked.append(at)), unittest.mock.patch.object(a, "items", lambda *at: asked.append(at)):
+            sync.export_bundle(a, self.d / "all.zip")
+        self.assertLess(len(asked), 5)
+
 
 class TrustTest(Stores):
     """A key costs nothing, nor does a node: what the logs nobody vouches for hold counts up to a share."""
@@ -1240,6 +1258,28 @@ class TrustTest(Stores):
         self.assertEqual(me.forget("https://liar.test"), 0)
         self.assertEqual(lobbies(me), lobbies(a))
         self.assertEqual(me.forget("http://a.test"), 5)
+
+    def test_dropping_a_log_gets_over_a_damaged_tile(self):
+        """What both had is still known from this one's; what the disk failed is not read."""
+        me, a = self.store(), self.store()
+        both = games(4)
+        self.follow(me, a, "http://a.test", True)
+        a.append("game", both)
+        self.follow(me, a, "http://a.test", True)
+        me.append("game", games(4, day(1)), day(1))
+        with me.write():
+            me.db.execute("UPDATE tiles SET data = x'00' WHERE log = (SELECT n FROM logs WHERE key = ?)", (me.key,))
+        self.assertEqual(me.forget("http://a.test"), 4)
+        self.assertEqual(me.append("game", both), ["new"] * 4)
+
+    def test_what_is_forgotten_during_a_round_stays_forgotten(self):
+        me, a = self.store(), self.store()
+        a.append("game", games(3))
+        peer = StorePeer(a, "http://a.test")
+        self.assertEqual(sync.sync_with(me, peer, follow=False), {})
+        self.assertEqual((me.peers(), me.heads()), ([], []))
+        me.add_peer(peer.url)
+        self.assertEqual(sync.sync_with(me, peer, follow=False), {"new": 3})
 
     def signed(self, change: dict) -> bytes:
         """A post with an odd field, signed as if it were none."""

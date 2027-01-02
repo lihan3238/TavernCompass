@@ -21,17 +21,24 @@ export async function get<T>(f: Fetch, path: string): Promise<T> {
 	return (await r.json()) as T;
 }
 
-/** POST JSON, or ask with another method; returns the status and the parsed body (errors are the caller's to show). */
+/** POST JSON, or ask with another method; returns the status and the parsed body (errors are the caller's to show). No answer
+ * at all is an error like any other, of status 0. */
 export async function post<T>(
 	path: string,
 	body: unknown,
 	method = 'POST'
 ): Promise<{ ok: boolean; status: number; data: T & { error?: string; detail?: string } }> {
-	const r = await fetch(path, {
-		method,
-		headers: { 'content-type': 'application/json', ...ACCEPT },
-		body: JSON.stringify(body)
-	});
+	let r: Response;
+	try {
+		r = await fetch(path, {
+			method,
+			headers: { 'content-type': 'application/json', ...ACCEPT },
+			body: JSON.stringify(body)
+		});
+	} catch {
+		const data = { error: t('连不上本站，请稍后再试') } as T & { error?: string };
+		return { ok: false, status: 0, data };
+	}
 	let data: T & { error?: string; detail?: string };
 	try {
 		data = await r.json();

@@ -162,6 +162,8 @@ def main(argv=None):
     if written and follow.game_running():
         notice.append(t("重启一次炉石，浮窗才能读到对局") if any(p.name == "log.config" for p in written)
                       else t("重启一次炉石，日志才不会在对局中途停"))
+    if cfg.broken is not None:
+        notice.append(t("config.json 写错了  没联网"))
     if "share_enabled" not in cfg and nodes(cfg):  # uploading is on unless turned off: say so once
         notice.append(t("对局匿名上传到社区站"))
         cfg["share_enabled"] = True
@@ -169,7 +171,7 @@ def main(argv=None):
     leave = None
     if follow.available() and not args.headless:
         leave = follow.Leave(lambda: cfg.get(follow.FOLLOW, True), follow.game_running)
-        if follow.FOLLOW not in cfg:  # following is on unless turned off: say so once
+        if follow.FOLLOW not in cfg and cfg.broken is None:  # following is on unless turned off: say so once
             notice.append(t("以后随炉石自动开关  右键可关"))
             cfg[follow.FOLLOW] = True
             save_config(cfg)
@@ -185,6 +187,7 @@ def main(argv=None):
     session = Session(store, stats, trace_path=args.trace, problem=problem,
                       guides=guides, odds=odds, memory=watcher, advisor=advisor,
                       keeper=Keeper(APP_DIR / LOGS_DIR, sync.wake) if cfg.get("keep_logs", True) else None, notice=notice)
+    session.tracker.lenient = True
     tail = Tail(hs) if hs else None
     sync.start()
     if args.headless:

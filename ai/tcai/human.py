@@ -16,7 +16,7 @@ placement says when the player left, not how the game went. Of one the player le
 Each game becomes one .npz, rebuilt when its trace or bgsim changes: floats f16, cards i16, masks, action, and
 of the game place (1-8) and held. Three lobbies in ten are held out (`held`): training meets nothing of them, and the test sets (tcai.testset) are made of
 them alone. boards.jsonl gets both boards of every combat (not ghosts),
-{"turn", "place", "side": sim.side_input, "who": the player (a hash of lobby and hero), "held":
+{"turn", "place", "triples": made by then, "side": sim.side_input, "who": the player (a hash of lobby and hero), "held":
 its lobby held out}: the arena's evaluation against real boards, and its seats that follow real
 players. positions.jsonl gets each game's first position of every turn, whole, {"who", "turn", "place", "held", "hard": how
 strong its opponents were (`strengths`), "state": a recruit snapshot}, for games that go on from there (tcai.exam `taken`).
@@ -36,6 +36,7 @@ from taverncompass import trace
 from taverncompass.sim import Simulator
 
 ROOT = games.ROOT
+REWARD = "TB_BaconShop_Triples_01"
 
 
 def player(lobby: str, hero: str | None) -> str:
@@ -88,15 +89,26 @@ def replay_game(sim: Simulator, t: dict) -> tuple[dict, Counter]:
     return rows, tally
 
 
+def triples(t: dict) -> dict[int, dict]:
+    """{turn: {seat: how many triples it had made as that turn began}}, our own under None: the leaderboard tells the others', ours
+    are the Triple Rewards that came to hand."""
+    out, made, had = {}, 0, 0
+    for s in trace.kept(t):
+        now = sum(x["card"].startswith(REWARD) for x in s["hand"])
+        made, had = made + max(0, now - had), now
+        out.setdefault(s["turn"], {None: made, **{o["seat"]: o["triples"] for o in s["opponents"]}})
+    return out
+
+
 def boards(t: dict) -> list[dict]:
     """Both sides of the trace's combats against living players. Who conceded has no place."""
-    out, ours = [], None if t["conceded"] else t["place"]
+    out, ours, made = [], None if t["conceded"] else t["place"], triples(t)
     for c in t["combats"]:
         if c["ghost"] or len(c["sides"]) != 2:
             continue
-        for side, place in ((c["sides"][0], ours), (c["sides"][1], c["place"])):
+        for side, place, seat in ((c["sides"][0], ours, None), (c["sides"][1], c["place"], c["seat"])):
             if side.get("minions"):
-                out.append({"turn": c["t"], "place": place, "side": side})
+                out.append({"turn": c["t"], "place": place, "triples": made[max(k for k in made if k <= c["t"])][seat], "side": side})
     return out
 
 

@@ -19,7 +19,10 @@
 
 	let likes = $derived(data.guide.likes);
 	let liked = $derived(data.guide.liked);
-	let note = $state('');
+	// A link leads from one version to another on this same page: what was said or asked of one is not of the next.
+	let said = $state({ id: '', text: '' });
+	const note = $derived(said.id === g.id ? said.text : '');
+	const say = (text: string) => (said = { id: g.id, text });
 	let copied = $state(false);
 
 	async function like() {
@@ -28,18 +31,19 @@
 		if (r.ok) {
 			likes = r.data.likes;
 			liked = true;
-			note = '';
-		} else note = r.data.detail ?? r.data.error ?? t('没赞上');
+			say('');
+		} else say(r.data.detail ?? r.data.error ?? t('没赞上'));
 	}
-	let sure = $state(false);
+	let asked = $state('');
+	const sure = $derived(asked === g.id);
 	async function takeBack() {
 		if (!sure) {
-			sure = true;
+			asked = g.id;
 			return;
 		}
 		const r = await post<{ id: string }>(`/api/web/guides/${g.id}`, {}, 'DELETE');
 		if (r.ok) await goto('/guides');
-		else note = r.data.detail ?? r.data.error ?? t('没撤回成');
+		else say(r.data.detail ?? r.data.error ?? t('没撤回成'));
 	}
 	async function copy() {
 		await navigator.clipboard.writeText(g.text);
@@ -168,24 +172,24 @@
 			<h2 class="section-title">{t('卡单')}</h2>
 			<h3>{t('核心')}</h3>
 			<div class="chips">
-				{#each g.core as [name, tier] (name)}<CardChip {name} {tier} big />{/each}
+				{#each g.core as [name, tier], i (i)}<CardChip {name} {tier} big />{/each}
 			</div>
 			{#if g.extra.length}
 				<h3>{t('辅助')}</h3>
 				<div class="chips">
-					{#each g.extra as [name, tier] (name)}<CardChip {name} {tier} />{/each}
+					{#each g.extra as [name, tier], i (i)}<CardChip {name} {tier} />{/each}
 				</div>
 			{/if}
 			{#if g.trinkets.length}
 				<h3>{t('饰品')}</h3>
 				<div class="chips">
-					{#each g.trinkets as x (x)}<span class="chip">{nm(x)}</span>{/each}
+					{#each g.trinkets as x, i (i)}<span class="chip">{nm(x)}</span>{/each}
 				</div>
 			{/if}
 			{#if g.heroes.length}
 				<h3>{t('英雄')}</h3>
 				<div class="chips">
-					{#each g.heroes as h (h)}<span class="chip hero">{nm(h)}</span>{/each}
+					{#each g.heroes as h, i (i)}<span class="chip hero">{nm(h)}</span>{/each}
 				</div>
 			{/if}
 			{#if timing}
@@ -278,7 +282,7 @@
 				<div class="final">
 					<h3>{t('前四还常带')}</h3>
 					<div class="chips">
-						{#each g.suggest as [name, tier] (name)}<CardChip {name} {tier} />{/each}
+						{#each g.suggest as [name, tier], i (i)}<CardChip {name} {tier} />{/each}
 					</div>
 				</div>
 			{/if}

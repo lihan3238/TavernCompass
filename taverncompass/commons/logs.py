@@ -799,6 +799,11 @@ class Logs:
         base = self.tip(key, stream, first)
         return chain.page_bytes(base, rows) if base is not None and len(rows) == count and 0 < count <= chain.PAGE else None
 
+    def held(self, key: str, stream: str) -> list[int]:
+        """The full tiles of a log this store knows of."""
+        return [tile for (tile,) in self.db.execute("SELECT tile FROM tiles JOIN logs ON log = logs.n WHERE key = ? AND stream = ? ORDER BY tile",
+                                                    (key, stream))]
+
     def items(self, key: str, stream: str, tile: int, a: int, b: int) -> bytes | None:
         """Items a..b of a tile, packed; None: not all of them are here, or it is full and only a part is asked for (whoever
         follows a log asks for a full tile whole, so a cache can answer). What this store does not pass on is a hole."""
@@ -971,10 +976,13 @@ class Logs:
             log = self._log(key)
             n = sum(it.TILE[s] for s, in self.db.execute("SELECT stream FROM tiles WHERE log = ? AND data IS NOT NULL", (log,)))
             n += self.db.execute("SELECT COUNT(*) FROM tail WHERE log = ?", (log,)).fetchone()[0]
+            known = [s for s, in self.db.execute("SELECT DISTINCT stream FROM known WHERE log = ?", (log,))]  # from it: another may have them
             self._drop(key)
-            for other, stream, day, data in self.db.execute("SELECT log, stream, day, data FROM tiles WHERE data IS NOT NULL AND stream != 'post'"):
-                self._learn(other, stream, day, it.unpack(data, stream), 0)
-            for other, stream, day, line in self.db.execute("SELECT log, stream, day, line FROM tail WHERE stream != 'post'").fetchall():
+            streams = ", ".join(f"'{s}'" for s in known)
+            for other, stream, day, data in self.db.execute(f"SELECT log, stream, day, data FROM tiles WHERE data IS NOT NULL AND stream IN ({streams})"):
+                with contextlib.suppress(it.Rejected):  # damaged: `verify` finds it, and it is fetched again
+                    self._learn(other, stream, day, it.unpack(data, stream), 0)
+            for other, stream, day, line in self.db.execute(f"SELECT log, stream, day, line FROM tail WHERE stream IN ({streams})").fetchall():
                 self._learn(other, stream, day, [line], 0)
         return n
 

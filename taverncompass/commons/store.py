@@ -350,19 +350,18 @@ class ItemStore(Logs):
 
 
 def latest(records) -> tuple[list[dict], list[str]]:
-    """The solo records of the latest build, and of earlier ones until there are MIN_GAMES games; and
-    those builds, newest first."""
-    lobbies: dict[str, set] = {}
-    for r in records:
-        if r["mode"] == "solo" and str(r["build"]).isdigit():
-            lobbies.setdefault(str(r["build"]), set()).add(r["lobby"])
-    builds, n = [], 0
-    for b in sorted(lobbies, key=int, reverse=True):
-        builds.append(b)
-        n += len(lobbies[b])
+    """The solo records of the latest build the players went over to (ratings.builds), and of earlier ones until there are
+    MIN_GAMES games; and those builds, newest first."""
+    solo = [r for r in records if r["mode"] == "solo"]
+    moved = ratings.builds((r["lobby"], r["build"], r["day"]) for r in solo)
+    old = {b: ratings.behind(b, moved) for b in {r["build"] for r in solo}}
+    lobbies = Counter(old[b] for b in {r["lobby"]: r["build"] for r in solo}.values())
+    last = n = 0
+    for last in range(len(moved)):
+        n += lobbies[last]
         if n >= MIN_GAMES:
             break
-    return [r for r in records if r["mode"] == "solo" and str(r["build"]) in builds], builds
+    return [r for r in solo if old[r["build"]] <= last], [str(b) for b in moved[:last + 1]]
 
 
 class OverlayStore(ItemStore):

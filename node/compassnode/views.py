@@ -80,14 +80,22 @@ def guides(db: Db) -> dict:
 
 
 def find(db: Db, gid: str) -> dict | None:
-    return next((g for g in db.guides() if g["id"] == gid), None) if it.is_hex(gid, 12) else None
+    """A guide with its `text`. The list may be some minutes old (ItemStore._cached): one hidden or taken back since has none."""
+    g = next((g for g in db.guides() if g["id"] == gid), None) if it.is_hex(gid, 12) else None
+    text = db.guide_text(gid) if g else None
+    return {**g, "text": text} if text else None
+
+
+def names_of(heroes) -> list[str]:
+    """Each once: some have several ids of one name."""
+    return list(dict.fromkeys(cards.name_of(h) or h for h in heroes))
 
 
 def guide(db: Db, g: dict, liked: bool, mine: bool) -> dict:
     """The detail page: the guide's text and fields, its rating by landmark turn, where its
     followers finished, its status (and the guide that takes its place), and every version of its
     line."""
-    text = db.guide_text(g["id"])
+    text = g["text"]
     c = parse(text)[0]
     everyone = {x["id"]: x for x in db.guides()}
     line = sorted((x for x in everyone.values() if x["root"] == g["root"]), key=lambda x: x["seq"])
@@ -96,7 +104,7 @@ def guide(db: Db, g: dict, liked: bool, mine: bool) -> dict:
         return {"id": x["id"], "name": x["name"], "author": x["author"]} if x else None
 
     return {**summary(g), "core": by_tier(c.core), "extra": by_tier(c.extra), "trinkets": c.trinkets,
-            "heroes": [cards.name_of(h) or h for h in c.heroes], "timing": c.timing, "tips": c.tips,
+            "heroes": names_of(c.heroes), "timing": c.timing, "tips": c.tips,
             "en": {"timing": en.timing, "tips": en.tips} if (en := translations().get(g["id"])) else None,
             "source": c.source, "license": g["license"], "text": text,
             "suggest": by_tier(g["suggest"]), "liked": liked, "mine": mine, "turns": insight.turn_rows(g["turns"]),
@@ -106,10 +114,10 @@ def guide(db: Db, g: dict, liked: bool, mine: bool) -> dict:
                      for x in line]}
 
 
-def draft(db: Db, g: dict) -> dict:
+def draft(g: dict) -> dict:
     """A guide to improve: its text minus its author and license lines (the reviser writes their own), with "基于："
     naming it. In both languages, as caches answer everyone alike; a guide with no English of ours stays as written."""
-    text = split_guides(db.guide_text(g["id"]))[0]
+    text = split_guides(g["text"])[0]
 
     def form(text: str, parent: str) -> str:
         keep = [line for line in text.splitlines() if key_of(line)[0] not in ("author", "license", "parent", "source")]
@@ -135,7 +143,7 @@ def check(text: str, author: str, license: str) -> dict:
             (bool(c.extra), t("写辅助卡或过渡卡"))]
     return {"error": error, "name": c.name, "tribes": [RACE_ZH.get(t, t) for t in c.tribes],
             "core": [(n, tiers.get(n, 0)) for n in c.core], "extra": [(n, tiers.get(n, 0)) for n in c.extra],
-            "heroes": [cards.name_of(h) for h in c.heroes], "unknown": c.unknown,
+            "heroes": names_of(c.heroes), "unknown": c.unknown,
             "hints": review(c)[1] + [h for ok, h in more if not ok]}
 
 

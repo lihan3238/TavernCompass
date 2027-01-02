@@ -5,7 +5,8 @@ effects. Random actions from a made game's first turn (engine/examples/fuzz.rs) 
   python3 tools/randomcheck.py [--each 4] [FILE ...]     (default: the games of this computer, tcai/games.py)
 From real positions, the fuller the hand the more of them, every seat plays random legal actions on. An engine that
 panics, refuses an action it called legal, or breaks one of its invariants fails. So does one that lacks a card of any
-position, or its effect: there the overlay shows no advice.
+position, or its effect: there the overlay shows no advice. And so does a position with more of something than the
+engine takes (MOST in sim/src/side.rs): then the limit has to be raised, or a number is misread.
 Needs sim/ built (cargo build --release).
 """
 from __future__ import annotations
@@ -34,7 +35,9 @@ def play(job: tuple) -> tuple[int, list[str]]:
     sim = Simulator(ROOT / "sim/target/release/bgsim", rules)
     ask = lambda i, steps, seed: sim.ask({"advise": {**states[i], "tribes": t["tribes"]}, "random": steps, "seed": seed}) or {}  # noqa: E731
     for i in range(len(states)):
-        bad += [f"{lobby[:8]} decision {i}: lacks {c}" for c in ask(i, 0, 1).get("unknown", [])]
+        got = ask(i, 0, 1)
+        bad += [f"{lobby[:8]} decision {i}: lacks {c}" for c in got.get("unknown", [])]
+        bad += [f"{lobby[:8]} decision {i}: {x} (MOST in sim/src/side.rs)" for x in got.get("over", [])]
     for i in picks:
         for seed in range(each):
             got = ask(i, STEPS, 1000 * i + seed)

@@ -1,3 +1,4 @@
+import http.client
 import tempfile
 import time
 import unittest
@@ -28,6 +29,21 @@ class NamesTest(unittest.TestCase):
 
 
 class CacheTest(unittest.TestCase):
+    def test_a_download_cut_off_is_one_picture_lost(self):
+        def fetch(url):
+            if "CUT" in url:
+                raise http.client.IncompleteRead(b"half", 99)
+            return PNG
+        with tempfile.TemporaryDirectory() as d:
+            art = cardart.ArtCache(Path(d), fetch)
+            deadline = time.monotonic() + 5
+            art.get("CUT", 256)
+            while ("CUT", 256) not in art._failed and time.monotonic() < deadline:
+                time.sleep(0.01)
+            while art.get("BG19_010", 256) is None and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertIsNotNone(art.get("BG19_010", 256))
+
     def test_fetched_once_and_kept(self):
         asked = []
 

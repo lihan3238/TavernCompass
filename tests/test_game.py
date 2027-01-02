@@ -3,9 +3,12 @@
 Expected values were checked against HDT, which reads results and lobby tribes from game memory:
 game 1 Maiev finished 8th, game 2 Chef Nomi finished 1st with demon/pirate/mech/beast/quilboar.
 """
+import contextlib
 import copy
+import io
 import time
 import unittest
+from unittest import mock
 
 from taverncompass import events as ev, pool
 from taverncompass.game import DRAG_SELL, HUM, Tracker, _merged, _minion_input, _play_minions
@@ -252,6 +255,56 @@ class RealReconnectTest(unittest.TestCase):
         named = golds(fixture_bytes(RECONNECT).decode("utf-8").splitlines(keepends=True))
         self.assertGreater(len({g for g in named if g}), 2)
         self.assertEqual(golds(lines), named)
+
+    def test_an_overlay_started_with_the_new_client_knows_the_game(self):
+        """The client had crashed, and the overlay had closed with it: its log begins with the reconnect."""
+        lines = fixture_bytes(RECONNECT).decode("utf-8").splitlines(keepends=True)
+        back = [i for i, x in enumerate(lines) if "GameState" in x and "CREATE_GAME" in x][1]
+        fight = next(i for i in range(back, len(lines)) if "GameEntity tag=TURN value=12" in lines[i])
+        t, whole = Tracker(), Tracker()
+        for x in (t, whole):
+            x.set_log_path(RECONNECT_FOLDER)
+        whole.feed_lines(lines[:back])
+        for a, b in ((back, fight), (fight, len(lines))):
+            found = t.feed_lines(lines[a:b])
+            whole.feed_lines(lines[a:b])
+            g, w = t.game, whole.game
+            self.assertEqual((g.turn, g.hero_card, g.tier, g.next_opponent), (w.turn, w.hero_card, w.tier, w.next_opponent))
+            self.assertEqual({k: (o.hero_card, o.place, o.health, o.tier, o.triples, o.dead_turn is None) for k, o in g.opponents.items()},
+                             {k: (o.hero_card, o.place, o.health, o.tier, o.triples, o.dead_turn is None) for k, o in w.opponents.items()})
+            if b == fight:
+                self.assertEqual([type(e).__name__ for e in found].count("TurnChanged"), 1)
+                self.assertEqual((t.turn_tag, t.screen_turn), (11, 11))  # the first fight waits for its animation too
+                self.assertEqual(len(t.recruit_snapshot({})["shop"]), len(whole.recruit_snapshot({})["shop"]))
+        self.assertEqual((g.placement, g.completed, [r.result for r in g.turns.values()][-2:]), (7, True, ["W", "L"]))
+
+    def test_the_first_game_of_a_client_opened_before_midnight(self):
+        t = Tracker()
+        t.set_log_path("Hearthstone_2026_12_26_23_50_00")
+        t.feed_lines([x.replace("D 15:", "D 00:", 1) for x in
+                      fixture_bytes(RECONNECT).decode("utf-8").splitlines(keepends=True)[:3000]])
+        self.assertEqual(time.strftime("%Y-%m-%d %H", time.localtime(t.game.started_at)), "2026-12-27 00")
+
+    def test_a_line_that_fails_costs_only_itself(self):
+        lines = fixture_bytes(RECONNECT).decode("utf-8").splitlines(keepends=True)
+        real, n = Tracker._ours_changed, [0]
+
+        def fails(self, game, e):
+            n[0] += 1
+            if n[0] % 1000 == 0:
+                raise TypeError("None > 9")
+            return real(self, game, e)
+        with mock.patch.object(Tracker, "_ours_changed", fails):
+            with self.assertRaises(TypeError):
+                replay(lines, folder=RECONNECT_FOLDER)
+            t, said = Tracker(), io.StringIO()
+            t.lenient = True
+            t.set_log_path(RECONNECT_FOLDER)
+            with contextlib.redirect_stderr(said):
+                t.feed_lines(lines)
+        self.assertGreater(n[0], 5000)
+        self.assertEqual(said.getvalue().count("TypeError: None > 9"), 1)  # told once
+        self.assertEqual((t.game.placement, t.game.completed), (7, True))
 
     def test_state_across_the_reconnect(self):
         self.assertEqual([f"{m.card_id}:{m.atk}/{m.health}" for m in self.g.final_board],

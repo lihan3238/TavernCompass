@@ -8,6 +8,8 @@ Read this before changing `taverncompass/`. Before changing log parsing, game st
 - **The `game` an event carries is the live object**, and events are handled only after the whole input batch has been parsed. To see the state at the moment of the event, use the `Event.state` snapshot or the copy the event carries itself (`CombatStarted.at_start`).
 - **Find entities by zone with `Game.in_play`**; do not walk `Game.entities` (over ten thousand by the end of a game).
 - **Keeping in step with the animation**: the log is 12–45 seconds ahead of the screen. When combat starts, `Session` shows the copy taken at that moment and requests "this fight's" simulation with the real boards; it switches back to the present only when the screen clock reaches the next turn or `STEP=FINAL_GAMEOVER`, waiting at most `SCREEN_WAIT`. With no PowerTaskList lines (fixtures, replays) it does not wait.
+- **An exception while a line is parsed or an event is handled** costs that line or event, not the rest of the batch (`Tracker.fault`; each place is told once in `error.log`). Tests and the checking tools raise it.
+- **A game under way** (a reconnect, or an overlay started with the new client) is sent whole before its `GameType` line, and no tag changes follow for what it holds: `Tracker._under_way` takes it over.
 - **An exception in a Tk callback** does not end the program, but it stops that `after` loop: the loop body is wrapped in try and then reschedules itself.
 - Nothing is redrawn when the panel content has not changed or the window is not open; the advice is not asked for again when the log has no new lines. Every Tk call has to take Python's global lock again, so background threads must not hold it for long (`app.SWITCH`). The windows do not take focus, are shown only while Hearthstone is in front, and have a fixed stacking order (`stack` in `window`).
 - **Speed** (this machine, 2026-12-30, CPU time): no single part dominates, so there is no factor of several left to gain.
@@ -72,7 +74,7 @@ Runtime data is in `%APPDATA%\TavernCompass\`, on a Mac in `~/Library/Applicatio
 | File | Content |
 | --- | --- |
 | `games.sqlite`, `commons.sqlite` | local records; community data, and what has not been sent out yet |
-| `config.json` | settings |
+| `config.json` | settings. The player edits it by hand, also while the overlay runs: `save_config` writes only what was changed in the menu and takes in the rest; of a file that cannot be read nothing is overwritten, and the overlay stays offline |
 | `community_stats.json`, `comp_ratings.json` | computed statistics and guide ratings |
 | `guides\` | guides; `社区\` is maintained by the sync program |
 | `logs\`, `cards\`, `cards-en\` | each game's anonymised log (`.log.xz`); card art in Chinese and English |

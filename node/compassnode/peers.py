@@ -184,7 +184,7 @@ class Finder:
                     break
             peer = sync.Peer(p["url"], guarded=p["auto"])
             try:
-                sync.sync_with(self.db, peer)
+                sync.sync_with(self.db, peer, follow=False)
             except Exception:  # a peer that is down only delays its items (the error is in its row)
                 self.failed(p["url"])
                 continue

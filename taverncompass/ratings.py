@@ -44,6 +44,7 @@ PRIOR = 40  # pseudo-games of an average result each guide starts with
 HERO_PRIOR = 20
 HALF_LIFE = 14  # days
 MAX_BEHIND = 2  # builds behind the newest that still count
+MOVED = 50  # lobbies, those of whole days, whose median is the build played then
 UNSETTLED = 0.5  # weight of a place read off the leaderboard while that player was still alive
 MIN_GAMES = 50  # effective games before a guide has a tier: with fewer the PRIOR alone puts nearly all in the middle one
 FINAL_SHARE = 0.6  # a final board that holds this share of the core "completed" the comp
@@ -277,17 +278,43 @@ def _day(s: str):
         return None
 
 
+def builds(games) -> list[int]:
+    """The builds the players went over to, newest first, of (lobby, build, day): each day's is the median of that day's lobbies,
+    with days before it until there are MOVED. Anybody can send a few games of a build that does not exist; the newest number
+    anybody names would be theirs to choose."""
+    days: dict[str, list] = defaultdict(list)
+    told = set()
+    for lobby, build, day in games:
+        if build.isdigit() and lobby not in told:
+            told.add(lobby)
+            days[day].append(int(build))
+    order, out = sorted(days), set()
+    for i, day in enumerate(order):
+        had, k = list(days[day]), i
+        while len(had) < MOVED and k:
+            k -= 1
+            had += days[order[k]]
+        if len(had) >= MOVED or day == order[-1]:
+            out.add(sorted(had)[(len(had) - 1) // 2])
+    return sorted(out, reverse=True)
+
+
+def behind(build: str, moved: list[int]) -> int:
+    """How many of the builds the players went over to (`builds`) are newer."""
+    return sum(b > int(build) for b in moved) if build.isdigit() else 0
+
+
 def weights(seats: list[Seat]) -> list[float]:
-    """0.5 per HALF_LIFE days before the newest game, 0.5 per build behind the newest, none beyond
+    """0.5 per HALF_LIFE days before the newest game, 0.5 per build behind the newest (`builds`), none beyond
     MAX_BEHIND; half for an unsettled place. Ages count from the data, not today's date, so every
     copy of the same data gets the same numbers."""
     days = {d: _day(d) for d in {s.day for s in seats}}
     newest = max((d for d in days.values() if d), default=None)
-    builds = sorted({s.build for s in seats if s.build.isdigit()}, key=int, reverse=True)
-    behind = {b: i for i, b in enumerate(builds)}
+    moved = builds((s.lobby, s.build, s.day) for s in seats)
+    old = {b: behind(b, moved) for b in {s.build for s in seats}}
     out = []
     for s in seats:
-        b = behind.get(s.build, 0)
+        b = old[s.build]
         d = days[s.day]
         age = (newest - d).days if newest and d else 0
         w = 0.0 if b > MAX_BEHIND else 0.5 ** (age / HALF_LIFE) * 0.5 ** b

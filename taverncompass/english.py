@@ -78,7 +78,8 @@ TEXTS = {
     "炉石日志写到 10 MB 就停，浮窗会在对局中途卡住：在 {path} 里写 [Log] 和 FileSizeLimit.Int=-1，写好后重启炉石":
         "Hearthstone's log stops at 10 MB, often mid-game: write [Log] and FileSizeLimit.Int=-1 in {path}, then restart Hearthstone",
     "找不到炉石：开着炉石再打开一次浮窗": "Hearthstone was not found: open this overlay again while the game runs",
-    "config.json 无法读取，使用默认设置：{error}": "config.json cannot be read, using the defaults: {error}",
+    "config.json 读不出来，先不联网，改好再打开一次：{error}": "config.json cannot be read; offline until it is mended and the overlay opened again: {error}",
+    "config.json 写错了  没联网": "config.json has a mistake  offline",
 
     # the command line (app.py, report.py)
     "上面是还没上传的 {a} 局对局记录和 {b} 局操作记录（给出牌 AI 学习用）：不带昵称、账号和具体时间，也不带能把几局连到一起的东西":

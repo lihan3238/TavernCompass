@@ -272,6 +272,8 @@ def _build(raw: dict, defaults: dict, file: str) -> Comp:
                 c.lost.append(out[_key(n)])
     for n, hit in _matched(names("heroes"), heroes):
         (c.heroes.extend(hit) if hit else c.unknown.append(n))
+    for key in ("tribes", "core", "extra", "early", "trinkets", "heroes", "lost", "unknown"):  # a name written twice is meant once
+        setattr(c, key, list(dict.fromkeys(getattr(c, key))))
     return c
 
 

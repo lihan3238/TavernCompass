@@ -341,7 +341,15 @@ pub fn lean(t: &Tactics, g: &Game, p: usize, seed: u64, logits: &mut [f32], lega
                 .collect();
             let s = foes.strength(&games, p, seed, t.again as usize, pieces);
             let mean = s.iter().sum::<f32>() / s.len() as f32;
-            own.iter().zip(&s).for_each(|(&i, x)| logits[A_CHOOSE + i] += t.target * (x - mean));
+            // Between its own minions the fights decide; whether it is one of them, or one in the Tavern or in hand, stays as likely as the
+            // network learnt it, whatever the weight (left out, 12 of 2,734 choices went to its own for the weight alone).
+            let all = |w: f32| {
+                let l = own.iter().zip(&s).map(|(&i, x)| logits[A_CHOOSE + i] + w * (x - mean));
+                let most = l.clone().fold(f32::MIN, f32::max);
+                most + l.map(|v| (v - most).exp()).sum::<f32>().ln()
+            };
+            let even = all(TRAINED.target) - all(t.target);
+            own.iter().zip(&s).for_each(|(&i, x)| logits[A_CHOOSE + i] += t.target * (x - mean) + even);
         }
         Some(open) => {
             for (i, _) in guess(g, p, open).unwrap_or_default().iter().enumerate().filter(|x| *x.1) {
@@ -410,5 +418,32 @@ mod tests {
             assert_eq!(lean_of(source, vec![]), [0.0, 0.0], "never met");
         }
         assert_eq!(lean_of("BG25_001", vec![seen.clone()]), [0.0, 0.0], "a Discover is no guess");
+    }
+
+    /// Whichever weight the fights have, a target in the Tavern stays as likely as the network has it: only the minions on the board are
+    /// told apart by them.
+    #[test]
+    fn the_fights_choose_among_ones_own_minions_only() {
+        let m = |c: &str, atk: i32, hp: i32| serde_json::json!({"card": c, "atk": atk, "hp": hp, "tier": 1, "cost": 3});
+        let s = serde_json::json!({"turn": 6, "gold": 9, "tribes": ["DEMON", "MECHANICAL"], "result": "L", "upgrade": 8, "shop": [m("BGS_004", 1, 3)],
+            "hand": [{"card": "BG20_GEM", "cost": 1, "spell": true}],
+            "opponents": [{"seat": 2, "hero": "TB_BaconShop_HERO_17", "tier": 3, "armor": 0, "health": 30, "dead": false, "place": 0, "triples": 0, "lost": 0,
+                           "board": [m("BGS_004", 6, 6), m("BGS_004", 5, 7)], "board_turn": 5}],
+            "me": {"hero": "TB_BaconShop_HERO_17", "tier": 4, "health": 30, "minions": [m("BGS_004", 5, 5), m("BGS_004", 1, 1), m("BGS_004", 4, 2)], "player": {}}});
+        let mut g = crate::recruit::build(&serde_json::from_value(s).unwrap(), 1).unwrap().game;
+        g.apply(0, Action::Play { hand: 0, pos: 0 }).unwrap();
+        let Some(Pending::Target { options, .. }) = g.players[0].pending.last() else { panic!("it asks for no target") };
+        let own: Vec<bool> = options.iter().map(|e| g.players[0].board.iter().any(|m| m.eid == *e)).collect();
+        assert!(own.contains(&true) && own.contains(&false), "{own:?}");
+        let n = own.len();
+        let of = |t: Tactics| {
+            let (mut l, legal) = (vec![0.0; A_CHOOSE + n], vec![true; A_CHOOSE + n]);
+            lean(&t, &g, 0, 1, &mut l, &legal, OneByOne);
+            let p: Vec<f32> = l[A_CHOOSE..].iter().map(|x| x.exp()).collect();
+            let (all, most) = (p.iter().sum::<f32>(), l[A_CHOOSE..].iter().fold(f32::MIN, |a, &b| a.max(b)));
+            (p.iter().zip(&own).filter(|x| *x.1).map(|x| x.0).sum::<f32>() / all, most)
+        };
+        let ((learnt, _), (strong, _)) = (of(TRAINED), of(Tactics { target: 1000.0, ..TRAINED }));
+        assert!((learnt - strong).abs() < 1e-3, "{learnt} {strong}");
     }
 }

@@ -104,6 +104,7 @@ class Simulator:
         self.rules = self._started = rules
         self.proc: subprocess.Popen | None = None
         self.lock = threading.Lock()
+        self._told: set[str] = set()
 
     def _start(self):
         # below normal priority: the game comes first (BELOW_NORMAL_PRIORITY_CLASS)
@@ -117,6 +118,15 @@ class Simulator:
     def run(self, us: dict, them: dict, n: int = 1000, seed: int = 1, ghost: bool = False, turn: int = 0, tribes=()) -> dict:
         return self.ask({"n": n, "seed": seed, "a": side_input(us), "b": side_input(them), "ghost": ghost, "turn": turn,
                          "tribes": list(tribes)})
+
+    def _tell(self, answer) -> None:
+        """A number of the game that bgsim took less of than there was (MOST in sim/src/side.rs) is told once of each kind, in
+        error.log: it is far above all seen so far, so either it has to be raised or something is misread."""
+        for x in answer.get("unmatched", ()) if isinstance(answer, dict) else ():
+            what = x.rpartition(" ")[0]
+            if x.startswith("more than ") and what not in self._told:
+                self._told.add(what)
+                print(f"bgsim: {x}", file=sys.stderr)
 
     def ask(self, req: dict) -> dict:
         """One request, one answer (sim/src/main.rs). One that takes too long is given up: a chain of effects
@@ -137,7 +147,9 @@ class Simulator:
                     self.proc.stdin.flush()
                     out = self.proc.stdout.readline()
                     if out:
-                        return json.loads(out)
+                        answer = json.loads(out)
+                        self._tell(answer)
+                        return answer
                 except (OSError, ValueError):
                     pass
                 finally:

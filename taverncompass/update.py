@@ -312,10 +312,21 @@ class Updater:
         self._log = log or (lambda m: None)
         self.runtimes = sys.platform == "win32" if runtimes is None else runtimes  # the bundled runtime is Windows'
         self.ready = self._staged()
+        self._tried = _read(self.upd / "tried")
 
     @property
     def enabled(self) -> bool:
         return self.cfg.get("auto_update", True) and not (self.root / ".git").exists()
+
+    def due(self) -> bool:
+        """Something waits that no restart was made for yet: one the launcher could not put in place (a file of the program is
+        held) waits for the next start."""
+        return bool(self.enabled and self.ready and self.ready != self._tried)
+
+    def restart(self):
+        self.upd.mkdir(exist_ok=True)
+        (self.upd / "tried").write_text(self.ready, encoding="utf-8")
+        restart(self.root)
 
     def _waiting(self) -> str | None:
         """The release that waits to be applied."""
@@ -390,6 +401,8 @@ class Updater:
                 rel = for_mac(rel)
             if rel is None:
                 continue
+            if version_key(rel["version"]) < version_key(self.version):
+                continue  # a node that lags behind: the runtime it names is an older one too
             newer = version_key(rel["version"]) > version_key(waiting or self.version) and rel["version"] not in bad
             rid = rel.get("runtime")
             if self.runtimes and rid and rid not in (current_runtime(self.root), current_runtime(self.root, "ready")) \

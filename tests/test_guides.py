@@ -47,6 +47,10 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(mech.timing, "6 本，第 9 回合前后")
         self.assertEqual((pirate.author, pirate.core, pirate.unknown), ("测试作者", ["顶尖大盗"], ["不存在的卡"]))
 
+    def test_a_name_written_twice_is_meant_once(self):
+        c = parse("流派：甲\n种族：机械、机械\n核心：拔线机、拔线机\n辅助：吵吵模组、吵吵模组\n英雄：没有这个英雄、没有这个英雄\n")[0]
+        self.assertEqual((c.tribes, c.core, c.extra, c.unknown), (["MECHANICAL"], ["拔线机"], ["吵吵模组"], ["没有这个英雄"]))
+
     def test_no_comp(self):
         self.assertEqual(parse("作者：某人\n随便写点什么\n"), [])
 

@@ -6,10 +6,10 @@ card has none of its own and shows the plain one. Card art belongs to Blizzard.
 """
 from __future__ import annotations
 
+import http.client
 import os
 import re
 import threading
-import urllib.error
 import urllib.request
 from functools import lru_cache
 from pathlib import Path
@@ -121,7 +121,7 @@ class ArtCache:
                     tmp.write_bytes(data)
                     os.replace(tmp, p)
                     ok = True
-            except (OSError, urllib.error.URLError, ValueError):
+            except (OSError, http.client.HTTPException, ValueError):  # a URLError is an OSError
                 pass
             with self._cv:
                 self._queue.remove((card, size))
