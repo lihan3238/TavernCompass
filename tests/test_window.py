@@ -14,9 +14,8 @@ from taverncompass.stats import JsonFileStats
 from taverncompass.store import Store
 from taverncompass.window import WINDOW_KEYS, run_window
 
-from .helpers import FOLDER, fixture_bytes
+from .helpers import FOLDER, GUIDES, fixture_bytes
 
-GUIDES = Path(__file__).resolve().parent.parent / "guides"
 
 
 REAL = overlay.Overlay

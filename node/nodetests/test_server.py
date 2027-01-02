@@ -38,9 +38,11 @@ from taverncompass.commons import sync  # noqa: E402
 from taverncompass.commons.sync import API  # noqa: E402
 from taverncompass.cards import base_hero_id  # noqa: E402
 from taverncompass.gamelog import lobby_id  # noqa: E402
+from taverncompass.guides import ID, SHORT  # noqa: E402
 from taverncompass.share import game_record  # noqa: E402
 from taverncompass.store import Store  # noqa: E402
 from tests.helpers import replay  # noqa: E402
+from tests.test_guides import ALIKE  # noqa: E402
 
 GUIDE = """流派：机械圣盾
 赛季：37.2
@@ -426,7 +428,7 @@ class NodeTest(unittest.TestCase):
         got = self.push([*bad, b"{}", good + b" ", b"0" * 64, good])
         self.assertEqual((len(got), got[-1], {"new", "known", "refused"} & set(got[:-1])), (8, "new", set()))
         self.assertEqual(self.push([it.canonical({"text": "x"})], "post"), ["unknown post"])
-        self.assertEqual(self.push([it.make_post(it.Identity.new(), "like", "0" * 12)] * 2, "post"), ["new", "known"])
+        self.assertEqual(self.push([it.make_post(it.Identity.new(), "like", "0" * ID)] * 2, "post"), ["new", "known"])
 
     def test_guides_publish_like_rank(self):
         gid = publish(self.client)
@@ -690,12 +692,27 @@ class NodeTest(unittest.TestCase):
         self.assertEqual([(g["id"], g["likes"], g["seq"] > 1) for g in listed(self.client, None)],
                          [(better, 0, True), (first, 1, False)])
 
+    def test_the_beginning_of_an_id_leads_to_its_guide(self):
+        """An address or a command may give the first digits alone, as long as one guide's id begins so."""
+        gid = publish(self.client)
+        short, db = gid[:SHORT], self.app.db
+        self.assertEqual((guide(self.client, short)["id"], self.client.get(f"/guides/{short}").status_code), (gid, 200))
+        self.assertEqual(like(self.client, short).json(), {"likes": 1, "liked": True})
+        self.assertTrue(guide(self.client, short)["liked"])
+        self.assertEqual((db.which(short), db.which(gid), db.which(short[:-1]), db.which("f" * ID)), (gid, gid, "", "f" * ID))
+        db.hide_guide(gid)
+        self.assertEqual((db.which(short), self.client.get(f"/guides/{short}").status_code), (gid, 404))
+        db.hide_guide(gid, False)
+        self.assertEqual(self.client.request("DELETE", f"/api/web/guides/{short}").json(), {"id": gid})
+        a, b = (publish(self.client, x, "", "CC0 1.0") for x in ALIKE)
+        self.assertEqual((self.client.get(f"/guides/{a[:SHORT]}").status_code, guide(self.client, a)["id"], guide(self.client, b)["id"]), (404, a, b))
+
     def test_owner_imports_a_whole_file(self):
         many = "作者：甲\n许可：CC0 1.0\n\n" + "".join(GUIDE.replace("机械圣盾", f"变体{i}") for i in range(12))
         many += "流派：只有一张\n核心：拔线机\n"
         out = self.app.db.import_guides("匿名", many)
         self.assertEqual([n for n, _ in out], [f"变体{i}" for i in range(12)] + ["只有一张"])
-        self.assertTrue(all(len(r) == 12 for _, r in out[:12]))
+        self.assertTrue(all(len(r) == ID for _, r in out[:12]))
         self.assertIn("至少", out[12][1])
         self.assertIn("许可：CC0 1.0", guide(self.client, out[0][1])["text"])  # the file's lines go with each
         self.assertEqual({x["license"] for x in self.app.db.guides()}, {"CC0 1.0"})
@@ -825,6 +842,37 @@ class ReplicationTest(unittest.TestCase):
         self.assertIn("撤回过", r.json()["error"])
         sync.pull(self.b.db, ClientPeer(self.ca, "http://a"))
         self.assertEqual(listed(self.cb, None), [])  # nor does any other node show it
+
+
+    def test_convert(self):
+        """The format before had the first 12 digits of each id: what it holds is what this program would have read from the same logs,
+        what was hidden or taken back stays away, and likes that say no more than these digits count nowhere."""
+        from compassnode.convert import convert
+        db, old, new, again = self.a.db, *(Path(self.tmp.name) / f"{x}.sqlite" for x in ("a", "new", "again"))
+        me, fan = it.Identity.new(), it.Identity.new()
+        texts = [*ALIKE, *(it.with_header(GUIDE.replace("机械圣盾", x), "测试", "CC0 1.0") for x in ("下架", "撤回"))]
+        posts = [it.make_post(me, "guide", x) for x in texts]
+        good, bad, hidden, gone = (it.read_post(x).subject for x in posts)
+        db.append("game", [it.canonical(r) for r in self.records])
+        db.append("post", [*posts, it.make_post(fan, "like", good)])  # the like of a node that runs this program
+        owner = db.owner().public
+        with db.write():
+            db.db.execute("DELETE FROM posts WHERE kind = 'like' OR subject = ?", (bad,))  # it could not read that, nor tell the two apart
+            db.db.execute("UPDATE posts SET subject = substr(subject, 1, 12)")
+            for i, (kind, who, gid) in enumerate([("like", fan, hidden), ("retract", me, gone)]):
+                db.db.execute("INSERT INTO posts (id, log, place, kind, author, day, subject, body) VALUES (?, 1, ?, ?, ?, '2026-12-27', ?, '')",
+                              (i, 90 + i, kind, who.public, gid[:12]))
+            db.db.executemany("INSERT INTO hidden VALUES (?)", [(hidden[:12],), ("f" * 12,)])
+            db.db.execute("PRAGMA user_version = 4")
+        self.assertRaises(ValueError, type(db), old)
+        self.assertEqual(convert(old, new), {"guides": 4, "hidden": 2, "likes left behind": 1, "numbers hidden left behind": 1})
+        self.assertEqual(convert(new, again), {"guides": 4, "hidden": 2, "likes left behind": 0, "numbers hidden left behind": 0})  # nothing more to do
+        for path in (new, again):
+            with contextlib.closing(type(db)(path)) as made:
+                self.assertEqual({g["id"]: g["likes"] for g in made.guides()}, {good: 1, bad: 0})
+                self.assertEqual({i for i, in made.db.execute("SELECT guide FROM hidden")}, {hidden, gone})
+                self.assertEqual((made.key, made.owner().public, made.totals()["games"]), (db.key, owner, 2))
+                self.assertEqual(made.heads(), db.heads())
 
 
 class AnnounceTest(unittest.TestCase):

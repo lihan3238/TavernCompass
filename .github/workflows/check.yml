@@ -27,7 +27,6 @@ jobs:
             engine/target
             sim/target
             ai/arena/target
-            tools/complab/target
           key: cargo-${{ hashFiles('**/Cargo.lock') }}
       - run: sudo apt-get update -q && sudo apt-get install -yq python3-tk xvfb
       - run: pip install pyflakes numpy && uv venv -q node/.venv && uv pip install -q -p node/.venv -r node/requirements-dev.txt

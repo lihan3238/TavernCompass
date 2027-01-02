@@ -13,15 +13,16 @@ from taverncompass.english import TEXTS
 from taverncompass.guides import HOWTO
 from taverncompass.logwatch import game_locale
 
-from .helpers import FOLDER, fixture_bytes
+from .helpers import FOLDER, GUIDES, fixture_bytes
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "node/web/src"
 ZH = re.compile(r"[\u3400-\u9fff]")
 # Chinese that is not said to anyone, by file: what the parsers read, names of files, what goes into the shared data.
 DATA = {
-    "taverncompass/guides.py": {"_作废.txt", "社区", "、", HOWTO} | {
-        "流派", "名称", "作者", "来源", "许可", "赛季", "版本", "种族", "核心", "核心卡", "辅助", "辅助卡", "过渡", "可选", "饰品", "英雄",
+    "taverncompass/guides.py": {"社区", "、", HOWTO} | {
+        "流派", "名称", "作者", "来源", "许可", "赛季", "版本", "种族", "核心", "核心卡", "辅助", "辅助卡", "过渡", "可选", "英雄",
+        "时空扭曲", "时空扭曲可选", "小时空扭曲", "小时空扭曲可选", "小时空", "大时空扭曲", "大时空扭曲可选", "大时空",
         "推荐英雄", "成型", "时机", "要点", "思路", "运营", "评级", "强度", "基于", "龙族", "野猪", "畸变", "纳迦", "机甲",
         r"([1-7])\s*本|\btier\s*([1-7])", r"(\d{1,2})\s*回合|\bturn\s*(\d{1,2})"},
     "taverncompass/i18n.py": {"、"},
@@ -118,8 +119,8 @@ def english():
 class EnglishTest(unittest.TestCase):
     def test_our_guides(self):
         """Each guide in use has its English, which names the same cards and is together by the same tier and turn."""
-        ours = {c.id: c for f in ("匿名", "推演") for c in guides.parse((ROOT / f"guides/{f}.txt").read_text(encoding="utf-8"))}
-        self.assertEqual(guides.translations().keys(), ours.keys())
+        ours = {c.id: c for f in ("匿名", "推演") for c in guides.parse((GUIDES / f"{f}.txt").read_text(encoding="utf-8"))}
+        self.assertEqual(guides.translations().keys(), {i[:guides.SHORT] for i in ours})
         both = [r["names"] for r in cards._table()[0].values() if len(r["names"][0]) > 2 and r["names"][1]]
 
         def named(text: str, k: int) -> set:
@@ -131,7 +132,7 @@ class EnglishTest(unittest.TestCase):
             return out
         of = dict(both)
         for i, c in ours.items():
-            en = guides.translations()[i]
+            en = guides.translations()[i[:guides.SHORT]]
             self.assertEqual({of[n] for n in named(c.tips, 0)} - named(en.tips, 1), set(), c.name)
             self.assertEqual(c.shape, en.shape, c.name)
 
@@ -194,7 +195,7 @@ class EnglishTest(unittest.TestCase):
         lines = fixture_bytes().decode("utf-8").splitlines(keepends=True)
         with english(), tempfile.TemporaryDirectory() as d:
             store = Store(Path(d) / "g.sqlite")
-            book = guides.GuideBook(ROOT / "guides")
+            book = guides.GuideBook(GUIDES)
             s = Session(store, JsonFileStats(Path(d) / "none.json"), guides=book)
             s.set_log_path(FOLDER)
             s.live, seen = True, set()

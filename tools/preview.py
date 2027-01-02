@@ -5,10 +5,10 @@ Replays a fixture through the real Session and draws each panel with the real Ov
 (tkinter) class, then captures each window with ImageMagick's `import`. Run under an X
 display (WSLg works). Chinese text uses Microsoft YaHei from the Windows fonts folder when it
 is there, at 125% scaling (a common 1080p desktop setting), so sizes match the real overlay:
-  python3 tools/preview.py OUT_DIR [--guides DIR] [--pick COMP] [--advisor NET] [--readme] [--duos]
+  python3 tools/preview.py OUT_DIR [--guides DIR] [--ratings FILE] [--pick COMP] [--advisor NET] [--readme] [--duos]
       [--game 1280x720+320+180 --screen 1920x1040 --ppi 120]   # a game in a window; --game 1920x1200: a 16:10 screen
 tools/shapes.py measures what the windows cover on games of many shapes.
-The README's picture: python3 tools/preview.py OUT_DIR --guides guides --pick 圣盾机械 --advisor NET --readme
+The README's picture: python3 tools/preview.py OUT_DIR --ratings FILE --pick 圣盾机械 --advisor NET --readme
 (in English: --lang en --pick "Shield Mechs").
 --advisor: the advice of a network (ai/tcai/export.py) from the built bgsim at each shop moment.
 """
@@ -143,7 +143,8 @@ def screen(path: Path, shots: dict, rect, area, marks=(), slot: int | None = Non
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
-    ap.add_argument("--guides", help="a guides folder to show comps from")
+    ap.add_argument("--guides", help="a guides folder to show comps from (default: our own, tests/fixtures/guides)")
+    ap.add_argument("--ratings", help="a comp_ratings.json to show their tiers by")
     ap.add_argument("--pick", metavar="COMP", help="the guide the player has picked, by name, from turn 4 on")
     ap.add_argument("--readme", action="store_true", help="also write docs/images/overlay.png (--lang en: overlay-en.png), the turn-9 screen")
     ap.add_argument("--lang", choices=("zh", "en"), default="zh")
@@ -171,12 +172,12 @@ def main():
     from taverncompass.overlay import Overlay
     from taverncompass.stats import JsonFileStats
     from taverncompass.store import Store
-    from tests.helpers import DUOS_WON, FIXTURE, fixture_bytes
+    from tests.helpers import DUOS_WON, FIXTURE, GUIDES, fixture_bytes
 
     lines = fixture_bytes(DUOS_WON if args.duos else FIXTURE).decode("utf-8").splitlines(keepends=True)
     g2 = 0 if args.duos else [i for i, line in enumerate(lines) if "CREATE_GAME" in line][1]
     store = Store(tmp / "games.sqlite")
-    guides = GuideBook(Path(args.guides)) if args.guides else None
+    guides = GuideBook(Path(args.guides or GUIDES), ratings_path=args.ratings)
     advisor = None
     if args.advisor:
         from taverncompass.sim import AdviceWorker, Simulator

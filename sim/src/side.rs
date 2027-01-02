@@ -1,5 +1,5 @@
 //! Sides of a combat as the overlay logs them (`SideIn`), set up in an engine game: shared by
-//! bgsim, ai/arena and tools/complab.
+//! bgsim and ai/arena.
 
 use std::collections::BTreeMap;
 

@@ -28,7 +28,7 @@
 {"author":"<公钥，64 位十六进制>","body":"作者：……\n许可：CC0 1.0\n流派：……","day":"2026-12-27","kind":"guide","sig":"<128 位十六进制>","v":3}
 ```
 
-- `kind`：`guide`（`body` 是攻略全文，只含一个流派，规则见 [guide-format.md](guide-format.md)）、`like`、`retract`（`body` 都是 12 位攻略编号；撤回只对同一作者的攻略有效，先到后到都一样）。
+- `kind`：`guide`（`body` 是攻略全文，只含一个流派，规则见 [guide-format.md](guide-format.md)）、`like`、`retract`（`body` 都是完整的 40 位攻略编号，写不全的不算；撤回只对同一作者的攻略有效，先到后到都一样）。
 - `sig`：对 `taverncompass-post:` 加上去掉 `sig` 的那一行做的 Ed25519 签名（RFC 8032）。前缀让帖子的签名不能当链头的签名用。`commons/ed25519.py` 是纯 Python 实现，用 RFC 的测试向量和 `cryptography` 包核对过。
 - 同一作者对同一篇只算一次，有几本账、几条都一样，所以各处结果和到达顺序无关。
 - 同一篇被几个人发过时，作者算最先发的：先看算数的账，再看日期，同一本账里看先后。抄来的重新签一次名，改不了作者。
@@ -215,7 +215,7 @@ python -m compassnode load 社区.zip
 
 网页的数据接口在 `/api/web/` 下，只给本节点的网页用，格式跟着网页改（服务端 `node/compassnode/views.py`，类型 `node/web/src/lib/types.ts`），浮窗和别的节点不用它。要守住的：
 
-- **两种语言**：回答里的名字（卡牌、英雄、种族、攻略）永远是中文，它们也是键；英文网页自己拿 `GET /api/web/names`（`cards` 中文名 → 英文名，`guides` 编号 → 自带攻略的英文名，`authors`）换。自带攻略的英文成型和要点在攻略详情的 `en` 里。拒绝的理由和写攻略时的提示按请求的 `Accept-Language` 说。
+- **两种语言**：回答里的名字（卡牌、英雄、种族、攻略）永远是中文，它们也是键；英文网页自己拿 `GET /api/web/names`（`cards` 中文名 → 英文名，`guides` 编号 → 本项目自己写的攻略的英文名，`authors`）换。这些攻略的英文成型和要点在攻略详情的 `en` 里。拒绝的理由和写攻略时的提示按请求的 `Accept-Language` 说。
 - **再次打开不等网络**：浏览器里的后台脚本（`node/web/src/service-worker`，只在 https 或本机地址下有）存着外壳、程序和最近 200 个回答，先显示存着的，同时在后台重问，变了就地换掉（`lib/fresh.ts`）；发布和点赞以后，存着的回答全部作废。回答的 `X-Web-Version` 是节点现在的网页版本，和打开着的不一样，网页就自己重新载入一次，所以接口的格式可以跟着网页改。
 - **公开缓存的回答不能随语言变**，否则缓存会把一种语言的发给另一种的读者：要两种就一次都给（`draft` 的 `text` 和 `en`）。
 - 数字的算法和浮窗一样（`ItemStore`、`taverncompass/ratings.py`）；钥匙只给前 8 位。

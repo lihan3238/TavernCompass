@@ -26,7 +26,6 @@ One network for the recruit phase, trained for all heroes and tribes at once: it
 | `tcai/top4.py` | Top4Bench, the public score: six tracks and a ladder |
 | `tcai/aim.py` | Measures without training: can the value network tell two steps of one turn apart (`--values`, very exact); how exact the update's direction is for each λ and each way to choose samples (needs much data, and has not told them apart yet) |
 | `tcai/truth.py` | A table of true values: for doubtful decisions, the two best actions played to the end over a hundred times each with the same random numbers, to see how many places lie between them and whether the network's estimate knows it |
-| `tcai/mine.py`, `audit.py` | For guides |
 
 ## How to run
 

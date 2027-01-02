@@ -78,7 +78,7 @@ COMPASSNODE_DB=/path/compassnode.sqlite PYTHONPATH=.:node node/.venv/bin/uvicorn
 
 ```sh
 docker exec compassnode python -m compassnode list               # 攻略：编号、钥匙、作者、流派
-docker exec compassnode python -m compassnode hide c7493a3f771d  # 在本站下架（所有副本）
+docker exec compassnode python -m compassnode hide c7493a3f771d  # 在本站下架（所有副本）；编号写前 12 位以上
 docker exec compassnode python -m compassnode show c7493a3f771d  # 恢复
 docker exec compassnode python -m compassnode block <公钥>        # 屏蔽一把钥匙签的攻略和赞
 docker exec compassnode python -m compassnode unblock <公钥>      # 取消屏蔽
@@ -97,8 +97,6 @@ docker exec compassnode python -m compassnode load /tmp/all.zip      # 导入数
 docker cp 攻略.txt compassnode:/tmp/g.txt
 docker exec compassnode python -m compassnode import 作者名 /tmp/g.txt
 ```
-
-仓库附带的种子攻略（`guides/`）可以这样导入：编号和浮窗里的一致，所以不会和浮窗附带的那份重复。
 
 新补丁加了卡：卡牌表跟着下一次发布自动换。数据在 `compassnode-data` 卷里，重建镜像不会丢。
 

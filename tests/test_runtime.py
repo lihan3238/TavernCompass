@@ -1,7 +1,9 @@
 """The Windows runtime releases bundle (tools/runtime.py) and its double-click start (tools/boot.py)."""
 import ast
+import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -27,6 +29,24 @@ def imported(paths) -> set[str]:
     return out
 
 
+def broken(names, dropped) -> dict[str, str]:
+    """Which of the modules cannot be imported without the dropped ones, and for want of which: also those that only a module
+    they import needs. Modules of other systems are not looked at."""
+    code = ("import importlib, json, sys\n"
+            "names, dropped = json.load(sys.stdin)\n"
+            "sys.modules.update(dict.fromkeys(dropped))\n"  # None: importing it fails
+            "out = {}\n"
+            "for n in names:\n"
+            "    try: importlib.import_module(n)\n"
+            "    except ImportError as e:\n"
+            "        if (e.name or '').split('.')[0] in dropped: out[n] = e.name\n"
+            "print(json.dumps(out))")
+    own = {"taverncompass", "TavernCompass"}
+    r = subprocess.run([sys.executable, "-I", "-c", code], input=json.dumps([sorted(set(names) - own), sorted(dropped)]),
+                       capture_output=True, text=True, check=True)
+    return json.loads(r.stdout)
+
+
 class RuntimeTest(unittest.TestCase):
     def test_nothing_the_program_imports_is_dropped(self):
         files = [*(ROOT / "taverncompass").rglob("*.py"), ROOT / "TavernCompass.pyw", ROOT / "tools/boot.py"]
@@ -34,6 +54,9 @@ class RuntimeTest(unittest.TestCase):
         self.assertIn("tkinter", names)
         self.assertFalse(names & runtime.DROP_STDLIB)
         self.assertFalse(({f"{n}.pyd" for n in names} | {f"_{n}.pyd" for n in names}) & runtime.DROP_FILES)
+        dropped = runtime.DROP_STDLIB | {f.removesuffix(".pyd") for f in runtime.DROP_FILES if f.endswith(".pyd")}
+        self.assertEqual(broken(names, dropped), {})
+        self.assertEqual(broken({"statistics", "json"}, dropped), {"statistics": "decimal"})
 
     def test_the_boot_names_the_runtime_it_starts(self):
         files = {"pythonw.exe": b"w", "python314.dll": b"d", "vcruntime140.dll": b"v"}

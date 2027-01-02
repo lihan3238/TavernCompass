@@ -14,7 +14,7 @@ A, B, FILL = POOL[:4], POOL[4:8], POOL[20:27]  # two comps' core cards, and card
 GUIDES = f"""作者：测试
 流派：晚成
 核心：{"、".join(n for _, n in A)}
-评级：T1
+要点：拿到就留
 
 流派：早成
 核心：{"、".join(n for _, n in B)}
@@ -49,9 +49,7 @@ def comps():
 class RatingTest(unittest.TestCase):
     def test_tiers(self):
         self.assertEqual([ratings.tier(d) for d in (-0.7, -0.5, -0.3, 0, 0.3, 0.5)], ["T0", "T0", "T1", "T2", "T3", "T4"])
-        self.assertEqual(ratings.text(None, "T1"), "T1")  # no data: the author's
-        self.assertEqual(ratings.text({"tier": None, "games": 4}, "T1"), "T1")
-        self.assertEqual(ratings.text({"tier": "T0", "games": 64}, "T1"), "T0")
+        self.assertEqual([ratings.text(x) for x in (None, {"tier": None, "games": 4}, {"tier": "T0", "games": 64})], ["", "", "T0"])
 
     def test_survivors_are_not_a_good_comp(self):
         """A comp only the last three players reach (turn 12) has completed boards that place
@@ -134,7 +132,7 @@ class RatingTest(unittest.TestCase):
         that fits as well gets the same player, so it takes no games from the original. A board
         fits the guide it holds the most core cards of."""
         base = parse(GUIDES, "测试.txt")[0]
-        copy = parse(GUIDES.split("\n\n")[0].replace("评级：T1", "要点：照抄"), "抄.txt")[0]
+        copy = parse(GUIDES.split("\n\n")[0].replace("要点：拿到就留", "要点：照抄"), "抄.txt")[0]
         variant = parse(GUIDES.split("\n\n")[0].replace(A[3][1], B[0][1]).replace("晚成", "变体"), "变.txt")[0]
         self.assertEqual(len({base.id, copy.id, variant.id}), 3)
         boards = [{6: ids(A, 3)}] + [{6: ids(FILL, 3)}] * 7  # first place on the three cards all of them share
@@ -233,12 +231,11 @@ class OverlayTest(unittest.TestCase):
             from taverncompass import events as ev
             g = ev.BgGame()
             g.owned = [A[0][1]]
-            self.assertIn("晚成  1/4  T1", block(g, book.matches([], g.owned)).text())  # the author's
+            self.assertIn("晚成  1/4  换", block(g, book.matches([], g.owned)).text())
             path.write_text(json.dumps({late.id: {"status": "active", "tier": None, "games": 21, "delta": 0.3}}),
                             encoding="utf-8")
             self.assertTrue(book.refresh())  # the ratings file changed
-            # Too few games: still the author's.
-            self.assertIn("晚成  1/4  T1", block(g, book.matches([], g.owned)).text())
+            self.assertIn("晚成  1/4  换", block(g, book.matches([], g.owned)).text())  # too few games
             path.write_text(json.dumps({late.id: {"status": "active", "tier": "T3", "games": 121, "delta": 0.3}}),
                             encoding="utf-8")
             self.assertTrue(book.refresh())
@@ -250,7 +247,7 @@ class OverlayTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "社区").mkdir()
             (Path(d) / "测试.txt").write_text(GUIDES, encoding="utf-8")
-            community = GUIDES.replace("晚成", "社区晚成").replace("早成", "社区早成").replace("评级：T1\n", "")
+            community = GUIDES.replace("晚成", "社区晚成").replace("早成", "社区早成")
             (Path(d) / "社区" / "x.txt").write_text(community, encoding="utf-8")
             path = Path(d) / "comp_ratings.json"
             book = GuideBook(Path(d), ratings_path=path)

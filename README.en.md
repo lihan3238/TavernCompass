@@ -23,7 +23,7 @@
 - **Lethal warnings.** Red when your next opponent could kill you, green when you could kill them.
 - **Combat odds.** 10,000 simulated fights with the two real boards: win, tie, loss and the range of damage. Shown after the fight has played out, so no spoilers.
 - **Opponents' boards.** The next opponent's last board is always there; point at a portrait on the leaderboard for anyone else's.
-- **Comp guides.** Sorted for this lobby and your cards. Pick one and it lists the core cards you still need and marks them in the shop.
+- **Comp guides.** Players write them; real games alone rank, rate and retire them. Sorted for this lobby and your cards. Pick one and it lists the core cards you still need and marks them in the shop.
 - **Play advice** (beta). Buy, sell, play, level, refresh or freeze: what to do next.
 - **Between games.** A summary, a turn-by-turn review and your results this session.
 
@@ -69,6 +69,6 @@ Guides, sites, code and training runs are all welcome: start with [CONTRIBUTING]
 
 ## License
 
-Code and networks are [AGPL-3.0](LICENSE); the test sets and the guides we ship are CC0. From others: reading memory after [UnitySpy](https://github.com/Zero-to-Heroes/unity-spy-.net4.5) (MIT), the combat engine from [a fork](https://github.com/Gallo13th/HSBRSIM) of [AutoTavern](https://github.com/MCG-NJU/AutoTavern) (MIT, see `engine/LICENSE`), card data and pictures from [HearthstoneJSON](https://hearthstonejson.com/), © Blizzard Entertainment. Other people's guides belong to their authors.
+Code and networks are [AGPL-3.0](LICENSE); the test sets are CC0. From others: reading memory after [UnitySpy](https://github.com/Zero-to-Heroes/unity-spy-.net4.5) (MIT), the combat engine from [a fork](https://github.com/Gallo13th/HSBRSIM) of [AutoTavern](https://github.com/MCG-NJU/AutoTavern) (MIT, see `engine/LICENSE`), card data and pictures from [HearthstoneJSON](https://hearthstonejson.com/), © Blizzard Entertainment. Other people's guides belong to their authors.
 
 Not affiliated with Blizzard Entertainment or NetEase.

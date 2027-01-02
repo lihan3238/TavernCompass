@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 from .. import cards
-from ..guides import Comp, parse as parse_guide
+from ..guides import ID, SHORT, Comp, parse as parse_guide
 from ..i18n import listed, t
 from . import ed25519
 
@@ -163,7 +163,7 @@ def _subject(kind: str, body: str) -> str:
         if len(comps) != 1 or len(comps[0].core) > MAX_CORE:
             raise Rejected("bad guide")
         return comps[0].id
-    if not is_hex(body, 12):
+    if not is_hex(body, ID):  # whole: two guides may begin alike
         raise Rejected("bad " + kind)
     return body
 
@@ -302,8 +302,8 @@ def check_guide(text) -> Comp:
         raise Rejected(t("核心卡最多 {n} 张，其余写进辅助卡", n=MAX_CORE))
     if c.unknown:
         raise Rejected(t("这些名字对不上卡牌：{names}", names=listed(c.unknown)))
-    if c.parent and not is_hex(c.parent, 12):
-        raise Rejected(t("“基于”要写原攻略的 12 位编号"))
+    if c.parent and not (SHORT <= len(c.parent) <= ID and is_hex(c.parent, len(c.parent))):
+        raise Rejected(t("“基于”要写原攻略的编号，至少前 {n} 位", n=SHORT))
     return c
 
 

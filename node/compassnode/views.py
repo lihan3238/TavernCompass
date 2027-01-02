@@ -9,7 +9,7 @@ from taverncompass.commons import items as it
 from taverncompass.commons import sync
 from taverncompass.english import TEXTS
 from taverncompass.events import RACE_ZH
-from taverncompass.guides import key_of, parse, review, translated, translations
+from taverncompass.guides import SHORT, key_of, named, parse, review, translated, translations
 from taverncompass.guides import split as split_guides
 from taverncompass.i18n import t
 
@@ -41,7 +41,7 @@ def summary(g: dict) -> dict:
     """A guide as a list shows it."""
     return {"id": g["id"], "name": g["name"], "author": g["author"], "key": it.short_key(g["key"]), "day": g["day"],
             "season": g["season"], "tribes": [tribe(t) for t in g["tribes"]], "core": by_tier(g["core"]),
-            "likes": g["likes"], "versions": g["versions"], "author_rating": ratings.as_tier(g["rating"]), **_rating(g),
+            "likes": g["likes"], "versions": g["versions"], **_rating(g),
             "why": ratings.REASONS.get(g["reason"], ""), "places": g["places"]}
 
 
@@ -80,9 +80,11 @@ def guides(db: Db) -> dict:
 
 
 def find(db: Db, gid: str) -> dict | None:
-    """A guide with its `text`. The list may be some minutes old (ItemStore._cached): one hidden or taken back since has none."""
-    g = next((g for g in db.guides() if g["id"] == gid), None) if it.is_hex(gid, 12) else None
-    text = db.guide_text(gid) if g else None
+    """A guide, by its id or the beginning of it (guides.named), with its `text`. The list may be some minutes old
+    (ItemStore._cached): one hidden or taken back since has none."""
+    guides = {g["id"]: g for g in db.guides()}
+    g = guides.get(named(gid, sorted(guides)))
+    text = db.guide_text(g["id"]) if g else None
     return {**g, "text": text} if text else None
 
 
@@ -103,9 +105,10 @@ def guide(db: Db, g: dict, liked: bool, mine: bool) -> dict:
     def ref(x):
         return {"id": x["id"], "name": x["name"], "author": x["author"]} if x else None
 
-    return {**summary(g), "core": by_tier(c.core), "extra": by_tier(c.extra), "trinkets": c.trinkets,
+    return {**summary(g), "core": by_tier(c.core), "extra": by_tier(n for n in c.extra if n not in c.early), "early": by_tier(c.early),
+            "picks": list(filter(None, map(cards.name_of, c.picks))),
             "heroes": names_of(c.heroes), "timing": c.timing, "tips": c.tips,
-            "en": {"timing": en.timing, "tips": en.tips} if (en := translations().get(g["id"])) else None,
+            "en": {"timing": en.timing, "tips": en.tips} if (en := translations().get(g["id"][:SHORT])) else None,
             "source": c.source, "license": g["license"], "text": text,
             "suggest": by_tier(g["suggest"]), "liked": liked, "mine": mine, "turns": insight.turn_rows(g["turns"]),
             "parent": ref(everyone.get(g["parent"])), "by": ref(everyone.get(g["by"])),
@@ -122,7 +125,7 @@ def draft(g: dict) -> dict:
     def form(text: str, parent: str) -> str:
         keep = [line for line in text.splitlines() if key_of(line)[0] not in ("author", "license", "parent", "source")]
         return "\n".join([*keep, f"{parent}{g['id']}", ""])
-    return {"text": form(text, "基于："), "en": form(translated().get(g["id"], text), "Based on: ")}
+    return {"text": form(text, "基于："), "en": form(translated().get(g["id"][:SHORT], text), "Based on: ")}
 
 
 def check(text: str, author: str, license: str) -> dict:
@@ -173,20 +176,19 @@ def card_page(db: Db, name: str) -> dict:
 
 
 def pool() -> dict:
-    """Names the publish form offers: shop pool cards (with tier and tribes), heroes, trinkets."""
+    """Names the publish form offers: shop pool cards (with tier and tribes), heroes, time-warp cards."""
     table = cards._table()[0]
     heroes = sorted({r["name"] for cid, r in table.items() if r.get("type") == "HERO" and cards.base_hero_id(cid) == cid
                      and r.get("name")})
-    trinkets = sorted({r["name"] for r in table.values() if r.get("type") == "BATTLEGROUND_TRINKET" and r.get("name")})
     races = cards.races_by_name()
     return {"cards": [[n, t, [RACE_ZH.get(r, r) for r in races.get(n, ()) if r != "ALL"]]
                       for n, t in sorted(cards.tier_by_name().items(), key=lambda kv: (kv[1], kv[0]))],
-            "heroes": heroes, "trinkets": trinkets}
+            "heroes": heroes, "picks": sorted(set(cards.timewarps().values()))}
 
 
 def names() -> dict:
-    """What the English pages show for the names in every other answer, which stay Chinese: cards, heroes, trinkets and
-    tribes by name; our own guides and who signs them."""
+    """What the English pages show for the names in every other answer, which stay Chinese: cards, heroes and
+    tribes by name; our own guides by the first digits of their ids, and who signs them."""
     table = cards._table()[0].values()
     out = {r["names"][0]: r["names"][1] for r in sorted(table, key=lambda r: bool(r.get("pool"))) if r["names"][0] != r["names"][1]}
     return {"cards": {**out, **{zh: TEXTS[zh] for zh in RACE_ZH.values()}},

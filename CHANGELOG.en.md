@@ -2,12 +2,32 @@
 
 [中文](CHANGELOG.md). Only what you would notice. A version is the moment it was packed, in UTC. All of them are betas so far; [this is what the full release has to pass](docs/release.md#when-it-leaves-beta). Earlier versions are on the [releases page](https://github.com/lihan3238/TavernCompass/releases).
 
-## Next: More exact advice and odds
+## 20270102.1252: Guides ranked by real games alone, stronger play advice
 
-The play advice and the odds read more of the numbers on cards. And if you open Hearthstone only every few days, the overlay you get is the newest one.
+Players write the guides, and everybody's real games alone rank, rate and retire them: what authors think of their own no longer counts. The play advice comes from a network trained for longer, and the odds are more exact. And if you open Hearthstone only every few days, the overlay you get is the newest one.
+
+### New
+
+- A guide may have a line "Timewarp: ...": those options light up when they are offered. A guide's page on the community site lists its early cards apart.
+
+### Gone
+
+- Ratings authors gave their own guides: T0 to T4 come from real games only, and there is none while the games are too few.
+- The program brings no guides of its own: all come from the community site, with the overlay's first sync. Those it used to bring are there too, and stay or go by real games like everybody's.
+- The "Trinkets" line in guides: there are no trinkets in games now.
 
 ### Improved
 
+- The play advice is stronger. The network is about 30 MB and comes with the update. The same exams for both, 16,384 games each, give or take 0.02:
+
+  | Exam (mean place, lower is better) | Before | Now |
+  | --- | ---: | ---: |
+  | Opponents as strong as those real players meet | 2.54 | **2.37** |
+  | Stronger opponents | 4.22 | **3.98** |
+  | Going on from real boards of turns 5–10 | 5.41 | **5.36** |
+  | Going on from whole real positions of turns 1–10 | 2.74 | **2.62** |
+
+  The exams are new and harder: do not compare these numbers with those of earlier releases. They are from the simulator; how many places real players gain is still being measured.
 - When to level up, refresh, buy, sell and keep a card is now for the network alone to decide; the program no longer leans to either side. Places in simulated games stay the same.
 - When a game ends, its record and its decision trace are uploaded together at once; before, closing Hearthstone right after a game kept the trace back until the next start.
 
@@ -23,10 +43,16 @@ The play advice and the odds read more of the numbers on cards. And if you open 
 - Updates: a version that is downloaded but not yet in use no longer keeps newer ones away.
 - After a reconnect, or when the overlay is opened in the middle of a game, advice and panels are back within seconds rather than on the next turn.
 - Something in the log that cannot be read is skipped on its own; the panels and the advice of that game go on.
+- Mac: with Hearthstone in full screen, the overlay vanished from it after another program, such as a remote desktop, left full screen. The cause is found and mended, but not yet confirmed in a game: should you still see it, play in a window and tell us.
 - With a mistake in `config.json` the overlay says so, stays offline and leaves the file alone; before, it went online with the default settings and then wrote over it.
 - Updates: a power cut or a file in use while the files change places no longer keeps the overlay from starting; when a version cannot be put in place there is one automatic restart, not one after another.
 - Guide ratings and the community's statistics go by the version most people play; a wrong or made-up version number in a few records no longer changes them.
 - Community site: the list shows even if a guide names a card twice; a half-written guide is not lost, and if the connection fails while publishing you can press the button again; taking a guide back needs both clicks on the same guide.
+- A guide's id has 40 digits instead of 12: one could make another guide with the same id and take over its likes, which is no longer possible. Old links and the 12 digits in “Based on” still work. The likes given so far are gone: please like the guides you enjoy once more.
+
+### Not solved yet
+
+- It still prefers Mechs: where the lobby has them, almost nine games in ten end as Mechs.
 
 ## 20270101.1621: Stronger play advice
 

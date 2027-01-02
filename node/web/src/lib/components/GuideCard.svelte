@@ -13,7 +13,7 @@
 <article class="gc panel" class:retired={g.status === 'retired'}>
 	<header>
 		<h3><a href="/guides/{g.id}" class="stretch">{guideName(g.id, g.name)}</a></h3>
-		<RatingBadge tier={g.tier} n={g.n_eff} author={g.author_rating} />
+		<RatingBadge tier={g.tier} n={g.n_eff} />
 	</header>
 	<p class="meta">
 		{#each g.tribes as r (r.key)}<span class="tribe">{nm(r.zh)}</span>{:else}<span class="tribe">

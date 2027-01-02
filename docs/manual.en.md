@@ -5,7 +5,7 @@
 ## Everyday use
 
 - **Right-click the overlay** for its menu: play advice, tribe detection, language, opening with Hearthstone.
-- **Comp guides** are on the right: green is recommended, white has all its core cards in this lobby, yellow lacks some, red (under "All") cannot be built. T0 and T1 behind a name are [ratings](comp-rating.md) worked out from real games. The guide you pick is for you; the play advice does not follow it.
+- **Comp guides** are on the right, written by players and synced from the community site: green is recommended, white has all its core cards in this lobby, yellow lacks some, red (under "All") cannot be built. T0 and T1 behind a name are [ratings](comp-rating.md) worked out from real games. The guide you pick is for you; the play advice does not follow it.
 - **Drag a window** and it stays there, and moves with the game when you change its size or screen.
 - Long-term stats and guide ratings: run `run-console.bat --stats` in the program's folder (Windows only).
 
@@ -23,7 +23,7 @@ In `config.json`, in `%APPDATA%\TavernCompass\` or, on a Mac, `~/Library/Applica
 
 If the file has a mistake, such as one comma too many, the overlay says so, stays offline, uploads nothing and leaves your file alone. Mend it and open the overlay again.
 
-Your own guides go in the `guides` folder beside it, as plain text. The keys work in English (`Comp:`, `Tribes:`, `Core:`, `Support:`, `Early:`, `Trinkets:`, `Heroes:`, `Timing:`, `Tips:`), and so do card names. The site's "Publish a guide" page checks them as you type.
+Your own guides go in the `guides` folder beside it, as plain text. The keys work in English (`Comp:`, `Tribes:`, `Core:`, `Support:`, `Early:`, `Timewarp:`, `Heroes:`, `Timing:`, `Tips:`), and so do card names. The site's "Publish a guide" page checks them as you type.
 
 ## Uploads and privacy
 

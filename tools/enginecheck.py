@@ -36,7 +36,7 @@ Of 8804 fights 22 had a result or a damage that none of the engine's 20000 had:
   4   not explained: a loss the engine always wins, the only one against two Stitched Salvagers side by side (f038739a turn 10), and
       the damage of three losses, one off (0fcb225f turn 4: 3 for 4 or 5; 06768f7d turn 7: 9 for 8 or 10; cdce8782 turn 9: 11 for
       10 or 13).
-Needs sim/ and tools/complab built (cargo build --release).
+Needs sim/ built, with its example (cargo build --release --example meet).
 """
 from __future__ import annotations
 
@@ -44,15 +44,16 @@ import argparse
 import functools
 import json
 import math
+import os
 import statistics
+import subprocess
 import sys
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(ROOT), str(ROOT / "tools"), str(ROOT / "ai")]
-import complab  # noqa: E402
+sys.path[:0] = [str(ROOT), str(ROOT / "ai")]
 from taverncompass import cards, trace  # noqa: E402
 from taverncompass.sim import Simulator  # noqa: E402
 from tcai import games  # noqa: E402
@@ -82,6 +83,13 @@ def kept(fights: list, real: int) -> tuple[int, int, float]:
         return 0, 0, 0
     a, h, _ = min(fights, key=lambda x: abs(x[0] + x[1] - real))
     return a, h, sum((x + y) * n for x, y, n in fights) / sum(n for *_, n in fights)
+
+
+def keeps(meet: list[dict], rules: str) -> list:
+    """What each minion keeps of these fights and of the next turn's start (sim/examples/meet.rs)."""
+    p = subprocess.run([str(ROOT / "sim/target/release/examples/meet")], input=json.dumps({"meet": meet, "fights": 200}), capture_output=True,
+                       text=True, check=True, env=os.environ | ({"HSBG_RULES": rules} if rules else {}))
+    return [json.loads(line) for line in p.stdout.splitlines()]
 
 
 def came(states: list[dict], decisions: list[dict]) -> list[list[int]]:
@@ -132,11 +140,11 @@ def check(game: games.Game) -> dict[str, list]:
         after = first.get(turn + 1)
         same = after and [m["card"] for m in mine["minions"]] == [m["card"] for m in after["me"]["minions"]]
         if same:
-            meet.append({"turn": turn, "tribes": t["tribes"], "side": mine, "opps": [theirs]})
+            meet.append({"turn": turn, "tribes": t["tribes"], "side": mine, "opp": theirs})
             asked.append((turn, mine["minions"], after["me"]["minions"], c.get("taken") or 0))
-    for (turn, a, b, taken), r in zip(asked, complab.send({"meet": meet, "fights": 200, "threads": 1}, rules=rules) if meet else []):
+    for (turn, a, b, taken), r in zip(asked, keeps(meet, rules)):
         rows = []
-        for x, y, g in zip(a, b, r["gains"]):
+        for x, y, g in zip(a, b, r):
             atk, hp = (y[k] - x[k] - taken * n for k, n in zip(("atk", "hp"), HURT.get(x["card"], (0, 0))))
             rows.append((base(x["card"]), atk, hp, *kept(g, atk + hp)))
         out["growth"].append((lobby, turn, rows))

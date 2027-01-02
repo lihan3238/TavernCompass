@@ -21,6 +21,7 @@ from datetime import date, timedelta
 from taverncompass.commons import items as it
 from taverncompass.commons.logs import KEEP_DAYS
 from taverncompass.commons.store import ItemStore
+from taverncompass.guides import ID, named
 from taverncompass.guides import parse as parse_guide
 from taverncompass.guides import split as split_guides
 from taverncompass.i18n import t
@@ -84,6 +85,11 @@ class Db(ItemStore):
     def owner(self) -> it.Identity:
         """The node owner's key: it signs the guides published from the shell (python -m compassnode import)."""
         return it.Identity.from_hex(self.meta("owner_secret", lambda: it.Identity.new().secret.hex()))
+
+    def which(self, ref: str) -> str:
+        """The guide the owner means by an id or its beginning (guides.named), shown here or not; a whole id may be one not here yet."""
+        ids = [i for i, in self.db.execute("SELECT subject FROM posts WHERE kind = 'guide' UNION SELECT guide FROM hidden ORDER BY 1")]
+        return named(ref, ids) or (ref if it.is_hex(ref, ID) else "")
 
     def publish_guide(self, ident: it.Identity, author: str, text: str, license: str) -> str:
         """Sign and keep a guide; returns its comp id."""

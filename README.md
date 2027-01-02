@@ -23,7 +23,7 @@
 - **致命提醒**：下一个对手可能打死你时标红，你可能斩杀对方时标绿。
 - **战斗模拟**：开战时用双方真实阵容打 1 万场，给出胜负比例和伤害区间。结果等动画演完才更新，不剧透。
 - **对手阵容**：下一个对手上次的阵容一直显示；鼠标停在排行榜头像上，看任意一家。
-- **流派攻略**：按本局种族和你手里的牌排好，点一篇就列出还缺的核心卡，商店里有的会亮起来。
+- **流派攻略**：玩家写，排名、评级和淘汰全看真实对局；按本局种族和你手里的牌排好，点一篇就列出还缺的核心卡，商店里有的会亮起来。
 - **出牌建议**（测试版）：买、卖、打出、升本、刷新、冻结，下一步做什么。
 - **两局之间**：对局总结、逐回合复盘、本次战绩。
 
@@ -69,6 +69,6 @@
 
 ## 许可
 
-代码和网络是 [AGPL-3.0](LICENSE)，测试集和自带的攻略是 CC0。用到的别人的东西：读内存的方法来自 [UnitySpy](https://github.com/Zero-to-Heroes/unity-spy-.net4.5)（MIT），战斗引擎来自 [AutoTavern](https://github.com/MCG-NJU/AutoTavern) 的[一个分支](https://github.com/Gallo13th/HSBRSIM)（MIT，见 `engine/LICENSE`），卡牌数据和卡图来自 [HearthstoneJSON](https://hearthstonejson.com/)，版权归暴雪娱乐；别人写的攻略版权归作者。
+代码和网络是 [AGPL-3.0](LICENSE)，测试集是 CC0。用到的别人的东西：读内存的方法来自 [UnitySpy](https://github.com/Zero-to-Heroes/unity-spy-.net4.5)（MIT），战斗引擎来自 [AutoTavern](https://github.com/MCG-NJU/AutoTavern) 的[一个分支](https://github.com/Gallo13th/HSBRSIM)（MIT，见 `engine/LICENSE`），卡牌数据和卡图来自 [HearthstoneJSON](https://hearthstonejson.com/)，版权归暴雪娱乐；别人写的攻略版权归作者。
 
 本项目与暴雪娱乐、网易无关。

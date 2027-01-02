@@ -37,7 +37,7 @@ from .commons.logs import sound
 from .commons.store import SAMPLE_DAYS, OverlayStore
 
 RECORD_VERSION = 1
-GUIDE_FILE = re.compile(r"^[0-9a-f]{12}$")  # community guides are saved as <comp id>.txt
+GUIDE_FILE = re.compile(r"^[0-9a-f]{12,40}$")  # community guides are saved as <comp id>.txt; the overlay before an update wrote 12 digits
 ROUND_EVERY = 60
 PULL_EVERY = 1800  # seconds between pulls from the nodes, give or take JITTER of it
 JITTER = 0.25  # overlays restarted together (an update) drift apart instead of asking at the same moments

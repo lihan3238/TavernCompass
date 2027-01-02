@@ -1,6 +1,6 @@
 # The engine and bgsim
 
-The rules engine for solo Battlegrounds: combat, recruiting, the minion pool, the 8-player lobby, the network's observations. One set of rules, used by path in three places: `sim/` (the overlay's `bgsim`; protocol and input mapping are written at the top of `sim/src/main.rs`), `ai/arena` (training) and `tools/complab` (playing out guides). After changing this, rebuild all three.
+The rules engine for solo Battlegrounds: combat, recruiting, the minion pool, the 8-player lobby, the network's observations. One set of rules, used by path in two places: `sim/` (the overlay's `bgsim`; protocol and input mapping are written at the top of `sim/src/main.rs`) and `ai/arena` (training). After changing this, rebuild both.
 
 - **Origin**: TavernGym of AutoTavern (the Battlegrounds simulator of the MCG group at Nanjing University), via `rust/crates/hsbg-engine` of HSBRSIM (Gallo13th's branch, completed to 37.2.0.258741), moved in unchanged on 2026-12-23 from commit `1175c2a` of our fork (`tc-pin` of lihan3238/HSBRSIM), and maintained here since. The motive and evidence of each change made before the move are in `rust/FORK.md` of that commit. The source of released older versions of the overlay still points at that fork; do not delete it.
 - **Licence**: this directory is MIT (`LICENSE`, `NOTICE`, the original authors' credit is kept), the rest of the repository is AGPL-3.0. What is outside `rust/` in the HSBRSIM repository has no licence; do not copy it in.

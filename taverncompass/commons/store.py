@@ -21,6 +21,7 @@ from collections import Counter
 from datetime import date, timedelta
 
 from .. import cards, ratings
+from ..guides import named
 from ..guides import parse as parse_guide
 from . import items as it
 from . import logs
@@ -292,16 +293,16 @@ class ItemStore(Logs):
 
     def _rank_guides(self) -> list[dict]:
         comps = self.guide_comps()
-        known = {c.id for c in comps}
+        known = sorted(c.id for c in comps)
         rated = ratings.with_status(*self._cached(
             "rated", lambda: ratings.rate_all(self.records(), comps), ("game", "guide"), slow=True))
         out = []
         for c in comps:
             r = rated.get(c.id) or ratings.Rating(c.id)
             out.append({"id": c.id, "key": c.signer, "author": c.author[:40], "name": c.name[:60], "season": c.season[:40],
-                        "license": c.license[:60], "day": c.day, "parent": c.parent if c.parent in known else "",
+                        "license": c.license[:60], "day": c.day, "parent": named(c.parent, known),
                         "root": r.line, "tribes": c.tribes, "core": c.core, "extra": c.extra, "heroes": c.heroes,
-                        "timing": c.timing, "rating": c.rating, "likes": c.likes, **r.as_dict(),
+                        "timing": c.timing, "early": c.early, "picks": c.picks, "likes": c.likes, **r.as_dict(),
                         "turns": r.turns, "places": r.places, "seq": c.seq})
         out.sort(key=lambda g: (g["status"] == "retired", g["delta"], -g["likes"], -g["seq"]))
         lines = Counter(g["root"] for g in out)

@@ -2,13 +2,8 @@
 	import { NEED } from '../format';
 	import { t } from '#lib/i18n.ts';
 
-	// The learned tier of a guide, or how far the games go towards one (SampleMeter's NEED); the author's own beside it until then.
-	let {
-		tier,
-		n,
-		author = '',
-		large = false
-	}: { tier: string | null; n: number; author?: string; large?: boolean } = $props();
+	// The tier the games give a guide, or how far they go towards one (SampleMeter's NEED).
+	let { tier, n, large = false }: { tier: string | null; n: number; large?: boolean } = $props();
 </script>
 
 <span class="wrap">
@@ -21,7 +16,6 @@
 			{Math.floor(n)}/{NEED}
 			{t('局', { n: NEED })}
 		</span>
-		{#if author && !large}<span class="author">{t('作者评 {tier}', { tier: author })}</span>{/if}
 	{/if}
 </span>
 
@@ -67,10 +61,5 @@
 		background: transparent;
 		color: var(--color-dim);
 		font-weight: 500;
-	}
-	.author {
-		font-size: 12.5px;
-		color: var(--color-faint);
-		white-space: nowrap;
 	}
 </style>

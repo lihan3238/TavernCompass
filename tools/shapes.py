@@ -53,11 +53,11 @@ def main():
     from taverncompass.session import Session
     from taverncompass.stats import JsonFileStats
     from taverncompass.store import Store
-    from tests.helpers import fixture_bytes
+    from tests.helpers import GUIDES, fixture_bytes
 
     lines = fixture_bytes().decode("utf-8").splitlines(keepends=True)
     fed = [i for i, line in enumerate(lines) if "CREATE_GAME" in line][1]
-    guides = GuideBook(Path("guides"))
+    guides = GuideBook(GUIDES)
     s = Session(Store(tmp / "g.sqlite"), JsonFileStats(tmp / "none.json"), guides=guides)
     s.set_log_path("Hearthstone_2026_12_14_11_13_03")
     s.feed(lines[:fed])

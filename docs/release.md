@@ -71,6 +71,7 @@ The project has no backward compatibility. This is the exception; do not remove 
 - An update may only hold top-level names that the installed version's `update.TOP` knows.
 - Community nodes mirror releases under `/release/` (`update.MIRROR`), and that address stays. Which versions are still in use: `python -m compassnode versions` on the public node.
 - Replacing, changing the runtime and going back are done by `TavernCompass.pyw` before it imports this package, so it uses the standard library only. While files are moved `.update/moving` says which, and the launcher itself goes last: a start after a power cut undoes what was half done. What cannot be moved in gets one restart (`.update/tried`), then waits for the next start.
+- When `store.FORMAT` changes, an overlay makes its `commons.sqlite` anew from the nodes and carries over what was on its way to them (`Logs._open`): the log a waiting trace was read from may be gone. If the tables `outbox` or `sent` change, their rows have to be converted there.
 
 ## How community nodes update
 

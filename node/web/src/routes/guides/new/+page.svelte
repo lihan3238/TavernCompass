@@ -72,7 +72,7 @@
 		[t('核心'), 'cards'],
 		[t('辅助'), 'cards'],
 		[t('英雄'), 'heroes'],
-		[t('饰品'), 'trinkets']
+		[t('时空扭曲'), 'picks']
 	] as const;
 	// A guide's lines may have their keys in either language: an improved one has those of its author.
 	const isKey = (written: string, key: string) =>
@@ -182,7 +182,7 @@
 						? t('搜卡名，回车加入')
 						: target === 2
 							? t('搜英雄，回车加入')
-							: t('搜饰品，回车加入')}
+							: t('搜时空扭曲，回车加入')}
 					bind:value={pick}
 					onkeydown={keys}
 					role="combobox"

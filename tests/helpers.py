@@ -85,3 +85,7 @@ SHARED_ROUND_FOLDER = "Hearthstone_2026_12_14_23_05_21"
 # Two real Duos games of a global client (tests/test_duos.py says where from): 17 turns and 1st, 9 turns and 4th.
 DUOS_WON = Path(__file__).parent / "fixtures" / "bg_duos_won.Power.log.gz"
 DUOS_LOST = Path(__file__).parent / "fixtures" / "bg_duos_lost.Power.log.gz"
+
+# Our own guides as they are on the community's nodes, for what has to fit any real guide and for their English
+# (taverncompass/data/guides_en.txt). Never edited: another text is another guide.
+GUIDES = Path(__file__).parent / "fixtures" / "guides"

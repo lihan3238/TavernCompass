@@ -42,7 +42,7 @@ import runtime  # noqa: E402
 from taverncompass import update  # noqa: E402
 from taverncompass.commons import ed25519  # noqa: E402
 
-FILES = ["taverncompass", "guides", "TavernCompass.pyw", "run-console.bat", "README.md", "LICENSE"]
+FILES = ["taverncompass", "TavernCompass.pyw", "run-console.bat", "README.md", "LICENSE"]
 NODE = ["taverncompass", "node/compassnode", "node/requirements.txt"]
 SIM = ROOT / "sim/target/x86_64-pc-windows-gnu/release/bgsim.exe"
 NET = ROOT / "ai/advisor.safetensors"

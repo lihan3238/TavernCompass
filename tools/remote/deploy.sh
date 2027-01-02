@@ -28,7 +28,7 @@ fi
 
 # The package. A deployed build is newer than any release so far, so the updater leaves it alone.
 stage=$(mktemp -d) && trap 'rm -rf "$stage"' EXIT
-tar cf - --exclude=__pycache__ taverncompass guides TavernCompass.pyw run-console.bat README.md LICENSE | tar xf - -C "$stage"
+tar cf - --exclude=__pycache__ taverncompass TavernCompass.pyw run-console.bat README.md LICENSE | tar xf - -C "$stage"
 date -u +%Y%m%d.%H%M > "$stage/BUILD"
 sim_exe=sim/target/x86_64-pc-windows-gnu/release/bgsim.exe
 (cd sim && cargo build --release --target x86_64-pc-windows-gnu 2>&1 | tail -1)  # nothing to do when it is up to date

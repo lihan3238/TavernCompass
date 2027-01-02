@@ -109,7 +109,7 @@ TEXTS = {
     "请写许可（比如 CC0 1.0）": "Write the license (CC0 1.0, say)", "核心卡至少要能认出 2 张": "At least 2 core cards must be recognized",
     "本站正在核对自己的记录，请过几分钟再试": "This node is checking its records. Please try again in a few minutes.",
     "核心卡最多 {n} 张，其余写进辅助卡": "At most {n} core cards; put the others under Support",
-    "这些名字对不上卡牌：{names}": "These names match no card: {names}", "“基于”要写原攻略的 12 位编号": "\"Based on\" takes the original guide's 12-digit id",
+    "这些名字对不上卡牌：{names}": "These names match no card: {names}", "“基于”要写原攻略的编号，至少前 {n} 位": "\"Based on\" takes the original guide's id, its first {n} digits at least",
     "作者：{name}": "Author: {name}", "许可：{name}": "License: {name}",
     "_格式说明.txt|file": "_guide-format.txt",
 
@@ -149,12 +149,11 @@ HOWTO = """# TavernCompass comp guides (files that start with "_", like this one
 # Core: (the cards it needs)
 # Support: (cards that help)
 # Early: (cards bought on the way and sold later)
-# Trinkets:
+# Timewarp: (the Timewarped cards to take)
 # Heroes: (heroes it suits)
 # Timing: (like "Tier 6, around turn 9")
 # Tips: (how to play it, as many lines as you like)
-# Rating: (like T1)
-# Based on: (when you improve someone's guide: the original's id, like 3f2a9c81d0e4)
+# Based on: (when you improve someone's guide: the original's id, its first 12 digits at least, like 3f2a9c81d0e4)
 #
 # To share a guide you wrote, use "Publish a guide" on a community site (https://bg.lihan3238.com, say).
 """

@@ -15,6 +15,7 @@
 - Finding which portrait is hovered: the cursor's position is enough.
 - Deities, trinkets and "left" on the hover card: the deity is the same for the whole lobby and its size is already in the odds; the game's own hover shows trinkets; the log does not say that an opponent conceded or dropped out (tag 3479 appears only on ourselves).
 - Reading memory on the Mac (needs an administrator's permission); Macs with Intel chips.
+- **Comps found in the games automatically** (the user, 2027-01-02: the community writes the guides). Cards that stand together on boards more often than their tribe explains were grouped into comps with cards, turn and rating. On 3505 late boards of 962 real games they covered 40% of later boards (guides 30%), but only 32 of 49 stood together on later days by more than tribe and tiers explain. In a simulated community with a known answer about half matched no true comp, and nearly all of those got T0 to T2: good cards of one tribe and stage look like a comp. Counting a board's mean tier into what chance explains brought those that match none from 32–38% to 9–12%, for a fifth less real coverage.
 - Rating points: no player cares, and they do not pick out hard games ([ai/experiments/real-games.md](../ai/experiments/real-games.md)). Names of opponents; the board of a teammate in Duos.
 - Skipping animations by "reconnecting": that interferes with the connection.
 - Guessing what the engine cannot reproduce: the anomaly's rules, the size of an opponent's deity.

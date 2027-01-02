@@ -59,8 +59,8 @@ export const ts = (zh: string): string => (english ? inEnglish(zh) : zh);
 
 export const list = (names: string[]): string => names.join(english ? ', ' : '、');
 
-/** The English of names, which come in Chinese everywhere else (GET /api/web/names): cards, heroes,
- * trinkets and tribes, guides by id, and who signs this project's own guides. */
+/** The English of names, which come in Chinese everywhere else (GET /api/web/names): cards, heroes
+ * and tribes, guides by the first 12 digits of their ids, and who signs this project's own guides. */
 export interface Names {
 	cards: Record<string, string>;
 	guides: Record<string, string>;
@@ -71,10 +71,10 @@ export const setNames = (n: Names): void => {
 	names = n;
 };
 
-/** A card, hero, trinket or tribe. Its Chinese name is its key everywhere, in addresses too. */
+/** A card, hero or tribe. Its Chinese name is its key everywhere, in addresses too. */
 export const nm = (zh: string): string => look(names.cards, zh);
 export const authorName = (name: string): string => look(names.authors, name);
-export const guideName = (id: string, name: string): string => names.guides[id] ?? name;
+export const guideName = (id: string, name: string): string => names.guides[id.slice(0, 12)] ?? name;
 
 /** Whether a search finds one of these names. */
 export const found = (word: string, ...all: string[]): boolean => {

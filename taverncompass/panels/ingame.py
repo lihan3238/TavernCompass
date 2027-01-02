@@ -47,7 +47,7 @@ def target_list(matches, picked: str | None = None, everything: bool = False) ->
     short = [re.split("（| \\(", m.comp.name)[0] for m in shown]
     guides = []
     for m, name in zip(shown, short):
-        r = ratings.text(m.comp.learned, m.comp.rating)
+        r = ratings.text(m.comp.learned)
         guides.append((f"guide:pick:{m.comp.key}", f"{name if short.count(name) == 1 else m.comp.name}"
                        f"{'' if m.lacks else f'  {len(m.have)}/{m.core}'}{f'  {r}' if r else ''}{match_note(m)}",
                        match_style(m), m.comp.key == picked))
@@ -74,7 +74,7 @@ def target_block(game: BgGame, m: Match | None, matches=(), listing: bool | str 
 
 def target_rows(game: BgGame, m: Match) -> list:
     c = m.comp
-    r = ratings.text(c.learned, c.rating)
+    r = ratings.text(c.learned)
     name = f"{c.name}  {len(m.have)}/{m.core}{f'  {r}' if r else ''}"
     rows = text_rows(t("攻略"), name + SEP + t("换"), "gold", "guide:list")
     lit = {n for n in game.shop if wanted(game, c, n)}
@@ -284,7 +284,7 @@ def timewarp_offer(game: BgGame):
 def timewarp_rows(game: BgGame, comp=None) -> list:
     """Each option of the open timewarp choice, in the game's order, and how it fits: how many of
     its tribe you have on board, whether the comp you follow (comp) uses it (lit; in its card lists,
-    or named in full in its tips: guides list their timewarp picks there), or that this lobby lacks
+    its time-warp picks or named in full in its tips), or that this lobby lacks
     its tribe (nothing in the shop will back it up). The game shows the cards themselves, the
     countdown and the coins."""
     o = timewarp_offer(game)

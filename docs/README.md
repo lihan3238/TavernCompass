@@ -26,7 +26,6 @@
 | 日志和内存里验证过的规律 | [log-rules.md](log-rules.md) |
 | 规则引擎 | [engine/README.md](../engine/README.md) |
 | 跟补丁、规则版本 | [patches.md](patches.md) |
-| 攻略的来源、检查、去留 | [guide-research.md](guide-research.md) |
 | 推送、发版、正式版的关口、自动更新 | [release.md](release.md) |
 | 待做和不做；参考过的项目 | [roadmap.md](roadmap.md)；[sources.md](sources.md) |
 | 训练：怎么跑；流程；成绩；试验记录 | [ai/README.md](../ai/README.md)；[process.md](../ai/process.md)；[results.md](../ai/results.md)；[EXPERIMENTS.md](../ai/EXPERIMENTS.md) |

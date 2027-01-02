@@ -15,7 +15,7 @@ import macapp  # noqa: E402
 
 from taverncompass import follow, logwatch, mac, update  # noqa: E402
 from tests.test_follow import ARGS, FakeKey  # noqa: E402
-from tests.test_runtime import imported  # noqa: E402
+from tests.test_runtime import broken, imported  # noqa: E402
 from tests.test_update import KEY, load_launcher, manifest, release_zip  # noqa: E402
 
 
@@ -24,6 +24,12 @@ class GameFolderTest(unittest.TestCase):
         with mock.patch.object(follow, "IS_WIN", False), mock.patch.object(follow, "IS_MAC", True), mock.patch.object(mac, "find_pid", lambda: 7), \
                 mock.patch.object(mac, "game_path", lambda pid: "/Volumes/Games/Hearthstone/Hearthstone.app" + mac.GAME):
             self.assertEqual(follow.game_dir(), Path("/Volumes/Games/Hearthstone"))
+
+
+class WindowsTest(unittest.TestCase):
+    def test_in_every_space_and_not_stationary(self):
+        """A hidden stationary window is out of the game's full-screen space once another one ends (docs/overlay.md)."""
+        self.assertEqual([bit for bit in range(20) if mac.EVERYWHERE >> bit & 1], [0, 6, 8])
 
 
 class GameRectTest(unittest.TestCase):
@@ -189,6 +195,7 @@ class AppTest(unittest.TestCase):
         for n in imported(files):
             for name in (f"{n}.py", f"{n}/__init__.py", f"lib-dynload/{n}.cpython-314-darwin.so", f"lib-dynload/_{n}.cpython-314-darwin.so"):
                 self.assertFalse(macapp.dropped(macapp.LIB + name), name)
+        self.assertEqual(broken(imported(files), {n.removeprefix("lib-dynload/") for n in macapp.DROP}), {})
         for name in ("idlelib/run.py", "lib-dynload/_curses.cpython-314-darwin.so", "config-3.14-darwin/Makefile", "ast/__pycache__/x.pyc"):
             self.assertTrue(macapp.dropped(macapp.LIB + name), name)
 

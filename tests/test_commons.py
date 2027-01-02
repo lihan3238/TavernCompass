@@ -30,7 +30,7 @@ from taverncompass.commons.logs import Logs
 from taverncompass.commons.store import ItemStore, OverlayStore, latest
 from taverncompass.config import LOGS_DIR
 from taverncompass.gamelog import Keeper
-from taverncompass.guides import GuideBook
+from taverncompass.guides import ID, GuideBook
 from taverncompass import share
 from taverncompass.share import BEHIND, LISTED_EVERY, Sync
 from taverncompass.session import Session
@@ -38,6 +38,7 @@ from taverncompass.stats import JsonFileStats
 from taverncompass.store import Store
 
 from .helpers import FIXTURE, FOLDER, fixture_bytes, replay
+from .test_guides import ALIKE
 
 GUIDE = "作者：测试\n许可：CC0 1.0\n流派：机械圣盾\n种族：机械\n核心：拔线机、偏折机器人、明光生成机\n"
 _lobby = itertools.count(1)
@@ -123,7 +124,7 @@ class ItemTest(unittest.TestCase):
             "bad signature$": {**x, "author": other.public},
             "unknown post": {**x, "v": 2},
             "bad day": {**x, "day": "2099-01-01"},
-            "bad like": it.read(it.make_post(self.me, "like", "0" * 12)) | {"body": "x"},
+            "bad like": it.read(it.make_post(self.me, "like", "0" * 12)),  # the beginning of an id only
         }
         for message, bad in cases.items():
             with self.subTest(message), self.assertRaisesRegex(it.Rejected, message):
@@ -989,7 +990,7 @@ class TrustTest(Stores):
         for i in range(5):
             stranger = self.store()
             stranger.append("game", games(30))
-            stranger.append("post", [it.make_post(it.Identity.new(), "like", "0" * 12) for _ in range(9)])
+            stranger.append("post", [it.make_post(it.Identity.new(), "like", "0" * ID) for _ in range(9)])
             self.follow(me, stranger, f"https://stranger{i}.test")
         self.assertEqual(sum(1 for _ in me.lines("game")), 12 + 5 * (lg.UNVOUCHED * 4 + 2))  # of a day of each: two tiles, and the open one
         self.assertEqual(sum(1 for _ in me.lines("game", vouched=True)), 12)
@@ -1298,6 +1299,16 @@ class TrustTest(Stores):
         self.follow(me, a, "http://a.test", True)
         self.assertEqual([g["likes"] for g in me.guides()], [1])
 
+    def test_a_guide_made_to_look_like_another_gets_none_of_its_likes(self):
+        a, me = self.store(), it.Identity.new()
+        posts = [it.make_post(me, "guide", x) for x in ALIKE]
+        good, bad = (it.read_post(x).subject for x in posts)
+        fans = [it.make_post(it.Identity.new(), "like", good) for _ in range(3)]
+        self.assertEqual(a.append("post", [*posts, *fans]), ["new"] * 5)
+        self.assertEqual({g["id"]: g["likes"] for g in a.guides()}, {good: 3, bad: 0})
+        a.append("post", [it.make_post(me, "retract", bad)])
+        self.assertEqual([(g["id"], g["likes"]) for g in a.guides()], [(good, 3)])
+
     def test_junk_in_a_log_stops_nobody(self):
         """A node that takes in anything: whoever copies its log keeps the hashes right and reads what is sound."""
         node, me = self.store(), self.store()
@@ -1543,6 +1554,8 @@ class OverlaySyncTest(unittest.TestCase):
             (d / LOGS_DIR / "kept.log.xz").write_bytes(lzma.compress(kept, preset=0))
             node = ItemStore(d / "node.sqlite")
             node.append("post", [guide(1)])
+            (d / "社区").mkdir()
+            (d / "社区/0123456789ab.txt").write_text(guide_text(1), encoding="utf-8")  # as the version before named it: goes
             commons = OverlayStore(d / "commons.sqlite")
             s = Sync(d, lambda: ["http://node.test"], d / "community_stats.json", lambda: True, d / "社区",
                      GuideBook(d / "guides", ratings_path=d / "ratings.json"), log=lambda m: None)
@@ -1656,6 +1669,35 @@ class OverlaySyncTest(unittest.TestCase):
             self.assertEqual((len(sent), len(set(sent)), commons.unsent("http://node.test")), (6, 6, {}))
             commons.close()
 
+
+    def test_an_update_of_the_format_loses_nothing_on_its_way(self):
+        """The copy is made anew; what waits for the nodes is carried over, or else all games are sent again (round)."""
+        with tempfile.TemporaryDirectory() as d:
+            path, url = Path(d) / "commons.sqlite", "http://node.test"
+            commons = OverlayStore(path)
+            commons.append("post", [guide(1)])  # of the copy
+            commons.meta("sends", lambda: "1")
+            for x in games(3):
+                commons.send("game", x)
+            commons.mark_sent(url, 1)
+            had, lines = commons.unsent(url), [commons.outgoing(n) for n in (1, 2, 3)]
+            self.assertEqual(len(had), 2)
+
+            def another(change="SELECT 1"):
+                nonlocal commons
+                commons.db.executescript(f"PRAGMA user_version = {lg.FORMAT - 1}; {change};")
+                commons.close()
+                commons = OverlayStore(path)
+            another()
+            self.assertEqual((commons.unsent(url), [commons.outgoing(n) for n in (1, 2, 3)], commons.meta("sends")), (had, lines, "1"))
+            self.assertEqual(commons.guides(), [])
+            for change in ("ALTER TABLE sent ADD COLUMN at TEXT; UPDATE sent SET at = ''", "DROP TABLE outbox"):  # tables of a shape nobody knows
+                another(change)
+                self.assertEqual((commons.unsent(url), commons.meta("sends")), ({}, None))
+                commons.send("game", game())
+                commons.meta("sends", lambda: "1")
+                commons.mark_sent(url, 1)
+            commons.close()
 
     def test_games_a_node_was_away_for(self):
         """They go like any backlog, not one after the other in the order they were played; and not after a month."""

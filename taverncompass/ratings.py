@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import gc
 import math
-import re
 import sys
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
@@ -34,6 +33,7 @@ from datetime import date
 
 from . import cards
 from .cards import base_hero_id
+from .guides import named
 from .i18n import t
 
 LANDMARKS = (6, 8, 10, 12)  # turns a player is classified at
@@ -123,19 +123,12 @@ class Rating:
                 "status": self.status, "reason": self.reason, "by": self.by, "gone": self.gone}
 
 
-def as_tier(author: str) -> str:
-    """An author's own rating, when it is a tier ("待验证" and the like say nothing to a player)."""
-    return author if re.fullmatch(r"[Tt]\d", author or "") else ""
-
-
-def text(rating: dict | None, author: str = "") -> str:
-    """What a panel shows: why a guide was retired ("偏弱"), else the learned tier once it has one,
-    else the author's own. The games behind a tier are in --stats."""
+def text(rating: dict | None) -> str:
+    """What a panel shows: why a guide was retired ("偏弱"), or its tier once it has one. The games behind a tier are in
+    --stats."""
     if rating and rating.get("status") == "retired":
         return t(SHORT.get(rating.get("reason"), "淘汰"))
-    if rating and rating.get("tier"):
-        return rating["tier"]
-    return as_tier(author)
+    return rating and rating.get("tier") or ""
 
 
 # --- seats -----------------------------------------------------------------------------------------
@@ -336,11 +329,13 @@ class Guides:
             self.comps.setdefault(c.id, c)
         self.gone = {cid: sorted({n for n in c.core if n not in pool} | set(c.lost))
                      for cid, c in self.comps.items()}
+        ids = list(self.comps)
+        parent = {cid: named(c.parent, ids) for cid, c in self.comps.items()}
         self.root, self.depth = {}, {}
-        for cid, c in self.comps.items():
+        for cid in ids:
             r, hops = cid, 0
-            while self.comps.get(r) is not None and self.comps[r].parent in self.comps and hops < 50:
-                r, hops = self.comps[r].parent, hops + 1
+            while parent[r] and hops < 50:
+                r, hops = parent[r], hops + 1
             self.root[cid], self.depth[cid] = r, hops
         shapes: dict[frozenset, int] = {}
         self.shape: dict[str, int] = {}  # comp id -> its shape (live guides with MIN_CORE cards)

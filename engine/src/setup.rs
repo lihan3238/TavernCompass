@@ -1,5 +1,5 @@
 //! Cards put into a game from outside the rules, for a situation that is made up: the arena's hands to start
-//! from, complab's warbands, tests.
+//! from, tests.
 
 use crate::cards::{CardId, CardKind, db};
 use crate::engine::Game;

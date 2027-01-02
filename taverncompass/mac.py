@@ -19,8 +19,9 @@ GAME = "/Contents/MacOS/Hearthstone"  # how the path of the game's program ends
 MENU_BAR = 24  # the window level of the menu bar (kCGMainMenuWindowLevel)
 TITLE_BAR = 28  # points, of a game played in a window
 LEVEL = 3  # of our lowest window (NSFloatingWindowLevel): over the game, under the Dock and the menu bar
-# canJoinAllSpaces, stationary, ignoresCycle, fullScreenAuxiliary: in every space, the game's full-screen one too
-EVERYWHERE = 1 << 0 | 1 << 4 | 1 << 6 | 1 << 8
+# canJoinAllSpaces, ignoresCycle, fullScreenAuxiliary: in every space, the game's full-screen one too. Not stationary
+# (1 << 4): when a full-screen space ends while such a window is hidden, it is out of all the others for good.
+EVERYWHERE = 1 << 0 | 1 << 6 | 1 << 8
 PROHIBITED = 2  # NSApplicationActivationPolicyProhibited: no Dock icon, and nothing can make it the active program
 
 

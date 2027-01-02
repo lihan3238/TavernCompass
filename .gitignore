@@ -8,7 +8,6 @@ node/.venv/
 # Rust build output (the engine, the simulator)
 engine/target/
 sim/target/
-tools/complab/target/
 
 # Release builds and what an installed copy keeps beside itself (tools/release.py, update.py)
 dist/

@@ -8,10 +8,10 @@ from pathlib import Path
 from taverncompass import events as ev
 from taverncompass import i18n
 from taverncompass.panels import hero, ingame
-from taverncompass.guides import RETIRED, GuideBook, parse
+from taverncompass.guides import ID, SHORT, GuideBook, named, parse
 from taverncompass.report import print_guides
 
-from .helpers import fixture_bytes
+from .helpers import GUIDES, fixture_bytes
 
 # A made-up guide in the documented format (not advice): file-level author and source, two comps,
 # a continued line, shortened and unknown names.
@@ -37,7 +37,7 @@ SAMPLE = """# 测试用，不是真实攻略
 class ParseTest(unittest.TestCase):
     def test_fields_names_and_unknowns(self):
         mech, pirate = parse(SAMPLE, "a.txt")
-        self.assertEqual((mech.name, mech.author, mech.source, mech.rating), ("机械发射机", "测试作者", "自创", "T1"))
+        self.assertEqual((mech.name, mech.author, mech.source), ("机械发射机", "测试作者", "自创"))
         self.assertEqual(mech.tribes, ["MECHANICAL"])
         self.assertEqual(mech.core, ["拔线机", "机器人发射机", "偏折机器人", "报废废铁回收机"])
         self.assertEqual(mech.extra, ["吵吵模组", "坎格尔的学徒"])  # a shortened name that is unique
@@ -125,7 +125,7 @@ class BookTest(unittest.TestCase):
         g = ev.BgGame(hero_card="H", hero_name="我", turn=9, tier=5, owned=["拔线机"], shop=["报废废铁回收机", "小鬼"])
         g.confirmed_races.update({"BEAST", "DEMON", "MECHANICAL", "PIRATE", "QUILBOAR"})
         text = block(g, self.book.matches(g.lobby_races, g.owned)).text()
-        self.assertIn("攻略 机械发射机  1/4  T1  换", text)
+        self.assertIn("攻略 机械发射机  1/4  换", text)
         self.assertIn("缺 ③机器人发射机 |  ③偏折机器人 |  ⑤报废废铁回收机", text)  # by tavern tier, two a line
         self.assertIn("有 ①拔线机", text)  # owned core cards too
         from taverncompass import pool
@@ -289,7 +289,7 @@ class BookTest(unittest.TestCase):
 
 class TimewarpTipsTest(unittest.TestCase):
     def test_tips_name_the_timewarp_picks(self):
-        """A guide lists its timewarp picks in its tips, by full name: the option is marked; a
+        """A guide lists its timewarp picks in a line of their own or names them in its tips, in full: the option is marked; a
         name the tips only contain inside a longer one is not."""
         from .helpers import replay
         lines = fixture_bytes().decode("utf-8").splitlines(keepends=True)
@@ -297,7 +297,8 @@ class TimewarpTipsTest(unittest.TestCase):
         at = next(i for i in range(g2, len(lines)) if "Source=" in lines[i] and "BG34_BlackMarket" in lines[i])
         t, _ = replay(lines[:at + 8], folder="Hearthstone_2026_12_14_11_13_03")
         comp = parse("流派：机械\n核心：雄斑虎\n"
-                     "要点：成型后……\n  小时空扭曲可选：时空扭曲绿植、时空扭曲卷轴之王\n")[0]
+                     "要点：成型后……时空扭曲卷轴之王\n小时空扭曲可选：时空扭曲绿植\n站位随意\n")[0]
+        self.assertEqual((comp.tips, len(comp.picks)), ("成型后……时空扭曲卷轴之王\n站位随意", 1))
         rows = {r[0].text: r[0].style for r in ingame.timewarp_rows(t.game, comp)[1:]}
         self.assertEqual(rows["绿植"], "hot")
         self.assertEqual(rows["卷轴"], "dim")  # 时空扭曲卷轴之王 is another card
@@ -350,62 +351,73 @@ class AbsentTribeTest(unittest.TestCase):
 
 
 class SourcesTest(unittest.TestCase):
-    """Guides from the player's folder, the community sync and the program's seeds: one text counts
-    once (the player's copy first), and a revision ("基于") hides what it revises."""
+    """Guides from the player's folder and the community: one text counts once (the player's copy first), and a revision
+    ("基于") hides what it revises."""
 
-    def test_seeds_and_merging(self):
-        root = Path(__file__).resolve().parent.parent
-        seeds = GuideBook(Path("/nonexistent"), builtin=root / "guides")
-        seeds.refresh()
-        self.assertEqual(seeds.errors, [])
-        self.assertGreaterEqual(len(seeds.comps), 19)  # the player's 17, Claude's 2, revisions in place of the ones they are based on
-        self.assertEqual([c for c in seeds.comps if c.unknown], [])  # every seed name matches the card table
-        self.assertTrue(all(c.license.startswith("CC0") and c.author for c in seeds.comps))
+    def test_merging(self):
         with tempfile.TemporaryDirectory() as d:
-            mine, community, builtin = Path(d) / "g", Path(d) / "g" / "社区", Path(d) / "seed"
-            for f in (community, builtin):
-                f.mkdir(parents=True)
+            mine, community = Path(d) / "g", Path(d) / "g" / "社区"
+            community.mkdir(parents=True)
             base = "作者：甲\n许可：CC0 1.0\n" + SAMPLE.split("流派：海盗")[0].split("来源：自创\n")[1]
-            (builtin / "a.txt").write_text(base, encoding="utf-8")
-            (community / "x.txt").write_text(base.replace("：", "：  "), encoding="utf-8")  # spacing differs: same comp
-            book = GuideBook(mine, builtin=builtin)
+            (community / "x.txt").write_text(base.replace("：", "：  "), encoding="utf-8")
+            book = GuideBook(mine)
             book.refresh()
-            self.assertEqual([(c.name, c.file) for c in book.comps], [("机械发射机", "x.txt")])
+            self.assertEqual([(c.name, c.file, c.own) for c in book.comps], [("机械发射机", "x.txt", False)])
+            (mine / "mine.txt").write_text(base, encoding="utf-8")  # spacing differs: the same comp
+            book.refresh()
+            self.assertEqual([(c.file, c.own) for c in book.comps], [("mine.txt", True)])
             first = book.comps[0].id
-            (mine / "mine.txt").write_text(base.replace("评级：T1", "评级：T2") + f"基于：{first}\n", encoding="utf-8")
+            (mine / "mine.txt").unlink()
+            (community / "y.txt").write_text(base.replace("拔线机，", "发射机，") + f"基于：{first}\n", encoding="utf-8")
             book.refresh()
-            self.assertEqual([(c.rating, c.parent) for c in book.comps], [("T2", first)])  # the revision only
+            self.assertEqual([c.parent for c in book.comps], [first])  # the revision only
 
-    def test_the_program_retires_a_guide_by_its_id_wherever_the_copy_is(self):
-        with tempfile.TemporaryDirectory() as d:
-            mine, builtin, community = Path(d) / "攻略", Path(d) / "guides", Path(d) / "攻略" / "社区"
-            for f in (builtin, community):
-                f.mkdir(parents=True)
-            (builtin / "a.txt").write_text(SAMPLE, encoding="utf-8")
-            (community / "x.txt").write_text(SAMPLE, encoding="utf-8")
-            book = GuideBook(mine, builtin=builtin)
-            book.refresh()
-            gone, *rest = [c.id for c in book.comps]
-            (builtin / RETIRED).write_text(f"# why\n{gone} 机械发射机：旧了\n", encoding="utf-8")
-            self.assertTrue(book.refresh())  # the list alone changed
-            self.assertEqual([c.id for c in book.comps], rest)
-            (mine / "mine.txt").write_text(SAMPLE, encoding="utf-8")
-            book.refresh()
-            self.assertIn(gone, [c.id for c in book.comps])  # the player's own always shows
+    def test_our_own(self):
+        """Every guide of ours names cards that are there, and says who wrote it and how it is licensed."""
+        book = GuideBook(GUIDES)
+        book.refresh()
+        self.assertEqual((book.errors, len(book.comps)), ([], 21))
+        self.assertEqual([c.name for c in book.comps if c.unknown or not c.author or not c.license.startswith("CC0")], [])
+
+
+# Two texts whose ids begin with the same 12 digits: made on purpose, with 48 million tries.
+ALIKE = ("作者：甲\n许可：CC0 1.0\n流派：机械圣盾甲\n种族：机械\n核心：拔线机、偏折机器人、明光生成机\n要点：第 8648729\n",
+         "作者：乙\n许可：CC0 1.0\n流派：机械圣盾乙\n种族：机械\n核心：拔线机、多面乐师\n要点：第 17545181\n")
+
+
+class NamedTest(unittest.TestCase):
+    """What a person writes of an id names a guide when one guide's id begins so."""
+
+    def test_by_the_beginning_of_an_id(self):
+        ids = ["1" * ID, "2" * SHORT + "3" * (ID - SHORT), "2" * SHORT + "4" * (ID - SHORT)]
+        for ref, one in [("1" * ID, ids[0]), ("1" * SHORT, ids[0]), ("1" * (SHORT - 1), ""), ("", ""), ("1" * (ID + 1), ""), ("5" * SHORT, ""),
+                         ("2" * SHORT, ""), ("2" * SHORT + "3", ids[1]), (ids[2], ids[2])]:
+            self.assertEqual(named(ref, ids), one, ref)
+
+    def test_a_reference_that_fits_two_guides_names_none(self):
+        a, b = (parse(x)[0].id for x in ALIKE)
+        self.assertEqual((a[:SHORT], a == b, len(a)), (b[:SHORT], False, ID))
+        for ref, left in [(a[:SHORT], 3), (a, 2)]:  # the revision, and which of the two it is of is not said; or it is
+            with tempfile.TemporaryDirectory() as d:
+                (Path(d) / "社区").mkdir()
+                for i, text in enumerate([*ALIKE, ALIKE[0].replace("第 ", "先拿拔线机，第 ") + f"基于：{ref}\n"]):
+                    (Path(d) / "社区" / f"{i}.txt").write_text(text, encoding="utf-8")
+                book = GuideBook(Path(d))
+                book.refresh()
+                self.assertEqual((len(book.comps), b in {c.id for c in book.comps}), (left, True))
 
 
 class StripWidthTest(unittest.TestCase):
     """The guide window sits in the narrow strip right of the game: no line of it may be wider
-    than the strip, whatever a guide calls its comps (the seed guides have long names)."""
+    than the strip, whatever a guide calls its comps (ours have long names)."""
 
-    def test_every_seed_comp_fits(self):
+    def test_every_guide_of_ours_fits(self):
         from taverncompass.panels.base import TEXT_CHARS, text_width, wrap
         self.assertEqual(wrap("机械发射机加长版本  1/4  待验证  换"), ["机械发射机加长版本  1/4", "待验证  换"])
         self.assertEqual(wrap("5 本拿到废铁枪骑士后，第 9–11 回合"), ["5 本拿到废铁枪骑士后，", "第 9–11 回合"])
         self.assertEqual(wrap("Sell Scaretaker (right)"), ["Sell Scaretaker", "(right)"])  # a word stays whole, its brackets with it
         self.assertEqual(wrap("打出 年迈的枭兽（左数第 3 个）。"), ["打出 年迈的枭兽（左数", "第 3 个）。"])
-        root = Path(__file__).resolve().parent.parent
-        book = GuideBook(Path("/nonexistent"), builtin=root / "guides")
+        book = GuideBook(GUIDES)
         book.refresh()
         g = ev.BgGame(hero_card="H", hero_name="我", turn=9, tier=5)
         for c in book.comps:

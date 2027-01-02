@@ -1,7 +1,8 @@
 """The node owner's shell commands (COMPASSNODE_DB names the database):
 
   python -m compassnode list                     guides: comp id, key, author, name
-  python -m compassnode hide ID | show ID        take a guide off this node, or let it come back
+  python -m compassnode hide ID | show ID        take a guide off this node, or let it come back (the first 12 digits
+                                                 of its id or more)
   python -m compassnode block KEY | unblock KEY  show and pass on nothing a key signed (spam), or do again
   python -m compassnode import AUTHOR FILE       publish a guide file of your own, one guide per comp,
                                                  signed with this node's owner key (the file says
@@ -21,6 +22,7 @@
   python -m compassnode export FILE.zip          write all it has as files: a bundle, and unpacked on any web
                                                  server a node that only answers
   python -m compassnode load FILE.zip            add what a bundle has
+  python -m compassnode convert OLD NEW          write a database of this version's format (node/run.py)
 """
 import os
 import sys
@@ -29,17 +31,25 @@ from pathlib import Path
 from taverncompass.commons.items import TILE
 from taverncompass.commons.sync import export_bundle, import_bundle, sync_with
 
+from .convert import convert
 from .db import Db
 
 
 def main(argv):
     cmd, args = (argv[0], argv[1:]) if argv else ("", [])
+    if cmd == "convert" and len(args) == 2:
+        print(convert(*map(Path, args)))
+        return 0
     db = Db(os.environ.get("COMPASSNODE_DB", "compassnode.sqlite"))
     if cmd == "list" and not args:
         for g in db.guides():
             print(g["id"], g["key"], g["author"], g["name"], sep="\t")
     elif cmd in ("hide", "show") and len(args) == 1:
-        print(f"{db.hide_guide(args[0], cmd == 'hide')} copies")
+        gid = db.which(args[0])
+        if not gid:
+            print("no guide's id begins so, or several do")
+            return 1
+        print(f"{db.hide_guide(gid, cmd == 'hide')} copies of {gid}")
     elif cmd in ("block", "unblock") and len(args) == 1:
         print(f"{db.block(args[0], cmd == 'block')} items")
     elif cmd == "import" and len(args) == 2:

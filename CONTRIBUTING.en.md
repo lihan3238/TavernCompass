@@ -10,7 +10,7 @@
 | Train the AI with us | [below](#training-the-ai-together) |
 | Change code | [below](#changing-code) |
 
-Publish only guides you wrote. When you improve somebody's, name it with `基于：ITS_NUMBER` and make sure its licence allows it. `guides/` in the repository takes only CC0.
+Publish only guides you wrote. When you improve somebody's, name it with `基于：ITS_NUMBER` and make sure its licence allows it. There is no need to rate your own guide: real games alone rank, rate and retire guides.
 
 ## Training the AI together
 

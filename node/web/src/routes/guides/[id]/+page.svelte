@@ -87,9 +87,6 @@
 				{t('中立')}
 			</a>{/each}
 		{#if g.season}<span class="chip">{t('赛季')} {g.season}</span>{/if}
-		{#if g.author_rating}<span class="chip">
-				{t('作者评 {tier}', { tier: g.author_rating })}
-			</span>{/if}
 	</p>
 	<dl class="meta">
 		<div>
@@ -180,10 +177,16 @@
 					{#each g.extra as [name, tier], i (i)}<CardChip {name} {tier} />{/each}
 				</div>
 			{/if}
-			{#if g.trinkets.length}
-				<h3>{t('饰品')}</h3>
+			{#if g.early.length}
+				<h3>{t('过渡')}</h3>
 				<div class="chips">
-					{#each g.trinkets as x, i (i)}<span class="chip">{nm(x)}</span>{/each}
+					{#each g.early as [name, tier], i (i)}<CardChip {name} {tier} />{/each}
+				</div>
+			{/if}
+			{#if g.picks.length}
+				<h3>{t('时空扭曲')}</h3>
+				<div class="chips">
+					{#each g.picks as x, i (i)}<span class="chip">{nm(x)}</span>{/each}
 				</div>
 			{/if}
 			{#if g.heroes.length}

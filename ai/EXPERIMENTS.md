@@ -102,4 +102,6 @@ A number to remember: none of the ten small changes compared from scratch passed
 
 Finished runs are in “[Finished](experiments/finished.md#finished)”.
 
+**Opponents who keep their cards all game** are being tried in a fork ([step 3 there](experiments/opponents.md#the-opponents-have-no-type-2026-12-26)): look at how it stands before the next long run.
+
 **Another network's positions have nothing to teach** (2027-01-02): from turn 9 `zero-b` round 2104 goes on from Apotheosis-1-7M's as well as Apotheosis itself, and the other way round it is a little better ([table](experiments/short-sight.md#neither-carries-on-better-from-the-others-positions)).

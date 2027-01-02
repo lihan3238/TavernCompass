@@ -144,6 +144,13 @@ def tier_by_name() -> dict[str, int]:
 
 
 @lru_cache(maxsize=1)
+def timewarps() -> dict[str, str]:
+    """What the Timewarp offers: the card id -> its name."""
+    return {cid: r["name"] for cid, r in _table()[0].items()
+            if r.get("name") and not r.get("pool") and (r["names"][0].startswith("时空扭曲") or "_HeroPowerSpell_" in cid)}
+
+
+@lru_cache(maxsize=1)
 def races_by_name() -> dict[str, tuple]:
     """Shop pool name -> its tribes (none for a neutral card)."""
     out: dict[str, tuple] = {}

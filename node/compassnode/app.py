@@ -407,7 +407,7 @@ def web_guide(request: Request, response: Response, gid: str):
     g = _guide(gid)
     ident, new = _visitor(request)
     response.headers["Cache-Control"] = PRIVATE  # "liked" is this visitor's
-    return views.guide(db, g, not new and db.liked(gid, ident.public), not new and g["key"] == ident.public)
+    return views.guide(db, g, not new and db.liked(g["id"], ident.public), not new and g["key"] == ident.public)
 
 
 @app.get("/api/web/guides/{gid}/draft")
@@ -441,7 +441,7 @@ def web_publish(request: Request, body: Form):
 
 @app.post("/api/web/guides/{gid}/like", dependencies=[Depends(_open)])
 def web_like(request: Request, gid: str, _body: Form):
-    _guide(gid)
+    gid = _guide(gid)["id"]
     ident, new = _visitor(request)
     _spend(request, "like")
     db.like(ident, gid)
@@ -452,7 +452,7 @@ def web_like(request: Request, gid: str, _body: Form):
 def web_take_back(request: Request, gid: str):
     """Its author takes a guide back, with the key in the cookie it was published with (another site cannot: a DELETE
     needs a CORS preflight this node never grants)."""
-    _guide(gid)
+    gid = _guide(gid)["id"]
     try:
         db.take_back(_visitor(request)[0], gid)
     except Rejected as e:

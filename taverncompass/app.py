@@ -94,10 +94,9 @@ def main(argv=None):
         return 0
     store = Store(APP_DIR / "games.sqlite")
     guide_dir = APP_DIR / "guides"
-    builtin = Path(__file__).resolve().parent.parent / "guides"  # beside the package
     if args.stats:
         code = print_stats(store)
-        print_guides(GuideBook(guide_dir, builtin=builtin, ratings_path=APP_DIR / COMP_RATINGS))
+        print_guides(GuideBook(guide_dir, ratings_path=APP_DIR / COMP_RATINGS))
         return code
     if args.share_preview:
         from .share import SEND_WITHIN, game_record, unshared_traces
@@ -125,7 +124,7 @@ def main(argv=None):
         return 0
     stats = ChainStats([JsonFileStats(APP_DIR / "hero_stats.json"),
                         JsonFileStats(APP_DIR / COMMUNITY_STATS)])
-    guides = GuideBook(guide_dir, builtin=builtin, ratings_path=APP_DIR / COMP_RATINGS)
+    guides = GuideBook(guide_dir, ratings_path=APP_DIR / COMP_RATINGS)
     guides.write_howto()
 
     if args.replay:
@@ -183,7 +182,7 @@ def main(argv=None):
     sync = Sync(APP_DIR, lambda: nodes(cfg), APP_DIR / COMMUNITY_STATS,
                 enabled=lambda: bool(nodes(cfg) and cfg.get("share_enabled", True)), guides_dir=guide_dir / COMMUNITY_DIR,
                 log=lambda m: print(m, file=sys.stderr),
-                book=GuideBook(guide_dir, builtin=builtin, ratings_path=APP_DIR / COMP_RATINGS))
+                book=GuideBook(guide_dir, ratings_path=APP_DIR / COMP_RATINGS))
     session = Session(store, stats, trace_path=args.trace, problem=problem,
                       guides=guides, odds=odds, memory=watcher, advisor=advisor,
                       keeper=Keeper(APP_DIR / LOGS_DIR, sync.wake) if cfg.get("keep_logs", True) else None, notice=notice)

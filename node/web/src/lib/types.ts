@@ -78,7 +78,6 @@ export interface GuideSummary extends GuideRating {
 	core: Card[];
 	likes: number;
 	versions: number;
-	author_rating: string;
 	why: string;
 	places: Places;
 }
@@ -108,7 +107,8 @@ export interface Version {
 
 export interface Guide extends GuideSummary {
 	extra: Card[];
-	trinkets: string[];
+	early: Card[];
+	picks: string[]; // time-warp cards
 	heroes: string[];
 	timing: string;
 	tips: string;
@@ -156,7 +156,7 @@ export interface CardPage {
 export interface Pool {
 	cards: [name: string, tier: number, tribes: string[]][];
 	heroes: string[];
-	trinkets: string[];
+	picks: string[];
 }
 
 export interface Check {

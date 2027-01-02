@@ -24,7 +24,7 @@ from pathlib import Path
 from . import chain
 from . import items as it
 
-FORMAT = 4  # of the file (PRAGMA user_version)
+FORMAT = 5  # of the file (PRAGMA user_version)
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE logs (n INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, head TEXT, forked TEXT, read INTEGER NOT NULL DEFAULT 0,
@@ -107,7 +107,8 @@ class Logs:
         self._open()
 
     def _open(self) -> None:
-        """Make the tables of a new file."""
+        """Make the tables of a new file. One made anew keeps what was on its way to the nodes: they have all the rest."""
+        waiting = {}
         try:
             had = self.db.execute("PRAGMA user_version").fetchone()[0]
         except sqlite3.DatabaseError as e:
@@ -118,10 +119,17 @@ class Logs:
         if had is None or new and self.db.execute("SELECT 1 FROM sqlite_master").fetchone():
             if not self.CACHE:
                 raise ValueError(f"{self.path}: made by another version of this program (format {had}, not {FORMAT})")
+            with contextlib.suppress(sqlite3.Error):  # not to be read, or other tables: share.Sync sends every game again
+                waiting = {"outbox": self.db.execute("SELECT * FROM outbox").fetchall(), "sent": self.db.execute("SELECT * FROM sent").fetchall(),
+                           "meta": self.db.execute("SELECT * FROM meta WHERE key = 'sends'").fetchall()}
             self.erase()
         self.db.execute("PRAGMA journal_mode = WAL")
         if new:
             self.db.executescript(f"BEGIN; {SCHEMA} PRAGMA user_version = {FORMAT}; COMMIT;")
+            with contextlib.suppress(sqlite3.Error), self.write():
+                for table, rows in waiting.items():
+                    for row in rows:
+                        self.db.execute(f"INSERT INTO {table} VALUES ({', '.join('?' * len(row))})", row)
         self._agreed = self.key, self._seen()
 
     @property
@@ -326,11 +334,15 @@ class Logs:
         """Somebody vouches for a log now of which not all posts were read: read them."""
         for log in self._counting() & {n for (n,) in self.db.execute("SELECT n FROM logs WHERE unread")}:
             self.db.execute("UPDATE logs SET unread = 0 WHERE n = ?", (log,))
-            for n, tile, day in self.db.execute("SELECT n, tile, day FROM tiles WHERE log = ? AND stream = 'post' ORDER BY tile", (log,)).fetchall():
-                self._learn(log, "post", day, self._stored(n), tile)
-            for tile, pos, day, line in self.db.execute("SELECT tile, pos, day, line FROM tail WHERE log = ? AND stream = 'post' ORDER BY tile, pos",
-                                                        (log,)).fetchall():
-                self._learn(log, "post", day, [line], tile, pos)
+            self.read_posts(log)
+
+    def read_posts(self, log: int) -> None:
+        """Read what posts a log has and nobody has read yet."""
+        for n, tile, day in self.db.execute("SELECT n, tile, day FROM tiles WHERE log = ? AND stream = 'post' ORDER BY tile", (log,)).fetchall():
+            self._learn(log, "post", day, self._stored(n), tile)
+        for tile, pos, day, line in self.db.execute("SELECT tile, pos, day, line FROM tail WHERE log = ? AND stream = 'post' ORDER BY tile, pos",
+                                                    (log,)).fetchall():
+            self._learn(log, "post", day, [line], tile, pos)
 
     def _state(self, log: int, key: str, stream: str) -> list:
         """What a head says of a stream of a log as it is here."""

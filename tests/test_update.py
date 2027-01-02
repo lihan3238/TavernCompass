@@ -113,7 +113,7 @@ class UnpackTest(unittest.TestCase):
         for bad in ("../evil.py", "/etc/x", "C:/x", "evil.py", "taverncompass/../../x"):
             with zipfile.ZipFile(io.BytesIO(release_zip("1", {bad: "x"}))) as z, self.assertRaises(ValueError):
                 update.check_zip(z)
-        with zipfile.ZipFile(io.BytesIO(release_zip("1", {"guides/a.txt": "x"}))) as z:
+        with zipfile.ZipFile(io.BytesIO(release_zip("1", {"taverncompass/data/a.txt": "x"}))) as z:
             update.check_zip(z)
 
     def test_a_download_must_match_its_manifest(self):

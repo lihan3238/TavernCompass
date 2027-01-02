@@ -3,19 +3,20 @@
 A file holds one or more comps. Each line is "key：value" (a full-width or ASCII colon);
 a line without a known key continues the previous value. "流派" ("Comp") starts a new comp; keys
 before the first comp (作者, 来源, 许可, 赛季) apply to every comp in the file. Card,
-trinket and hero names, in either language, are matched to the card table and come out in ours
+time-warp and hero names, in either language, are matched to the card table and come out in ours
 (i18n.language); names that match nothing are kept in Comp.unknown so the player can fix them.
 What a guide says in its own words stays as its author wrote it, but for those this program has
 in English (`translations`).
 
 A comp is named by a hash of its own text (`comp_id`), the same on every node and machine, so
-copies from anywhere merge; "基于：<id>" makes it a revision of another comp.
+copies from anywhere merge; "基于：<id>" makes it a revision of another comp (the first digits do: `named`).
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import re
+from bisect import bisect_left
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -27,15 +28,20 @@ from .i18n import listed, t
 KEYS = {
     "流派": "name", "名称": "name", "作者": "author", "来源": "source", "许可": "license",
     "赛季": "season", "版本": "season", "种族": "tribes", "核心": "core", "核心卡": "core",
-    "辅助": "extra", "辅助卡": "extra", "过渡": "early", "可选": "extra", "饰品": "trinkets",
+    "辅助": "extra", "辅助卡": "extra", "过渡": "early", "可选": "extra",
+    "时空扭曲": "picks", "时空扭曲可选": "picks", "小时空扭曲": "picks", "小时空扭曲可选": "picks", "小时空": "picks",
+    "大时空扭曲": "picks", "大时空扭曲可选": "picks", "大时空": "picks",
     "英雄": "heroes", "推荐英雄": "heroes", "成型": "timing", "时机": "timing",
-    "要点": "tips", "思路": "tips", "运营": "tips", "评级": "rating", "强度": "rating", "基于": "parent",
+    "要点": "tips", "思路": "tips", "运营": "tips", "基于": "parent",
+    "评级": "", "强度": "", "rating": "",  # what authors think of their own guide is read over: the games say how good it is
     "comp": "name", "author": "author", "source": "source", "license": "license", "season": "season",
-    "tribes": "tribes", "core": "core", "support": "extra", "early": "early", "trinkets": "trinkets",
-    "heroes": "heroes", "timing": "timing", "tips": "tips", "rating": "rating", "based on": "parent",
+    "tribes": "tribes", "core": "core", "support": "extra", "early": "early", "timewarp": "picks",
+    "heroes": "heroes", "timing": "timing", "tips": "tips", "based on": "parent",
 }
+ID = 40  # hex digits of a comp's id: nobody can make a second text with the same
+SHORT = 12  # of them, from the first, that name a comp where a person writes it
 FILE_KEYS = ("author", "source", "license", "season")
-LIST_KEYS = ("tribes", "core", "extra", "early", "trinkets", "heroes")
+LIST_KEYS = ("tribes", "core", "extra", "early", "picks", "heroes")
 TRIBES = {**{v: k for k, v in RACE_ZH.items() if k not in ("MIXED", "ALL")},
           "龙族": "DRAGON", "野猪": "QUILBOAR", "畸变": "ABERRATION", "纳迦": "NAGA", "机甲": "MECHANICAL",
           **{english.TEXTS[v].lower(): k for k, v in RACE_ZH.items() if k not in ("MIXED", "ALL")}}
@@ -66,12 +72,11 @@ HOWTO = """# 酒馆罗盘的流派攻略文件（本文件以“_”开头，不
 # 种族：（本局必须有的种族，如“机械”；中立流派不写）
 # 核心：（成型必需的卡）
 # 辅助：（过渡或加分的卡）
-# 饰品：
+# 时空扭曲：（想选的时空扭曲卡）
 # 英雄：（适合的英雄）
 # 成型：（比如“6 本，第 9 回合前后”）
 # 要点：（运营思路，可以写多行）
-# 评级：（比如 T1）
-# 基于：（改进别人的攻略时，写原攻略的编号，如 3f2a9c81d0e4）
+# 基于：（改进别人的攻略时，写原攻略的编号，至少前 12 位，如 3f2a9c81d0e4）
 #
 # 想把自己写的攻略分享给大家：到社区站（比如 https://bg.lihan3238.com）点“发布攻略”。
 """
@@ -88,25 +93,24 @@ class Comp:
     core: list = field(default_factory=list)  # official card names
     extra: list = field(default_factory=list)  # support cards, the early ones (过渡) among them
     early: list = field(default_factory=list)  # the early cards (过渡): bought on the way, sold once it is together
-    trinkets: list = field(default_factory=list)
+    picks: list = field(default_factory=list)  # the time-warp cards to take, by id
     heroes: list = field(default_factory=list)  # base hero card ids
     timing: str = ""
     tips: str = ""
-    rating: str = ""
-    parent: str = ""  # comp_id of the comp this one revises
+    parent: str = ""  # comp_id of the comp this one revises, or how it begins (`named`)
     id: str = ""  # comp_id of its text
     file: str = ""
     unknown: list = field(default_factory=list)  # names in the file that match no card
     lost: list = field(default_factory=list)  # core cards named that are no longer in the shop pool (also unknown)
-    day: str = ""  # when it was published (a community guide); "" for the player's own and the seeds
+    day: str = ""  # when it was published (a community guide); "" for the player's own
     likes: int = 0  # a community guide's likes
     own: bool = False  # read from the player's own folder (GuideBook)
-    learned: dict | None = None  # its rating and status from the games (taverncompass.ratings, GuideBook.ratings_path)
+    learned: dict | None = None  # its rating and status from games (taverncompass.ratings), filled in by GuideBook
 
     def mentions(self, card_id: str) -> bool:
-        """Whether the tips name the card in full, in either language ("小时空扭曲可选：时空扭曲匪贼、…")."""
+        """Whether the card is among its picks, or the tips name it in full, in either language."""
         zh, en = cards.names_of(card_id)
-        return zh in WORD_RE.split(self.tips) or bool(en and re.search(rf"\b{re.escape(en)}\b", self.tips))
+        return zh in map(cards.name_of, self.picks) or zh in WORD_RE.split(self.tips) or bool(en and re.search(rf"\b{re.escape(en)}\b", self.tips))
 
     @property
     def shape(self) -> tuple[int, int]:
@@ -142,14 +146,22 @@ def comp_id(block: str) -> str:
         line = " ".join(line.split())
         if line and not line.startswith("#"):
             lines.append(LINE_RE.sub(lambda m: f"{m.group(1)}：{m.group(2)}", line))
-    return hashlib.sha256("\n".join(lines).encode()).hexdigest()[:12]
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest()[:ID]
+
+
+def named(ref: str, ids: list[str]) -> str:
+    """The comp somebody means by an id, or by the first SHORT digits of one at least, among `ids` (sorted). "" when there is
+    none, and when several begin so: two texts that do can be made, and a reference must not pass from one to the other."""
+    i = bisect_left(ids, ref)
+    hits = [x for x in ids[i:i + 2] if x == ref or len(ref) >= SHORT and x.startswith(ref)]
+    return hits[0] if len(hits) == 1 else ""
 
 
 def key_of(line: str) -> tuple[str | None, str]:
     """(the field a line gives, its value); None: it goes on with the one before."""
     m = KEY_RE.match(line)
     key = KEYS.get(m[1].lower()) if m else None
-    return (key, m[2].strip()) if key else (None, line.strip())
+    return (None, line.strip()) if key is None else (key, m[2].strip())
 
 
 def _key(name: str) -> str:
@@ -158,10 +170,11 @@ def _key(name: str) -> str:
 
 @lru_cache(maxsize=1)
 def _index():
-    """Normalized name, of either language -> ours, per kind: pool cards, trinkets, minions out of the pool;
-    and hero name -> card ids."""
+    """Normalized name, of either language -> ours, per kind: pool cards, minions out of the pool; -> the card id of a
+    time-warp card; and hero name -> card ids."""
     by_id, _ = cards._table()
-    pool, trinkets, heroes, out = {}, {}, {}, {}
+    pool, heroes, out = {}, {}, {}
+    warps = {_key(n): cid for cid in sorted(cards.timewarps()) for n in by_id[cid]["names"] if n}
     for cid, row in by_id.items():
         name = row.get("name", "")
         if not name:
@@ -169,15 +182,13 @@ def _index():
         for k in dict.fromkeys(map(_key, row["names"])):
             if row.get("pool"):
                 pool[k] = name
-            elif row.get("type") == "BATTLEGROUND_TRINKET":
-                trinkets[k] = name
             elif row.get("type") == "HERO" and cards.base_hero_id(cid) == cid:
                 heroes[k] = (*heroes.get(k, ()), cid)
             elif row.get("type") == "MINION":
                 out[k] = name
     for k in pool:
         out.pop(k, None)
-    return pool, trinkets, heroes, out
+    return pool, warps, heroes, out
 
 
 def _resolve(name: str, table: dict):
@@ -227,8 +238,8 @@ def parse(text: str, file: str = "") -> list[Comp]:
         elif raw is None:
             defaults[key] = value
         else:
-            raw[key] = value
-        last = key
+            raw[key] = f"{raw[key]}、{value}" if key in LIST_KEYS and raw.get(key) else value
+        last = last if key == "picks" and last == "tips" else key  # named in the middle of the tips, which go on after it
     finish()
     for c, block in zip(comps, split(text)):
         c.id = comp_id(block)
@@ -250,11 +261,11 @@ def split(text: str) -> list[str]:
 
 
 def _build(raw: dict, defaults: dict, file: str) -> Comp:
-    pool, trinkets, heroes, out = _index()
+    pool, warps, heroes, out = _index()
     c = Comp(name=raw["name"], file=file)
     for k in FILE_KEYS:
         setattr(c, k, raw.get(k) or defaults.get(k, ""))
-    c.timing, c.tips, c.rating = raw.get("timing", ""), raw.get("tips", ""), raw.get("rating", "")
+    c.timing, c.tips = raw.get("timing", ""), raw.get("tips", "")
     c.parent = raw.get("parent", "").strip().lower()
 
     def names(key):
@@ -263,30 +274,31 @@ def _build(raw: dict, defaults: dict, file: str) -> Comp:
     for n in names("tribes"):
         tribe = TRIBES.get(_key(n)) or TRIBES.get(_key(n).removesuffix("s"))
         (c.tribes.append(tribe) if tribe else c.unknown.append(n))
-    for key, table in (("core", pool), ("extra", pool), ("early", pool), ("trinkets", trinkets)):
+    for key, table in (("core", pool), ("extra", pool), ("early", pool)):
         for n, hit in _matched(names(key), table):
             (getattr(c, key).append(hit) if hit else c.unknown.append(n))
             if hit and key == "early":  # support cards too
                 c.extra.append(hit)
             if not hit and key == "core" and out.get(_key(n)):  # a card that left the pool (a new season)
                 c.lost.append(out[_key(n)])
+    c.picks = [hit for _, hit in _matched(names("picks"), warps) if hit]  # a name that is none is no mistake of the guide's: read over
     for n, hit in _matched(names("heroes"), heroes):
         (c.heroes.extend(hit) if hit else c.unknown.append(n))
-    for key in ("tribes", "core", "extra", "early", "trinkets", "heroes", "lost", "unknown"):  # a name written twice is meant once
+    for key in ("tribes", "core", "extra", "early", "picks", "heroes", "lost", "unknown"):  # a name written twice is meant once
         setattr(c, key, list(dict.fromkeys(getattr(c, key))))
     return c
 
 
 @lru_cache(maxsize=1)
 def translations() -> dict[str, Comp]:
-    """Our own guides in English: id -> its name, timing and tips. The file is in the guide format, "Based on" naming
-    the guide each is a translation of."""
+    """Our own guides in English: how an id begins -> its name, timing and tips. The file is in the guide format, "Based on"
+    naming the guide each is a translation of."""
     return {i: parse(text)[0] for i, text in translated().items()}
 
 
 @lru_cache(maxsize=1)
 def translated() -> dict[str, str]:
-    """Their texts, each standing alone: id -> English."""
+    """Their texts, each standing alone: how an id begins -> English."""
     try:
         return {parse(text)[0].parent: text for text in split(ENGLISH.read_text(encoding="utf-8"))}
     except OSError:
@@ -317,7 +329,7 @@ class Match:
 def review(comp: Comp) -> tuple[list, list]:
     """(mistakes, things to look at) of a guide, by its text alone. Lenient: a mistake is something no
     comp can have, and such a guide is listed last; the rest are hints to
-    its author (the community site shows them). ai/tcai/audit.py adds how its core plays."""
+    its author (the community site shows them)."""
     bad, look = [], []
     if len(comp.core) < 2:
         bad.append(t("核心不到 2 张"))
@@ -349,21 +361,17 @@ def fit(comp: Comp, owned: set) -> float:
 ENGLISH = Path(__file__).parent / "data/guides_en.txt"
 BEST = 3  # comps recommended: on real players' boards the one they ended with was among these 84% of the time (`fit`)
 TOP = ("T0", "T1")  # the best tiers (ratings.tier)
-RETIRED = "_作废.txt"  # beside the guides that ship: the ids of those no longer offered, wherever a copy comes from, each with why
 COMMUNITY_DIR = "社区"  # subfolder the community sync fills (taverncompass.share); the player's files stay apart
 
 
 class GuideBook:
-    """The player's guide files, the community ones synced into its subfolder, and the guides
-    that ship with the program (`builtin`): re-read when any file changes. One comp text read
-    from several places counts once, the player's copy first. A guide the ratings retire
-    (taverncompass.ratings.REASONS) or the program does (`RETIRED`) is left out,
-    unless it is the player's own: those always show, with why. Before the first ratings, a comp
-    another loaded comp revises ("基于") steps aside for it."""
+    """The player's guide files and the community ones synced into its subfolder: re-read when any file
+    changes. One comp text read from both counts once, as the player's. A guide the ratings retire
+    (taverncompass.ratings.REASONS) is left out, unless it is the player's own: those always show, with why.
+    Before the first ratings, a comp another loaded comp revises ("基于") steps aside for it."""
 
-    def __init__(self, folder: Path, builtin: Path | None = None, ratings_path: Path | None = None):
+    def __init__(self, folder: Path, ratings_path: Path | None = None):
         self.folder = Path(folder)
-        self.builtin = Path(builtin) if builtin else None
         self.ratings_path = Path(ratings_path) if ratings_path else None  # share.Sync writes it
         self.stamp: tuple | None = None  # the files as they were read (names, times, sizes): another one, other comps
         self.comps: list[Comp] = []
@@ -372,7 +380,7 @@ class GuideBook:
 
     def _files(self):
         out = []
-        for folder in (self.folder, self.folder / COMMUNITY_DIR, self.builtin):
+        for folder in (self.folder, self.folder / COMMUNITY_DIR):
             try:
                 out += sorted(p for p in folder.iterdir() if p.is_file()
                               and p.suffix.lower() in (".txt", ".md") and not p.name.startswith("_"))
@@ -391,9 +399,8 @@ class GuideBook:
 
     def refresh(self) -> bool:
         files = self._files()
-        gone = [p for p in [self.builtin and self.builtin / RETIRED] if p and p.exists()]
         try:
-            stamp = tuple((str(p), p.stat().st_mtime, p.stat().st_size) for p in files + gone)
+            stamp = tuple((str(p), p.stat().st_mtime, p.stat().st_size) for p in files)
         except OSError:
             return False
         try:
@@ -415,7 +422,7 @@ class GuideBook:
                 self.errors.append(t("{file}：没有找到“流派：”开头的段落", file=p.name))
             for c in found:
                 c.own = p.parent == self.folder
-                if i18n.english() and (en := translations().get(c.id)):
+                if i18n.english() and (en := translations().get(c.id[:SHORT])):
                     c.name, c.timing, c.tips = en.name, en.timing, en.tips
                 comps.setdefault(c.id, c)
         learned = {}
@@ -427,14 +434,12 @@ class GuideBook:
         for c in comps.values():
             r = learned.get(c.id) if isinstance(learned, dict) else None
             c.learned = r if isinstance(r, dict) else None
-        revised = {c.parent for c in comps.values()} - {""}
-        retired = {line.split()[0] for p in gone for line in p.read_text(encoding="utf-8-sig").splitlines() if line.strip() and line[0] != "#"}
+        ids = sorted(comps)
+        revised = {named(c.parent, ids) for c in comps.values()}
 
         def shown(c):
             if c.own:
                 return True
-            if c.id in retired:
-                return False
             if c.learned:
                 return c.learned["status"] != "retired"
             return c.id not in revised

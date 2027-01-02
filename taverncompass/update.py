@@ -55,7 +55,7 @@ from .config import nodes
 RELEASE_KEYS = ("5e7144a72baf3fa80375316b9b413e4b1417540f2fc7e84f706a5e07173bae8c",)  # tools/release.py signs with its secret half
 REPO = "https://github.com/lihan3238/TavernCompass/releases"
 # What the update may hold: the program folder's top-level entries, nothing else.
-TOP = {"taverncompass", "guides", "TavernCompass.pyw", "run-console.bat", "README.md", "LICENSE",
+TOP = {"taverncompass", "TavernCompass.pyw", "run-console.bat", "README.md", "LICENSE",
        "bgsim.exe", "bgsim", "NOTICE.txt", "advisor.safetensors", "BUILD"}
 NET = "advisor.safetensors"
 FOLDER = "TavernCompass"  # the full download's one top-level folder
