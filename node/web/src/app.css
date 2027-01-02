@@ -143,6 +143,47 @@
 	.num {
 		font-variant-numeric: tabular-nums;
 	}
+	.faint {
+		color: var(--color-faint);
+		font-weight: 400;
+	}
+	.block {
+		padding: 1rem 1.1rem;
+		min-width: 0;
+	}
+	.chips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.4rem;
+	}
+	.guides {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
+		gap: 0.9rem;
+	}
+	.search {
+		max-width: 300px;
+		padding-block: 0.4rem;
+	}
+	/* A row of choices: on a phone it scrolls sideways, to the edges of the page. */
+	.seg {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.35rem;
+	}
+	@media (max-width: 860px) {
+		.search {
+			max-width: none;
+			flex: 1 1 100%;
+		}
+		.seg {
+			flex-wrap: nowrap;
+			overflow-x: auto;
+			scrollbar-width: none;
+			margin: 0 -0.9rem;
+			padding: 0 0.9rem;
+		}
+	}
 	.link {
 		color: var(--color-gold);
 	}

@@ -1,4 +1,4 @@
-[{"rules":"258741","cards":{
+[{"rules":"258741","live":{"timewarp_enabled": true, "lesser_trinket_turn": 0, "greater_trinket_turn": 999, "dark_gift_unlock_turn": 999},"cards":{
 "BG20_101":{"hp":4},
 "BG20_101_G":{"hp":8},
 "BG20_HERO_100":{"armor":18},

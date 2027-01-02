@@ -22,7 +22,9 @@
 		<span>{authorName(g.author)}</span>
 		{#if g.likes}<span class="num" title={t('点赞')}>♥ {g.likes}</span>{/if}
 		{#if g.versions > 1}<span class="num">{t('{n} 版', { n: g.versions })}</span>{/if}
-		{#if role}<span class="role">{role === 'core' ? t('核心') : t('辅助')}</span>{/if}
+		{#if role}<span class="role">
+				{role === 'core' ? t('核心') : role === 'early' ? t('过渡') : t('辅助')}
+			</span>{/if}
 		{#if g.status === 'retired'}<span class="gone">{ts(g.why)}</span>{/if}
 	</p>
 	<div class="cards">

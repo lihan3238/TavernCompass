@@ -9,7 +9,7 @@ from unittest import mock
 from taverncompass import events as ev
 from taverncompass import i18n
 from taverncompass.panels import hero, ingame
-from taverncompass.guides import ID, SHORT, GuideBook, named, parse
+from taverncompass.guides import ID, SHORT, GuideBook, Match, named, parse, review, standing
 from taverncompass.report import print_guides
 
 from .helpers import GUIDES, fixture_bytes
@@ -313,11 +313,86 @@ class TimewarpTipsTest(unittest.TestCase):
         comp = parse("流派：机械\n核心：雄斑虎\n"
                      "要点：成型后……时空扭曲卷轴之王\n小时空扭曲可选：时空扭曲绿植\n站位随意\n")[0]
         self.assertEqual((comp.tips, len(comp.picks)), ("成型后……时空扭曲卷轴之王\n站位随意", 1))
-        rows = {r[0].text: r[0].style for r in ingame.timewarp_rows(t.game, comp)[1:]}
+        rows = {r[0].text: r[0].style for r in ingame.timewarp_rows(t.game, Match(comp, {}))[1:]}
         self.assertEqual(rows["绿植"], "hot")
         self.assertEqual(rows["卷轴"], "dim")  # 时空扭曲卷轴之王 is another card
         self.assertEqual(rows["雄斑虎"], "hot")  # in its core list
         self.assertEqual(rows["旋翼机  机械×3"], "good")  # not the guide's: how it fits the board
+
+
+DEMONS = """流派：自伤
+种族：恶魔
+核心：提克迪奥斯、灵魂回溯者
+辅助：灰烬腐蚀者、散漫的睡魔
+过渡：愤怒编织者
+成型：第 10 回合前后
+要点：成型阵容：提克迪奥斯×2、时空扭曲阿克蒙德>灰烬腐蚀者＞灵魂回溯者、舞蹈王子玛克扎尔、刷新位（放最右）
+  前期少掉血
+"""
+
+
+class PlacesTest(unittest.TestCase):
+    """The final board, place by place: of each only what is better than the card there is worth finding."""
+
+    def match(self, owned, text=DEMONS):
+        c, = parse(text)
+        return Match(c, standing([*c.core, *c.extra], c.line, owned, c.board))
+
+    def test_reading(self):
+        c, = parse(DEMONS)
+        self.assertEqual(c.board, {"提克迪奥斯": 2, "灰烬腐蚀者": 1, "舞蹈王子玛克扎尔": 1})
+        self.assertEqual(c.ranks, {"灰烬腐蚀者": ["时空扭曲阿克蒙德", "灰烬腐蚀者", "灵魂回溯者"]})
+        self.assertEqual(c.core, ["提克迪奥斯", "灰烬腐蚀者"])  # the card the place waits for, not the one that holds it
+        self.assertEqual((c.extra, c.early), (["散漫的睡魔", "舞蹈王子玛克扎尔", "愤怒编织者"], ["愤怒编织者"]))
+        self.assertEqual((c.aside, c.tips, c.unknown), (["刷新位", "放最右"], "前期少掉血", []))
+        own_line = parse(DEMONS.replace("要点：成型阵容", "成型阵容").replace("  前期", "要点：前期"))[0]  # in a line of its own
+        self.assertEqual([getattr(own_line, k) for k in ("board", "ranks", "core", "extra", "tips")], [c.board, c.ranks, c.core, c.extra, c.tips])
+        en, = parse("Comp: x\nTribes: Beasts\nCore: Goldrinn, the Great Wolf > Banana Slamma, Titus Rivendare\n"
+                    "Final board: Goldrinn, the Great Wolf x2, Titus Rivendare\n")
+        self.assertEqual((en.board, en.ranks, en.unknown), ({"巨狼戈德林": 2, "提图斯·瑞文戴尔": 1}, {"巨狼戈德林": ["巨狼戈德林", "香蕉猛猿"]}, []))
+
+    def test_what_a_place_waits_for(self):
+        """Empty: the card and what holds its place. Held: the better ones only. A time-warped card is never looked for, but when
+        it is there nothing is."""
+        for owned, wants, spare in (([], ["灰烬腐蚀者", "灵魂回溯者"], []), (["灵魂回溯者"], ["灰烬腐蚀者"], []),
+                                    (["灵魂回溯者", "灰烬腐蚀者"], [], ["灵魂回溯者"]), (["灰烬腐蚀者"], [], []),
+                                    (["时空扭曲阿克蒙德", "灵魂回溯者"], [], ["灵魂回溯者"])):
+            m = self.match(owned)
+            self.assertEqual((m.wants("灰烬腐蚀者"), m.spare(owned), len(m.have)), (wants, spare, bool(owned)), owned)
+        self.assertEqual((self.match(["提克迪奥斯"]).wants("提克迪奥斯"), self.match(["提克迪奥斯"] * 2).wants("提克迪奥斯")), (["提克迪奥斯"], []))
+
+    def test_one_card_holds_one_place(self):
+        text = "流派：龙\n种族：龙\n核心：火铸唤魔师、执念诗心龙\n成型阵容：火铸唤魔师>邪火咒龙、执念诗心龙>邪火咒龙\n"
+        self.assertEqual([self.match(["邪火咒龙"] * n, text).have for n in (1, 2)], [["火铸唤魔师"], ["火铸唤魔师", "执念诗心龙"]])
+
+    def test_early_cards(self):
+        """Until the core is there or the turn has come; then they have done their part."""
+        m = self.match(["愤怒编织者"])
+        self.assertEqual((m.early(9), m.early(10), m.spare(["愤怒编织者"])), (["愤怒编织者"], [], []))
+        owned = ["愤怒编织者", "提克迪奥斯", "灰烬腐蚀者"]
+        self.assertEqual((self.match(owned).early(5), self.match(owned).spare(owned)), ([], ["愤怒编织者"]))
+
+    def test_panel_and_marks(self):
+        def at(owned, turn=6):
+            shop = ["灵魂回溯者", "灰烬腐蚀者", "愤怒编织者", "舞蹈王子玛克扎尔"]
+            g = ev.BgGame(hero_card="H", turn=turn, tier=4, owned=owned, shop=shop, shop_slots=shop)
+            m = self.match(owned)
+            return ingame.target_block(g, m).text(), [(k, label) for k, _n, label in ingame.target_marks(g, m)]
+        text, pins = at([])
+        self.assertIn("缺 ⑥提克迪奥斯 ×2 |  ④灰烬腐蚀者 |  先用  ②灵魂回溯者", text)
+        self.assertEqual(pins, [(0, "过渡"), (1, "核心"), (2, "过渡")])
+        text, pins = at(["灵魂回溯者", "提克迪奥斯"], 10)
+        self.assertIn("有 ⑥提克迪奥斯 1/2 | 缺 ④灰烬腐蚀者 |  先用  ②灵魂回溯者", text)
+        self.assertEqual(pins, [(1, "核心")])
+        text, pins = at(["灵魂回溯者", "灰烬腐蚀者"], 10)
+        self.assertIn("有 ④灰烬腐蚀者 | 缺 ⑥提克迪奥斯 ×2", text)
+        self.assertIn("可卖 ②灵魂回溯者", text)
+        self.assertNotIn("先用", text)
+        self.assertEqual(pins, [(1, "核心")])  # a third makes it golden
+
+    def test_hints(self):
+        hints = "".join(review(parse(DEMONS.replace("刷新位", "时空扭曲戈德林"))[0])[1])
+        self.assertIn("靠运气，不当成型的目标，要和能刷到的写在一格：时空扭曲戈德林", hints)
 
 
 class AbsentTribeTest(unittest.TestCase):

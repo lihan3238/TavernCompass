@@ -21,7 +21,7 @@ def prints() -> dict[str, dict[str, tuple[int, int]]]:
     """version of the rules, newest first -> minion -> its printed Attack and Health."""
     out, now = {}, {}
     for version, cards in json.loads(DATA.read_text(encoding="utf-8")):  # of an older one, what differs from the one before it
-        now = now | {i: tuple(x) for i, x in cards.items()}
+        now = now | {i: x and tuple(x) for i, x in cards.items()}  # null: a card that came later
         out[version] = now
     return out
 
@@ -60,19 +60,21 @@ class Teller:
     def __init__(self):
         self.rules = current()
         self.seen: set = set()  # (card, Attack, Health) this game has shown
-        self.unknown: list = []  # what of it no version prints
+        self.unknown: list = []  # no version prints all of it: what of it this one does not
 
     def new_game(self) -> None:
         self.seen, self.unknown = set(), []
 
     def look(self, state: dict) -> bool:
-        """Takes in one shop; whether the version is another now."""
+        """Takes in one shop; whether the version is another now: the one that prints the most of what this game has shown,
+        so that neither a patch nobody has followed nor one minion read wrong decides it."""
         new = set(shown([state])) - self.seen
         if not new:
             return False
         self.seen |= new
-        can, was = fits(self.seen), self.rules
-        self.unknown = [] if can else sorted(set.intersection(*(set(odd(self.seen, r)) for r in prints())))
-        if can and was not in can:
-            self.rules = can[0]
+        off, was = {r: odd(self.seen, r) for r in prints()}, self.rules
+        least = min(map(len, off.values()))
+        if len(off[was]) > least:
+            self.rules = next(r for r in off if len(off[r]) == least)
+        self.unknown = sorted(off[self.rules])
         return self.rules != was

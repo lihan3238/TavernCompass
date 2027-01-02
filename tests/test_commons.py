@@ -355,6 +355,24 @@ class LogTest(Stores):
         me = it.Identity.new()
         self.assertEqual(a.append("post", [guide(1, me), guide(1, me, day(1)), guide(1)]), ["new", "known", "new"])
 
+    def test_a_game_sent_again_comes_into_a_log_only_with_something_new(self):
+        a = self.store()
+        r = record()
+        took = lambda x, on=None: a.append("game", [it.canonical(x)], on)[0]
+        self.assertEqual(took(r), "new")
+        for again in ({**r, "comp": None}, {**r, "picks": []}, {**r, "my_boards": {}}):  # another version of the overlay left something out
+            self.assertEqual(took(again), "known")
+        more = {**r, "my_boards": {**r["my_boards"], "9": ["BG_GVG_085"] * 2}}
+        self.assertEqual([took(more), took(r), took(more)], ["new", "known", "known"])
+        self.assertEqual([took({**r, "place": 4}), took({**r, "hero": "TB_BaconShop_HERO_36"})], ["new", "new"])  # what it says is another thing; another player
+        self.assertEqual([took({**r, "mode": "duos", "lobby": "f" * 16}), took({**r, "lobby": "f" * 16})], ["new", "new"])
+        a.append("game", games(it.TILE["game"]))  # its tile is full by now
+        self.assertEqual([took({**more, "comp": None}), took({**more, "turns": 10})], ["known", "new"])
+        boards, = {len(b) for b, _ in a.boards()} - {2}  # the copies of one player's game put together: the fights of each
+        self.assertGreater(boards, 2)
+        a.prune(date.today() + timedelta(days=200))
+        self.assertEqual(a.db.execute("SELECT COUNT(*) FROM known").fetchone(), (0,))
+
     def test_a_peer_cannot_change_or_make_up_anything(self):
         a = self.store()
         a.append("game", games(9))
@@ -1242,6 +1260,13 @@ class TrustTest(Stores):
         me.choose([])
         self.assertEqual([g["likes"] for g in me.guides()], [0])
 
+    def test_two_players_of_a_lobby_told_of_one_game(self):
+        me, r = self.store(), record(lobby="a" * 16) | {"my_boards": {"8": ["BGS_071"]}}
+        other = {**r, "hero": "TB_BaconShop_HERO_36", "place": 1, "lobby_heroes": [{**r["lobby_heroes"][0], "hero": r["hero"], "place": 3, "dead_turn": 9}]}
+        self.assertEqual(me.append("game", [it.canonical(x) for x in (r, other, {**other, "comp": None})]), ["new", "new", "known"])
+        self.assertEqual((me.stats_file()["games"], len(me.boards()), me.card_usage()[0]["games"]), (1, 2, 2))  # two boards of one game
+        self.assertEqual(sum(h["games"] for h in me.stats_file()["heroes"].values()), 2)
+
     def test_a_contradiction_is_not_looked_at(self):
         """Neither its place, nor what it picked, nor its board."""
         real = record(lobby="a" * 16)
@@ -1257,8 +1282,7 @@ class TrustTest(Stores):
         for i, (place, mine, final) in enumerate([(2, {"1": [sold], "4": [sold, mech], "9": [mech, warp, token]}, [mech, warp]), (7, {"2": [sold]}, [])]):
             me.append("game", [it.canonical(record(lobby=f"{i:016x}", place=place) | {"my_boards": mine, "final_board": [[c, 1, 1] for c in final]})])
         name = cards.name_of
-        rows, n = me.card_usage()
-        self.assertEqual(n, 2)
+        rows = me.card_usage()
         self.assertEqual({r["name"]: (r["games"], r["avg_place"], r["top4"], r["tier"]) for r in rows},
                          {name(sold): (2, 4.5, 0.5, 1), name(mech): (1, 2, 1, 3), name(warp): (1, 2, 1, 3)})
         self.assertEqual(rows[0]["places"], [0, 1, 0, 0, 0, 0, 1, 0])

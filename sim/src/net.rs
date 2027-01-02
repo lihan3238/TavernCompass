@@ -246,6 +246,10 @@ impl Tensors {
         self.header.get("__metadata__")?.get(key)?.as_str()?.parse().ok()
     }
 
+    fn rows(&self, name: &str) -> Option<usize> {
+        Some(self.header.get(name)?["shape"].get(0)?.as_u64()? as usize)
+    }
+
     fn get(&self, name: &str, shape: &[usize]) -> Result<Vec<f32>, String> {
         let t = self.header.get(name).ok_or_else(|| format!("no tensor {name}"))?;
         let got: Vec<usize> = t["shape"].as_array().into_iter().flatten().filter_map(|v| v.as_u64()).map(|v| v as usize).collect();
@@ -277,13 +281,18 @@ impl Tensors {
 }
 
 impl Net {
-    /// The weights in `path`; the shapes must fit this engine's observation and card table.
+    /// The weights in `path`; the shapes must fit this engine's observation. Cards a patch has added since it was trained
+    /// (they come last in the table) say nothing by their number: as good as the average of the like cards (the same first
+    /// choice in 93% of 2,600 real positions where a twentieth of the cards was made unknown).
     pub fn load(path: &Path) -> Result<Net, String> {
         let t = Tensors::read(path)?;
         let d: usize = t.meta("d").ok_or("no d in the metadata")?;
         let layers: usize = t.meta("layers").ok_or("no layers in the metadata")?;
         let heads: usize = t.meta("heads").ok_or("no heads in the metadata")?;
-        let n_cards = hsbg_engine::cards::db().len() + 1;
+        let (n_cards, have) = (t.rows("card.weight").ok_or("no card table")?, hsbg_engine::cards::db().len() + 1);
+        if n_cards > have {
+            return Err(format!("the network knows {n_cards} cards, this engine {have}: it was trained on a newer one"));
+        }
         let hidden = 8 * d / 3;
         let blocks = (0..layers)
             .map(|i| {
@@ -303,7 +312,7 @@ impl Net {
         Ok(Net {
             d,
             heads,
-            card: t.get("card.weight", &[n_cards, d]).map_err(|e| format!("{e} (another card table: the network was trained on another engine)"))?,
+            card: t.get("card.weight", &[n_cards, d])?,
             n_cards,
             glob: t.lin("glob", d, G_IN, true)?,
             minion: t.lin("minion", d, MINION_F, true)?,

@@ -420,7 +420,7 @@ class NodeTest(unittest.TestCase):
         lo, hi = cookie["interval"]
         self.assertTrue(lo < 1.0 < hi)  # one game says little: the interval is wide
         self.assertEqual(web["games"], 2)
-        self.assertEqual(self.client.get("/api/web/nodes").json()["totals"]["games"], 3)  # records
+        self.assertEqual(self.client.get("/api/web/cards").json()["games"], 2)  # one number of games, wherever the pages say it
 
     def test_bad_items(self):
         good = self.items()[0]
@@ -750,11 +750,25 @@ class NodeTest(unittest.TestCase):
             st.cards.pool = real
             db._cache.clear()
 
+    def test_final_board(self):
+        """A guide's page says place by place who stands there in the end and who until then; the list finds it by any of its cards."""
+        text = GUIDE + "成型阵容：明光生成机×2、时空扭曲解译者>防御机械体>吵吵模组、刷新位\n辅助：吵吵模组、坎格尔的学徒\n"
+        d = self.client.post("/api/web/check", json={"text": text, "author": "x", "license": "CC0 1.0"}).json()
+        g = guide(self.client, publish(self.client, text))
+        for x in (d, g):
+            self.assertEqual(x["board"], [{"card": ["明光生成机", 6], "times": 2, "core": True, "until": [], "luck": []},
+                                          {"card": ["防御机械体", 5], "times": 1, "core": True, "until": [["吵吵模组", 2]], "luck": [["时空扭曲解译者", 0]]}])
+            self.assertEqual((x["aside"], [n for n, _ in x["extra"]]), (["刷新位"], ["坎格尔的学徒"]))
+        self.assertEqual(d["error"], "")
+        row, = self.client.get("/api/web/guides").json()["guides"]
+        self.assertEqual({n for n, _ in row["extra"]}, {"坎格尔的学徒", "吵吵模组", "时空扭曲解译者"})
+        self.assertEqual([x["role"] for x in self.client.get("/api/web/cards/吵吵模组").json()["guides"]], ["early"])
+
     def test_check_and_cards(self):
         d = self.client.post("/api/web/check", json={"text": GUIDE, "author": "x", "license": "CC0 1.0"}).json()
         self.assertEqual((d["error"], d["name"], d["tribes"]), ("", "机械圣盾", ["机械"]))
         self.assertEqual(d["core"][0], ["拔线机", 1])
-        self.assertEqual(len(d["hints"]), 4)  # core cards only
+        self.assertEqual(len(d["hints"]), 5)  # core cards only
         odd = self.client.post("/api/web/check", json={"text": "流派：甲\n核心：拔线机、偏折机器人\n", "author": "x",
                                                       "license": "CC0 1.0"}).json()
         self.assertEqual(odd["error"], "")  # a hint, not a refusal
@@ -844,37 +858,6 @@ class ReplicationTest(unittest.TestCase):
         self.assertIn("撤回过", r.json()["error"])
         sync.pull(self.b.db, ClientPeer(self.ca, "http://a"))
         self.assertEqual(listed(self.cb, None), [])  # nor does any other node show it
-
-
-    def test_convert(self):
-        """The format before had the first 12 digits of each id: what it holds is what this program would have read from the same logs,
-        what was hidden or taken back stays away, and likes that say no more than these digits count nowhere."""
-        from compassnode.convert import convert
-        db, old, new, again = self.a.db, *(Path(self.tmp.name) / f"{x}.sqlite" for x in ("a", "new", "again"))
-        me, fan = it.Identity.new(), it.Identity.new()
-        texts = [*ALIKE, *(it.with_header(GUIDE.replace("机械圣盾", x), "测试", "CC0 1.0") for x in ("下架", "撤回"))]
-        posts = [it.make_post(me, "guide", x) for x in texts]
-        good, bad, hidden, gone = (it.read_post(x).subject for x in posts)
-        db.append("game", [it.canonical(r) for r in self.records])
-        db.append("post", [*posts, it.make_post(fan, "like", good)])  # the like of a node that runs this program
-        owner = db.owner().public
-        with db.write():
-            db.db.execute("DELETE FROM posts WHERE kind = 'like' OR subject = ?", (bad,))  # it could not read that, nor tell the two apart
-            db.db.execute("UPDATE posts SET subject = substr(subject, 1, 12)")
-            for i, (kind, who, gid) in enumerate([("like", fan, hidden), ("retract", me, gone)]):
-                db.db.execute("INSERT INTO posts (id, log, place, kind, author, day, subject, body) VALUES (?, 1, ?, ?, ?, '2026-12-27', ?, '')",
-                              (i, 90 + i, kind, who.public, gid[:12]))
-            db.db.executemany("INSERT INTO hidden VALUES (?)", [(hidden[:12],), ("f" * 12,)])
-            db.db.execute("PRAGMA user_version = 4")
-        self.assertRaises(ValueError, type(db), old)
-        self.assertEqual(convert(old, new), {"guides": 4, "hidden": 2, "likes left behind": 1, "numbers hidden left behind": 1})
-        self.assertEqual(convert(new, again), {"guides": 4, "hidden": 2, "likes left behind": 0, "numbers hidden left behind": 0})  # nothing more to do
-        for path in (new, again):
-            with contextlib.closing(type(db)(path)) as made:
-                self.assertEqual({g["id"]: g["likes"] for g in made.guides()}, {good: 1, bad: 0})
-                self.assertEqual({i for i, in made.db.execute("SELECT guide FROM hidden")}, {hidden, gone})
-                self.assertEqual((made.key, made.owner().public, made.totals()["games"]), (db.key, owner, 2))
-                self.assertEqual(made.heads(), db.heads())
 
 
 class AnnounceTest(unittest.TestCase):

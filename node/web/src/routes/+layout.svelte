@@ -59,7 +59,9 @@
 		</nav>
 		<div class="acts">
 			<button type="button" class="lang" lang={english ? 'zh-CN' : 'en'} onclick={switchLang}>{OTHER}</button>
-			<span class="get"><Download release={data.release} version={false} /></span>
+			{#if !['/', '/nodes'].includes(page.url.pathname)}<span class="get">
+					<Download release={data.release} version={false} />
+				</span>{/if}
 			<a
 				href="/guides/new"
 				class="btn btn-gold publish"
@@ -77,12 +79,7 @@
 
 <footer class="foot">
 	<p>
-		<a class="link" href="/nodes">{t('关于本站')}</a><a class="link" href={REPO}>{t('浮窗源码')}</a><a
-			class="link"
-			href={HUGGING_FACE}
-		>
-			Hugging Face
-		</a>
+		<a class="link" href={REPO}>{t('浮窗源码')}</a><a class="link" href={HUGGING_FACE}>Hugging Face</a>
 	</p>
 	<p>{t('卡牌名称与数据 © Blizzard Entertainment 本站与暴雪、网易无关')}</p>
 </footer>

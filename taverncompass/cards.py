@@ -125,15 +125,6 @@ def pool() -> list[tuple]:
 
 
 @lru_cache(maxsize=1)
-def ids_by_name() -> dict[str, str]:
-    """Shop pool card name -> its card id."""
-    out = {}
-    for cid, name, *_ in pool():
-        out.setdefault(name, cid)
-    return out
-
-
-@lru_cache(maxsize=1)
 def tier_by_name() -> dict[str, int]:
     """Shop pool name -> tavern tier (the lowest, if two cards share a name)."""
     out: dict[str, int] = {}

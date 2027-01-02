@@ -8,6 +8,11 @@ time-warp and hero names, in either language, are matched to the card table and 
 What a guide says in its own words stays as its author wrote it, but for those this program has
 in English (`translations`).
 
+The final board (成型阵容) is written place by place: "A×2、B>C" is two of A, and a place for B that C holds until B is there.
+"B>C" may stand in the lines of core, support and early cards too and means the same. Of a place only what is better than the
+card standing there is worth finding (`Match.wants`): this one rule says what the panel lists and the shop marks. A
+time-warped card may be the best of all, but it comes by luck: it is never what a place waits for.
+
 A comp is named by a hash of its own text (`comp_id`), the same on every node and machine, so
 copies from anywhere merge; "基于：<id>" makes it a revision of another comp (the first digits do: `named`).
 """
@@ -17,8 +22,9 @@ import hashlib
 import json
 import re
 from bisect import bisect_left
+from collections import Counter
 from dataclasses import dataclass, field
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from pathlib import Path
 
 from . import cards, english, i18n
@@ -29,27 +35,32 @@ KEYS = {
     "流派": "name", "名称": "name", "作者": "author", "来源": "source", "许可": "license",
     "赛季": "season", "版本": "season", "种族": "tribes", "核心": "core", "核心卡": "core",
     "辅助": "extra", "辅助卡": "extra", "过渡": "early", "可选": "extra",
+    "成型阵容": "board", "最终阵容": "board",
     "时空扭曲": "picks", "时空扭曲可选": "picks", "小时空扭曲": "picks", "小时空扭曲可选": "picks", "小时空": "picks",
     "大时空扭曲": "picks", "大时空扭曲可选": "picks", "大时空": "picks",
     "英雄": "heroes", "推荐英雄": "heroes", "成型": "timing", "时机": "timing",
     "要点": "tips", "思路": "tips", "运营": "tips", "基于": "parent",
     "评级": "", "强度": "", "rating": "",  # what authors think of their own guide is read over: the games say how good it is
     "comp": "name", "author": "author", "source": "source", "license": "license", "season": "season",
-    "tribes": "tribes", "core": "core", "support": "extra", "early": "early", "timewarp": "picks",
+    "tribes": "tribes", "core": "core", "support": "extra", "early": "early", "final board": "board",
+    "timewarp": "picks",
     "heroes": "heroes", "timing": "timing", "tips": "tips", "based on": "parent",
 }
 ID = 40  # hex digits of a comp's id: nobody can make a second text with the same
 SHORT = 12  # of them, from the first, that name a comp where a person writes it
 FILE_KEYS = ("author", "source", "license", "season")
-LIST_KEYS = ("tribes", "core", "extra", "early", "picks", "heroes")
+LIST_KEYS = ("tribes", "core", "extra", "early", "board", "picks", "heroes")
 TRIBES = {**{v: k for k, v in RACE_ZH.items() if k not in ("MIXED", "ALL")},
           "龙族": "DRAGON", "野猪": "QUILBOAR", "畸变": "ABERRATION", "纳迦": "NAGA", "机甲": "MECHANICAL",
           **{english.TEXTS[v].lower(): k for k, v in RACE_ZH.items() if k not in ("MIXED", "ALL")}}
 TIER_RE = re.compile(r"([1-7])\s*本|\btier\s*([1-7])", re.I)
 TURN_RE = re.compile(r"(\d{1,2})\s*回合|\bturn\s*(\d{1,2})", re.I)
-KEY_RE = re.compile(r"^\s*([^:：]{1,10}?)\s*[:：]\s*(.*)$")
+KEY_RE = re.compile(r"^\s*([^:：]{1,11}?)\s*[:：]\s*(.*)$")
 LINE_RE = re.compile(r"^\s*([^\s:：]{1,6})\s*[:：]\s*(.*)$")  # what `comp_id` evens out: another pattern, other ids
 SPLIT_RE = re.compile(r"[、，,；;/／|]+|\s{2,}")
+BETTER_RE = re.compile(r"\s*[>＞》]\s*")  # "A>B": B until A is there (》: what a Chinese keyboard types for it)
+TIMES_RE = re.compile(r"\s*[×xX*＊]\s*([2-7])(?=\s*(?:$|[、，,；;/／|>＞》（(。]))")
+NOTE_RE = re.compile(r"[（(]([^（）()]*)[）)]")
 WORD_RE = re.compile(r"[、，,；;/／|：:\s]+")  # what separates the names a tip mentions
 IGNORED = re.compile(r"[\s·•・.。,，'\"“”‘’（）()]")
 HOWTO_NAME = "_格式说明.txt|file"  # files whose name starts with "_" are not read
@@ -71,7 +82,9 @@ HOWTO = """# 酒馆罗盘的流派攻略文件（本文件以“_”开头，不
 # 流派：（名称，必填，每个流派以这一行开头）
 # 种族：（本局必须有的种族，如“机械”；中立流派不写）
 # 核心：（成型必需的卡）
-# 辅助：（过渡或加分的卡）
+# 成型阵容：（最后场上站谁，比如“甲×2、乙>丙”：甲要两只；乙没来之前先用丙，乙来了就不再提示丙）
+# 辅助：（加分的卡）
+# 过渡：（前期先拿、成型以后卖掉的卡）
 # 时空扭曲：（想选的时空扭曲卡）
 # 英雄：（适合的英雄）
 # 成型：（比如“6 本，第 9 回合前后”）
@@ -90,9 +103,12 @@ class Comp:
     license: str = ""
     season: str = ""
     tribes: list = field(default_factory=list)  # race keys, e.g. ["UNDEAD"]
-    core: list = field(default_factory=list)  # official card names
-    extra: list = field(default_factory=list)  # support cards, the early ones (过渡) among them
+    core: list = field(default_factory=list)  # official card names, each the one its place waits for
+    extra: list = field(default_factory=list)  # support cards: the others of the final board and the early ones (过渡) among them
     early: list = field(default_factory=list)  # the early cards (过渡): bought on the way, sold once it is together
+    board: dict = field(default_factory=dict)  # the final board (成型阵容): card -> how many of it, in the author's order
+    ranks: dict = field(default_factory=dict)  # core or support card -> every card for its place, itself among them, the best first
+    aside: list = field(default_factory=list)  # what the line of the final board says besides cards
     picks: list = field(default_factory=list)  # the time-warp cards to take, by id
     heroes: list = field(default_factory=list)  # base hero card ids
     timing: str = ""
@@ -120,11 +136,14 @@ class Comp:
         turn = TURN_RE.search(self.timing)
         return (max(tiers) if tiers else 0, int(turn[1] or turn[2]) if turn else 0)
 
-    def support_at(self, turn: int) -> list:
-        """The support cards worth a look on `turn`: the early ones (过渡) only before the turn the
-        comp is together by."""
-        done = self.shape[1]
-        return [n for n in self.extra if not (done and turn >= done and n in self.early)]
+    @property
+    def names(self) -> set:
+        """Every card it names."""
+        return {*self.core, *self.extra, *(n for line in self.ranks.values() for n in line)}
+
+    def line(self, card: str) -> list:
+        """Every card for the place of one, the best first."""
+        return self.ranks.get(card) or [card]
 
     @property
     def key(self) -> str:
@@ -212,6 +231,24 @@ def _matched(names: list[str], table: dict):
         i += 2 if both else 1
 
 
+def _places(text: str, pool: dict, warped: dict) -> list[list]:
+    """The places a line of cards gives, each as [[name, card or None, how many]]: the cards for it, the best first ("A>B")."""
+    marked = BETTER_RE.sub("、>、", TIMES_RE.sub(r"、×\1、", text))  # marks are pieces of their own: names may have commas
+    places, more = [], False
+    for name, hit in _matched([n.strip() for n in SPLIT_RE.split(marked) if n.strip()], pool):
+        if name == ">":
+            more = bool(places)
+        elif re.fullmatch("×[2-7]", name):
+            if places:
+                places[-1][-1][2] = int(name[1])
+        else:
+            if not more:
+                places.append([])
+            places[-1].append([name, hit or warped.get(_key(name)), 1])
+            more = False
+    return places
+
+
 def parse(text: str, file: str = "") -> list[Comp]:
     defaults: dict = {}
     comps: list[Comp] = []
@@ -238,8 +275,11 @@ def parse(text: str, file: str = "") -> list[Comp]:
         elif raw is None:
             defaults[key] = value
         else:
+            if key == "tips" and key_of(value)[0] == "board":  # the tips begin with it
+                raw["tips"], last = "", "tips"
+                key, value = key_of(value)
             raw[key] = f"{raw[key]}、{value}" if key in LIST_KEYS and raw.get(key) else value
-        last = last if key == "picks" and last == "tips" else key  # named in the middle of the tips, which go on after it
+        last = last if key in ("picks", "board") and last == "tips" else key  # named in the middle of the tips, which go on after it
     finish()
     for c, block in zip(comps, split(text)):
         c.id = comp_id(block)
@@ -265,7 +305,7 @@ def _build(raw: dict, defaults: dict, file: str) -> Comp:
     c = Comp(name=raw["name"], file=file)
     for k in FILE_KEYS:
         setattr(c, k, raw.get(k) or defaults.get(k, ""))
-    c.timing, c.tips = raw.get("timing", ""), raw.get("tips", "")
+    c.timing, c.tips = raw.get("timing", ""), raw.get("tips", "").strip()
     c.parent = raw.get("parent", "").strip().lower()
 
     def names(key):
@@ -274,19 +314,49 @@ def _build(raw: dict, defaults: dict, file: str) -> Comp:
     for n in names("tribes"):
         tribe = TRIBES.get(_key(n)) or TRIBES.get(_key(n).removesuffix("s"))
         (c.tribes.append(tribe) if tribe else c.unknown.append(n))
-    for key, table in (("core", pool), ("extra", pool), ("early", pool)):
-        for n, hit in _matched(names(key), table):
-            (getattr(c, key).append(hit) if hit else c.unknown.append(n))
-            if hit and key == "early":  # support cards too
-                c.extra.append(hit)
-            if not hit and key == "core" and out.get(_key(n)):  # a card that left the pool (a new season)
-                c.lost.append(out[_key(n)])
+    warped, shop, written = {k: cards.name_of(cid) for k, cid in warps.items()}, cards.tier_by_name(), raw.get("board", "")
+    for key in ("core", "extra", "early", "board"):
+        for place in _places(NOTE_RE.sub("", written) if key == "board" else raw.get(key, ""), pool, warped):
+            for n, hit, _ in place:
+                if hit:
+                    continue
+                elif key == "board":
+                    c.aside.append(n.rstrip("。.；;"))
+                else:
+                    c.unknown.append(n)
+                    if key == "core" and out.get(_key(n)):  # a card that left the pool (a new season)
+                        c.lost.append(out[_key(n)])
+            line = [hit for _, hit, _ in place if hit]
+            best = next((n for n in line if n in shop), None)  # what the place waits for: a time-warped card comes by luck
+            if best is None:  # only what comes by luck
+                (c.aside if key == "board" else c.unknown).extend(line)
+                continue
+            if len(line) > 1:
+                c.ranks[best] = [*c.ranks.get(best, ()), *line]
+            if key == "board":
+                c.board[best] = c.board.get(best, 0) + max(k for *_, k in place)
+            else:
+                getattr(c, key).append(best)
+    c.aside += NOTE_RE.findall(written)
+    _settle(c)
     c.picks = [hit for _, hit in _matched(names("picks"), warps) if hit]  # a name that is none is no mistake of the guide's: read over
     for n, hit in _matched(names("heroes"), heroes):
         (c.heroes.extend(hit) if hit else c.unknown.append(n))
-    for key in ("tribes", "core", "extra", "early", "picks", "heroes", "lost", "unknown"):  # a name written twice is meant once
+    for key in ("tribes", "picks", "heroes", "lost", "unknown"):  # a name written twice is meant once
         setattr(c, key, list(dict.fromkeys(getattr(c, key))))
     return c
+
+
+def _settle(c: Comp) -> None:
+    """One place a card, wherever its author names it: a card that only holds another's place until that is there is no core or
+    support card of its own; where it was named as core, the card it waits for is. The others of the final board and the
+    early cards are support."""
+    own = set(c.board or [*c.core, *c.extra, *c.early])
+    waits = {n: best for best, line in reversed(c.ranks.items()) for n in line if n not in own}  # -> what it waits for
+    c.core = list(dict.fromkeys(waits.get(n, n) for n in c.core))
+    c.early = [n for n in dict.fromkeys(c.early) if n not in waits and n not in c.core]
+    c.extra = [n for n in dict.fromkeys([*c.extra, *c.board, *c.early]) if n not in waits and n not in c.core]
+    c.ranks = {best: list(dict.fromkeys(line)) for best, line in c.ranks.items() if best in c.core or best in c.extra}
 
 
 @lru_cache(maxsize=1)
@@ -305,25 +375,95 @@ def translated() -> dict[str, str]:
         return {}
 
 
+def standing(places, line, owned, times: dict | None = None) -> dict:
+    """Who stands on the `places` of a comp (the cards they wait for), of the cards `owned` (a name twice: two of it): the
+    place's card -> those on it, the best first, as many as the final board has of it (`times`; else one). `line(card)`: every
+    card for the place, the best first. A card takes one place, its own before another's. Places nobody stands on are left out."""
+    left, times = Counter(owned), times or {}
+    on = {}
+    for card in places:
+        if (n := min(left[card], times.get(card, 1))) > 0:
+            on[card] = [card] * n
+            left[card] -= n
+    for card in places:
+        order = line(card)
+        if len(order) < 2:
+            continue
+        free = times.get(card, 1) - len(on.get(card, ()))
+        for n in order:
+            if n != card and free > 0 and left[n] > 0:
+                k = min(free, left[n])
+                on[card] = [*on.get(card, ()), *[n] * k]
+                left[n] -= k
+                free -= k
+        if card in on:
+            on[card].sort(key=order.index)
+    return on
+
+
 @dataclass
 class Match:
     comp: Comp
-    have: list  # core cards owned (board or hand)
-    missing: list  # core cards not owned that this lobby can still offer
-    gone: list = field(default_factory=list)  # core cards not owned whose tribes are not in this lobby
+    on: dict  # its places that are taken -> the cards there (`standing`)
+    absent: frozenset = frozenset()  # tribes known not to be in this lobby
     fit: float = 0.0  # how close the cards owned are to the comp (see `fit`)
     lacks: list = field(default_factory=list)  # tribes it needs that are not in this lobby
     recommended: bool = False  # one to go for now (GuideBook.matches)
 
+    def there(self, card: str) -> list:
+        """Who stands on a place (named by the card it waits for) and is that card or a better one."""
+        line = self.comp.line(card)
+        return [n for n in self.on.get(card, ()) if line.index(n) <= line.index(card)]
+
+    def better(self, card: str) -> list:
+        """The cards for a place that are better than the worst standing there, the best
+        first: every one while there is room."""
+        line, on = self.comp.line(card), self.on.get(card, ())
+        return line if len(on) < self.comp.board.get(card, 1) else line[:line.index(on[-1])]
+
+    def wants(self, card: str) -> list:
+        """Those of them worth looking for in the shop: the tribes of this lobby have them, and no luck is needed (time-warped)."""
+        shop = cards.tier_by_name()
+        return [n for n in self.better(card) if n in shop and cards.can_appear(n, self.absent)]
+
+    @cached_property
+    def have(self) -> list:
+        """Places of the core that are taken."""
+        return [n for n in self.comp.core if n in self.on]
+
+    @cached_property
+    def missing(self) -> list:
+        """Those nobody stands on that this lobby can fill."""
+        return [n for n in self.comp.core if n not in self.on and self.wants(n)]
+
+    @cached_property
+    def gone(self) -> list:
+        """Those it cannot: the tribes of every card for them are not in it."""
+        return [n for n in self.comp.core if n not in self.on and not self.wants(n)]
+
     @property
     def core(self) -> int:
-        """Core cards this game can have."""
+        """Places of the core this game can fill."""
         return len(self.have) + len(self.missing)
 
     @property
     def out(self) -> bool:
         """This lobby cannot bring it together: a tribe it needs is not there, or most of its core is not."""
         return bool(self.lacks) or len(self.gone) * 2 > len(self.comp.core)
+
+    def early(self, turn: int) -> list:
+        """The early cards (过渡) while they are worth buying: until every place of the core is taken, or the turn has come
+        the comp is together by."""
+        done = self.comp.shape[1]
+        return [] if not self.missing or done and turn >= done else self.comp.early
+
+    def spare(self, owned) -> list:
+        """Cards owned that have done their part: those that held a place a better one has now, and the early ones once the core is there."""
+        c = self.comp
+        past = {n for card, line in c.ranks.items() for n in line[line.index(card) + 1:]} - {*c.core, *c.extra}
+        past |= set() if self.missing else set(c.early)
+        standing_now = {n for on in self.on.values() for n in on} - set(c.early)
+        return [n for n in dict.fromkeys(owned) if n in past and n not in standing_now]
 
 
 def review(comp: Comp) -> tuple[list, list]:
@@ -335,6 +475,11 @@ def review(comp: Comp) -> tuple[list, list]:
         bad.append(t("核心不到 2 张"))
     if comp.lost:
         (bad if len(comp.lost) >= len(comp.core) else look).append(t("核心已退环境：{cards}", cards=listed(cards.shown(comp.lost))))
+    luck = [n for n in comp.aside if n in cards.timewarps().values()]
+    if luck:
+        look.append(t("时空扭曲的卡靠运气，不当成型的目标，要和能刷到的写在一格：{cards}", cards=listed(cards.shown(luck))))
+    if len(comp.aside) > len(luck):
+        look.append(t("成型阵容里不是卡名、当说明显示的：{words}", words=listed(n for n in comp.aside if n not in luck)))
     far = outside(comp)
     if len(far) * 2 > len(comp.core):
         look.append(t("核心多半是没写的种族：{cards}", cards=listed(cards.shown(far))))
@@ -347,14 +492,13 @@ def outside(comp: Comp) -> list:
     return [n for n in comp.core if (t := set(of.get(n, ()))) and "ALL" not in t and not t & set(comp.tribes)]
 
 
-def fit(comp: Comp, owned: set) -> float:
-    """How close the cards owned are to a comp: 1 a core card, 0.5 a support card, 0.1 a minion of
-    its tribes. On 49 real players' boards that ended with 3 core cards of one guide, the best by
+def fit(comp: Comp, on: dict, owned: set) -> float:
+    """How close the cards owned are to a comp: 1 a place of its core that is taken (`standing`), 0.5 a support card's, 0.1 a
+    minion of its tribes. On 49 real players' boards that ended with 3 core cards of one guide, the best by
     this was that guide on turns 5-10 60% of the time and among the best three 84%; by core cards
     alone 44% and 65% (2026-12-23)."""
-    core = set(comp.core)
     tribes, of = set(comp.tribes), cards.races_by_name()
-    return (len(core & owned) + 0.5 * len((set(comp.extra) - core) & owned)
+    return (sum(n in on for n in comp.core) + 0.5 * sum(n in on for n in comp.extra)
             + 0.1 * sum(1 for n in owned if tribes & set(of.get(n, ()))))
 
 
@@ -423,7 +567,7 @@ class GuideBook:
             for c in found:
                 c.own = p.parent == self.folder
                 if i18n.english() and (en := translations().get(c.id[:SHORT])):
-                    c.name, c.timing, c.tips = en.name, en.timing, en.tips
+                    c.name, c.timing, c.tips, c.aside = en.name, en.timing, en.tips, en.aside
                 comps.setdefault(c.id, c)
         learned = {}
         if self.ratings_path:
@@ -471,21 +615,18 @@ class GuideBook:
 
         Recommended: of the comps whose whole core can come, the BEST closest ones; while nothing owned says anything
         yet, those the games put at the top."""
-        lobby = set(lobby_races)
+        lobby, absent = set(lobby_races), frozenset(absent)
         owned = set(owned_names)
         out = []
         for i, c in enumerate(self.comps):
-            have = [n for n in c.core if n in owned]
-            lacking = [n for n in c.core if n not in owned]
-            gone = [n for n in lacking if not cards.can_appear(n, absent)]
-            m = Match(c, have, [n for n in lacking if n not in gone], gone, fit(c, owned),
-                      [r for r in c.tribes if r not in lobby] if len(lobby) >= 5 else [])
+            on = standing([*c.core, *c.extra], c.line, owned_names, c.board)
+            m = Match(c, on, absent, fit(c, on, owned), [r for r in c.tribes if r not in lobby] if len(lobby) >= 5 else [])
             learned = c.learned or {}
             poor = learned.get("status") == "retired" or bool(review(c)[0])  # retired: the player's own, shown anyway
             close = m.fit >= 1
             m.recommended = not (m.out or m.gone or poor) and (close or learned.get("tier") in TOP)
             out.append((c.key != pinned, m.out, poor, not close, not close and bool(m.gone), not close and 0 < len(lobby) < 5 and not lobby.issuperset(c.tribes),
-                        -m.fit, -(len(have) / m.core) if m.core else 0, learned.get("delta", 0.0), 0 if m.fit else -(learned.get("games") or 0), i, m))
+                        -m.fit, -(len(m.have) / m.core) if m.core else 0, learned.get("delta", 0.0), 0 if m.fit else -(learned.get("games") or 0), i, m))
         out.sort(key=lambda r: r[:-1])
         found = [r[-1] for r in out]
         best = sorted((m for m in found if m.recommended and m.fit >= 1), key=lambda m: -m.fit)[:BEST]

@@ -82,11 +82,11 @@ pub fn check(g: &Game) -> Vec<String> {
             }
         }
         // Every card the player meets has its effect, if only to say that another card has it (`E`): at one that has
-        // not, the overlay gives no advice.
+        // not, the overlay gives no advice. (Those a patch left behind are marked, and tools/patch.py names them.)
         let items = p.hand.iter().map(|h| &h.item).chain(p.shop.iter().map(|s| &s.item));
         let cards = p.board.iter().map(|m| m.card).chain(items.map(Item::card)).chain(p.pending.iter().flat_map(|x| x.cards()));
         for c in cards.chain(p.trinkets.iter().chain(&p.rewards).copied()).chain(p.powers.iter().map(|h| h.card)) {
-            if !crate::script::implemented(c) {
+            if !crate::script::implemented(c) && !db().get(c).stale {
                 bad.push(format!("p{who}: {} ({}) has no script", db().get(c).id, db().get(c).name));
             }
         }

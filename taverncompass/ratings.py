@@ -1,8 +1,8 @@
 """Guide ratings and statuses learned from games (docs/comp-rating.md).
 
 Every guide (one comp text) is rated on its own. A player follows a guide from the first landmark
-turn whose board holds MIN_SHARE of its core (MIN_CORE cards at least) and holds as many of its
-core cards as of any guide's; guides a board fits equally well all get that player, so a copy
+turn whose board fills MIN_SHARE of its core (MIN_CORE places at least; a card that holds a place until the
+better one comes fills it) and as many places as of any guide's; guides a board fits equally well all get that player, so a copy
 takes no games from the original. The player's final place is compared with the players who
 follow a guide at that same turn (corrected for the hero), so a comp is not rated by the
 survivors who completed it. The mean of those residuals, weighted by age and build and shrunk
@@ -28,18 +28,19 @@ import math
 import sys
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
-from itertools import combinations
+from itertools import combinations, product
 from datetime import date
 
 from . import cards
 from .cards import base_hero_id
-from .guides import named
+from .guides import named, standing
 from .i18n import t
 
 LANDMARKS = (6, 8, 10, 12)  # turns a player is classified at
 TURNS = frozenset(t for turn in LANDMARKS for t in (turn - 1, turn))  # board turns that are read
 MIN_CORE = 2  # core cards on the board to follow a comp
 MIN_SHARE = 0.6  # and this share of its core
+MAX_RANKED, MAX_OTHERS = 6, 3  # places with other cards for them, and how many each, that are read: one text must not fill the index
 PRIOR = 40  # pseudo-games of an average result each guide starts with
 HERO_PRIOR = 20
 HALF_LIFE = 14  # days
@@ -256,14 +257,14 @@ def heroes(records) -> dict[str, dict]:
 
 
 def boards(records) -> list[tuple[list[frozenset], int]]:
-    """([card names], place) of the uploaders of the solo games, one of each lobby and hero: their board at the start of
-    every fight and the final one. Most cards are sold on the way: the final board alone has the early ones only where
+    """([card names], place) of the uploaders of the solo games, one of each lobby and hero whatever copies of it there are: their
+    board at the start of every fight and the final one. Most cards are sold on the way: the final board alone has the early ones only where
     somebody went out early."""
     out, stood = {}, []
     merge(records, boards=False, stood=stood)
     for r in stood:
         stood_on = [*r["my_boards"].values(), [m[0] for m in r["final_board"]]]
-        out.setdefault((r["lobby"], base_hero_id(r["hero"])), ([_names(ids) for ids in stood_on if 0 < len(ids) <= 7], r["place"]))
+        out.setdefault((r["lobby"], base_hero_id(r["hero"])), ([], r["place"]))[0].extend(_names(ids) for ids in stood_on if 0 < len(ids) <= 7)
     return list(out.values())
 
 
@@ -323,7 +324,8 @@ class Guides:
     """The guides rated together: the core cards of each that left the shop pool; the distinct
     cores of the others ("shapes": copies of one core are matched once) with an index from the
     combinations of 2 or 3 of their cards a fitting board must hold; and the "基于" chains (lines)
-    with each guide's root and depth."""
+    with each guide's root and depth. A core is its places: whoever has Soul Rewinder where Ashen Corruptor
+    is to come plays the comp too (guides.standing)."""
 
     def __init__(self, comps, pool=None):
         pool = {n for _cid, n, *_ in cards.pool()} if pool is None else set(pool)
@@ -340,26 +342,29 @@ class Guides:
             while parent[r] and hops < 50:
                 r, hops = parent[r], hops + 1
             self.root[cid], self.depth[cid] = r, hops
-        shapes: dict[frozenset, int] = {}
+        shapes: dict[tuple, int] = {}
         self.shape: dict[str, int] = {}  # comp id -> its shape (live guides with MIN_CORE cards)
         for cid, c in self.comps.items():
             core = frozenset(c.core)
             if not self.gone[cid] and len(core) >= MIN_CORE:
-                self.shape[cid] = shapes.setdefault(core, len(shapes))
-        self.cores = list(shapes)
-        self.cards = set().union(*self.cores) if self.cores else set()
+                ranks = tuple((n, (n, *[x for x in c.ranks[n] if x != n][:MAX_OTHERS])) for n in sorted(core & c.ranks.keys())[:MAX_RANKED])
+                self.shape[cid] = shapes.setdefault((core, ranks), len(shapes))
+        self.cores = [core for core, _ in shapes]
+        self.ranks = [dict(ranks) for _, ranks in shapes]  # core card -> it and the others for its place
+        self.cards = set().union(*self.cores, *(line for ranks in self.ranks for line in ranks.values()))
         self.combos: dict[tuple, list] = defaultdict(list)  # 2 or 3 cards -> shapes holding them
         low = min(MIN_SHARE, FINAL_SHARE)
         for i, core in enumerate(self.cores):
             names = sorted(core)
             k = min(3, max(MIN_CORE, math.ceil(low * len(names) - 1e-9)))  # a board that fits holds k of them
-            for combo in combinations(names, k):
-                self.combos[combo].append(i)
+            for places in combinations(names, k):
+                for combo in {tuple(sorted(x)) for x in product(*(self.ranks[i].get(n, (n,)) for n in places)) if len(set(x)) == k}:
+                    self.combos[combo].append(i)
         self.sizes = sorted({len(k) for k in self.combos})
 
     def fit(self, board: frozenset, min_share: float = MIN_SHARE, held_by: list | None = None) -> list:
-        """[(shape, core cards held)] the board fits best, all of them on a tie: the most core
-        cards held, then the largest share of the core; each with MIN_CORE core cards and
+        """[(shape, places of the core taken)] the board fits best, all of them on a tie: the most
+        taken, the most of those by the very card the place waits for, then the largest share of the core; each with MIN_CORE core cards and
         min_share of the core at least. [] when none. `held_by` gets every shape the board holds
         that much of. (Weighting the cards many shapes share less, IDF, did not rate better.)"""
         names = sorted(n for n in board if n in self.cards)
@@ -369,15 +374,16 @@ class Guides:
                 got = self.combos.get(combo)
                 if got:
                     found.update(got)
-        best, out = (0, 0.0), []
+        best, out = (0, 0, 0.0), []
         for i in found:
-            core = self.cores[i]
-            k = len(core & board)
+            core, ranks = self.cores[i], self.ranks[i]
+            own = len(core & board)
+            k = len(standing(sorted(core), lambda n: ranks.get(n, (n,)), board)) if ranks else own
             if k < MIN_CORE or k < min_share * len(core) - 1e-9:
                 continue
             if held_by is not None:
                 held_by.append(i)
-            score = (k, k / len(core))
+            score = (k, own, k / len(core))
             if score > best:
                 best, out = score, [(i, k)]
             elif score == best:
@@ -487,7 +493,8 @@ def _rate_all(records, comps, pool):
         for turn, n in seen.items():
             dist = [1.0] + [0.0] * len(core)  # dist[j]: chance of holding j of the cards so far
             for name in core:
-                p = counts[turn][name] / n
+                line = g.ranks[i].get(name)
+                p = 1 - math.prod(1 - counts[turn][x] / n for x in line) if line else counts[turn][name] / n
                 for j in range(len(dist) - 1, 0, -1):
                     dist[j] = dist[j] * (1 - p) + dist[j - 1] * p
                 dist[0] *= 1 - p
@@ -505,7 +512,7 @@ def _rate_all(records, comps, pool):
             r.delta, r.sd = swr / (sw + PRIOR), math.sqrt(var * (sw2 + PRIOR)) / (sw + PRIOR)
             r.turns, r.places = t, list(places[i])
             r.holders, r.chance = holders[i], chance[i]
-            r.suggest = _suggest(set(c.core) | set(c.extra), completed.get(i, []), top4, len(top4_boards))
+            r.suggest = _suggest(c.names, completed.get(i, []), top4, len(top4_boards))
         else:
             r.sd = math.sqrt(var / PRIOR)
         out[cid] = r
@@ -581,7 +588,7 @@ def statuses(g: Guides, out: dict[str, Rating], newest: date | None, data: int) 
     by_card: dict[str, list] = defaultdict(list)  # card -> those guides holding it
     by_root: dict[str, list] = defaultdict(list)
     for cid in sorted((cid for cid, r in out.items() if r.status == "active" or r.reason == "weak"), key=key):
-        core, r = set(g.comps[cid].core), out[cid]
+        core, r = set(g.comps[cid].core), out[cid]  # the cards its places wait for: two comps may bridge with the same ones
         if r.status == "active":
             shared: dict[str, int] = defaultdict(int)
             for name in core:

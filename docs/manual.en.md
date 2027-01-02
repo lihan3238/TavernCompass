@@ -5,7 +5,7 @@
 ## Everyday use
 
 - **Right-click the overlay** for its menu: play advice, tribe detection, language, opening with Hearthstone.
-- **Comp guides** are on the right, written by players and synced from the community site: green is recommended, white has all its core cards in this lobby, yellow lacks some, red (under "All") cannot be built. T0 and T1 behind a name are [ratings](comp-rating.md) worked out from real games. The guide you pick is for you; the play advice does not follow it.
+- **Comp guides** are on the right, written by players and synced from the community site: green is recommended, white has all its core cards in this lobby, yellow lacks some, red (under "All") cannot be built. T0 and T1 behind a name are [ratings](comp-rating.md) worked out from real games. Click one to see which core cards you still need; "For now" is the card that holds a place until the better one comes. Once it is there the first is no longer suggested, and is listed under "Done with". The guide you pick is for you; the play advice does not follow it.
 - **Drag a window** and it stays there, and moves with the game when you change its size or screen.
 - Long-term stats and guide ratings: run `run-console.bat --stats` in the program's folder (Windows only).
 

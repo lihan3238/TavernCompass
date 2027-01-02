@@ -9,12 +9,6 @@ export interface Tribe {
 	zh: string;
 }
 
-export interface Totals {
-	games: number;
-	guides: number;
-	peers: number;
-}
-
 export interface Site {
 	name: string;
 	licenses: string[];
@@ -67,6 +61,15 @@ export interface GuideRating extends Rating {
 	gone: string[];
 }
 
+// A place of a guide's final board: the card it waits for, what holds it until then, and what is better still but comes by luck.
+export interface Place {
+	card: Card;
+	times: number;
+	core: boolean;
+	until: Card[];
+	luck: Card[];
+}
+
 export interface GuideSummary extends GuideRating {
 	id: string;
 	name: string;
@@ -82,7 +85,7 @@ export interface GuideSummary extends GuideRating {
 	places: Places;
 }
 
-// In a list: also its place in the order they came in, and its supporting cards (names to search).
+// In a list: also its place in the order they came in, and its other cards (to search).
 export type GuideRow = GuideSummary & { seq: number; extra: Card[] };
 
 export interface GuideList {
@@ -105,15 +108,22 @@ export interface Version {
 	why: string;
 }
 
-export interface Guide extends GuideSummary {
+// The cards of a guide.
+export interface Lists {
+	core: Card[];
 	extra: Card[];
 	early: Card[];
+	board: Place[];
+	aside: string[]; // what its author says beside the final board
 	picks: string[]; // time-warp cards
 	heroes: string[];
+}
+
+export interface Guide extends GuideSummary, Lists {
 	timing: string;
 	tips: string;
 	source: string;
-	en: { timing: string; tips: string } | null; // our own guides are translated
+	en: { timing: string; tips: string; aside: string[] } | null; // our own guides are translated
 	license: string;
 	text: string;
 	suggest: Card[];
@@ -150,7 +160,7 @@ export interface CardPage {
 	spell: boolean;
 	usage: Omit<CardRow, 'tribes'> | null;
 	together: [name: string, tier: number, share: number][];
-	guides: (GuideSummary & { role: 'core' | 'extra' })[];
+	guides: (GuideSummary & { role: 'core' | 'extra' | 'early' })[];
 }
 
 export interface Pool {
@@ -159,16 +169,10 @@ export interface Pool {
 	picks: string[];
 }
 
-export interface Check {
-	error: string;
-	name?: string;
-	tribes?: string[];
-	core?: Card[];
-	extra?: Card[];
-	heroes?: string[];
-	unknown?: string[];
-	hints: string[];
-}
+// The publish form's check; `name` and what follows once the text has a guide in it.
+export type Check = { error: string; hints: string[] } & (
+	({ name: string; tribes: string[]; unknown: string[] } & Lists) | { name?: undefined }
+);
 
 export interface Peer {
 	url: string;
@@ -177,6 +181,5 @@ export interface Peer {
 }
 
 export interface Nodes {
-	totals: Totals;
 	peers: Peer[];
 }

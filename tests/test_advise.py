@@ -93,14 +93,17 @@ class RecruitTest(unittest.TestCase):
 
     @unittest.skipUnless(NET.exists(), "no network here")
     def test_the_network_of_the_releases_fits_this_engine(self):
-        """Another number of inputs, and every player is without advice."""
+        """Another number of inputs, and every player is without advice. By each version of the rules, too: after a patch
+        a server plays the one before for hours."""
+        from taverncompass import rules
         from taverncompass.sim import Simulator
-        sim = Simulator(BGSIM)
-        try:
-            got = sim.ask({"advise": turn7().recruit_snapshot(), "net": str(NET), "ms": 50, "seed": 1})
-        finally:
-            sim.close()
-        self.assertIn("best", got, got)
+        for version in rules.prints():
+            sim = Simulator(BGSIM, version)
+            try:
+                got = sim.ask({"advise": turn7().recruit_snapshot(), "net": str(NET), "ms": 50, "seed": 1})
+            finally:
+                sim.close()
+            self.assertTrue("best" in got or got.get("unknown"), (version, got))
 
 
 ANSWER = {"best": {"kind": "buy", "i": 2, "card": "BG31_301"}, "order": []}

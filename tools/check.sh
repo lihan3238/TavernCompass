@@ -42,6 +42,7 @@ if touches "$rules"; then
   # The tests without optimization: built again in seconds, not a minute, and an overflow is an error.
   (check "engine-tests" bash -c 'cargo_in engine test --no-fail-fast'
    check "random-cards" env HSBG_RULES= bash -c 'cargo_in engine run --release --example fuzz -- 1000 && cargo_in engine run --release --example probe -- 20'
+   check "older-rules" bash -c 'for r in $(grep -oE "\"rules\":\"[0-9]+\"" engine/data/history.json | tr -dc "0-9\n"); do HSBG_RULES=$r cargo_in engine run --release --example fuzz -- 200 || exit 1; done'
    check "sim-tests" bash -c 'cargo_in sim test --no-fail-fast') &
   (check "build-meet" bash -c 'cargo_in sim build --release --example meet'
    if [ -d "$HOME/.local/share/taverncompass/games" ]; then

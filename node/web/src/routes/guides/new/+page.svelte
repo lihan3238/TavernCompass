@@ -3,7 +3,9 @@
 	import { browser } from '$app/env';
 	import { untrack } from 'svelte';
 	import { post } from '#lib/api.ts';
-	import { authorName, english, found, guideName, inEnglish, list, nm, t, ts } from '#lib/i18n.ts';
+	import { authorName, english, found, guideName, inEnglish, nm, t, ts } from '#lib/i18n.ts';
+	import CardLists from '#lib/components/CardLists.svelte';
+	import PageHead from '#lib/components/PageHead.svelte';
 	import TierPip from '#lib/components/TierPip.svelte';
 	import { GUIDE_FORMAT } from '#lib/links.ts';
 	import type { Check } from '#lib/types.ts';
@@ -12,7 +14,7 @@
 	let { data }: { data: PageData } = $props();
 
 	const PLACEHOLDER = t(
-		'流派：亡灵复生\n赛季：37.2\n种族：亡灵\n核心：……、……、……\n辅助：……\n英雄：……\n成型：7 回合 5 本\n要点：……'
+		'流派：亡灵复生\n赛季：37.2\n种族：亡灵\n核心：……、……、……\n成型阵容：……×2、……>……、……\n辅助：……\n过渡：……\n英雄：……\n成型：7 回合 5 本\n要点：……'
 	);
 	const KEY = 'compass-publish';
 	// What each license lets others do, in a player's words.
@@ -68,9 +70,16 @@
 	});
 
 	// The picker: search the pool, then append the name to the line of the chosen key.
+	const SEARCH = {
+		cards: t('搜卡名，回车加入'),
+		heroes: t('搜英雄，回车加入'),
+		picks: t('搜时空扭曲，回车加入')
+	};
 	const TARGETS = [
 		[t('核心'), 'cards'],
+		[t('成型阵容'), 'cards'],
 		[t('辅助'), 'cards'],
+		[t('过渡'), 'cards'],
 		[t('英雄'), 'heroes'],
 		[t('时空扭曲'), 'picks']
 	] as const;
@@ -94,7 +103,7 @@
 	function add(name: string) {
 		const key = TARGETS[target][0];
 		const lines = text.split('\n');
-		const i = lines.findIndex((l) => isKey(/^\s*(\S+?)\s*[:：]/.exec(l)?.[1] ?? '', key));
+		const i = lines.findIndex((l) => isKey(/^\s*([^:：]+?)\s*[:：]/.exec(l)?.[1] ?? '', key));
 		if (i >= 0)
 			lines[i] =
 				lines[i].replace(/[、，,\s]*$/, '') +
@@ -137,19 +146,15 @@
 
 <svelte:head><title>{t('发布攻略')} · {ts(data.site.name)}</title></svelte:head>
 
-<section class="head">
-	<h1>{data.base ? t('改进这篇攻略') : t('发布流派攻略')}</h1>
+<PageHead title={data.base ? t('改进这篇攻略') : t('发布流派攻略')}>
 	{#if data.base}
-		<p class="sub">
+		<span>
 			{t('改自')} <a class="link" href="/guides/{data.base}">{guideName(data.base, data.baseName)}</a>
 			{t('{author} 原作者的署名会保留', { author: authorName(data.baseAuthor) })}
-		</p>
-	{:else}
-		<p class="sub">
-			<a class="link" href={GUIDE_FORMAT}>{t('格式说明')}</a>
-		</p>
+		</span>
 	{/if}
-</section>
+	<a class="link" href={GUIDE_FORMAT}>{t('格式说明')}</a>
+</PageHead>
 
 <div class="cols">
 	<form class="panel editor" onsubmit={publish}>
@@ -178,11 +183,7 @@
 			<div class="combo">
 				<input
 					class="field"
-					placeholder={target < 2
-						? t('搜卡名，回车加入')
-						: target === 2
-							? t('搜英雄，回车加入')
-							: t('搜时空扭曲，回车加入')}
+					placeholder={SEARCH[TARGETS[target][1]]}
 					bind:value={pick}
 					onkeydown={keys}
 					role="combobox"
@@ -237,38 +238,17 @@
 			{#if check.name}
 				<p class="pname">
 					<b>{check.name}</b>
-					{#each check.tribes?.length ? check.tribes.map((n) => nm(n)) : [t('中立')] as tribe (tribe)}<span
-							class="chip"
-						>
+					{#each check.tribes.length ? check.tribes.map(nm) : [t('中立')] as tribe (tribe)}<span class="chip">
 							{tribe}
 						</span>{/each}
 				</p>
-			{/if}
-			{#if check.core?.length}
-				<h3>{t('核心')} <span class="faint num">{check.core.length}</span></h3>
-				<div class="chips">
-					{#each check.core as [n, tier], i (i)}<span class="pc">
-							<TierPip {tier} size={16} />{nm(n)}
-						</span>{/each}
-				</div>
-			{/if}
-			{#if check.extra?.length}
-				<h3>{t('辅助')} <span class="faint num">{check.extra.length}</span></h3>
-				<div class="chips">
-					{#each check.extra as [n, tier], i (i)}<span class="pc">
-							<TierPip {tier} size={16} />{nm(n)}
-						</span>{/each}
-				</div>
-			{/if}
-			{#if check.heroes?.length}
-				<h3>{t('英雄')}</h3>
-				<p class="plain">{list(check.heroes.map(nm))}</p>
-			{/if}
-			{#if check.unknown?.length}
-				<h3 class="bad">{t('认不出的名字')}</h3>
-				<div class="chips">
-					{#each check.unknown as n, i (i)}<span class="chip unknown">{n}</span>{/each}
-				</div>
+				<CardLists lists={check} aside={check.aside} />
+				{#if check.unknown.length}
+					<h3 class="bad">{t('认不出的名字')}</h3>
+					<div class="chips">
+						{#each check.unknown as n, i (i)}<span class="chip unknown">{n}</span>{/each}
+					</div>
+				{/if}
 			{/if}
 			{#if check.hints.length}
 				<h3>{t('还可以补')}</h3>
@@ -281,20 +261,6 @@
 </div>
 
 <style>
-	.head {
-		margin-bottom: 1rem;
-	}
-	h1 {
-		margin: 0.1rem 0 0.2rem;
-		font-size: 28px;
-		font-weight: 750;
-	}
-	.sub {
-		margin: 0;
-		color: var(--color-dim);
-		font-size: 13.5px;
-		white-space: pre-wrap;
-	}
 	.cols {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) 360px;
@@ -321,17 +287,11 @@
 		color: var(--color-dim);
 	}
 	.faint {
-		color: var(--color-faint);
 		font-size: 12.5px;
-		font-weight: 400;
 	}
 	.picker {
 		display: grid;
 		gap: 0.5rem;
-	}
-	.seg {
-		display: flex;
-		gap: 0.35rem;
 	}
 	.combo {
 		position: relative;
@@ -415,9 +375,6 @@
 		position: sticky;
 		top: 5rem;
 	}
-	.block {
-		padding: 1rem 1.1rem;
-	}
 	.block h2 {
 		margin: 0 0 0.6rem;
 	}
@@ -440,26 +397,9 @@
 		gap: 0.4rem;
 		margin-top: 0.6rem !important;
 	}
-	.chips {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.35rem;
-	}
-	.pc {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.3rem;
-		font-size: 13px;
-		padding: 0.1rem 0.5rem 0.1rem 0.2rem;
-		border: 1px solid var(--color-line);
-		border-radius: 999px;
-	}
 	.unknown {
 		color: var(--color-alert);
 		border-color: color-mix(in oklab, var(--color-alert) 50%, transparent);
-	}
-	.plain {
-		font-size: 13.5px;
 	}
 	.hints {
 		margin: 0;
@@ -476,9 +416,6 @@
 		}
 	}
 	@media (max-width: 720px) {
-		h1 {
-			font-size: 23px;
-		}
 		.two {
 			grid-template-columns: 1fr;
 		}

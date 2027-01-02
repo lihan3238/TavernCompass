@@ -484,7 +484,7 @@ def web_names(request: Request):
 
 @app.get("/api/web/nodes")
 def web_nodes():
-    return {"totals": views.totals(db), "peers": views.peers(db)}
+    return {"peers": views.peers(db)}
 
 
 # --- pages: every path the app routes serves its shell ---------------------------------------------

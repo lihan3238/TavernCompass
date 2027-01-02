@@ -3,6 +3,7 @@ and the fight strip shown while a combat is animated."""
 from __future__ import annotations
 
 import re
+from collections import Counter
 
 from .. import cards, ratings
 from ..events import KEYWORD_ZH, BgGame, race_name
@@ -10,7 +11,7 @@ from ..guides import Match
 from ..i18n import english, listed, t
 from ..pool import refresh_any
 from .base import (SEP, TEXT_CHARS, Cell, Panel, ago_text, board_summary, card_rows, hp_text, pct, text_rows,
-                   text_width, watched)
+                   text_width, tiered_pairs, watched)
 
 
 def choice_rows(choices) -> list:
@@ -60,9 +61,9 @@ def target_list(matches, picked: str | None = None, everything: bool = False) ->
 
 def target_block(game: BgGame, m: Match | None, matches=(), listing: bool | str = False) -> Panel | None:
     """The right strip: the guides, the ones to go for first, to pick one from (`listing`: "all" for every one of them); once the player
-    has picked one (`m`, session.Session._target) that one: its core cards owned and missing, those in the
-    shop now lit (buy before you refresh), the chance one refresh shows a missing one, the supporting cards in the shop,
-    and when it is usually together. A click on its name lists the others again (`listing`)."""
+    has picked one (`m`, session.Session._target) that one: the cards of its final board there and missing, those in the
+    shop now lit (buy before you refresh), the chance one refresh shows a missing one, the early and supporting cards, those that
+    have done their part, and when it is usually together. A click on its name lists the others again (`listing`)."""
     if m is not None and not listing:
         rows = target_rows(game, m)
     elif matches:
@@ -78,40 +79,73 @@ def tribes_note(game: BgGame) -> list:
 
 
 def target_rows(game: BgGame, m: Match) -> list:
+    """Of each place of the comp only what is better than the card there is listed (Match.wants): a card that holds a place until
+    a better one comes goes from the list when that one is there."""
     c = m.comp
     r = ratings.text(c.learned)
     name = f"{c.name}  {len(m.have)}/{m.core}{f'  {r}' if r else ''}"
     rows = text_rows(t("攻略"), name + SEP + t("换"), "gold", "guide:list")
-    lit = {n for n in game.shop if wanted(game, c, n)}
-    rows += card_rows(t("有"), m.have, "good", lit)  # on the board or in hand
-    rows += card_rows(t("缺"), m.missing, "", lit)
-    p = refresh_any(game, m.missing) if m.missing else 0.0
-    if p > 0:  # the missing ones at or below your tier, of this lobby's tribes
+    lit = {n for n in game.shop if mark(game, m, n)}
+    rest = [n for n in c.board if n not in c.core]  # of the final board, besides the core
+    there = Counter(n for card in (*c.core, *rest) for n in m.there(card))
+    short = {n: f" {k}/{c.board[n]}" for n, k in there.items() if k < c.board.get(n, 1)}  # two on the final board, one here
+    rows += card_rows(t("有"), there, "good", lit, note=short)  # on the board or in hand
+    rows += place_rows(t("缺"), m, [n for n in c.core if n not in m.gone], lit)
+    p = refresh_any(game, {n for card in c.core if not m.there(card) for n in m.wants(card)})
+    if p > 0:  # one of those at or below your tier, of this lobby's tribes
         rows += text_rows(t("刷新"), t("{p} 出货", p=f"{p:.0%}") if p >= 0.01 else t("不到 1% 出货"))
     # Core cards of tribes this lobby does not have: they cannot come (guessed tribes: may not)
     rows += card_rows(t("本局没有") if game.races_certain else t("可能没有"), m.gone, "dim")
-    # Support cards in the shop stand out less than core ones: worth a look, not a sure buy. Early
-    # cards (过渡) only until the comp should be together.
-    support = c.support_at(game.turn)
-    extra = {n for n in game.shop if n in support and n not in game.golden}
-    rows += card_rows(t("辅助"), support, "dim", extra, "gold")
+    # The others stand out less than core ones: worth a look, not a sure buy.
+    shop = {n for n in game.shop if n not in game.golden}
+    rows += place_rows(t("补齐"), m, rest, shop, "dim", "gold")
+    early = m.early(game.turn)
+    rows += card_rows(t("过渡"), early, "dim", shop, "gold")
+    rows += card_rows(t("辅助"), [n for n in c.extra if n not in c.board and n not in c.early], "dim", shop, "gold")
+    rows += card_rows(t("可卖"), m.spare(game.owned), "dim")
     if c.timing:
         rows += text_rows(t("成型"), c.timing)
     return rows
 
 
+def place_rows(label: str, m: Match, places, lit, style: str = "", lit_style: str = "hot") -> list:
+    """The places that still wait for their card: that card and, under it, what holds the place until it comes, green when it
+    stands there already. Nothing for a place whose card, or a better one, is there."""
+    plain, rows, times = [], [], {n: f" ×{k}" for n, k in m.comp.board.items() if k > 1}
+    for card in places:
+        wants, on = m.wants(card), m.on.get(card, [])
+        if not wants or m.there(card):
+            continue
+        until = [n for n in m.comp.line(card) if n != card and (n in wants or n in on)]
+        if not until:
+            plain.append(card)
+            continue
+        rows += card_rows("", [card] if card in wants else [], style, lit, lit_style, times)
+        for k, (text, n) in enumerate(tiered_pairs(until)):
+            look = "good" if n in on else "gold" if n in lit else "dim"
+            rows.append([Cell(""), Cell(t("先用") + SEP + text, look, parts=[Cell(t("先用"), "dim"), Cell(text, look)])])
+    rows = card_rows("", plain, style, lit, lit_style, times) + rows
+    if rows:
+        rows[0][0] = Cell(label, "dim")
+    return rows
+
+
 def target_marks(game: BgGame, m: Match | None) -> list[tuple[int, int, str]]:
-    """(slot, slots in the shop row, label) for each core card in the shop still wanted (see
-    `wanted`), put on the card itself (HSReplay's and Firestone's pins)."""
+    """(slot, slots in the shop row, label) for each card in the shop that the guide picked wants now (see `mark`), put on
+    the card itself (HSReplay's and Firestone's pins)."""
     if m is None or not game.shop_slots:
         return []
     n = len(game.shop_slots)
-    return [(k, n, t("核心")) for k, name in enumerate(game.shop_slots) if wanted(game, m.comp, name)]
+    return [(k, n, label) for k, name in enumerate(game.shop_slots) if (label := mark(game, m, name))]
 
 
-def wanted(game: BgGame, comp, name: str) -> bool:
-    """A core card of the comp you follow that is still worth buying: missing, or not golden yet."""
-    return name in comp.core and name not in game.golden
+def mark(game: BgGame, m: Match, name: str) -> str:
+    """What a card in the shop is to the comp you follow: 核心, a core card missing or not golden yet; 过渡, one that holds
+    the place of a core card until that is there, or an early one not yet owned; "" when it is not worth buying for it. It is for sale: whether this lobby has its tribe is no question."""
+    if name in m.comp.core:
+        return t("核心") if name not in game.golden and (name in m.better(name) or name in m.on.get(name, ())) else ""
+    bridges = any(name in m.better(card) for card in m.comp.core) or name in m.early(game.turn) and name not in game.owned
+    return t("过渡") if bridges else ""
 
 
 # Win odds only against a board seen this recently: replayed against the board from the previous
@@ -286,19 +320,19 @@ def timewarp_offer(game: BgGame):
     return o if o.category == "timewarp" or any(n.startswith(t(TIMEWARP)) for _, n in o.options) else None
 
 
-def timewarp_rows(game: BgGame, comp=None) -> list:
+def timewarp_rows(game: BgGame, m: Match | None = None) -> list:
     """Each option of the open timewarp choice, in the game's order, and how it fits: how many of
-    its tribe you have on board, whether the comp you follow (comp) uses it (lit; in its card lists,
-    its time-warp picks or named in full in its tips), or that this lobby lacks
+    its tribe you have on board, whether the comp you follow (`m`) uses it (lit; better than what stands on a place of it, in its
+    card lists, its time-warp picks or named in full in its tips), or that this lobby lacks
     its tribe (nothing in the shop will back it up). The game shows the cards themselves, the
     countdown and the coins."""
     o = timewarp_offer(game)
     if o is None:
         return []
-    from collections import Counter
-    board = Counter(r for m in game.my_board for r in m.races if r != "ALL")
+    board = Counter(r for minion in game.my_board for r in minion.races if r != "ALL")
     lobby = set(game.lobby_races)
-    guide = set(comp.core) | set(comp.extra) if comp is not None else set()
+    comp = m.comp if m is not None else None
+    guide = {*comp.core, *comp.extra, *(n for card in comp.ranks for n in m.better(card))} if comp is not None else set()
     rows = [[Cell(t(TIMEWARP), "dim")]]
     for cid, name in o.options:
         short = name.removeprefix(t(TIMEWARP)).strip() or name
@@ -380,11 +414,11 @@ def advice_marks(game: BgGame, advice) -> list[tuple[int, int, str]]:
     return [(i, n, t("买"))] if isinstance(i, int) and 0 <= i < n else []
 
 
-def left_block(game: BgGame, odds=None, in_fight=False, comp=None, advice=None) -> Panel:
+def left_block(game: BgGame, odds=None, in_fight=False, target: Match | None = None, advice=None) -> Panel:
     """The left strip, from the top of the leaderboard down: what helps this game's decisions and
     nothing that is only a record of past games, nor what the game shows (its five tribes: the
     tabs only to click in unknown ones early on). While a timewarp choice is open, how its
-    options fit (comp: the guide comp you follow, or None); then deity, rule, counters, and the
+    options fit (`target`: the guide you follow); then deity, rule, counters, and the
     next opponent once its board has been seen, with the simulated odds of the next fight when
     that board is fresh (`odds`: (Odds, turn seen) or None). The advisor's next action first, when
     it is on (`advice`, see advice_rows).
@@ -401,7 +435,7 @@ def left_block(game: BgGame, odds=None, in_fight=False, comp=None, advice=None) 
         fight = opponent_rows(game, in_fight) + (odds_rows(odds) if odds is not None and not in_fight else [])
     rows = []
     advice_ = [] if in_fight or game.won_already else advice_rows(advice)
-    for section in (advice_, [] if in_fight else timewarp_rows(game, comp), about, fight):
+    for section in (advice_, [] if in_fight else timewarp_rows(game, target), about, fight):
         if section:
             rows += ([[]] if rows else []) + section  # [] draws a small gap
     return Panel("ingame", watched(game.hero_name or t("酒馆战棋"), game), rows=rows, compact=True)

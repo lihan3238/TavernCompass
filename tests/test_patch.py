@@ -3,11 +3,14 @@ import json
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import patch  # noqa: E402
+
+from taverncompass import rules  # noqa: E402
 
 
 def row(i, dbf, text, **more):
@@ -26,9 +29,12 @@ def after(rows, *cards):
     en = {c["id"]: c for c in cards}
     old = {r["id"]: r for r in rows}
     new = {r["id"]: r for r in patch.update(rows, en, en, ["BG_NEVER"])}
-    versions = [("2", new), ("1", {i: dict(r) for i, r in old.items()})]
+    versions = [patch.Version("2", new, {}), patch.Version("1", {i: dict(r) for i, r in old.items()}, {})]
     patch.settle(versions)
-    return new, versions[1][1]
+    once = [{i: dict(r) for i, r in v.rows.items()} for v in versions]
+    patch.settle(versions)
+    assert once == [v.rows for v in versions], "settled twice, it says something else"
+    return new, versions[1].rows
 
 
 class UpdateTest(unittest.TestCase):
@@ -61,15 +67,18 @@ class UpdateTest(unittest.TestCase):
         self.assertNotIn("stale", new["BG_A_G"])
         new, _ = after(rows, card("BG_A", 10, "Gain +3 Attack.", **ids[0]), card("BG_A_G", 20, "Gain +5 Attack.", **ids[1]))
         self.assertIn("stale", new["BG_A_G"])
+        new, old = after(rows, card("BG_A", 10, "Gain Taunt and Reborn.", **ids[0]), card("BG_A_G", 20, "Gain +4 Attack.", **ids[1]))
+        self.assertEqual((["stale" in r for r in new.values()], ["stale" in r for r in old.values()]), ([True, True], [False, False]))
 
     def test_new_and_gone_cards(self):
         """New cards come last, so every other keeps its number; what the client no longer has leaves the pools."""
         rows = [row("BG_A", 10, "")]
         b = card("BG_B", 11, "Taunt", mechanics=["TAUNT", "TRIGGER_VISUAL"], battlegroundsPremiumDbfId=12)
         new, _ = after(rows, card("BG_B_G", 12, battlegroundsNormalDbfId=11, isBattlegroundsPoolMinion=False), b,
-                       card("BG_D", 13, isBattlegroundsDuosExclusive=True), card("BG_NEVER", 14))
+                       card("BG_D", 13, "Gain +1 Attack.", isBattlegroundsDuosExclusive=True), card("BG_NEVER", 14))
         self.assertEqual(list(new), ["BG_A", "BG_B", "BG_B_G", "BG_D", "BG_NEVER"])
         self.assertEqual([r["pools"] for r in new.values()], [[], ["minion"], [], [], []])
+        self.assertEqual({i: r["stale"] for i, r in new.items() if "stale" in r}, {"BG_D": ""})  # no script was written for it
         self.assertEqual((new["BG_B"]["golden"], new["BG_B_G"]["normal"], new["BG_B"]["keywords"]), ("BG_B_G", "BG_B", ["TAUNT"]))
 
 
@@ -95,19 +104,48 @@ class TableTest(unittest.TestCase):
     def test_the_tables_are_as_the_tool_writes_them(self):
         """By hand nothing is written but through tools/patch.py: every `stale` is what the texts say."""
         meta, versions = patch.load()
-        was = [{i: dict(r) for i, r in rows.items()} for _, rows in versions]
+        was = [{i: dict(r) for i, r in v.rows.items()} for v in versions]
         patch.settle(versions)
-        self.assertEqual(was, [rows for _, rows in versions])
-        self.assertIn(meta["tested"], [r for r, _ in versions])
+        self.assertEqual(was, [v.rows for v in versions])
+        self.assertIn(meta["tested"], [v.rules for v in versions])
         self.assertEqual(json.loads(patch.PRINTS.read_text(encoding="utf-8")), patch.prints(versions))
 
     def test_an_earlier_version_is_what_the_client_had(self):
         """37.2 before its balance patch: Thundering Abomination gave +2/+2."""
-        rows = dict(patch.load()[1])["258741"]
+        rows = next(v.rows for v in patch.load()[1] if v.rules == "258741")
         self.assertTrue(rows["BG30_124"]["text"].startswith("Whenever you summon an Undead, gain +2/+2 permanently."))
         self.assertEqual((rows["BG32_172"]["tier"], rows["BG20_101"]["hp"]), (4, 4))
         self.assertIn("stale", rows["BG33_817"])  # +4 Attack then, +4/+2 now
-        self.assertEqual(json.loads(patch.HISTORY.read_text())[0]["rules"], "258741")
+        self.assertEqual(json.loads(patch.HISTORY.read_text(encoding="utf-8"))[-1]["rules"], "258741")
+
+    def test_the_versions_before_a_patch_come_back_as_they_were(self):
+        """Two patches after the real ones, with a new card, a field gone and one come, and another season's rules."""
+        meta, versions = patch.load()
+        real = [v.rules for v in versions]
+        was, files = [({i: dict(r) for i, r in v.rows.items()}, dict(v.live)) for v in versions], ("TABLE", "HISTORY", "PRINTS")
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.multiple(patch, **{f: Path(d) / f for f in files}):
+            for build, more in (("999998", row("BG_NEW", 999998, "Taunt", tw_offered=True)), ("999999", row("BG_LAST", 999999, ""))):
+                new = {i: dict(r) for i, r in versions[0].rows.items()} | {more["id"]: more}
+                new["BG20_101"] |= {"atk": new["BG20_101"]["atk"] + 1, "no_gift": True}
+                new["BG25_011"].pop("reachable", None)
+                versions.insert(0, patch.Version(build, new, versions[0].live | {"timewarp_enabled": build == "999998"}))
+                patch.save(meta, versions)
+                meta, versions = patch.load()
+            self.assertEqual([v.rules for v in versions], ["999999", "999998", *real])
+            self.assertEqual([v.live["timewarp_enabled"] for v in versions][:3], [False, True, was[0][1]["timewarp_enabled"]])
+            for (rows, live), v in zip(was, versions[2:]):
+                self.assertEqual(({i: r for i, r in v.rows.items() if i not in ("BG_NEW", "BG_LAST")}, v.live), (rows, live))
+                self.assertEqual((v.rows["BG_NEW"]["pools"], "tw_offered" in v.rows["BG_NEW"]), ([], False))
+            said, _ = patch.report(versions[0].rows, versions[1].rows)
+            self.assertEqual(sorted(x.split()[0] for x in said), ["BG20_101", "new:"])
+            with unittest.mock.patch.object(rules, "DATA", Path(d) / "PRINTS"):
+                rules.prints.cache_clear()
+                try:
+                    atk = versions[0].rows["BG20_101"]["atk"]
+                    self.assertEqual([rules.fits([x]) for x in (("BG_LAST", 2, 3), ("BG_NEW", 2, 3), ("BG20_101", atk, 5))],
+                                     [["999999"], ["999999", "999998"], ["999999"]])
+                finally:
+                    rules.prints.cache_clear()
 
 
 if __name__ == "__main__":

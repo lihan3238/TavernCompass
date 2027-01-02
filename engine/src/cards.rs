@@ -263,12 +263,11 @@ struct RawMeta {
     live: serde_json::Value,
 }
 
-/// An earlier version of the rules: what its cards had otherwise than those of the version after it.
+/// An earlier version of the rules: what its cards had otherwise than those of the version after it (null: nothing).
 #[derive(Deserialize)]
 struct Older {
     rules: String,
-    #[serde(default)]
-    live: Option<serde_json::Value>,
+    live: serde_json::Value,
     cards: std::collections::HashMap<String, Row>,
 }
 type Row = serde_json::Map<String, serde_json::Value>;
@@ -375,19 +374,23 @@ impl CardDb {
         if rules.is_empty() {
             return CardDb::parse(serde_json::from_str(CARDS_JSON).expect("cards.json parses"));
         }
-        let mut raw: RawDb<Row> = serde_json::from_str(CARDS_JSON).expect("cards.json parses");
+        let raw: RawDb<Row> = serde_json::from_str(CARDS_JSON).expect("cards.json parses");
         let rules = if rules == "tested" { raw.meta.tested.clone() } else { rules.to_string() };
-        let older: Vec<Older> = serde_json::from_str(HISTORY_JSON).expect("history.json parses");
+        CardDb::back_to(raw, serde_json::from_str(HISTORY_JSON).expect("history.json parses"), &rules)
+    }
+
+    fn back_to(mut raw: RawDb<Row>, older: Vec<Older>, rules: &str) -> CardDb {
         let mut back = older.into_iter();
         while raw.meta.rules != rules {
             let mut was = back.next().unwrap_or_else(|| panic!("no version {rules} of the rules (HSBG_RULES)"));
             for row in &mut raw.cards {
                 if let Some(had) = row.get("id").and_then(|x| x.as_str()).and_then(|id| was.cards.remove(id)) {
                     row.extend(had);
+                    row.retain(|_, v| !v.is_null());
                 }
             }
             raw.meta.rules = was.rules;
-            raw.meta.live = was.live.unwrap_or(raw.meta.live);
+            raw.meta.live = was.live;
         }
         let row = |r| serde_json::from_value(serde_json::Value::Object(r)).expect("a card of history.json parses");
         CardDb::parse(RawDb { meta: raw.meta, cards: raw.cards.into_iter().map(row).collect() })
@@ -624,6 +627,36 @@ mod tests {
         assert_eq!(d.iter().filter(|c| c.pools.hero).count(), 120);
         assert_eq!(d.iter().filter(|c| c.pools.spell).count(), 78);
         assert_eq!(d.iter().filter(|c| c.pools.trinket).count(), 234);
+    }
+
+    #[test]
+    fn every_version_of_the_rules_loads() {
+        let older: Vec<Older> = serde_json::from_str(HISTORY_JSON).unwrap();
+        for rules in older.iter().map(|o| o.rules.as_str()).chain([""]) {
+            let d = CardDb::of(rules);
+            assert!(rules.is_empty() || d.rules == rules);
+            assert!(d.iter().filter(|c| c.pools.minion).count() > 200, "{rules}");
+            crate::config::RulesConfig::from_json(&d.live).expect("its live rules");
+        }
+    }
+
+    /// A patch may give a card any field it did not have: the version before is without it, and under its own live rules.
+    #[test]
+    fn a_version_before_is_without_what_the_patch_gave() {
+        let must = ["id", "dbf", "kind", "name", "name_zh", "tier", "atk", "hp", "armor", "cost", "races", "keywords", "golden", "normal", "pools", "text"];
+        let all: RawDb<Row> = serde_json::from_str(CARDS_JSON).unwrap();
+        let mut card = all.cards[0].clone();
+        for (k, v) in all.cards.iter().flatten() {
+            card.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+        let nulls: Row = card.keys().filter(|k| !must.contains(&k.as_str())).map(|k| (k.clone(), serde_json::Value::Null)).collect();
+        assert!(nulls.len() > 15);
+        let id = card["id"].as_str().unwrap().to_string();
+        let older = vec![Older { rules: "1".into(), live: serde_json::json!({"timewarp_enabled": false}), cards: [(id.clone(), nulls)].into_iter().collect() }];
+        let d = CardDb::back_to(RawDb { meta: RawMeta { rules: "2".into(), ..all.meta }, cards: vec![card] }, older, "1");
+        let c = d.get(d.id(&id));
+        assert!(!c.tw_offered && !c.no_random && c.bg_cost.is_none());
+        assert_eq!(d.live, r#"{"timewarp_enabled":false}"#);
     }
 
     #[test]

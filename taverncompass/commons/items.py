@@ -282,6 +282,24 @@ def check_record(r: dict, fields=tuple(RECORD)) -> None:
         raise Rejected("bad lobby")
 
 
+def seat(line: bytes) -> tuple[bytes, dict] | None:
+    """A game record, and an id of whose record of which game it is: the same for every copy of it, however it was written."""
+    try:
+        r = read(line, logged=True)
+        return hashlib.sha256(canonical(["seat", r["lobby"], r["hero"]])).digest(), r
+    except (Rejected, KeyError):
+        return None
+
+
+def within(new, old) -> bool:
+    """Whether `old` says all that `new` says: nothing in it is different, and what it has beyond that is no matter."""
+    if isinstance(new, dict):
+        return isinstance(old, dict) and all(k in old and within(x, old[k]) for k, x in new.items())
+    if isinstance(new, list) and new:
+        return isinstance(old, list) and len(new) == len(old) and all(map(within, new, old))
+    return new in (None, [], old)
+
+
 def check_guide(text) -> Comp:
     """One comp, signed with an author name and a license, every card name known."""
     if not isinstance(text, str):

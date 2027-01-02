@@ -4,9 +4,11 @@
 	import { authorName, english, guideName, list, nm, t, ts, words } from '#lib/i18n.ts';
 	import { signed, sum } from '#lib/format.ts';
 	import CardChip from '#lib/components/CardChip.svelte';
+	import CardLists from '#lib/components/CardLists.svelte';
 	import ChartFrame from '#lib/components/ChartFrame.svelte';
+	import Crumb from '#lib/components/Crumb.svelte';
 	import DeltaGauge from '#lib/components/DeltaGauge.svelte';
-	import PlaceBars from '#lib/components/PlaceBars.svelte';
+	import PlaceChart from '#lib/components/PlaceChart.svelte';
 	import RatingBadge from '#lib/components/RatingBadge.svelte';
 	import SampleMeter from '#lib/components/SampleMeter.svelte';
 	import TurnPlot from '#lib/components/TurnPlot.svelte';
@@ -56,6 +58,7 @@
 	// Our own guides are translated, all but where they come from (that is in the original text below).
 	const timing = $derived((english && g.en?.timing) || g.timing);
 	const tips = $derived((english && g.en?.tips) || g.tips);
+	const aside = $derived((english && g.en?.aside) || g.aside);
 	// The line as a tree: each version under the one it is "基于".
 	const children = $derived.by(() => {
 		const m: Record<string, Version[]> = {};
@@ -69,9 +72,7 @@
 
 <svelte:head><title>{name} · {ts(data.site.name)}</title></svelte:head>
 
-<nav class="crumb" aria-label={t('位置')}>
-	<a href="/guides">{t('流派攻略')}</a><span aria-hidden="true">/</span><span>{name}</span>
-</nav>
+<Crumb href="/guides" list={t('流派攻略')} {name} />
 
 <header class="gh">
 	<div class="title">
@@ -167,34 +168,7 @@
 	<div class="main">
 		<section class="panel block">
 			<h2 class="section-title">{t('卡单')}</h2>
-			<h3>{t('核心')}</h3>
-			<div class="chips">
-				{#each g.core as [name, tier], i (i)}<CardChip {name} {tier} big />{/each}
-			</div>
-			{#if g.extra.length}
-				<h3>{t('辅助')}</h3>
-				<div class="chips">
-					{#each g.extra as [name, tier], i (i)}<CardChip {name} {tier} />{/each}
-				</div>
-			{/if}
-			{#if g.early.length}
-				<h3>{t('过渡')}</h3>
-				<div class="chips">
-					{#each g.early as [name, tier], i (i)}<CardChip {name} {tier} />{/each}
-				</div>
-			{/if}
-			{#if g.picks.length}
-				<h3>{t('时空扭曲')}</h3>
-				<div class="chips">
-					{#each g.picks as x, i (i)}<span class="chip">{nm(x)}</span>{/each}
-				</div>
-			{/if}
-			{#if g.heroes.length}
-				<h3>{t('英雄')}</h3>
-				<div class="chips">
-					{#each g.heroes as h, i (i)}<span class="chip hero">{nm(h)}</span>{/each}
-				</div>
-			{/if}
+			<CardLists lists={g} {aside} />
 			{#if timing}
 				<h3>{t('成型')}</h3>
 				<p class="timing">{timing}</p>
@@ -229,57 +203,45 @@
 				<SampleMeter n={g.n_eff} />
 			{/if}
 
-			<div class="chart">
-				<ChartFrame title={t('第几回合走上的')} note={t('名次差 负数更好')}>
-					<TurnPlot rows={g.turns} />
-					{#snippet table()}
-						<table>
-							<thead>
-								<tr>
-									<th>{t('回合')}</th><th>{t('人数')}</th><th>{t('有效局数')}</th><th>{t('名次差')}</th>
-									<th>{t('可能范围')}</th>
-								</tr>
-							</thead>
-							<tbody>
-								{#each g.turns as r (r.turn)}
+			{#if followers}
+				<div class="chart">
+					<ChartFrame title={t('第几回合走上的')} note={t('名次差 负数更好')}>
+						<TurnPlot rows={g.turns} />
+						{#snippet table()}
+							<table>
+								<thead>
 									<tr>
-										<td>{r.turn}</td><td>{r.games}</td><td>{r.n_eff}</td><td>{signed(r.mean)}</td>
-										<td>
-											{r.interval
-												? t('{a} 到 {b}', { a: signed(r.interval[0]), b: signed(r.interval[1]) })
-												: '—'}
-										</td>
+										<th>{t('回合')}</th><th>{t('人数')}</th><th>{t('有效局数')}</th><th>{t('名次差')}</th>
+										<th>{t('可能范围')}</th>
 									</tr>
-								{/each}
-							</tbody>
-						</table>
-					{/snippet}
-				</ChartFrame>
-			</div>
-
-			<div class="chart">
-				<ChartFrame title={t('走这个流派的人')} note={t('最终名次')}>
-					{#if followers}
-						<PlaceBars places={g.places} label={t('走这个流派的人的最终名次')} />
-					{:else}
-						<p class="empty">{t('还没人在第 6–12 回合走它')}</p>
-					{/if}
-					{#snippet table()}
-						<table>
-							<thead>
-								<tr>
-									<th>{t('名次')}</th>{#each [1, 2, 3, 4, 5, 6, 7, 8] as n (n)}<th>{n}</th>{/each}
-								</tr>
-							</thead>
-							<tbody>
-								<tr>
-									<td>{t('人', { n: 0 })}</td>{#each g.places as n, i (i)}<td>{n}</td>{/each}
-								</tr>
-							</tbody>
-						</table>
-					{/snippet}
-				</ChartFrame>
-			</div>
+								</thead>
+								<tbody>
+									{#each g.turns as r (r.turn)}
+										<tr>
+											<td>{r.turn}</td><td>{r.games}</td><td>{r.n_eff}</td><td>{signed(r.mean)}</td>
+											<td>
+												{r.interval
+													? t('{a} 到 {b}', { a: signed(r.interval[0]), b: signed(r.interval[1]) })
+													: '—'}
+											</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						{/snippet}
+					</ChartFrame>
+				</div>
+				<div class="chart">
+					<PlaceChart
+						title={t('走这个流派的人')}
+						label={t('走这个流派的人的最终名次')}
+						unit={t('人', { n: 0 })}
+						places={g.places}
+					/>
+				</div>
+			{:else}
+				<p class="empty faint">{t('还没人在第 6–12 回合走它')}</p>
+			{/if}
 
 			{#if g.suggest.length}
 				<div class="final">
@@ -320,16 +282,6 @@
 </div>
 
 <style>
-	.crumb {
-		display: flex;
-		gap: 0.5rem;
-		font-size: 13px;
-		color: var(--color-faint);
-		margin-bottom: 0.6rem;
-	}
-	.crumb a:hover {
-		color: var(--color-ink);
-	}
 	.gh {
 		margin-bottom: 1.25rem;
 	}
@@ -431,17 +383,10 @@
 		color: var(--color-dim);
 	}
 	.faint {
-		color: var(--color-faint);
-		font-weight: 400;
 		font-size: 12.5px;
 	}
-	.chips {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.4rem;
-	}
-	.hero {
-		color: var(--color-ink);
+	.empty {
+		margin-top: 0.8rem;
 	}
 	.timing {
 		margin: 0;
@@ -465,11 +410,6 @@
 		margin-top: 1.1rem;
 		padding-top: 0.9rem;
 		border-top: 1px solid var(--color-grid);
-	}
-	.empty {
-		margin: 0.3rem 0;
-		color: var(--color-faint);
-		font-size: 13px;
 	}
 	.final {
 		margin-top: 0.9rem;

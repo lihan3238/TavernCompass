@@ -221,13 +221,16 @@ class ItemStore(Logs):
     def stats_file(self, own=()) -> dict:
         """The hero statistics in the format of hero_stats.json (what the overlay reads), of the community's
         games and of `own`, this player's records (a game in both counts once)."""
+        return hero_stats(*latest([*own, *self.records()])) if own else self._solo()[0]  # what this player saw stands
+
+    def _solo(self) -> tuple:
+        """What is counted of the solo games, all from the same ones, so that every page tells of as many: the heroes
+        (stats_file), the minions (card_usage), and the boards they stood on (ratings.boards)."""
         def make():
-            chosen, builds = latest([*own, *self.records()])  # what this player saw stands
-            n = len({r["lobby"] for r in chosen})
-            more = " 含旧版本" if len(builds) > 1 else ""  # the newest build alone has too few games
-            return {"source": f"社区统计 {n} 局{more}", "games": n, "updated": date.today().isoformat(), "builds": builds,
-                    "heroes": ratings.heroes(chosen)}
-        return make() if own else self._cached("stats_file", make, ("game",), slow=True)
+            chosen, builds = latest(self.records())
+            boards = ratings.boards(chosen)
+            return hero_stats(chosen, builds), usage(boards), boards
+        return self._cached("solo", make, ("game",), slow=True)
 
     def totals(self) -> dict:
         """How many items this store has, each once however many logs it is in: games and traces of the days it keeps, and
@@ -301,7 +304,7 @@ class ItemStore(Logs):
             r = rated.get(c.id) or ratings.Rating(c.id)
             out.append({"id": c.id, "key": c.signer, "author": c.author[:40], "name": c.name[:60], "season": c.season[:40],
                         "license": c.license[:60], "day": c.day, "parent": named(c.parent, known),
-                        "root": r.line, "tribes": c.tribes, "core": c.core, "extra": c.extra, "heroes": c.heroes,
+                        "root": r.line, "tribes": c.tribes, "core": c.core, "extra": c.extra, "others": sorted(c.names - {*c.core, *c.extra}), "heroes": c.heroes,
                         "timing": c.timing, "early": c.early, "picks": c.picks, "likes": c.likes, **r.as_dict(),
                         "turns": r.turns, "places": r.places, "seq": c.seq})
         out.sort(key=lambda g: (g["status"] == "retired", g["delta"], -g["likes"], -g["seq"]))
@@ -319,25 +322,12 @@ class ItemStore(Logs):
 
     # --- cards ---------------------------------------------------------------------------------------
     def boards(self) -> list[tuple[list[frozenset], int]]:
-        """The boards of each solo game of the latest builds: ([card names], place), see ratings.boards."""
-        return self._cached("boards", lambda: ratings.boards(latest(self.records())[0]), ("game",), slow=True)
+        """The boards of each player of them that told of their game: ([card names], place), see ratings.boards."""
+        return self._solo()[2]
 
-    def card_usage(self) -> tuple[list[dict], int]:
-        """Per minion a player can buy, the solo games of the latest builds in which it stood on their board in any fight:
-        how many, their share, average place, top-4 rate and places 1..8. Returns (rows by games, games)."""
-        return self._cached("card_usage", self._card_usage, ("game",), slow=True)
-
-    def _card_usage(self) -> tuple[list[dict], int]:
-        games, minions = self.boards(), cards.minions()
-        places: dict[str, list[int]] = {}
-        for boards, p in games:
-            for n in frozenset().union(*boards):
-                if n in minions:
-                    places.setdefault(n, [0] * 8)[p - 1] += 1
-        rows = [{"name": n, "tier": minions[n][0], "games": (k := sum(ps)), "share": k / len(games),
-                 "avg_place": sum(p * c for p, c in enumerate(ps, 1)) / k, "top4": sum(ps[:4]) / k, "places": ps} for n, ps in places.items()]
-        rows.sort(key=lambda r: (-r["games"], r["avg_place"], r["name"]))
-        return rows, len(games)
+    def card_usage(self) -> list[dict]:
+        """See `usage`."""
+        return self._solo()[1]
 
     def card_together(self, name: str) -> list[tuple[str, float]]:
         """The cards that most often stood beside `name` in some fight, with the share of its games."""
@@ -346,6 +336,27 @@ class ItemStore(Logs):
             seen = Counter(n for names in beside for n in names if n != name and n in cards.minions())
             return [(n, k / len(beside)) for n, k in sorted(seen.items(), key=lambda x: (-x[1], x[0]))[:12]]
         return self._cached(f"together:{name}", make, ("game",), slow=True)
+
+
+def hero_stats(chosen: list[dict], builds: list[str]) -> dict:
+    """Of the games `latest` chose, in the format of hero_stats.json. A game counts once, however many told of it."""
+    n = len({r["lobby"] for r in chosen})
+    more = " 含旧版本" if len(builds) > 1 else ""  # the newest build alone has too few games
+    return {"source": f"社区统计 {n} 局{more}", "games": n, "updated": date.today().isoformat(), "builds": builds,
+            "heroes": ratings.heroes(chosen)}
+
+
+def usage(boards) -> list[dict]:
+    """Per minion a player can buy, those of `boards` (ratings.boards) on which it stood in any fight: how many, their share, average
+    place, top-4 rate and places 1..8, the most used first."""
+    minions, places = cards.minions(), {}
+    for stood, p in boards:
+        for n in frozenset().union(*stood):
+            if n in minions:
+                places.setdefault(n, [0] * 8)[p - 1] += 1
+    rows = [{"name": n, "tier": minions[n][0], "games": (k := sum(ps)), "share": k / len(boards),
+             "avg_place": sum(p * c for p, c in enumerate(ps, 1)) / k, "top4": sum(ps[:4]) / k, "places": ps} for n, ps in places.items()]
+    return sorted(rows, key=lambda r: (-r["games"], r["avg_place"], r["name"]))
 
 
 def latest(records) -> tuple[list[dict], list[str]]:

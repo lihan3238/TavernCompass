@@ -98,6 +98,11 @@ class Guide:
     likes: int = 0
     extra: list = field(default_factory=list)
     lost: list = field(default_factory=list)
+    ranks: dict = field(default_factory=dict)  # no guide here names a card that stands in for another
+
+    @property
+    def names(self) -> set:
+        return {*self.core, *self.extra}
 
 
 class World:

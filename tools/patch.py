@@ -22,7 +22,7 @@ out (which cards the Timewarps offer, and to whom; the types a hero is banned wi
 
 A script reads its numbers from the text (`Me::num`), so it follows a patch that changes only them. A row says what it
 cannot follow: `fixed` lists the numbers of the text the script does not read (measured), and `stale` holds the
-text the script was written for when the present one differs in more than the numbers it reads. The engine treats a
+text the script was written for when the present one differs in more than the numbers it reads ("": none was). The engine treats a
 stale card as one without a script: nothing is said of boards and choices that have it. So a patch costs work
 only for the cards with new words, and `auto` names them with the scripts whose words are nearest.
 """
@@ -40,6 +40,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "ai")]
@@ -72,6 +73,12 @@ NUMBERS = {"11": "UNDEAD", "14": "MURLOC", "15": "DEMON", "17": "MECHANICAL", "1
 TAGGED = ("tw_offered", "tw_types", "tw_free", "tw_any", "tw_weight", "tw_min_minions", "tw_mixed", "banned_with", "no_gift", "no_random")
 KEYWORDS = r"(?:(?:Divine Shield|Taunt|Reborn|Windfury|Venomous|Stealth|Resilient|Magnetic)\b[,. ]*)+"
 PLAIN = ("Divine Shield", "Taunt", "Reborn", "Windfury", "Venomous", "Stealth", "Resilient", "Magnetic", ",", ".", " ")
+
+
+class Version(NamedTuple):
+    rules: str
+    rows: dict[str, dict]  # id -> row
+    live: dict  # `meta.live` in its time
 
 
 # ---- texts and scripts
@@ -115,12 +122,13 @@ def in_step(was: str, was_golden: str, now: str, now_golden: str) -> bool:
     return all(gk * bk == hk * ak for ak, gk, bk, hk in zip(a, g, b, h))
 
 
-def settle(versions: list[tuple[str, dict[str, dict]]]) -> None:
+def settle(versions: list[Version]) -> None:
     """Write `stale` and `fixed` anew in every version: the script is one, and written for one text."""
-    now = versions[0][1]
-    written = {i: r.get("stale") or r["text"] for i, r in now.items()}
+    now = versions[0].rows
     had = {i: r["fixed"] for i, r in now.items() if "fixed" in r}
-    for _, rows in versions:
+    for rows in (v.rows for v in versions):
+        # Anew once the newest is settled: a script that follows it is as good as written for what the card says now.
+        written = {i: r.get("stale", r["text"]) for i, r in now.items()}
         for i, r in rows.items():
             r.pop("fixed", None)  # the script's as well: the same in every version
             if i in had:
@@ -128,8 +136,10 @@ def settle(versions: list[tuple[str, dict[str, dict]]]) -> None:
             fixed = had.get(r["normal"] or i, [])
             ok = follows(written[i], r["text"], fixed)
             if ok and r["normal"] in rows:
-                n = r["normal"]
-                ok = in_step(written[n], written[i], rows[n]["text"], r["text"])
+                n, said = r["normal"], written[r["normal"]]
+                if "stale" not in now[n]:  # the golden one alone is left behind: what the normal one said beside the words it is for
+                    said = next((v.rows[n]["text"] for v in versions if v.rows.get(i, {}).get("text") == written[i]), said)
+                ok = in_step(said, written[i], rows[n]["text"], r["text"])
             if ok:
                 r.pop("stale", None)
             else:
@@ -220,7 +230,8 @@ def update(table: list[dict], en: dict, zh: dict, never: list) -> list[dict]:
         now = c.get("isBattlegroundsPoolMinion") or c.get("isBattlegroundsPoolSpell") or "tw_offered" in c.get("said", {}) or c.get("battlegroundsTimewarpCard")
         if i in have or not bg or "type" not in c or kind_of(c) is None or c.get("battlegroundsSkinParentId") or not (c["dbfId"] > last or now):
             continue
-        out.append(derive(c, zh.get(i, {}), ids, {}, never) | extra(c, ids, en))
+        r = derive(c, zh.get(i, {}), ids, {}, never) | extra(c, ids, en)
+        out.append(r if plain(r["text"]) else r | {"stale": ""})
     return out
 
 
@@ -261,37 +272,45 @@ def back(new: dict, old: dict) -> dict:
     return {k: old.get(k) for k in {**old, **new} if new.get(k) != old.get(k)}
 
 
-def load() -> tuple[dict, list[tuple[str, dict[str, dict]]]]:
-    """(the table's meta, every version newest first as id -> row)."""
+def load() -> tuple[dict, list[Version]]:
+    """(the table's meta, every version, newest first)."""
     db = json.loads(TABLE.read_text(encoding="utf-8"))
     rows = {r["id"]: r for r in db["cards"]}
-    versions = [(db["meta"]["rules"], rows)]
+    versions = [Version(db["meta"]["rules"], rows, db["meta"]["live"])]
     for older in json.loads(HISTORY.read_text(encoding="utf-8")):
         rows = {i: {k: v for k, v in (r | older["cards"].get(i, {})).items() if v is not None} for i, r in rows.items()}
-        versions.append((older["rules"], rows))
+        versions.append(Version(older["rules"], rows, older["live"]))
     return db["meta"], versions
 
 
-def prints(versions: list[tuple[str, dict[str, dict]]]) -> list:
-    """[version, {minion: [Attack, Health]}], newest first; of an older one, what differs from the one before it."""
+def prints(versions: list[Version]) -> list:
+    """[version, {minion: [Attack, Health]}], newest first; of an older one, what differs from the one before it (null: it
+    did not have the minion)."""
     out, last = [], {}
-    for rules, rows in versions:
-        now = {i: [r["atk"], r["hp"]] for i, r in rows.items() if r["kind"] == "minion"}
-        out.append([rules, {i: x for i, x in now.items() if last.get(i) != x}])
+    for rules, rows, _ in versions:
+        now = {i: None if r.get("absent") else [r["atk"], r["hp"]] for i, r in rows.items() if r["kind"] == "minion"}
+        out.append([rules, {i: x for i, x in now.items() if i not in last or last[i] != x}])
         last = now
     return out
 
 
-def save(meta: dict, versions: list[tuple[str, dict[str, dict]]]) -> None:
+def without(r: dict) -> dict:
+    """A card in the versions before it came: nothing offers it."""
+    return {k: v for k, v in r.items() if k != "tw_offered"} | {"pools": [], "absent": True}
+
+
+def save(meta: dict, versions: list[Version]) -> None:
+    for new, old in zip(versions, versions[1:]):
+        old.rows.update({i: without(r) for i, r in new.rows.items() if i not in old.rows})
     settle(versions)
     line = lambda x: json.dumps(x, ensure_ascii=False, separators=(",", ":"))  # noqa: E731
-    meta["rules"] = versions[0][0]
-    TABLE.write_text(f'{{"meta":{json.dumps(meta, ensure_ascii=False)},"cards":[\n' + ",\n".join(map(line, versions[0][1].values()))
+    meta["rules"], meta["live"] = versions[0].rules, versions[0].live
+    TABLE.write_text(f'{{"meta":{json.dumps(meta, ensure_ascii=False)},"cards":[\n' + ",\n".join(map(line, versions[0].rows.values()))
                      + "\n]}\n", encoding="utf-8")
     older = []
-    for (_, new), (rules, old) in zip(versions, versions[1:]):
-        gone = {i: back(r, old[i]) if i in old else {"pools": []} for i, r in new.items()}
-        older.append(f'{{"rules":"{rules}","cards":{{\n' + ",\n".join(f"{line(i)}:{line(x)}" for i, x in gone.items() if x) + "\n}}")
+    for new, old in zip(versions, versions[1:]):
+        gone = {i: back(r, old.rows[i]) for i, r in new.rows.items()}
+        older.append(f'{{"rules":"{old.rules}","live":{json.dumps(old.live)},"cards":{{\n' + ",\n".join(f"{line(i)}:{line(x)}" for i, x in gone.items() if x) + "\n}}")
     HISTORY.write_text("[" + ",\n".join(older) + "]\n", encoding="utf-8")
     PRINTS.write_text("[" + ",\n".join(json.dumps(x, separators=(",", ":")) for x in prints(versions)) + "]\n", encoding="utf-8")
 
@@ -377,14 +396,12 @@ def report(new: dict[str, dict], old: dict[str, dict]) -> tuple[list[str], list[
     """(what changed, the cards in play that need their script)."""
     said, need = [], []
     for i, r in new.items():
-        had = old.get(i)
+        had = None if old.get(i, {}).get("absent") else old.get(i)
         if had is None:
             said.append(f"new: {i} {r['name_zh']}（{r['kind']}，{r['tier']} 级）{r['text_zh']}")
         else:
             said += [f"{i} {r['name_zh']} {k}: {had.get(k)!r} -> {r.get(k)!r}" for k in SAID if had.get(k) != r.get(k)]
-        if (r.get("stale") or had is None and not plain(r["text"])) and not r["normal"] and played(r, new):
-            need.append(i)
-        elif r.get("stale") and r["normal"] and played(r, new) and not new[r["normal"]].get("stale"):
+        if "stale" in r and played(r, new) and "stale" not in new.get(r["normal"], {}):
             need.append(i)
     return said, need
 
@@ -392,7 +409,7 @@ def report(new: dict[str, dict], old: dict[str, dict]) -> tuple[list[str], list[
 def nearest(text: str, rows: dict[str, dict], n: int = 3) -> list[str]:
     """The cards whose words are nearest, among those the scripts have."""
     src = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "engine/src/content").rglob("*.rs"))
-    known = [r for i, r in rows.items() if not r["normal"] and not r.get("stale") and f'"{i}"' in src]
+    known = [r for i, r in rows.items() if not r["normal"] and "stale" not in r and f'"{i}"' in src]
     near = difflib.SequenceMatcher(b=words(text))
     def like(r: dict) -> float:
         near.set_seq1(words(r["text"]))
@@ -429,7 +446,7 @@ def status() -> tuple[str, int]:
     from tcai import games
     meta, versions = load()
     new = published()[-1]
-    print(f"tables: {meta['rules']}; tests written for {meta['tested']}; the engine also plays by {', '.join(r for r, _ in versions[1:]) or 'no other'}")
+    print(f"tables: {meta['rules']}; tests written for {meta['tested']}; the engine also plays by {', '.join(v.rules for v in versions[1:]) or 'no other'}")
     print(f"newest build with cards published: {new}")
     found = games.load()
     odd = [g for g in found if g.rules is None]
@@ -437,7 +454,7 @@ def status() -> tuple[str, int]:
         from taverncompass import rules, trace
         off = rules.odd(rules.shown(trace.states(g.trace)), meta["rules"])
         print(f"  {g.lobby[:8]} (client {g.trace.get('build', '?')}) shows what the table does not print: "
-              + ", ".join(f"{versions[0][1].get(c, {}).get('name_zh', c)} {a}/{h}" for c, a, h in off[:6]))
+              + ", ".join(f"{versions[0].rows.get(c, {}).get('name_zh', c)} {a}/{h}" for c, a, h in off[:6]))
     if odd:
         print(f"{len(odd)} games were played after a patch the tables do not have")
     return meta["rules"], new
@@ -450,32 +467,32 @@ def bring(build: int | None) -> tuple[list[str], list[str], dict] | None:
         print(f"the tables are of {meta['rules']}: nothing newer")
         return None
     en, zh = client(build)
-    old = versions[0][1]
+    old = versions[0].rows
     new = {r["id"]: r for r in update(list(old.values()), en, zh, meta["not_offered"])}
     if new == old:
         print(f"{build} has the cards of {meta['rules']}: the version keeps its name")
         return None
-    versions.insert(0, (str(build), new))
+    versions.insert(0, Version(str(build), new, dict(meta["live"])))
     save(meta, versions)
     NAMES.write_text(json.dumps(names(en, zh), ensure_ascii=False, separators=(",", ":"), sort_keys=True), encoding="utf-8")
-    new = load()[1][0][1]
+    new = load()[1][0].rows
     said, need = report(new, old)
     print("\n".join(said))
-    print(f"\n{len(said)} changes from {versions[1][0]} to {build}\n" + left(new, need))
+    print(f"\n{len(said)} changes from {versions[1].rules} to {build}\n" + left(new, need))
     return said, need, new
 
 
 def scripts(done: list[str]) -> None:
     meta, versions = load()
-    rows = versions[0][1]
+    rows = versions[0].rows
     for i in done:
         for x in (i, rows[i]["golden"]):
             rows.get(x, {}).pop("stale", None)
     measure(rows, [])
     save(meta, versions)
-    rows = load()[1][0][1]
+    rows = load()[1][0].rows
     print(f"{sum('fixed' in r for r in rows.values())} scripts have numbers of their own; stale: "
-          + (", ".join(i for i, r in rows.items() if r.get("stale") and played(r, rows)) or "none in play"))
+          + (", ".join(i for i, r in rows.items() if "stale" in r and played(r, rows)) or "none in play"))
 
 
 def auto() -> int:

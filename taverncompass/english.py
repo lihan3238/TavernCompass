@@ -38,6 +38,7 @@ TEXTS = {
     "全部 {n} 篇 ▾": "All {n} ▾", "换": "change", "推荐阵容": "Comp guide",
     "有": "Have", "缺": "Need", "刷新": "Refresh", "{p} 出货": "{p} to hit", "不到 1% 出货": "under 1% to hit",
     "本局没有": "Not in lobby", "可能没有": "May be out", "辅助": "Support", "成型": "Timing", "核心": "Core",
+    "过渡": "Early", "先用": "For now", "补齐": "To add", "可卖": "Done with",
 
     # warnings, odds and the next opponent
     "输了可能死": "A loss may kill you", "赢了可能斩杀": "A win may kill",
@@ -103,6 +104,10 @@ TEXTS = {
     "{file}：无法读取（{error}，请存成 UTF-8）": "{file}: cannot be read ({error}; save it as UTF-8)",
     "{file}：没有找到“流派：”开头的段落": "{file}: no line that starts with \"Comp:\"",
     "核心不到 2 张": "fewer than 2 core cards", "核心已退环境：{cards}": "core cards no longer in the pool: {cards}",
+    "成型阵容": "Final board", "最终阵容": "Final board",
+    "成型阵容里不是卡名、当说明显示的：{words}": "on the final board but no card, shown as a note: {words}",
+    "时空扭曲的卡靠运气，不当成型的目标，要和能刷到的写在一格：{cards}":
+        "Timewarped cards come by luck and are no goal: write them with the shop card for the same place: {cards}",
     "核心多半是没写的种族：{cards}": "most of the core is of tribes it does not name: {cards}",
     "攻略太长：最多 8 KB，约 2700 个汉字": "The guide is too long: 8 KB at most",
     "一篇只能写一个流派（以“流派：”开头）": "One comp per guide (it starts with \"Comp:\")", "请写作者名": "Write the author's name",
@@ -125,7 +130,9 @@ TEXTS = {
     "还没有“流派：”开头的一行": "No line starts with \"Comp:\" yet", "先写“流派：名称”": "Start with \"Comp: name\"",
     "核心卡写 3 张以上": "Name 3 or more core cards", "要点写写怎么运营（40 字以上）": "Tips: say how to play it (40 letters or more)",
     "成型写几本、第几回合，比如“6 本，第 9 回合前后”": "Timing: say the tier and the turn, like \"Tier 6, around turn 9\"",
-    "写适合的英雄": "Name heroes it suits", "写辅助卡或过渡卡": "Name support or early cards",
+    "写适合的英雄": "Name heroes it suits",
+    "写成型阵容，比如“成型阵容：甲×2、乙>丙”：乙没来之前先用丙":
+        "Write the final board, like \"Final board: A ×2, B>C\": C holds B's place until B is there", "写辅助卡或过渡卡": "Name support or early cards",
 }
 
 # guides.HOWTO
@@ -147,6 +154,7 @@ HOWTO = """# TavernCompass comp guides (files that start with "_", like this one
 # Comp: (its name, required: each comp starts with this line)
 # Tribes: (the tribes the lobby must have, like "Mech"; leave it out for a neutral comp)
 # Core: (the cards it needs)
+# Final board: (who stands there in the end, like "A ×2, B>C": two of A; C holds B's place until B is there and is not shown after that)
 # Support: (cards that help)
 # Early: (cards bought on the way and sold later)
 # Timewarp: (the Timewarped cards to take)

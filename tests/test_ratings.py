@@ -4,10 +4,9 @@ import random
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 
 from taverncompass import cards, ratings, share
-from taverncompass.guides import GuideBook, parse
+from taverncompass.guides import Comp, GuideBook, parse
 
 POOL = [(cid, name) for cid, name, kind, *_ in cards.pool() if kind == "MINION"]
 A, B, FILL = POOL[:4], POOL[4:8], POOL[20:27]  # two comps' core cards, and cards the first two do not use
@@ -85,6 +84,14 @@ class RatingTest(unittest.TestCase):
         self.assertIsNone(r.tier)
         self.assertGreater(r.delta, -0.1)  # a first place, shrunk by 40 average pseudo-games
 
+    def test_a_card_that_holds_a_place_counts(self):
+        """Whoever has the card that holds a place until the better one comes plays the comp; the two of one place are one of its cards."""
+        text = "流派：早成\n核心：{}、{}、{}、{}>{}\n".format(*(name for _, name in B), FILL[0][1])
+        c, = parse(text)
+        def games(board):
+            return ratings.rate([lobby(1, list(range(1, 9)), [{6: board}] + [{6: ids(A, 3)}] * 7)], [c])[c.id].games
+        self.assertEqual([games(ids(B, 3)), games(ids(B, 2) + [FILL[0][0]]), games(ids(B, 1) + [B[3][0], FILL[0][0]]), games(ids(B, 2))], [1, 1, 0, 0])
+
     def test_implausible_and_conflicting_lobbies(self):
         boards = [{6: ids(B, 3)}] + [{6: ids(FILL, 3)}] * 7
         twice = lobby(1, [1, 1, 3, 4, 5, 6, 7, 8], boards)
@@ -146,7 +153,7 @@ class RatingTest(unittest.TestCase):
 
 def comp(cid, core, parent="", day="2026-12-01", likes=0):
     """A guide as the ratings see it."""
-    return SimpleNamespace(id=cid, core=list(core), parent=parent, day=day, likes=likes, lost=[], extra=[])
+    return Comp(name=cid, id=cid, core=list(core), parent=parent, day=day, likes=likes)
 
 
 def rating(g, cid, delta=0.0, sd=0.3, games=100):

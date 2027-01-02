@@ -67,6 +67,7 @@ WAIT = 1200  # seconds a node that may lack the end of its own log waits for who
 HEAD_EVERY = 600  # seconds after which a node signs its head again though nothing came in: it says how fresh a copy is
 KINDS = ("game", "trace", "guide", "like")  # what a result can be made from (_touch)
 SEEN = ("game", "trace")  # streams whose ids are remembered, so an item comes into a log once
+SEAT = "seat"  # and whose record of which game this node took in itself (_told), among the same
 
 
 def _number(iid: bytes) -> int:
@@ -211,7 +212,7 @@ class Logs:
         return self._find(key) or self.db.execute("INSERT INTO logs (key) VALUES (?)", (key,)).lastrowid
 
     def append(self, stream: str, lines, day: str | None = None) -> list[str]:
-        """Take items into this node's own log: "new", "known" (some log it carries has it), "later" (it does not know yet how
+        """Take items into this node's own log: "new", "known" (some log it carries has it, or has all it says), "later" (it does not know yet how
         long its log is, or what day it is), "refused" (its node takes none of these), or why it is invalid."""
         today, out = day or date.today().isoformat(), []
         self._pack_ahead(stream, lines, today)
@@ -230,10 +231,12 @@ class Logs:
                     out.append("later")
                 elif self.keep_days(stream) == 0:
                     out.append("refused")
-                elif stream == "post" and self._posted(line):
+                elif stream == "post" and self._posted(line) or (seat := it.seat(line) if stream == "game" else None) and self._told(*seat):
                     out.append("known")
                 else:
                     self._add(log, stream, today, line)
+                    if seat:
+                        self.db.execute("INSERT OR REPLACE INTO known VALUES (?, ?, ?, ?)", (_number(seat[0]), SEAT, today, log))
                     out.append("new")
         return out
 
@@ -280,6 +283,22 @@ class Logs:
         p = it.read_post(line, signed=False)
         return not self._counting().isdisjoint(n for (n,) in self.db.execute(
             "SELECT log FROM posts WHERE kind = ? AND subject = ? AND author = ?", (p.kind, p.subject, p.author)))
+
+    def _told(self, seat: bytes, new: dict) -> bool:
+        """Whether this node has taken in a record of the same player's same game that says all this one says: an overlay whose copy of
+        the commons was lost sends its games again, and a later version of it may write them a little differently. One that says
+        more is taken in too, like that of another player of the lobby: who reads them puts them together (ratings.merge)."""
+        row = self.db.execute("SELECT day, log FROM known WHERE id = ? AND stream = ?", (_number(seat), SEAT)).fetchone()
+        if row is None or row[1] not in self._counting():
+            return False
+        day, log = row
+        full = self.db.execute("SELECT n FROM tiles WHERE log = ? AND stream = 'game' AND day >= ? AND data IS NOT NULL ORDER BY tile", (log, day))
+        for lines in (*(self._stored(n) for n, in full.fetchall()),
+                      [x for x, in self.db.execute("SELECT line FROM tail WHERE log = ? AND stream = 'game' AND day >= ?", (log, day))]):
+            had = [s[1] for s in map(it.seat, lines) if s and s[0] == seat]
+            if had:
+                return any(it.within(new, r) for r in had)
+        return False
 
     def _counting(self) -> set[int]:
         """The numbers of the logs that count in full."""
@@ -769,6 +788,8 @@ class Logs:
                 self.db.execute("DELETE FROM known WHERE stream = ? AND day < ?", (stream, cut))
                 if gone:
                     self._touch(stream)
+                if stream == "game":
+                    self.db.execute("DELETE FROM known WHERE stream = ? AND day < ?", (SEAT, cut))
                 self.db.execute(f"DELETE FROM tiles WHERE stream = ?1 AND log IN (SELECT n FROM logs WHERE key NOT IN {_sql(self.vouched())}) AND"
                                 " tile < (SELECT MAX(tile) FROM tiles t WHERE t.log = tiles.log AND t.stream = ?1) - ?2", (stream, MAX_TILES))
         return dropped

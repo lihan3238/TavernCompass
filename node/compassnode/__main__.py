@@ -22,7 +22,6 @@
   python -m compassnode export FILE.zip          write all it has as files: a bundle, and unpacked on any web
                                                  server a node that only answers
   python -m compassnode load FILE.zip            add what a bundle has
-  python -m compassnode convert OLD NEW          write a database of this version's format (node/run.py)
 """
 import os
 import sys
@@ -31,15 +30,11 @@ from pathlib import Path
 from taverncompass.commons.items import TILE
 from taverncompass.commons.sync import export_bundle, import_bundle, sync_with
 
-from .convert import convert
 from .db import Db
 
 
 def main(argv):
     cmd, args = (argv[0], argv[1:]) if argv else ("", [])
-    if cmd == "convert" and len(args) == 2:
-        print(convert(*map(Path, args)))
-        return 0
     db = Db(os.environ.get("COMPASSNODE_DB", "compassnode.sqlite"))
     if cmd == "list" and not args:
         for g in db.guides():

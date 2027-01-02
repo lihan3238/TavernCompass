@@ -72,8 +72,6 @@ class TargetTest(unittest.TestCase):
         self.assertEqual((c.extra, c.early, c.shape), ([name("BG37_180"), name("BG26_147")], [name("BG26_147")], (6, 9)))
         self.assertEqual(parse("流派：y\n核心：高效机师\n成型：拿到就能打\n")[0].shape, (0, 0))
         self.assertEqual(parse("流派：y\n核心：高效机师\n成型：7 回合 5 本\n")[0].shape, (5, 7))
-        # Early cards stop lighting up in the shop once the comp should be together
-        self.assertEqual((c.support_at(8), c.support_at(9)), ([name("BG37_180"), name("BG26_147")], [name("BG37_180")]))
 
     @unittest.skipUnless(BGSIM.exists(), "bgsim not built (cd sim && cargo build --release)")
     def test_a_network_answers(self):
@@ -95,13 +93,13 @@ class TargetTest(unittest.TestCase):
         shop = [name(c) for c in ("BG26_147", "BG31_301", "BG37_180", "BG28_300")]
         g = ev.BgGame(hero_card="H", turn=7, owned=[name("BG30_123")], shop=shop, shop_slots=shop + ["spell"])
         a = Comp(name="甲", file="t.txt", core=[name("BG31_301"), name("BG28_300")], extra=[name("BG37_180")])
-        matches = [Match(a, [], a.core, [])]
+        matches = [Match(a, {})]
         text = lambda rows: [" ".join(c.text for c in r if c.text) for r in rows]  # noqa: E731
         def rows(ms, m=None, listing=False):
             return ingame.target_block(g, m, ms, listing).rows
         self.assertEqual(text(rows(matches)), ["已有核心", "甲  0/2"])  # none picked: what to pick from, the best first
-        many = [Match(Comp(name=n, file=f"{k}.txt", core=a.core), [], a.core, []) for k, n in enumerate("甲甲乙丙丁戊己庚")]
-        many.append(Match(Comp(name="辛（某卡）", file="x.txt", core=a.core), [], a.core, []))
+        many = [Match(Comp(name=n, file=f"{k}.txt", core=a.core), {}) for k, n in enumerate("甲甲乙丙丁戊己庚")]
+        many.append(Match(Comp(name="辛（某卡）", file="x.txt", core=a.core), {}))
         self.assertEqual(text(rows(many))[1:], [f"{n}  0/2" for n in "甲乙丙丁戊己"] + ["全部 8 篇 ▾"])  # one of a name
         self.assertEqual(text(rows(many, listing="all")), ["已有核心 收起"] + [f"{n}  0/2" for n in "甲乙丙丁戊己庚辛"])
         pinned = rows(matches, matches[0])

@@ -87,13 +87,40 @@ The user reports: whatever board the player has, the advice now turns it into Me
 - **A plan token inside the network**: on the game's own reward alone the hierarchy "does not outperform flat agents" (NetHack, 2509.00338). Not done.
 - **Being as close to the human as possible unless clearly worse** is what helped real people in shared control (1802.01744, 12 people). So the overlay should go on with the board unless the pivot is worth more than a limit, and say what each costs. That needs values that are right for both.
 
-**The design: staying is a rule of the seat's game, not a wish** (`--closed`, branch `closed`, `Arena.set_closed`). Some of the network's seats may take no more minions of some types: they cannot buy or choose them, and the input says which types are closed. The reward is placement as ever. Of the seats that take over a real board, a share goes on with the types it has two of or more, all others closed; of those from turn 1, a share has types closed at random, so that every tribe gets played in lobbies with Mechs. What differs from what failed:
+**The design: staying is a rule of the seat's game, not a wish** (`--closed`, branch `closed`, `Arena.set_closed`). Some of the network's seats may take no more of some cards: they cannot buy or choose them, and the input says which. The reward is placement as ever. What is closed goes **by the card, not by the tribe** (asked for by the user). What differs from what failed:
 
 - `guided`, `heed`, `kept` paid for following, so that the network learnt to earn the pay and go its way; here there is nothing to get around.
 - `practise` did not tell the network what it was made to do, so that its values went wrong; here policy and value both see it.
 - `nomech` and `shade` took Mechs out of whole lobbies; here they are in the lobby, in the pool and in the opponents' hands.
 
-One network then gives V(position, types closed) for both ways, and the difference is the price the overlay can show. The network still knows nothing of guides: what is closed comes from the board alone.
+One network then gives V(position, cards closed) for both ways, and the difference is the price the overlay can show. The network still knows nothing of guides: what is closed comes from the board alone.
+
+**Which cards go with a board** (`tcai.goes`, learnt from the 2,672 seats of the lobbies trained on): how much oftener a card comes, three turns later or more, to who has another on the board than to anybody at that stage; averaged over the board. 0 is as often as chance. Below a number drawn for every seat (−0.3 to 0.1) a card is closed for the rest of the game; of the seats from turn 1 half have what does not go with a late board a real player had, half have up to 70% of the lobby's cards closed at random. On held-out players, 618 boards of turns 5–9:
+
+| What is closed | Of the lobby's minions | Of the player's last board, still open | Of the Mechs, to boards of another tribe |
+| --- | --- | --- | --- |
+| types it has fewer than two of | 57% | 0.82 | 1.00 |
+| cards that stand together with its own less than by chance, the same share | 57% | about 0.80 | 0.93 |
+| **cards that come later to others, under −0.15** | 57% | **0.88** | 0.92 |
+| the same, under 0 | 68% | 0.78 | 0.98 |
+
+Cards that only *stand together* are the wrong measure: the late cards of a build seldom share a board with its first ones, so it closed what the player was going to need.
+
+**What staying costs round 2880 of `zero-b`**, which has never practised it (`runs/takeover.py`, 204 positions of 74 games of turns 6–9 in lobbies with Mechs, 4 times each, the same luck; "goes with": how well the last board goes with the one taken over, by the same table):
+
+| | Place | Worse than free | Ends as Mechs | Goes with |
+| --- | --- | --- | --- | --- |
+| another tribe begun (110), free | 2.46 ± 0.13 | | 0.57 | −0.02 |
+| **closed by card, under −0.15** | 3.30 ± 0.14 | **0.84 ± 0.10** | 0.32 | 0.25 |
+| closed by card, under 0 | 3.78 ± 0.17 | 1.32 ± 0.12 | 0.26 | 0.31 |
+| closed by type | 3.39 ± 0.17 | 0.93 ± 0.13 | 0.25 | 0.23 |
+| no tribe begun (94), free | 2.30 ± 0.13 | | 0.83 | 0.12 |
+| **closed by card, under −0.15** | 3.08 ± 0.16 | **0.78 ± 0.10** | 0.73 | 0.21 |
+| closed by type | 3.52 ± 0.20 | 1.22 ± 0.14 | 0.59 | 0.17 |
+
+- By the card staying is cheaper than by the type and the board ends at least as near to the one begun. So −0.15 is what the exam and the overlay go by.
+- By turn, another tribe begun: 1.02 ± 0.29 on turn 6, 0.85, 1.03, 0.55 ± 0.12 on turn 9. Players themselves came 3.52nd from these positions, against other opponents.
+- Some Mechs stay open to most boards, because players of other tribes do use them, and this network makes three of them into its main tribe whenever it can. That is no fault of the rule: how near the board stays is told by "goes with", not by the tribe.
 
 ## The little-bought cards (2026-12-27)
 

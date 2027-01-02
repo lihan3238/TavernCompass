@@ -66,13 +66,13 @@ Based on: ced794119582
 
 Comp: Self-damage Demons
 Timing: Tichondrius at Tier 6, around turn 10
-Tips: Final board: Tichondrius ×2, Dream Inquisitor ×2, Malchezaar, Prince of Dance, Soul Rewinder, Drakkari Enchanter
-  Each time you take damage, Tichondrius grows all your Demons, and by more every turn; Drakkari Enchanter improves it twice
+Final board: Tichondrius ×2, Dream Inquisitor ×2, Malchezaar, Prince of Dance, Timewarped Archimonde > Timewarped Rewinder > Ashen Corruptor > Soul Rewinder, Drakkari Enchanter
+Tips: Each time you take damage, Tichondrius grows all your Demons, and by more every turn; Drakkari Enchanter improves it twice
   Hurt yourself: Dream Inquisitor costs 1 Health per Tavern spell you cast, Malchezaar makes two Refreshes a turn cost Health
-  Soul Rewinder gives the Health back and you keep the stats; Ashen Corruptor or Timewarped Archimonde do too. Always keep one on board: without it you lose about 10 Health a turn
+  Ashen Corruptor gives the Health back, you keep the stats, and the Tavern's minions grow before you eat them; use Soul Rewinder until you have it. Always keep one on board: without it you lose about 10 Health a turn
   Major Timewarp picks: Timewarped Archimonde
   Minor Timewarp picks: Timewarped Kil'rek
-Based on: d2b1f023fc43
+Based on: 8ac84b2a39e0
 
 Comp: Keyword Quilboar
 Timing: Temple Keeper and Voidtouched Geopriestess at Tier 5, Sanguine Champion at Tier 6; around turn 10
@@ -115,11 +115,10 @@ Based on: 1f8d4f204c8b
 
 Comp: Keyword Hybrid (Quilboar, Elementals)
 Timing: Temple Keeper at Tier 5, Desert Duelist at Tier 6; around turn 10
-Tips: Final board: Brutal Bristlethorn ×2, Desert Duelist ×2, Temple Keeper, Voidtouched Geopriestess ×2
-  Temple Keeper activates for (0) every turn and gives another minion 2 Bonus Keywords: for each, every Desert Duelist gives your warband +6/+6 and every Voidtouched Geopriestess plays 2 Blood Gems on each of your other minions
+Final board: Brutal Bristlethorn ×2 > Temple Keeper, Desert Duelist ×2 > Sanguine Champion, Temple Keeper, Voidtouched Geopriestess ×2
+Tips: Temple Keeper activates for (0) every turn and gives another minion 2 Bonus Keywords: for each, every Desert Duelist gives your warband +6/+6 and every Voidtouched Geopriestess plays 2 Blood Gems on each of your other minions
   Brutal Bristlethorn also gains a keyword of its own for every 5 Gold you spend, so spend all of it
-  No Desert Duelist yet: Sanguine Champion fills in. No Brutal Bristlethorn yet: a second Temple Keeper
-Based on: 70f9b4fb1611
+Based on: f63395b158af
 
 Comp: Keyword Elementals
 Timing: Temple Keeper and Wave Watcher at Tier 5, Desert Duelist at Tier 6; around turn 10
@@ -150,12 +149,11 @@ Based on: 33f16fbd6d6f
 
 Comp: Evoker and Poet Dragons
 Timing: Persistent Poet at Tier 4, Fire-forged Evoker at Tier 6; around turn 10
-Tips: Final board: Fire-forged Evoker, Persistent Poet, Runic Arcanist, Persistent Poet, Fire-forged Evoker, Scaled Sovereign, Runic Arcanist
-  Fire-forged Evoker gives all your Dragons stats at the start of combat, and +2/+2 more for good with each Tavern spell you cast: buy every cheap spell
+Final board: Fire-forged Evoker ×2 > Felfire Conjurer, Timewarped Poet > Persistent Poet ×2 > Felfire Conjurer, Runic Arcanist ×2 > Ignition Specialist, Scaled Sovereign
+Tips: Fire-forged Evoker gives all your Dragons stats at the start of combat, and +2/+2 more for good with each Tavern spell you cast: buy every cheap spell
   Dragons beside Persistent Poet keep the stats they gain in combat: put those you want to grow on both sides of it
-  No Fire-forged Evoker or Persistent Poet yet: use Felfire Conjurer. No Runic Arcanist yet: Ignition Specialist gives 2 spells a turn
   Major Timewarp picks: Timewarped Centurion, Timewarped Mirror Mage
-Based on: e8ab608d7e5e
+Based on: 2f40d3adf9e6
 
 Comp: Upheaver Elementals
 Timing: Wave Watcher and Drakkari Enchanter at Tier 5, Land Upheaver at Tier 6; around turn 10

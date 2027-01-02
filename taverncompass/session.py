@@ -206,9 +206,10 @@ class Session:
             return []
         lobby = g.lobby_races
         absent = set(cards.lobby_tribes()) - set(lobby) if len(lobby) >= 5 else ()  # not before all five are in
-        key = (self.guides.stamp, self._guide_pin, frozenset(lobby), frozenset(g.owned))
+        owned = [*g.owned, *g.golden]  # a golden one does the work of two
+        key = (self.guides.stamp, self._guide_pin, frozenset(lobby), tuple(sorted(owned)))
         if self._matched is None or self._matched[0] != key:  # asked several times a redraw
-            self._matched = key, self.guides.matches(lobby, g.owned, pinned=self._guide_pin, absent=absent)
+            self._matched = key, self.guides.matches(lobby, owned, pinned=self._guide_pin, absent=absent)
         return self._matched[1]
 
     def refresh(self):
@@ -236,12 +237,12 @@ class Session:
         self._request_odds(g)
         odds = self._odds_shown if self.odds is not None and self._odds_key is not None else None
         m = self._target(g)
-        guide, marks, follow = self._guide(g), ingame.target_marks(g, m), m.comp if m is not None else None
+        guide, marks = self._guide(g), ingame.target_marks(g, m)
         self._set_side(guide, ingame.banner(g, odds=odds))
         buy = ingame.advice_marks(g, self._advice)
-        taken = {m[0] for m in buy}
-        self._set_marks([("shop", *m) for m in buy + [m for m in marks if m[0] not in taken]])
-        return ingame.left_block(g, ingame.fresh(g, odds), comp=follow, advice=self._advice)
+        taken = {slot for slot, *_ in buy}
+        self._set_marks([("shop", *x) for x in buy + [x for x in marks if x[0] not in taken]])
+        return ingame.left_block(g, ingame.fresh(g, odds), target=m, advice=self._advice)
 
     def _target(self, g):
         """The guide the player picked, a guides.Match, which the panels and the shop marks show; the advice does not look at it. None

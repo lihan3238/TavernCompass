@@ -51,10 +51,6 @@ def peers(db: Db) -> list[dict]:
     return [{k: p[k] for k in ("url", "checked", "error")} for p in db.peers() if sync.public_url(p["url"]) == p["url"]]
 
 
-def totals(db: Db) -> dict:
-    return {**db.totals(), "peers": len(peers(db))}
-
-
 def site(name: str) -> dict:
     return {"name": name, "licenses": list(LICENSES)}
 
@@ -75,8 +71,8 @@ def heroes(db: Db) -> dict:
 
 def guides(db: Db) -> dict:
     """Every guide, the best first; the page filters and sorts them itself (`seq`: the order they came in;
-    `extra`: names to search)."""
-    return {"guides": [{**summary(g), "seq": g["seq"], "extra": g["extra"]} for g in db.guides()]}
+    `extra`: cards to search)."""
+    return {"guides": [{**summary(g), "seq": g["seq"], "extra": list(map(card, g["extra"] + g["others"]))} for g in db.guides()]}
 
 
 def find(db: Db, gid: str) -> dict | None:
@@ -93,6 +89,24 @@ def names_of(heroes) -> list[str]:
     return list(dict.fromkeys(cards.name_of(h) or h for h in heroes))
 
 
+def places(c) -> list[dict]:
+    """The final board of a guide, place by place: the card each waits for and how many, whether it is core, what holds the
+    place until then, and the time-warped cards that are better still. A guide that names none: the places it has several cards for."""
+    out = []
+    for name, times in (c.board or dict.fromkeys(c.ranks, 1)).items():
+        line = c.line(name)
+        at = line.index(name)
+        out.append({"card": card(name), "times": times, "core": name in c.core,
+                    "until": [card(n) for n in line[at + 1:]], "luck": [card(n) for n in line[:at]]})
+    return out
+
+
+def lists(c) -> dict:
+    """The cards of a guide (`extra`: the support cards that are neither on the final board nor early ones), and its heroes."""
+    return {"core": by_tier(c.core), "extra": by_tier(n for n in c.extra if n not in c.board and n not in c.early), "early": by_tier(c.early),
+            "board": places(c), "aside": c.aside, "picks": list(filter(None, map(cards.name_of, c.picks))), "heroes": names_of(c.heroes)}
+
+
 def guide(db: Db, g: dict, liked: bool, mine: bool) -> dict:
     """The detail page: the guide's text and fields, its rating by landmark turn, where its
     followers finished, its status (and the guide that takes its place), and every version of its
@@ -105,10 +119,8 @@ def guide(db: Db, g: dict, liked: bool, mine: bool) -> dict:
     def ref(x):
         return {"id": x["id"], "name": x["name"], "author": x["author"]} if x else None
 
-    return {**summary(g), "core": by_tier(c.core), "extra": by_tier(n for n in c.extra if n not in c.early), "early": by_tier(c.early),
-            "picks": list(filter(None, map(cards.name_of, c.picks))),
-            "heroes": names_of(c.heroes), "timing": c.timing, "tips": c.tips,
-            "en": {"timing": en.timing, "tips": en.tips} if (en := translations().get(g["id"][:SHORT])) else None,
+    return {**summary(g), **lists(c), "timing": c.timing, "tips": c.tips,
+            "en": {"timing": en.timing, "tips": en.tips, "aside": en.aside} if (en := translations().get(g["id"][:SHORT])) else None,
             "source": c.source, "license": g["license"], "text": text,
             "suggest": by_tier(g["suggest"]), "liked": liked, "mine": mine, "turns": insight.turn_rows(g["turns"]),
             "parent": ref(everyone.get(g["parent"])), "by": ref(everyone.get(g["by"])),
@@ -140,13 +152,11 @@ def check(text: str, author: str, license: str) -> dict:
     if not comps:
         return {"error": error or t("还没有“流派：”开头的一行"), "hints": [t("先写“流派：名称”")]}
     c = comps[0]
-    tiers = cards.tier_by_name()
     more = [(len(c.core) >= 3, t("核心卡写 3 张以上")), (len(c.tips) >= 40, t("要点写写怎么运营（40 字以上）")),
             (all(c.shape), t("成型写几本、第几回合，比如“6 本，第 9 回合前后”")), (bool(c.heroes), t("写适合的英雄")),
-            (bool(c.extra), t("写辅助卡或过渡卡"))]
+            (bool(c.board), t("写成型阵容，比如“成型阵容：甲×2、乙>丙”：乙没来之前先用丙")), (bool(c.extra), t("写辅助卡或过渡卡"))]
     return {"error": error, "name": c.name, "tribes": [RACE_ZH.get(t, t) for t in c.tribes],
-            "core": [(n, tiers.get(n, 0)) for n in c.core], "extra": [(n, tiers.get(n, 0)) for n in c.extra],
-            "heroes": names_of(c.heroes), "unknown": c.unknown,
+            **lists(c), "unknown": c.unknown,
             "hints": review(c)[1] + [h for ok, h in more if not ok]}
 
 
@@ -160,8 +170,8 @@ def _tribes(name: str) -> list[dict]:
 
 
 def card_list(db: Db) -> dict:
-    rows, games = db.card_usage()
-    return {"games": games, "builds": db.stats_file()["builds"],
+    s, rows = db.stats_file(), db.card_usage()
+    return {"games": s["games"], "builds": s["builds"],
             "cards": [{**r, "interval": insight.interval(r["avg_place"], r["games"]), "tribes": _tribes(r["name"])} for r in rows]}
 
 
@@ -169,10 +179,11 @@ def card_page(db: Db, name: str) -> dict:
     """A card's page (`has_card`). `spell`: it never stands on a board, so nothing is counted of it."""
     minions = cards.minions()
     spell = name not in minions
-    u = next((r for r in db.card_usage()[0] if r["name"] == name), None)
+    u = next((r for r in db.card_usage() if r["name"] == name), None)
     uses = []
     for g in db.active_guides():
-        role = "core" if name in g["core"] else "extra" if name in g["extra"] else ""
+        role = ("core" if name in g["core"] else "early" if name in g["early"] or name in g["others"]
+                else "extra" if name in g["extra"] else "")
         if role:
             uses.append({**summary(g), "role": role})
     return {"name": name, "tier": cards.tier_by_name()[name] if spell else minions[name][0], "tribes": _tribes(name), "spell": spell,

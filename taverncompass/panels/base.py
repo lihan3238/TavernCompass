@@ -73,11 +73,12 @@ def tiered_pairs(names) -> list[tuple[str, str]]:
     return [((TIER_MARK[t - 1] if 1 <= t <= 7 else "") + cards.short(n), n) for t, _, n in sorted(marked)]
 
 
-def card_rows(label: str, names, style: str = "", lit=(), lit_style: str = "hot") -> list:
+def card_rows(label: str, names, style: str = "", lit=(), lit_style: str = "hot", note=None) -> list:
     """Cards by tavern tier, as many a line as fit (the windows sit in the strips beside the game).
-    Those in `lit` (in the shop now) stand out in `lit_style`."""
+    Those in `lit` (in the shop now) stand out in `lit_style`. `note`: name -> what is said after it."""
     rows = []
-    for i, line in enumerate(pack_lines(tiered_pairs(names), chars(LINE_CHARS), text=lambda p: p[0])):
+    pairs = [(m + (note or {}).get(n, ""), n) for m, n in tiered_pairs(names)]
+    for i, line in enumerate(pack_lines(pairs, chars(LINE_CHARS), text=lambda p: p[0])):
         parts = [Cell(m, lit_style if n in lit else style) for m, n in line] if any(n in lit for _, n in line) else []
         rows.append([Cell(label if i == 0 else "", "dim"), Cell(SEP.join(m for m, _ in line), style, parts=parts)])
     return rows

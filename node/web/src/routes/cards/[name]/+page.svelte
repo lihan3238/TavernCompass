@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { nm, t, ts } from '#lib/i18n.ts';
 	import { pct, place } from '#lib/format.ts';
-	import ChartFrame from '#lib/components/ChartFrame.svelte';
+	import Crumb from '#lib/components/Crumb.svelte';
 	import GuideCard from '#lib/components/GuideCard.svelte';
-	import PlaceBars from '#lib/components/PlaceBars.svelte';
+	import PlaceChart from '#lib/components/PlaceChart.svelte';
 	import RangeDot from '#lib/components/RangeDot.svelte';
 	import ShareBars from '#lib/components/ShareBars.svelte';
 	import Stat from '#lib/components/Stat.svelte';
@@ -16,9 +16,7 @@
 
 <svelte:head><title>{nm(c.name)} · {ts(data.site.name)}</title></svelte:head>
 
-<nav class="crumb" aria-label={t('位置')}>
-	<a href="/cards">{t('卡牌')}</a><span aria-hidden="true">/</span><span>{nm(c.name)}</span>
-</nav>
+<Crumb href="/cards" list={t('卡牌')} name={nm(c.name)} />
 
 <header class="ch">
 	<TierPip tier={c.tier} size={38} />
@@ -51,23 +49,12 @@
 				<span class="faint">8</span>
 			</div>
 			<div class="chart">
-				<ChartFrame title={t('用过它的对局')} note={t('最终名次')}>
-					<PlaceBars places={use.places} label={t('用过{name}的对局名次', { name: nm(c.name) })} />
-					{#snippet table()}
-						<table>
-							<thead>
-								<tr>
-									<th>{t('名次')}</th>{#each [1, 2, 3, 4, 5, 6, 7, 8] as n (n)}<th>{n}</th>{/each}
-								</tr>
-							</thead>
-							<tbody>
-								<tr>
-									<td>{t('局', { n: 0 })}</td>{#each use.places as n, i (i)}<td>{n}</td>{/each}
-								</tr>
-							</tbody>
-						</table>
-					{/snippet}
-				</ChartFrame>
+				<PlaceChart
+					title={t('用过它的对局')}
+					label={t('用过{name}的对局名次', { name: nm(c.name) })}
+					unit={t('局', { n: 0 })}
+					places={use.places}
+				/>
 			</div>
 		{:else}
 			<p class="faint">{c.spell ? t('法术不上场，没有统计') : t('上传的对局里还没人用过')}</p>
@@ -87,7 +74,7 @@
 <section class="uses">
 	<h2 class="section-title">{t('用到它的攻略')} <span class="faint num">{c.guides.length}</span></h2>
 	{#if c.guides.length}
-		<div class="grid">
+		<div class="guides">
 			{#each c.guides as g (g.id)}<GuideCard {g} role={g.role} />{/each}
 		</div>
 	{:else}
@@ -96,16 +83,6 @@
 </section>
 
 <style>
-	.crumb {
-		display: flex;
-		gap: 0.5rem;
-		font-size: 13px;
-		color: var(--color-faint);
-		margin-bottom: 0.6rem;
-	}
-	.crumb a:hover {
-		color: var(--color-ink);
-	}
 	.ch {
 		display: flex;
 		align-items: center;
@@ -130,9 +107,6 @@
 		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 		gap: 1rem;
 		align-items: start;
-	}
-	.block {
-		padding: 1rem 1.1rem;
 	}
 	.block h2 {
 		margin: 0 0 0.8rem;
@@ -165,16 +139,8 @@
 	.uses h2 {
 		margin: 0 0 0.8rem;
 	}
-	.grid {
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
-		gap: 0.9rem;
-	}
 	@media (max-width: 860px) {
 		.cols {
-			grid-template-columns: 1fr;
-		}
-		.grid {
 			grid-template-columns: 1fr;
 		}
 		h1 {

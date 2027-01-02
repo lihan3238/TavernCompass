@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -22,7 +23,17 @@ def state(*shop):
     return {"shop": [{"card": c, "atk": a, "hp": h, **more} for c, a, h, more in shop] + [{"card": "BG28_810"}]}
 
 
-class RulesOfTest(unittest.TestCase):
+class TwoVersions(unittest.TestCase):
+    """Whatever versions the tables have by now, these two."""
+
+    def setUp(self):
+        two = {NOW: {"BG20_101": (2, 5), "BG25_011": (1, 4)}, OLD: {"BG20_101": (2, 4), "BG25_011": (1, 4)}}
+        p = unittest.mock.patch.object(rules, "prints", lambda: two)
+        p.start()
+        self.addCleanup(p.stop)
+
+
+class RulesOfTest(TwoVersions):
     def test_the_tavern_tells_the_version(self):
         self.assertEqual(rules.rules_of([state(BOAR_NOW)]), NOW)
         self.assertEqual(rules.rules_of([state(BOAR_OLD)]), OLD)
@@ -37,7 +48,7 @@ class RulesOfTest(unittest.TestCase):
         self.assertEqual(rules.odd(rules.shown([state(("BG20_101", 2, 7, {}))]), NOW), [("BG20_101", 2, 7)])
 
 
-class TellerTest(unittest.TestCase):
+class TellerTest(TwoVersions):
     def test_a_server_that_has_not_changed_over(self):
         t = rules.Teller()
         self.assertFalse(t.look(state(SAME)))
@@ -55,6 +66,12 @@ class TellerTest(unittest.TestCase):
         self.assertEqual((t.rules, t.unknown), (NOW, [("BG20_101", 2, 7)]))
         t.new_game()
         self.assertEqual(t.unknown, [])
+
+    def test_one_minion_read_wrong_does_not_hide_the_version(self):
+        t = rules.Teller()
+        t.look(state(("BG25_011", 9, 9, {})))
+        self.assertTrue(t.look(state(BOAR_OLD)))
+        self.assertEqual((t.rules, t.unknown), (OLD, [("BG25_011", 9, 9)]))
 
 
 @unittest.skipIf(os.name == "nt", "a script stands in for bgsim")
@@ -75,7 +92,7 @@ class SimulatorTest(unittest.TestCase):
         self.assertEqual((version, first == again, other == kept, first == other), (OLD, True, True, False))
 
 
-class SessionTest(unittest.TestCase):
+class SessionTest(TwoVersions):
     def session(self, d):
         worker = SimpleNamespace(sim=SimpleNamespace(rules=""), asked=[], result=lambda *_: None)
         worker.want = lambda *a, **k: worker.asked.append(a[0])
@@ -101,6 +118,11 @@ class SessionTest(unittest.TestCase):
             self.assertEqual(worker.sim.rules, "")  # the newest, which bgsim plays by itself
             s.store.close()
 
+
+
+class RealGameTest(unittest.TestCase):
+    session = SessionTest.session
+
     def test_a_real_game_shows_one_version(self):
         with tempfile.TemporaryDirectory() as d:
             s, worker = self.session(d)
@@ -109,7 +131,9 @@ class SessionTest(unittest.TestCase):
             for i in range(0, len(lines), 1500):
                 s.feed(lines[i:i + 1500])
             s.feed([])
-            self.assertEqual((s.rules.rules, worker.sim.rules), (rules.current(), ""))
+            self.assertEqual((s.rules.rules, s.rules.unknown), (rules.fits(s.rules.seen)[0], []))
+            self.assertIn(NOW, rules.fits(s.rules.seen))
+            self.assertEqual(worker.sim.rules, "" if s.rules.rules == rules.current() else s.rules.rules)
             s.store.close()
 
 

@@ -1,9 +1,8 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { t, ts, words } from '#lib/i18n.ts';
-	import { count } from '#lib/format.ts';
 	import Download from '#lib/components/Download.svelte';
-	import Stat from '#lib/components/Stat.svelte';
+	import PageHead from '#lib/components/PageHead.svelte';
 	import {
 		CONFIG,
 		DEFAULT_SITE,
@@ -17,7 +16,6 @@
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
-	const totals = $derived(data.nodes.totals);
 	const origin = $derived(page.url.origin);
 	const isDefault = $derived(origin === DEFAULT_SITE);
 
@@ -35,13 +33,7 @@
 
 <svelte:head><title>{t('关于本站')} · {ts(data.site.name)}</title></svelte:head>
 
-<h1>{ts(data.site.name)}</h1>
-
-<div class="panel tiles">
-	<Stat label={t('对局记录')} value={count(totals.games)} />
-	<Stat label={t('攻略')} value={count(totals.guides)} />
-	<Stat label={t('同步的社区站')} value={totals.peers} />
-</div>
+<PageHead title={ts(data.site.name)} />
 
 <div class="cols">
 	<section class="panel block">
@@ -99,28 +91,11 @@
 </div>
 
 <style>
-	h1 {
-		margin: 0.1rem 0 1rem;
-		font-size: 30px;
-		font-weight: 750;
-		letter-spacing: 0.04em;
-	}
-	.tiles {
-		display: grid;
-		grid-template-columns: repeat(3, 1fr);
-		gap: 1rem;
-		padding: 0.9rem 1.2rem;
-		margin-bottom: 1rem;
-	}
 	.cols {
 		display: grid;
 		grid-template-columns: 1fr 1fr;
 		gap: 1rem;
 		align-items: start;
-	}
-	.block {
-		padding: 1rem 1.1rem;
-		min-width: 0;
 	}
 	.block h2 {
 		margin: 1.4rem 0 0.5rem;
@@ -132,9 +107,6 @@
 		margin: 0 0 0.6rem;
 		color: var(--color-dim);
 		font-size: 13.5px;
-	}
-	.faint {
-		color: var(--color-faint);
 	}
 	.pt {
 		width: 100%;
@@ -174,9 +146,6 @@
 	@media (max-width: 860px) {
 		.cols {
 			grid-template-columns: 1fr;
-		}
-		h1 {
-			font-size: 26px;
 		}
 	}
 </style>

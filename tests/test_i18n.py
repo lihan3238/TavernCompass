@@ -133,8 +133,8 @@ class EnglishTest(unittest.TestCase):
         of = dict(both)
         for i, c in ours.items():
             en = guides.translations()[i[:guides.SHORT]]
-            self.assertEqual({of[n] for n in named(c.tips, 0)} - named(en.tips, 1), set(), c.name)
-            self.assertEqual(c.shape, en.shape, c.name)
+            self.assertEqual({of[n] for n in named(c.tips, 0)} - named(en.tips, 1) - {of[n] for n in en.board}, set(), c.name)
+            self.assertEqual((c.shape, c.board, c.ranks, len(c.aside)), (en.shape, en.board, en.ranks, len(en.aside)), c.name)
 
     def test_a_guide_in_english_is_the_same_comp(self):
         cat, name = next((i, r["names"][0]) for i, r in cards._table()[0].items() if r["names"][1] == "Timewarped Sabercat")

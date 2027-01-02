@@ -4,6 +4,7 @@
 	import { authorName, found, guideName, lang, nm, t, ts } from '#lib/i18n.ts';
 	import Empty from '#lib/components/Empty.svelte';
 	import GuideCard from '#lib/components/GuideCard.svelte';
+	import PageHead from '#lib/components/PageHead.svelte';
 	import { COMP_RATING } from '#lib/links.ts';
 	import type { GuideRow, Tribe } from '#lib/types.ts';
 	import type { PageData } from './$types';
@@ -70,13 +71,10 @@
 
 <svelte:head><title>{t('流派攻略')} · {ts(data.site.name)}</title></svelte:head>
 
-<section class="head">
-	<h1>{t('流派攻略')}</h1>
-	<p class="sub spaced num">
-		<span>{t('{n} 篇', { n: rows.length })}</span>
-		<a class="link" href={COMP_RATING}>{t('评级怎么算')}</a>
-	</p>
-</section>
+<PageHead title={t('流派攻略')}>
+	<span>{t('{n} 篇', { n: rows.length })}</span>
+	<a class="link" href={COMP_RATING}>{t('评级怎么算')}</a>
+</PageHead>
 
 <div class="filters panel">
 	<div class="row">
@@ -109,7 +107,7 @@
 			{t('列出淘汰的')}
 		</label>
 	</div>
-	<div class="tribes" role="group" aria-label={t('种族')}>
+	<div class="seg" role="group" aria-label={t('种族')}>
 		<button type="button" class="chip" aria-pressed={!tribe} onclick={() => set({ tribe: '' })}>
 			{t('全部')}
 		</button>
@@ -125,7 +123,7 @@
 </div>
 
 {#if rows.length}
-	<div class="grid">
+	<div class="guides">
 		{#each rows as g (g.id)}<GuideCard {g} />{/each}
 	</div>
 {:else}
@@ -137,20 +135,6 @@
 {/if}
 
 <style>
-	.head {
-		margin-bottom: 1rem;
-	}
-	h1 {
-		margin: 0.1rem 0 0.2rem;
-		font-size: 30px;
-		font-weight: 750;
-		letter-spacing: 0.04em;
-	}
-	.sub {
-		margin: 0;
-		color: var(--color-dim);
-		font-size: 13.5px;
-	}
 	.filters {
 		display: grid;
 		gap: 0.7rem;
@@ -162,16 +146,6 @@
 		flex-wrap: wrap;
 		gap: 0.6rem 0.9rem;
 		align-items: center;
-	}
-	.search {
-		max-width: 300px;
-		padding-block: 0.4rem;
-	}
-	.seg,
-	.tribes {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.35rem;
 	}
 	.all {
 		display: inline-flex;
@@ -187,31 +161,9 @@
 		width: 15px;
 		height: 15px;
 	}
-	.grid {
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
-		gap: 0.9rem;
-	}
 	@media (max-width: 720px) {
-		.search {
-			max-width: none;
-			flex: 1 1 100%;
-		}
 		.all {
 			margin-left: 0;
-		}
-		.grid {
-			grid-template-columns: 1fr;
-		}
-		h1 {
-			font-size: 26px;
-		}
-		.tribes {
-			flex-wrap: nowrap;
-			overflow-x: auto;
-			scrollbar-width: none;
-			margin: 0 -0.9rem;
-			padding: 0 0.9rem;
 		}
 	}
 </style>
