@@ -38,7 +38,7 @@ class Odds:
     taken: tuple | None = None  # damage we take when we lose, the same way
 
 
-# What bgsim maps to the engine's player counters (see Tracker._player_counters and sim/src/main.rs).
+# What bgsim maps to the engine's player counters (see Tracker._player_counters and sim/src/side.rs).
 PLAYER_TAGS = COUNTER_TAGS + tuple(n for names in PLAYER_ENCHANTS.values() for n in names if n) + tuple(PLAYER_EFFECTS.values()) \
     + NEXT_FIGHT + CARAPACE_STATS \
     + tuple(f"{race}_{stat}" for race in RACE_ZH for stat in TYPE_STATS)
@@ -147,10 +147,10 @@ class Simulator:
                     raise RuntimeError(f"bgsim took over {self.WAIT} s: {line[:60]}")
         raise RuntimeError("bgsim did not answer")
 
-    def combat(self, record: dict, n: int = 1000, seed: int = 1, tribes=()) -> Odds:
+    def combat(self, record: dict, n: int = 1000, tribes=()) -> Odds:
         """Odds for a recorded combat (Tracker._snapshot_combat)."""
         us, them = record["sides"]
-        ans = self.run(us, them, n, seed, record.get("ghost", False), record.get("turn") or 0, tribes)
+        ans = self.run(us, them, n, 1, record.get("ghost", False), record.get("turn") or 0, tribes)
         if "error" in ans:
             raise RuntimeError(ans["error"])
         return odds(ans, us, them, record.get("cap"), record.get("ghost", False))
@@ -277,9 +277,11 @@ class AdviceWorker(LatestWorker):
 
     name = "advisor"
 
-    def __init__(self, sim: Simulator, net: Path, ms: int = 400):
-        self.net, self.ms = str(net), ms
+    MS = 400  # a piece of advice at most
+
+    def __init__(self, sim: Simulator, net: Path):
+        self.net = str(net)
         super().__init__(sim)
 
     def request(self, payload) -> dict:
-        return {"advise": payload, "net": self.net, "ms": self.ms, "seed": 1}
+        return {"advise": payload, "net": self.net, "ms": self.MS, "seed": 1}

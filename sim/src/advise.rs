@@ -2,14 +2,14 @@
 //! real engine, within a time budget.
 //!
 //! Sequential halving over the policy's top candidates (Gumbel MuZero's root, without the noise:
-//! advice should not flicker). Each round keeps the better half by logit + c·Q, the score the
-//! training target is made of (ai/arena), and looks at them more closely: more copies of the
+//! advice should not flicker). Each round keeps the better half by logit + c·Q, the score of
+//! Gumbel MuZero, and looks at them more closely: more copies of the
 //! game with fresh random seeds (the search never sees the real game's future), and a longer
 //! look ahead, the network's own best action after the candidate, up to the end of the turn.
 //! Q is the mean value of the copies of the latest round. Ending the turn is valued before the
-//! fight it starts, as ai/arena trains: its Q is the root's value, and a look-ahead stops at the
+//! fight it starts: its Q is the root's value, and a look-ahead stops at the
 //! state the network would end its turn in (a fight's outcome next to values taken before fights
-//! skews the comparison; in the arena that cost half a place against the bots). Move actions are
+//! skews the comparison: half a place against the bots). Move actions are
 //! never candidates; when the best is to end the turn, simulated fights against the next
 //! opponent's last seen board say whether moving a minion first wins more of them (tactics.rs
 //! `order_board`). When the best action asks for a target, the same search picks it (`aim`). The
@@ -57,7 +57,7 @@ pub(crate) fn mix(a: u64, b: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// Whether an action's outcome depends on the random generator (ai/arena's `random_outcome`).
+/// Whether an action's outcome depends on the random generator.
 fn random_outcome(a: usize) -> bool {
     !matches!(
         Action::decode(a),
@@ -93,7 +93,7 @@ fn best_legal(logits: &[f32], mask: &[bool]) -> Option<usize> {
 }
 
 /// Whether the network would refresh a Tavern it has just frozen: then freezing only puts the Refresh
-/// off (free, so it scores no worse), and the advice said freeze, then refresh (2026-12-23).
+/// off, which is free and so scores no worse.
 fn refreshes_next(net: &Net, g: &Game) -> bool {
     let mut c = g.clone();
     if c.apply_index(0, A_FREEZE).is_err() {
@@ -465,7 +465,7 @@ mod tests {
             let spell = |c: &str| db().find(c).is_some_and(|c| db().get(c).kind == hsbg_engine::cards::CardKind::TavernSpell);
             ids.iter().map(|c| json!({"card": c, "atk": 3, "hp": 3, "tier": 1, "cost": 3, "spell": spell(c)})).collect()
         };
-        let s = json!({"turn": 6, "gold": gold, "tribes": ["DEMON", "MECHANICAL"], "result": result, "upgrade": 8, "refresh": 1,
+        let s = json!({"turn": 6, "gold": gold, "tribes": ["DEMON", "MECHANICAL"], "result": result, "upgrade": 8,
                        "shop": cards(shop), "hand": cards(hand), "opponents": [],
                        "me": {"hero": "TB_BaconShop_HERO_17", "tier": 4, "health": 30, "minions": cards(board), "player": {}}});
         crate::recruit::build(&serde_json::from_value(s).unwrap(), 1).unwrap().game

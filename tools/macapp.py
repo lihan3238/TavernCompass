@@ -9,7 +9,7 @@
     Resources/program/      the program and the simulator, which tools/macboot.py puts in the player's Library
 
 Python is a python-build-standalone build (python.org has none that can be moved), less what the overlay never imports
-(tests/test_macapp.py). The app is signed ad hoc, by rcodesign: Apple silicon runs nothing unsigned, and a certificate
+(tests/test_mac.py). The app is signed ad hoc, by rcodesign: Apple silicon runs nothing unsigned, and a certificate
 Apple would vouch for costs a yearly membership, so the player allows the app once (docs/manual.md). Both downloads are
 checked against the hashes pinned here and cached in ~/.cache/taverncompass/macapp/. The .pyc are made by a Python of
 the same version on this machine, which uv finds (uv python install 3.14). tools/macapp.icns is the site's

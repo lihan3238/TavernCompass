@@ -212,7 +212,7 @@ class NetworkUpdateTest(unittest.TestCase):
         self.assertEqual(self.fetched, ["latest.json", f"TavernCompass-{self.V}-update.zip"])
 
     def test_an_installed_version_still_gets_its_network(self):
-        (self.root / "BUILD").write_text(self.V)  # updated by an overlay that knew of no networks
+        (self.root / "BUILD").write_text(self.V)  # and no network beside it
         self.assertEqual(self.check(), (self.V, self.V))  # the window starts again for it
         self.assertEqual(self.fetched, ["latest.json", self.said["file"]])
         self.assertEqual((self.root / update.NET).read_bytes(), b"new network")

@@ -433,7 +433,7 @@ class GuideBook:
                 return True
             if c.id in retired:
                 return False
-            if c.learned and c.learned.get("status"):
+            if c.learned:
                 return c.learned["status"] != "retired"
             return c.id not in revised
 

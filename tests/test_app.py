@@ -501,8 +501,8 @@ class ConfigFileTest(unittest.TestCase):
                 reload(config)
                 (Path(d) / "TavernCompass").mkdir()
                 cfg = Path(d) / "TavernCompass" / "config.json"
-                cfg.write_bytes(b'\xef\xbb\xbf{"x": 1540, "y": 80}')  # what PowerShell 5 and old Notepad write
-                self.assertEqual(config.load_config(), {"x": 1540, "y": 80})
+                cfg.write_bytes(b'\xef\xbb\xbf{"at": [0.1, 0.2]}')  # what PowerShell 5 and old Notepad write
+                self.assertEqual(config.load_config(), {"at": [0.1, 0.2]})
                 cfg.write_text("{not json", encoding="utf-8")
                 self.assertEqual(config.load_config(), {})
             finally:

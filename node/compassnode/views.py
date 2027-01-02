@@ -55,8 +55,8 @@ def totals(db: Db) -> dict:
     return {**db.totals(), "peers": len(peers(db))}
 
 
-def site(db: Db, name: str) -> dict:
-    return {"name": name, "totals": totals(db), "licenses": list(LICENSES)}
+def site(name: str) -> dict:
+    return {"name": name, "licenses": list(LICENSES)}
 
 
 def heroes(db: Db) -> dict:

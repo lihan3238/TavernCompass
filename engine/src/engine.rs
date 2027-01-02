@@ -405,11 +405,8 @@ pub struct SideState {
     /// Friendly minions that died this combat, in order.
     pub dead: Vec<DeadRecord>,
     pub tier: u8,
-    pub attacks_made: u32,
     /// "When you have space" requests, served first-in first-out as the board frees up.
     pub waiting: Vec<SpaceReq>,
-    /// Trinket per-combat counters (e.g. Reinforced Shield uses).
-    pub trinket_uses: u32,
     /// Per-combat progress of player-level cards (trinket Avenge, "first... each combat").
     pub card_data: Vec<(CardId, i32)>,
     /// Hand cards already summoned "for this combat only" (can't be summoned twice).
@@ -4304,15 +4301,6 @@ impl<'g> Ctx<'g> {
             w.mission_done = done_now;
         }
         done
-    }
-
-    /// Mission progress still needed (0 when done or not a Mission).
-    pub fn mission_left(&self, eid: EntityId) -> i32 {
-        let Some(m) = self.minion(eid) else {
-            return 0;
-        };
-        let goal = self.mission_goal(m.card);
-        (goal - m.mission_progress).max(0)
     }
 
     /// Cast a spell a card's text has YOU cast ("Cast Shiny Ring twice", "cast it again": no "this

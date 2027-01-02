@@ -72,7 +72,7 @@ class Exams:
 
     def arena(self, kind, games, seed, threads=0):
         a = tcarena.Arena(games, seed, LIVE_RULES, once=True, threads=threads)
-        a.set_real_seats(self.opponents[kind], list(range(1, 8)), REAL_MIN, *([True] if self.kin else []))
+        a.set_real_seats(self.opponents[kind], list(range(1, 8)), REAL_MIN, self.kin)
         a.set_marks(MARKS)
         a.set_strange(self.strange)
         a.set_tactics(**TACTICS)

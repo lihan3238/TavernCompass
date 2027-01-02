@@ -33,7 +33,7 @@ MAX_GUIDE = 8 * 1024 - 64
 MAX_CORE = 12  # core cards of a guide: rating one takes every choice of three of them
 MAX_INT = 1 << 40  # no number of a game is larger
 FIRST_DAY = date(2024, 1, 1)
-TRACE_FROM = 22  # the oldest trace format that is read: trace.UPGRADES begins after it
+TRACE_FROM = 22  # the oldest trace format that can still be read (ai/tcai/oldtraces.py)
 SIGNED = b"taverncompass-post:"  # before a post's bytes: a signature under a post is no signature under a head
 # What items are packed with. To unpack them only the filter and the size of its dictionary must be known: these are part of
 # the format, and a change needs a new API version (sync.API).

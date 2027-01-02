@@ -1,5 +1,5 @@
 //! Sides of a combat as the overlay logs them (`SideIn`), set up in an engine game: shared by
-//! bgsim and tools/complab, which compile it against their own engine versions.
+//! bgsim, ai/arena and tools/complab.
 
 use std::collections::BTreeMap;
 
@@ -431,11 +431,10 @@ const HAT: &str = "TB_BaconShop_HP_042e";
 /// nonzero logged number and no other, in order or not (5 left of 5 is logged [5, 0, 5]: in order alone,
 /// that was the counter showing 0 left); then in order; then one whose numbers are all logged; then one
 /// that shows every nonzero logged number; then one that shows the logged number in each slot that the
-/// counter changes (Timewarped Painter shows its Tier 3 where the log has how often it improved: +16/+16
-/// a turn was read as +1/+1, 2026-12-24); then in the first of those alone (Timewarped Kil'jaeden logs what
+/// counter changes (Timewarped Painter shows its Tier 3 where the log has how often it improved); then in the first of those alone (Timewarped Kil'jaeden logs what
 /// it gives and what it gave the turn before). "(3 times per turn.)" logs [left, 3]: there the first number alone
-/// says it (none left was read as 3 left, 2026-12-25). Before all of that: what a text counts down ("(5 left!)", "3 times
-/// per turn") is the first number of its log (40 of 40 left and none left were one, [40, 40] and [0, 40]: 2027-01-02). `set` puts the value tried where the card keeps it (its counter,
+/// says it. Before all of that: what a text counts down ("(5 left!)", "3 times
+/// per turn") is the first number of its log ([40, 40]: 40 of 40 left, [0, 40]: none). `set` puts the value tried where the card keeps it (its counter,
 /// or a Mission's progress). None: no value does, or the card shows nothing that changes.
 fn counter_for(g: &mut Game, p: usize, x: &Minion, data: &[i32], set: fn(&mut Minion, i32)) -> Option<i32> {
     let s = script(x.card)?;
@@ -567,10 +566,8 @@ const POWER_KEEPS: [fn(&mut hsbg_engine::engine::Ctx, CardId, i32); 3] = [
 ];
 
 /// Set what player `p`'s power `card` counts so that it shows the logged numbers (`data`): each in its slot
-/// (Ozumat's Tentacle is 2/2 and grows with each minion sold: 2026-12-23, every power but Broodmother's fought
-/// as if new), or the first one alone where the log has only what is left and the text its other numbers too
-/// ("After you buy 20 Tiers' worth of cards ... (17 left!)" logs [17]: 2026-12-25, 12 powers were read as if
-/// they had not begun). Left at 0 when nothing shows them.
+/// (Ozumat's Tentacle is 2/2 and grows with each minion sold), or the first one alone where the log has only what is left and the text its other numbers too
+/// ("After you buy 20 Tiers' worth of cards ... (17 left!)" logs [17]). Left at 0 when nothing shows them.
 fn power_counter(g: &mut Game, p: usize, card: CardId, data: &[i32]) {
     let Some(f) = script(card).and_then(|s| s.shown) else { return };
     g.with_recruit(p, |c| {
@@ -607,7 +604,7 @@ pub fn shows_uses(g: &mut Game, p: usize, card: CardId) -> bool {
 }
 
 /// Enchantments that are "At the end of your turn, gain +a/+h" with their sum so far as numbers, and
-/// the spell that gives them (2026-12-23: left out, Dragons lost all their end of turn growth).
+/// the spell that gives them.
 pub const GAINS: [(&str, &str); 2] = [("BG37_311e", "BG37_311"), ("BG28_814e", "BG28_814")];
 
 /// The cards whose gift of Attack the enchantment `e` is: its own, and the Chromadrakes that share one. None for the mark

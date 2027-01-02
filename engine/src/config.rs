@@ -104,8 +104,6 @@ pub struct RulesConfig {
     /// there is no Tier 6 guarantee; the same kind of assumption.
     pub dark_gift_late_t6_pct: u64,
 
-    // --- Card assumptions ---------------------------------------------------------------------
-
     // --- Timewarped Tavern (34.2 system; off in 36.6.3) -------------------------------------
     /// Every player visits the Timewarped Tavern on `timewarp_turns` (Minor, Major). Off:
     /// the system is not active in the current patch; Morchie and Murozond still visit on

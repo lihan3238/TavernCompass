@@ -1,5 +1,5 @@
 //! Real boards against real boards, as they stood: how strong a comp is once players have it, with
-//! nobody's play in between, and what its minions, its Deity and its hand have of a fight and of the next turn's start.
+//! nobody's play in between, and what its minions keep of a fight and of the next turn's start.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -11,7 +11,6 @@ pub struct Job {
     meet: Vec<Meet>,
     #[serde(default = "four")]
     fights: u64,
-    #[serde(default)]
     threads: usize,
 }
 
@@ -39,8 +38,6 @@ fn one(x: &Meet, fights: u64) -> Value {
     side::set_side(&mut blank, 0, &x.side, &mut vec![], &mut vec![]);
     let mine: Vec<_> = blank.players[0].board.iter().map(|m| (m.eid, m.atk, m.hp)).collect();
     gains.resize(mine.len(), BTreeMap::new());
-    // The Deity's size, the cards held and the Gold as the next turn begins.
-    let (mut deity, mut held) = (BTreeMap::new(), BTreeMap::new());
     for (k, o) in x.opps.iter().enumerate() {
         let mut g = blank.clone();
         side::set_side(&mut g, 1, o, &mut vec![], &mut vec![]);
@@ -57,15 +54,10 @@ fn one(x: &Meet, fights: u64) -> Value {
                     *got.entry((m.atk - b.1, m.hp - b.2)).or_default() += 1;
                 }
             }
-            let p = &c.players[0];
-            if let Some(d) = &p.deity {
-                *deity.entry((d.atk, d.hp)).or_default() += 1;
-            }
-            *held.entry(((p.hand.len() + p.hand_queue.len()) as i32, p.gold)).or_default() += 1;
         }
     }
     let list = |v: &BTreeMap<(i32, i32), u32>| v.iter().map(|(x, n)| (x.0, x.1, *n)).collect::<Vec<_>>();
-    json!({"share": won / f64::from(n.max(1)), "gains": gains.iter().map(list).collect::<Vec<_>>(), "deity": list(&deity), "held": list(&held)})
+    json!({"share": won / f64::from(n.max(1)), "gains": gains.iter().map(list).collect::<Vec<_>>()})
 }
 
 pub fn run_job(job: Job) {

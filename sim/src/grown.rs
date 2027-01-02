@@ -1,6 +1,6 @@
 //! What has grown this game, which the engine's observation leaves out: the numbers a player reads on the cards,
 //! and those the game keeps for the player. Two cards of the same stats, one giving +1/+1 a turn and one +16/+16,
-//! looked the same to the network, and so did a position with ten Undead bonuses and one without (2026-12-25).
+//! are not the same, and neither is a position with ten Undead bonuses and one without.
 //!
 //! Only what the overlay can tell in a real game is here (side.rs `set_side`): a number the network learns from in the
 //! arena and that is always 0 on a player's screen would teach it wrong.
@@ -146,7 +146,7 @@ fn tally(g: &Game, p: usize) -> Vec<i32> {
         damage_taken_total: _,
         // No log tells them: always 0 on a player's screen, and the network would learn from what is never there.
         tavern_buffed: _, gold_spent_total: _, gold_spent_turn: _, refreshes: _, triples: _, spellcraft_cast_turn: _,
-        elem_give_atk: _, elem_give_hp: _, combats_won: _, combats_lost: _, streak: _,
+        elem_give_atk: _, elem_give_hp: _, streak: _,
         // A fixed Tier, the cards that say "cast your last spell again" alone, and what `won_last` and `lost_last` leave.
         tavern_tier_max: _, last_spell_cast: _, last_spell_cast_data: _, tied_last: _,
     } = &pl.stats;

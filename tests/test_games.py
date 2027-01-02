@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "ai"))
 from taverncompass import trace  # noqa: E402
 from taverncompass.commons import items as it  # noqa: E402
 from taverncompass.game import DOUBLE, KNOCKOFF, RAGE  # noqa: E402
-from tcai import games  # noqa: E402
+from tcai import games, oldtraces  # noqa: E402
 
 
 def small(**more):
@@ -21,20 +21,20 @@ def small(**more):
 class TracesTest(unittest.TestCase):
     def test_a_step_for_every_format_that_is_kept(self):
         """Every version the nodes take has its way to today's; a log read before the last one that is not made up for is read again."""
-        self.assertEqual(sorted(trace.UPGRADES), list(range(it.TRACE_FROM + 1, trace.VERSION + 1)))
+        self.assertEqual(sorted(oldtraces.UPGRADES), list(range(it.TRACE_FROM + 1, trace.VERSION + 1)))
         self.assertTrue(it.TRACE_FROM <= trace.REREAD <= trace.VERSION)
 
     def test_what_a_trace_lacks(self):
         old = small(v=22)
         del old["lacks"]
-        self.assertEqual(trace.upgrade(old), small())
-        self.assertEqual(trace.upgrade({**old, "lacks": ["deaths"], "tribes": ["A"]})["lacks"], ["deaths", "tribes"])
-        self.assertEqual(trace.upgrade({**old, "turns": [[1, "W", 0], [3, "L", 3]]})["lacks"], ["fights", "turns"])
-        self.assertEqual(trace.upgrade({**old, "combats": old["combats"][:1]})["lacks"], ["fights"])
-        self.assertEqual(trace.upgrade({**old, "combats": old["combats"][:1], "conceded": True})["lacks"], [])  # left before the last fight
-        self.assertEqual(trace.upgrade({**old, "turns": [[1, "", 0], [2, "L", 3]]})["lacks"], ["fights"])  # who won?
-        self.assertIsNone(trace.upgrade({**old, "turns": [[2, "L", 3]]}))  # followed from its middle on
-        self.assertIsNone(trace.upgrade(small(v=trace.VERSION + 1)))  # a newer overlay's
+        self.assertEqual(oldtraces.upgrade(old), small())
+        self.assertEqual(oldtraces.upgrade({**old, "lacks": ["deaths"], "tribes": ["A"]})["lacks"], ["deaths", "tribes"])
+        self.assertEqual(oldtraces.upgrade({**old, "turns": [[1, "W", 0], [3, "L", 3]]})["lacks"], ["fights", "turns"])
+        self.assertEqual(oldtraces.upgrade({**old, "combats": old["combats"][:1]})["lacks"], ["fights"])
+        self.assertEqual(oldtraces.upgrade({**old, "combats": old["combats"][:1], "conceded": True})["lacks"], [])  # left before the last fight
+        self.assertEqual(oldtraces.upgrade({**old, "turns": [[1, "", 0], [2, "L", 3]]})["lacks"], ["fights"])  # who won?
+        self.assertIsNone(oldtraces.upgrade({**old, "turns": [[2, "L", 3]]}))  # followed from its middle on
+        self.assertIsNone(oldtraces.upgrade(small(v=trace.VERSION + 1)))  # a newer overlay's
 
     def test_a_result_the_log_lost_is_told_by_what_was_lost(self):
         """After a reconnect a fight was told as a tie: who lost life? A little the opponent may have paid since."""
@@ -46,7 +46,7 @@ class TracesTest(unittest.TestCase):
         def told(mine, theirs, ghost=False, v=22):
             ss = [state(1, 10, 10), state(2, mine, theirs)]
             sides = [{"health": 30, "armor": 10, "minions": []}] * 2
-            t = trace.upgrade(small(v=v, turns=[[1, "T", 0], [2, "L", 3]], decisions=[{"s": trace.delta(a, b), "a": {"k": "end"}} for a, b in zip([{}, *ss], ss)],
+            t = oldtraces.upgrade(small(v=v, turns=[[1, "T", 0], [2, "L", 3]], decisions=[{"s": trace.delta(a, b), "a": {"k": "end"}} for a, b in zip([{}, *ss], ss)],
                                     combats=[{"t": k, "seat": 1, "ghost": ghost, "result": r, "taken": 0, "sides": sides} for k, r in ((1, "T"), (2, "L"))]))
             return t["turns"][0], t["combats"][0]["result"], trace.states(t)[1]["damage"], t["lacks"]
 
@@ -70,7 +70,7 @@ class TracesTest(unittest.TestCase):
             for s, a in steps:
                 ds.append({"s": trace.delta(prev, s), "a": a})
                 prev = s
-            return trace.upgrade(small(v=22, decisions=ds, **more))
+            return oldtraces.upgrade(small(v=22, decisions=ds, **more))
 
         def upgraded(*steps, **more):
             return trace.states(whole(*steps, **more))
@@ -112,7 +112,7 @@ class TracesTest(unittest.TestCase):
         got = upgraded((state(3, choice=ask), pick), (state(3, choice={**ask, "nth": 1}), pick), (state(3), {"k": "end"}))
         self.assertEqual([s.get("choice", {}).get("picked") for s in got], [None, "B", None])
         # A Darkmoon Prize lasts; a Timewarped Big Winner! counts to its next question
-        prize, winner = [{"card": "BGS_Treasures_022", "spell": True}], [{"card": trace.WINNER, "spell": True}]
+        prize, winner = [{"card": "BGS_Treasures_022", "spell": True}], [{"card": oldtraces.WINNER, "spell": True}]
         got = upgraded((state(4, hand=prize), play), (state(4, hand=winner), play), *((state(n), {"k": "end"}) for n in (4, 5, 6)))
         self.assertEqual([s["me"]["player"].get("BGS_Treasures_022") for s in got], [None, 1, 1, 1, 1])
         self.assertEqual([s["me"]["player"].get("WINNER_TURNS") for s in got], [None, None, 3, 2, 1])
@@ -131,7 +131,7 @@ class TracesTest(unittest.TestCase):
         coin = {"card": "BG28_810", "spell": True, "data": 0}
         old = small(v=22, decisions=[{"s": state(4, hand=[coin, bot, coin]), "a": {"k": "end"}}],
                     combats=[{"t": 4, "seat": 2, "ghost": False, "result": "W", "sides": [{"minions": [], "player": {}, "hand": [dict(bot, atk=3), box]}, {"minions": []}]}])
-        self.assertEqual(trace.upgrade(old)["combats"][0]["sides"][0]["hand"], [coin, dict(bot, atk=3), coin, box])
+        self.assertEqual(oldtraces.upgrade(old)["combats"][0]["sides"][0]["hand"], [coin, dict(bot, atk=3), coin, box])
 
     def test_the_whole_one_stands_for_the_game(self):
         with tempfile.TemporaryDirectory() as d, unittest.mock.patch.object(games, "rules_of", lambda s: "1"), \

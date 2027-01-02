@@ -12,22 +12,20 @@ export interface Tribe {
 export interface Totals {
 	games: number;
 	guides: number;
-	items: number;
 	peers: number;
 }
 
 export interface Site {
 	name: string;
-	totals: Totals;
 	licenses: string[];
 }
 
-/** The overlay release this site mirrors (/release/latest.json). */
 export interface Zip {
 	file: string;
 	size: number;
 }
 
+/** The overlay release this site mirrors (/release/latest.json). */
 export interface Release {
 	version: string;
 	windows: Zip;
@@ -178,7 +176,6 @@ export interface Peer {
 	error: string | null;
 }
 
-/** A node's log: what that node took in itself. */
 export interface Nodes {
 	totals: Totals;
 	peers: Peer[];

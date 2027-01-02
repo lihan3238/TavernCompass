@@ -253,7 +253,7 @@ class BookTest(unittest.TestCase):
     def test_unowned_guides_are_listed_by_how_many_played_them(self):
         a, b = self.book.comps[:2]
         a.core, b.core = ["拔线机", "偏折机器人"], ["顶尖大盗", "空军上将罗杰斯"]
-        b.learned = {"games": 5}
+        b.learned = {"status": "active", "games": 5}
         self.assertEqual([m.comp.name for m in self.book.matches([], [])], ["海盗", "机械发射机"])
 
     def test_guide_trace(self):

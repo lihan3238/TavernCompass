@@ -388,7 +388,7 @@ def _guide(gid: str) -> dict:
 
 @app.get("/api/web/site")
 def web_site():
-    return views.site(db, NAME)
+    return views.site(NAME)
 
 
 @app.get("/api/web/heroes")

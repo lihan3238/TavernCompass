@@ -233,10 +233,10 @@ class WaiterTest(unittest.TestCase):
             self.assertTrue(waits(ARGS, self.cfg))
             self.assertTrue(waits(["--trace=t.jsonl", "--hs-dir", "D:/Hearthstone"], self.cfg))
             for mode in (["--stats"], [*ARGS, "--headless"], ["--trace"], ["--replay", "Power.log"]):
-                self.assertFalse(waits(mode, self.cfg), mode)  # a command-line mode runs at once, as before
+                self.assertFalse(waits(mode, self.cfg), mode)  # a command-line mode runs at once
             self.assertEqual(key.value, "old")
             self.cfg.write_text(json.dumps({"follow_hearthstone": False}))
-            self.assertFalse(waits([], self.cfg))  # runs the overlay until it is closed, as before
+            self.assertFalse(waits([], self.cfg))  # runs the overlay until it is closed
             self.assertIsNone(key.value)
             self.cfg.unlink()
             (self.root / ".git").mkdir()
@@ -337,7 +337,7 @@ class LeaveTest(unittest.TestCase):
         self.assertTrue(self.at(40))
 
     def test_only_with_a_waiter_to_start_it_again(self):
-        self.hs, self.waiter = False, False  # an overlay from an older launcher, say
+        self.hs, self.waiter = False, False
         self.assertFalse(self.at(30))
         self.waiter = True
         self.assertTrue(self.at(35))

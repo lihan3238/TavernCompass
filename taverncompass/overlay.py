@@ -26,6 +26,7 @@ CHIP_BG = {"gold": "#3a3426", "": "#2a303a", "dim": "#1e232b"}  # tabs: chosen o
 
 IS_WIN = sys.platform == "win32"
 FONT = "Microsoft YaHei UI" if IS_WIN else "PingFang SC" if IS_MAC else "Noto Sans CJK SC"
+FONT_SIZE = 10
 DIM_ALPHA = 0.3  # the other windows while the hover card is up (HDT fades its panels the same way)
 if IS_WIN:
     import ctypes
@@ -40,9 +41,8 @@ if IS_WIN:
     SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE = 0x1, 0x2, 0x10
     user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
     user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
-    # Untyped, HWND_TOPMOST went as a 32-bit -1, which Windows rejects as a window handle (error
-    # 1400): every call failed, windows stacked in the order they were made, and the right-click
-    # menu, made first, opened under the main window (2026-12-18).
+    # Untyped, HWND_TOPMOST would go as a 32-bit -1, which Windows rejects as a window handle (error
+    # 1400): every call fails, and windows stack in the order they were made.
     user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
                                     ctypes.c_int, ctypes.c_uint]
     user32.SetWindowPos.restype = wintypes.BOOL
@@ -166,7 +166,7 @@ class ForegroundWatch:
 
 
 def set_pixels(sizes, factor: float):
-    """Give each (font, its size in points) that size at `factor` pixels to a point: whole points were up to 7% off."""
+    """Give each (font, its size in points) that size at `factor` pixels to a point: whole points are up to 7% off."""
     for font, points in sizes:
         font.configure(size=-max(1, round(points * factor)))
 
@@ -215,12 +215,10 @@ class Overlay:
         self.bottom = None  # anchored bottom edge, or None
         self.pos = (x, y)  # where we put it: winfo_x() is 0 until the window is mapped
         win.geometry(f"+{x}+{y}")
-        family = config.get("font", FONT)
-        size = config.get("font_size", 10)
-        self.font = tkfont.Font(family=family, size=size)
-        self.bold = tkfont.Font(family=family, size=size, weight="bold")
-        self.small = tkfont.Font(family=family, size=max(size - 2, 7))
-        self.small_bold = tkfont.Font(family=family, size=max(size - 2, 7), weight="bold")
+        self.font = tkfont.Font(family=FONT, size=FONT_SIZE)
+        self.bold = tkfont.Font(family=FONT, size=FONT_SIZE, weight="bold")
+        self.small = tkfont.Font(family=FONT, size=FONT_SIZE - 2)
+        self.small_bold = tkfont.Font(family=FONT, size=FONT_SIZE - 2, weight="bold")
         self._sizes = [(f, f.cget("size")) for f in (self.font, self.bold, self.small, self.small_bold)]
         self._scale, self._room = None, layout.STRIP * layout.DESIGN_HEIGHT  # see scale
         # Title strip: the title (a click folds the window, a drag moves it) and, on the right,
@@ -376,9 +374,8 @@ class Overlay:
 
     def _do_drag(self, e):
         """Follow the pointer once it has gone DRAG points from the press: a click on a button or a
-        page that slips a little in a hurried turn moved the window and saved it there, and a saved
-        window no longer stacks under the one above it (2026-12-18: every window saved a few pixels
-        off its place, the opponents' list under a grown main window)."""
+        page that slips a little in a hurried turn would move the window and save it there, and a saved
+        window no longer stacks under the one above it."""
         if not self._drag:
             return
         if not self._moved:
@@ -459,8 +456,8 @@ class Overlay:
             # Tk's deiconify can activate the window and take keyboard focus from the game.
             if visible:
                 # Tk moves a window when idle, and showing it first makes Tk take the old place as
-                # the one asked for: the move is lost, and a shop mark shown again sat where the last
-                # one was, a card off (2026-12-17). So the move asked for while hidden is made now.
+                # the one asked for: the move is lost, and a shop mark shown again sits where the last
+                # one was, a card off. So the move asked for while hidden is made now.
                 self.root.update_idletasks()
                 user32.ShowWindow(self.hwnd, SW_SHOWNOACTIVATE)
                 user32.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
@@ -719,23 +716,17 @@ class Marker:
         win.overrideredirect(True)
         win.attributes("-topmost", True)
         win.attributes("-alpha", self.alpha)
-        family = config.get("font", FONT)
-        self.font = tkfont.Font(family=family, size=max(config.get("font_size", 10) - 2, 7), weight="bold")
+        self.font = tkfont.Font(family=FONT, size=FONT_SIZE - 2, weight="bold")
         self._sizes, self._scale = [(self.font, self.font.cget("size"))], None
-        self.label = tk.Label(win, text="", font=self.font, padx=5, pady=1)
+        self.label = tk.Label(win, text="", font=self.font, padx=5, pady=1, bg=CHIP["hot"][1], fg=COLORS["hot"])
         self.label.pack()
-        self.set_style("hot")
+        win.configure(bg=CHIP["hot"][1])
         win.after(50, lambda: Overlay._apply_win_styles(self))
 
     def scale(self, factor: float, room: float):
         if factor != self._scale:
             self._scale = factor
             set_pixels(self._sizes, factor)
-
-    def set_style(self, style: str):
-        chip = CHIP.get(style, CHIP["hot"])
-        self.label.configure(bg=chip[1], fg=COLORS.get(style, COLORS["hot"]))
-        self.root.configure(bg=chip[1])
 
     def show(self, text: str, cx: float, y_bottom: float) -> bool:
         """Centred on cx, its bottom edge at y_bottom; True if it was hidden."""
@@ -748,7 +739,7 @@ class Marker:
             self._where = where
             self.root.geometry(f"+{where[0]}+{where[1]}")
             # Move it now: a restack before Tk is idle makes Tk take the old place as the one asked for
-            # (see Overlay.set_visible), and the mark of a card stayed a slot off (2026-12-23).
+            # (see Overlay.set_visible), and the mark of a card stays a slot off.
             self.root.update_idletasks()
         return self.set_visible(True)
 
@@ -832,7 +823,7 @@ class CardPopup:
 class PopupMenu:
     """The right-click menu, drawn as one of our windows. Tk's own menu (TrackPopupMenu on Windows)
     closes on a click elsewhere only while its owner is the foreground window, and ours never take
-    focus from the game: it stayed open over the game (2026-12-18). This one closes when an action
+    focus from the game: it would stay open over the game. This one closes when an action
     is chosen, on a right click, or once the pointer has been off it for LEAVE ms. A switch flips in
     place and the menu stays: its new state shows, and a second click puts it back.
 
@@ -843,7 +834,7 @@ class PopupMenu:
     POLL = 100
     through = False
 
-    def __init__(self, win, config: dict):
+    def __init__(self, win):
         self.root = win
         self.hwnd = None
         self._shown = True
@@ -855,10 +846,8 @@ class PopupMenu:
         win.overrideredirect(True)
         win.attributes("-topmost", True)
         win.configure(bg=BG, highlightthickness=1, highlightbackground=BORDER, highlightcolor=BORDER)
-        family = config.get("font", FONT)
-        size = config.get("font_size", 10)
-        self.font = tkfont.Font(family=family, size=size)
-        self.small = tkfont.Font(family=family, size=max(size - 2, 7), weight="bold")
+        self.font = tkfont.Font(family=FONT, size=FONT_SIZE)
+        self.small = tkfont.Font(family=FONT, size=FONT_SIZE - 2, weight="bold")
         self._sizes = [(f, f.cget("size")) for f in (self.font, self.small)]
         self._scale = None
         self.body = tk.Frame(win, bg=BG)

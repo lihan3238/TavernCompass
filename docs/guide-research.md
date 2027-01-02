@@ -10,7 +10,7 @@ For whoever maintains the repository's `guides/`. File format: [guide-format.md]
 
 Two files in the repository: `匿名.txt` is one player's own, and the content kept is not changed; `推演.txt` is made by playouts with `tools/complab.py`, those adapted from an original say `基于` (Based on), and the numbers from playouts and real players are in the comments before each one. A retired one is deleted whole from its file (the original of “中立光牙” (neutral Lightfang) is kept, and gives way through the new version's `基于`), with its id and reason written into `_作废.txt` (the retired list): community nodes and players still hold the same guide, and the overlay skips it by id. Only CC0 is accepted.
 
-Tidied once on 2026-12-27: of 38, 20 stayed in use (the numbers from playouts and real players are in the comments of `推演.txt` and in `_作废.txt`); the strongest are 中立光牙 (98%) and 挂机龙君 (the A. F. Kay / dragon lord comp, 97%), both players' originals.
+The strongest are 中立光牙 (98%) and 挂机龙君 (the A. F. Kay / dragon lord comp, 97%), both players' originals.
 
 Bilibili columns block automated fetching; do not work around it: have the player save the images on this machine, read them, verify the card names in the card table by attack and health, star level and card description, then generate a guide file, for their own use only.
 
@@ -47,7 +47,7 @@ Positions and spells to keep in hand are read from `要点`, through the phrases
 ## Exploring and improving
 
 ```sh
-python3 tools/complab.py explore 草稿.txt 种族...            # find new synergies, about 3 minutes on 18 threads
+python3 tools/complab.py explore 草稿.txt 种族...            # find new synergies, about 3 minutes on 18 threads (`COMPLAB_THREADS=18`)
 python3 tools/complab.py improve 草稿.txt 攻略名或编号...    # rebuild from a guide's own cards, and compare with the original under the same conditions
 ```
 

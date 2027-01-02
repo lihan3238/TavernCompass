@@ -5,12 +5,12 @@
 //! next, and values the two boards against boards of real players; it leaves the rule policy's own
 //! action only for a gain clear of the noise (all candidates meet the same draws). Before the turn
 //! ends it tries other board orders. The plan's seat starts from its card list, dealt on `start`'s
-//! turn, and cannot die; how the cards are found is not played.
+//! turn, never sells them (the comp is judged, not what it turns into), and cannot die; how the cards are
+//! found is not played.
 //!
 //! The job is main.rs's, with these fields:
 //!   "refs": 5                  the first five plans are the references: every plan meets their boards
 //!   "expert": {"screen": 3, "confirm": 8}   playouts per candidate: all of them, then the best four
-//!   "keep": true               the pilot never sells the cards it was dealt
 //!   "panel" (or "panel_file")   real boards by turn that the pilot measures its choices against
 //!   "test" (or "test_file")     real boards by turn that the result is measured against: other players' than
 //!                               the pilot's, or it is graded on what it aimed at
@@ -32,18 +32,13 @@ use super::*;
 #[derive(Deserialize)]
 pub struct Job {
     games: u64,
-    #[serde(default)]
     seed: u64,
-    #[serde(default)]
     threads: usize,
     snap: Vec<u32>,
     plans: Vec<PlanIn>,
     /// The first this many plans are what the others are compared with (`vs`).
     refs: usize,
     expert: Looks,
-    /// The pilot never sells the comp it was dealt: the comp is judged, not what it turns into.
-    #[serde(default)]
-    keep: bool,
     #[serde(default)]
     panel: Panel,
     #[serde(default)]
@@ -181,9 +176,8 @@ fn mean(v: &[f64]) -> f64 {
 
 /// Is this minion one of the comp's own, with no copy to spare?
 fn part_of(g: &Game, plan: &Plan, i: usize) -> bool {
-    let Some((_, _, dealt)) = &plan.start else { return false };
     let c = base(g.players[0].board[i].card);
-    let needed = dealt.iter().take(7).filter(|x| **x == c).count();
+    let needed = plan.start.2.iter().take(7).filter(|x| **x == c).count();
     needed > 0 && (g.players[0].board[i].golden || g.players[0].board.iter().filter(|m| base(m.card) == c).count() <= needed)
 }
 
@@ -202,7 +196,7 @@ fn decide(g: &mut Game, plan: &Plan, refreshes: &mut u32, b: &Bench, job: &Job, 
         .filter_map(Action::decode)
         .filter(|a| match *a {
             Action::Move { .. } | Action::Freeze | Action::DarkGift => false, // the order is set at the end
-            Action::Sell(i) => !(job.keep && part_of(g, plan, i)),
+            Action::Sell(i) => !part_of(g, plan, i),
             Action::Play { hand, pos } => Some(hand) != held && (pos == size || (pos == 0 && spell(hand))),
             _ => true,
         })
@@ -273,7 +267,7 @@ fn play(job: &Job, cfg: &RulesConfig, pi: usize, plan: &Plan, b: &Bench, seed: u
     let mut cfg = cfg.clone();
     cfg.lobby_types = job.plans[pi].tribes.clone();
     cfg.continue_until_turn = last + 1;
-    let (start, tier, cards) = plan.start.clone().expect("an expert plan starts from its cards");
+    let (start, tier, cards) = plan.start.clone();
     let mut tr = Track::default();
     let mut g = prefix(Game::new(seed, cfg), 0, start, &mut tr);
     let left = |g: &Game| g.players[0].health + g.players[0].armor;
@@ -330,7 +324,7 @@ fn play(job: &Job, cfg: &RulesConfig, pi: usize, plan: &Plan, b: &Bench, seed: u
 pub fn spread(threads: usize, n: usize, f: impl Fn(usize) + Sync) {
     let next = AtomicUsize::new(0);
     std::thread::scope(|sc| {
-        for _ in 0..if threads > 0 { threads } else { 4 }.min(n.max(1)) {
+        for _ in 0..threads.clamp(1, n.max(1)) {
             let work = || {
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);

@@ -12,7 +12,7 @@ from .session import Session
 
 OTHER = {ZH: "English", EN: "中文"}  # the menu's row for the other language, in it
 
-# The windows' keys in config.json (position: key + "x", "y", "bottom"); "" is the main window.
+# The windows' keys in config.json (position: key + "at"); "" is the main window.
 WINDOW_KEYS = ("", "lobby_", "tiers_", "banner_", "guide_", "hover_")
 
 
@@ -150,7 +150,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
 
     session.odds_strip = cfg.get("show_fight", True)
     session.set_advise(cfg.get("advise", True))
-    popup = PopupMenu(tk.Toplevel(root), cfg)  # the right-click menu, one for every window
+    popup = PopupMenu(tk.Toplevel(root))  # the right-click menu, one for every window
     ov = Overlay(main, cfg, on_move=on_move, menu=menu, on_action=on_action, buttons=buttons, popup=popup)
     # Made now, not when a game starts: a new window could take focus from the game.
     lobby_win = Overlay(tk.Toplevel(root), cfg, key="lobby_", on_move=on_move, menu=menu, on_action=session.action,
@@ -345,8 +345,8 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
         root.after(500, visibility)
 
     def show_windows():
-        front = not session.away() and (cfg.get("always_show", False) or fg.hearthstone_in_front(
-            ov.hwnd, lobby_win.hwnd, tiers_win.hwnd, banner_win.hwnd, guide_win.hwnd))
+        front = not session.away() and fg.hearthstone_in_front(
+            ov.hwnd, lobby_win.hwnd, tiers_win.hwnd, banner_win.hwnd, guide_win.hwnd)
         drew = draw()  # a window just opened has not been drawn yet
         follow_game(fg.hearthstone_rect())  # in place before they show
         changed = ov.set_visible(front)
@@ -377,7 +377,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
 
     def show_hover():
         # The menu opened from the main window reaches over the leaderboard: going down its rows
-        # brought up the boards (and faded the other windows) over it (2026-12-18).
+        # must not bring up the boards over it.
         rect = fg.hearthstone_rect() if cfg.get("hover_boards", True) and not session.away() \
             and not popup.shown() else None
         slot = None

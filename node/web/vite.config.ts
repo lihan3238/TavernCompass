@@ -39,8 +39,7 @@ export default defineConfig({
 	],
 	server: {
 		proxy: {
-			'/api': process.env.COMPASSNODE_URL ?? 'http://127.0.0.1:8000',
-			'^/guides/[0-9a-f]{12}\\.txt$': process.env.COMPASSNODE_URL ?? 'http://127.0.0.1:8000'
+			'/api': process.env.COMPASSNODE_URL ?? 'http://127.0.0.1:8000'
 		}
 	}
 });

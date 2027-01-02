@@ -29,12 +29,15 @@ from taverncompass.commons import sync
 from taverncompass.commons.logs import Logs
 from taverncompass.commons.store import ItemStore, OverlayStore
 from taverncompass.config import LOGS_DIR
+from taverncompass.gamelog import Keeper
 from taverncompass.guides import GuideBook
 from taverncompass import share
 from taverncompass.share import BEHIND, LISTED_EVERY, Sync
+from taverncompass.session import Session
+from taverncompass.stats import JsonFileStats
 from taverncompass.store import Store
 
-from .helpers import FIXTURE, replay
+from .helpers import FIXTURE, FOLDER, fixture_bytes, replay
 
 GUIDE = "作者：测试\n许可：CC0 1.0\n流派：机械圣盾\n种族：机械\n核心：拔线机、偏折机器人、明光生成机\n"
 _lobby = itertools.count(1)
@@ -1551,13 +1554,43 @@ class OverlaySyncTest(unittest.TestCase):
                         f.write(b"\xff" * 4096 * 6)
                 if n == 4:
                     raise KeyboardInterrupt
-            with unittest.mock.patch.object(sync, "Peer", lambda url, **kw: peer), unittest.mock.patch.object(share.time, "sleep", sleep), \
+            with unittest.mock.patch.object(sync, "Peer", lambda url, **kw: peer), unittest.mock.patch.object(fresh._woken, "wait", sleep), \
                     self.assertRaises(KeyboardInterrupt):
                 fresh.run()
             with contextlib.closing(OverlayStore(d / "commons.sqlite")) as commons:
                 self.assertTrue(lg.sound(commons.db))
                 self.assertEqual(lobbies(commons), lobbies(node))
             self.assertTrue(any("malformed" in x or "not a database" in x for x in said), said)
+            for x in (games, commons, node):
+                x.close()
+
+    def test_a_game_and_its_trace_go_together(self):
+        """At once when its log has been kept, and not before: the player may close Hearthstone, and the overlay with it, after it."""
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            s = Sync(d, lambda: ["http://node.test"], d / "s.json", lambda: True, d, GuideBook(d / "guides", ratings_path=d / "r.json"), log=print)
+            games, commons = Store(d / "games.sqlite"), OverlayStore(d / "commons.sqlite")
+            session = Session(games, JsonFileStats(d / "none.json"), keeper=Keeper(d / LOGS_DIR, s.wake))
+            node, got = ItemStore(d / "node.sqlite"), []
+            peer = StorePeer(node, "http://node.test")
+            with unittest.mock.patch.object(sync, "Peer", lambda url, **kw: peer), unittest.mock.patch.object(s.rng, "uniform", return_value=1e9), \
+                    unittest.mock.patch.object(session.keeper, "_write", lambda parts, path: got.append((parts, path))):
+                session.set_log_path(FOLDER)
+                session.feed(fixture_bytes().decode("utf-8").splitlines()[:50000])
+                while not got:
+                    time.sleep(0.01)
+                ended = games.rows()[-1]["ended_at"]
+                s.round(games, commons, now=ended + 1)
+                self.assertEqual((commons.unsent("http://node.test"), s._woken.is_set()), ({}, False))
+                Keeper._write(session.keeper, *got[0])
+                self.assertTrue(s._woken.is_set())
+                s.round(games, commons, now=ended + 3)
+            self.assertEqual([len(list(node.lines(x))) for x in ("game", "trace")], [1, 1])
+            (d / LOGS_DIR / got[0][1].name).unlink()  # no log is kept: the record goes alone, a little later
+            games.unshare()
+            with unittest.mock.patch.object(sync, "Peer", lambda url, **kw: peer):
+                s.round(games, commons, now=ended + share.LOG_WITHIN + 1)
+            self.assertEqual(games.unshared(), [])
             for x in (games, commons, node):
                 x.close()
 

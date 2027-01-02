@@ -43,6 +43,7 @@ PULL_EVERY = 1800  # seconds between pulls from the nodes, give or take JITTER o
 JITTER = 0.25  # overlays restarted together (an update) drift apart instead of asking at the same moments
 LISTED_EVERY = 6 * 3600  # the nodes in config.json are pulled at least this often: no other node holds us back longer
 SEND_WITHIN = SAMPLE_DAYS * 86400  # older games and logs are not sent any more: the overlays' statistics do not read them
+LOG_WITHIN = ROUND_EVERY  # seconds a game that has just ended waits for its log to be kept: its record and its trace are sent together
 SEND_EVERY = 1800  # seconds between two games of a backlog at most: at random, so they do not stand side by side in a node's log
 BEHIND = 86400  # a node whose copy of the logs that count is older than ours by more than this lags behind
 STREAMS = ("game", "post")  # traces are for training (ai/), not pulled here
@@ -50,49 +51,46 @@ STREAMS = ("game", "post")  # traces are for training (ai/), not pulled here
 
 def game_record(row) -> dict:
     """The anonymous record of one stored game (a sqlite3.Row of the games table)."""
-    def j(key, default):
-        v = row[key]
-        return json.loads(v) if v else default
+    def of(key):
+        return json.loads(row[key])
 
-    game_type = row["game_type"]
-    mine, seen = boards_of(j("combats", []))
+    def those(x, keys):
+        return {k: x[k] for k in keys}
+
+    mine, seen = boards_of(of("combats"))
     return {
         "v": RECORD_VERSION,
-        "build": row["build"] or "",
+        "build": row["build"],
         "day": datetime.fromtimestamp(row["started_at"]).strftime("%Y-%m-%d"),
-        "mode": "duos" if game_type.startswith("GT_BATTLEGROUNDS_DUO") else "solo",
+        "mode": "duos" if row["game_type"].startswith("GT_BATTLEGROUNDS_DUO") else "solo",
         "lobby": lobby_id(row["seed"]),
-        "tribes": j("races", []),
+        "tribes": of("races"),
         "anomaly": row["anomaly_dbf"],
         "hero": row["hero_card"],
-        "hero_options": j("hero_options", []),
-        "hero_locked": j("hero_locked", []),
+        "hero_options": of("hero_options"),
+        "hero_locked": of("hero_locked"),
         "place": row["placement"],
         "turns": row["turns"],
-        "tier_turns": j("tier_turns", {}),
-        "picks": [{k: o.get(k) for k in ("turn", "category", "source", "options", "picked")} for o in j("offers", [])],
-        "final_board": j("final_board", []),
-        "comp": row["comp"] or "",
-        "lobby_heroes": [dict({k: o.get(k) for k in ("hero", "place", "tier", "triples", "dead_turn")},
-                              boards=seen.get(o.get("seat"), {})) for o in j("lobby", [])],
+        "tier_turns": of("tier_turns"),
+        "picks": [those(o, ("turn", "category", "source", "options", "picked")) for o in of("offers")],
+        "final_board": of("final_board"),
+        "comp": row["comp"],
+        "lobby_heroes": [those(o, ("hero", "place", "tier", "triples", "dead_turn")) | {"boards": seen.get(o["seat"], {})} for o in of("lobby")],
         "my_boards": mine,
-        "turn_log": [{k: t.get(k) for k in ("turn", "tier", "gold", "unspent", "rerolls", "freezes", "result", "taken",
-                                            "dealt", "health")} for t in j("turn_log", [])],
+        "turn_log": [those(t, ("turn", "tier", "gold", "unspent", "rerolls", "freezes", "result", "taken", "dealt", "health")) for t in of("turn_log")],
     }
 
 
-def boards_of(combats) -> tuple[dict, dict]:
+def boards_of(combats: list) -> tuple[dict, dict]:
     """Card ids on each side of every combat (Tracker._snapshot_combat): ours by turn, and each
     opponent seat's by turn ({"8": [card ids]}), what the comp ratings classify players by
     (taverncompass.ratings). A ghost fight shows a dead player's old board: not counted."""
     mine, seen = {}, {}
-    for c in combats if isinstance(combats, list) else []:
-        if not isinstance(c, dict) or not isinstance(c.get("turn"), int) or len(c.get("sides") or []) != 2:
-            continue
-        us, them = c["sides"]
-        mine[str(c["turn"])] = [m.get("card") for m in us.get("minions", [])]
-        if not c.get("ghost") and c.get("seat") is not None:
-            seen.setdefault(c["seat"], {})[str(c["turn"])] = [m.get("card") for m in them.get("minions", [])]
+    for c in combats:
+        us, them = ([m["card"] for m in side["minions"]] for side in c["sides"])
+        mine[str(c["turn"])] = us
+        if not c["ghost"] and c["seat"] is not None:
+            seen.setdefault(c["seat"], {})[str(c["turn"])] = them
     return mine, seen
 
 
@@ -129,9 +127,15 @@ class Sync(threading.Thread):
         self._next: dict[str, float] = {}  # node in config.json -> when the next game of a backlog goes to it
         self._listed_at = 0.0  # when the nodes in config.json last answered a pull
         self._told: dict[str, str] = {}  # node in config.json -> day it was last told of the nodes we know
+        self._woken = threading.Event()
         self._said = None  # the last problem logged: each is logged once, not every round
         self._have = None  # (items in the commons, own games) when the outputs were last written
         self._own: list = []  # our own games as the statistics read them (ratings.rated_part)
+
+    def wake(self) -> None:
+        """A game's log has been kept (gamelog.Keeper): send it now. A player who stops after it closes Hearthstone, and the
+        overlay with it, before the next round comes."""
+        self._woken.set()
 
     def run(self):
         from .store import Store
@@ -147,7 +151,8 @@ class Sync(threading.Thread):
                     with contextlib.suppress(OSError):
                         commons.erase()
                     commons = None
-            time.sleep(ROUND_EVERY)
+            self._woken.wait(ROUND_EVERY)
+            self._woken.clear()
 
     def say(self, problem: str | None) -> None:
         """Log a problem once, not every round while it lasts (None: no problem now)."""
@@ -162,22 +167,24 @@ class Sync(threading.Thread):
             games.unshare()
             commons.meta("sends", lambda: "1")
         if self.enabled():
-            for path, found in unshared_traces(games, self.app_dir / LOGS_DIR, now - SEND_WITHIN, self.log):
+            logs = self.app_dir / LOGS_DIR
+            ready = [row for row in games.unshared(now - SEND_WITHIN)
+                     if now - row["ended_at"] > LOG_WITHIN or (logs / f"{lobby_id(row['seed'])}.log.xz").exists()]
+            for path, found in unshared_traces(games, logs, now - SEND_WITHIN, self.log):
                 for lobby, t in found:
                     made += self.send(commons, "trace", {"lobby": lobby, "trace": t})
                 games.set_traced(path, trace.VERSION)
-            for row in games.unshared(now - SEND_WITHIN):
+            for row in ready:
                 if row["placement"]:
                     made += self.send(commons, "game", game_record(row))
                     self._now[lobby_id(row["seed"])] = row["ended_at"]
                 games.set_shared(row["seed"], now)
+            self.deliver(commons, now)  # before the pull, which may take minutes
         if made or now >= self._due:
             if self.nodes:  # none: not connected, to no node at all
                 self.exchange(commons, now)
             commons.prune()  # what fell out of the window or the sample (OverlayStore)
             self._due = now + PULL_EVERY * self.rng.uniform(1 - JITTER, 1 + JITTER)
-        if self.enabled():
-            self.deliver(commons, now)
         have = (commons.state(), games.count())
         if have != self._have:
             self._have = have

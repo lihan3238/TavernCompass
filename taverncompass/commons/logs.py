@@ -960,7 +960,7 @@ class Logs:
     def prune_peers(self, today: date | None = None) -> list[str]:
         """Forget the nodes found automatically that have not answered for PEER_DAYS."""
         cut = ((today or date.today()) - timedelta(days=PEER_DAYS)).isoformat()
-        gone = [r[0] for r in self.db.execute("SELECT url FROM peers WHERE auto = 1 AND COALESCE(ok, '') < ?", (cut,))]
+        gone = [r[0] for r in self.db.execute("SELECT url FROM peers WHERE auto = 1 AND ok < ?", (cut,))]
         for url in gone:
             self.unfollow(url)
         return gone

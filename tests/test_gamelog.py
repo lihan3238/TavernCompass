@@ -5,6 +5,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from taverncompass import events as ev
 from taverncompass.gamelog import Keeper, Part, lobby_id
@@ -53,6 +54,20 @@ class KeeperTest(unittest.TestCase):
             keeper.CAP = 2500
             keeper._write([], Path(d) / "now.log.xz")
             self.assertEqual(sorted(p.name for p in Path(d).iterdir()), ["newer.log.xz", "now.log.xz", "older.log.xz"])
+
+    def test_a_file_that_is_held_for_a_moment(self):
+        """Nobody else has the lines: the write is tried again, and what an overlay that was stopped left behind goes."""
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "half.log.xz.tmp").write_bytes(b"x")
+            kept, held, real = [], [PermissionError(), PermissionError()], os.replace
+            keeper = Keeper(Path(d), lambda: kept.append(1))
+            keeper.AGAIN = (0, 0)
+            part = Part()
+            part.add(["D 00:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME"])
+            with mock.patch("taverncompass.gamelog.os.replace", lambda *a: held and (_ for _ in ()).throw(held.pop()) or real(*a)):
+                keeper._write([part], Path(d) / "now.log.xz")
+            self.assertEqual((sorted(p.name for p in Path(d).iterdir()), kept), (["now.log.xz"], [1]))
+            self.assertIn("CREATE_GAME", lzma.open(Path(d) / "now.log.xz", "rt").read())
 
     def test_lines_wait_compressed(self):
         """A game's lines are 30 to 75 MB: kept compressed until it ends, and read back as they came."""

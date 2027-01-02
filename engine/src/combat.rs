@@ -141,12 +141,6 @@ impl Game {
                 (_, true) => p.stats.streak.min(0) - 1,
                 _ => 0,
             };
-            if won {
-                p.stats.combats_won += 1;
-            }
-            if lost {
-                p.stats.combats_lost += 1;
-            }
         };
         match out.winner {
             0 => {
@@ -562,7 +556,6 @@ pub fn do_attack(ctx: &mut Ctx, side: Side, attacker: EntityId, defender: Entity
         .minion(attacker)
         .map_or(u32::MAX, |m| u32::from(m.card.0));
     ctx.guard(crate::guard::Site::Attack, card);
-    ctx.cs[side].attacks_made += 1;
     if let Some(m) = ctx.minion_mut(attacker) {
         m.remove(Kw::STEALTH);
     }

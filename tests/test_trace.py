@@ -59,8 +59,8 @@ class TraceTest(unittest.TestCase):
 
     def test_output_and_version(self):
         """What the recorder makes of the fixtures, by version of the format. Changed on purpose: raise `trace.VERSION`, write
-        the step that makes the older ones alike (`UPGRADES`; what it cannot restore it names in "lacks", and REREAD goes
-        up), and put the new digest."""
+        the step that makes the older ones alike (ai/tcai/oldtraces.py; what it cannot restore it names in "lacks", and REREAD
+        goes up), and put the new digest."""
         out = [trace.from_log(f) for f in sorted(TWO_GAMES.parent.glob("*.gz"))]
         digest = hashlib.sha256(json.dumps(out, sort_keys=True).encode()).hexdigest()[:16]
         self.assertEqual((trace.VERSION, digest), (24, "fa728408329a1d51"))

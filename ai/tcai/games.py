@@ -3,7 +3,7 @@ rules it was played by.
 
 `collect` turns the kept logs (DATA/games) into trace files, one a player and game, in DATA/traces, where
 tcai.pull puts those of the community nodes too: a log is read once for each trace format. `load` reads the
-folder, every trace in today's format (trace.upgrade): tcai.human takes the whole games alone, for training and
+folder, every trace in today's format (oldtraces.py): tcai.human takes the whole games alone, for training and
 exams; tools/enginecheck.py and tools/offercheck.py all of them.
 
 The version is told by the game itself (taverncompass/rules.py). A game that fits no version the engine knows was
@@ -23,6 +23,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from taverncompass import trace  # noqa: E402
 from taverncompass.rules import current, rules_of  # noqa: E402
+
+from .oldtraces import upgrade  # noqa: E402
 
 DATA = Path.home() / ".local/share/taverncompass"
 LOG = (".log", ".log.gz", ".log.xz")
@@ -99,7 +101,7 @@ def collect(folder: Path = DATA / "games", out: Path = TRACES) -> int:
 def _load(path: Path) -> list[Game]:
     out = []
     for lobby, t in read(path):
-        if (t := trace.upgrade(t)) is not None:
+        if (t := upgrade(t)) is not None:
             out.append(Game(lobby, rules_of(trace.states(t)), t, path))
     return out
 

@@ -10,15 +10,14 @@ it: the prints in the Tavern tell it (ai/tcai/games.py), the build does not.
 What a trace is good for it says itself ("lacks"): nothing learns from one that is not whole; the engine is
 checked against all. A game followed from its middle on gives none: all that had been counted is unknown.
 
-VERSION goes up whenever the output changes (a snapshot field included), with a step in UPGRADES that
-makes what the version before wrote alike, and names in "lacks" what it cannot make up for. Whoever reads
-traces reads them through `upgrade`, so that those the nodes keep, as they were sent, are of today's format.
-Only when a step cannot restore all does REREAD go up too: the overlays then read their kept logs, and send
-the traces, again.
+VERSION goes up whenever the output changes (a snapshot field included). The nodes keep traces as they were
+sent, so whoever trains reads older ones too: ai/tcai/oldtraces.py then gets a step that makes them alike. Only
+when that step cannot restore all does REREAD go up as well: the overlays then read their kept logs, and send the
+traces, again.
 
   {"v": VERSION, "build": the client's, "hero": card, "tribes": [5 types], "anomaly": card|null, "place": 1-8,
    "conceded": bool, "lacks": [what is missing in it: "turns", "fights", "tribes", "plays" (the log does not tell
-   all the player did); as a step of UPGRADES names it],
+   all the player did), and what ai/tcai/oldtraces.py could not make up for in an older one],
    "turns": [[turn, "W"|"L"|"T"|"" (not known), damage taken], ...],
    "decisions": [{"s": STATE DELTA, "a": ACTION}, ...],
    "combats": [{"t": turn, "seat", "ghost", "result", "taken", "first", "place": the opponent's
@@ -47,7 +46,7 @@ from pathlib import Path
 from . import cards
 from .cards import base_hero_id
 from .gamelog import lobby_id, open_log
-from .game import DEVOUR, DOUBLE, DRAG_SELL, ECHO, FREEZE, KNOCKOFF, KNOCKOFF_TIMES, ONCE, RAGE, REROLL, TECH_UP, Tracker
+from .game import DRAG_SELL, ECHO, FREEZE, REROLL, TECH_UP, Tracker
 from .logparse import REF_RE
 from .sim import side_input
 
@@ -64,9 +63,6 @@ LIST = "~"  # the key of a delta that rebuilds a list of dicts
 ELEMENT = "^"  # in such a list, the old element a new one is a delta of
 MISSING = object()
 PLAYED = ("NUM_MINIONS_PLAYED_THIS_TURN", "430")  # minions and spells, by the game's count
-LASTS = {"BGS_Treasures_022", "BGS_Treasures_023", "BGS_Treasures_029", "BGS_Treasures_033"}  # Darkmoon Prizes for the whole game
-WINNER, EVIDENCE = "BG34_Treasure_606", "BG24_Reward_363"  # Timewarped Big Winner!, Ethereal Evidence
-KEY = "BG31_881"  # Time Management, and what stood for one that is due until version 23
 DEFAULTS = {"golden": (False,), "kw": ({},), "frozen": (False,), "data": (0, []), "ench_data": ([],), "ench_data2": ([],)}
 
 
@@ -124,7 +120,16 @@ def slim(x):
     return {k: slim(v) for k, v in x.items()}
 
 
-def _kept(trace: dict):
+def packed(steps) -> list[dict]:
+    """(state, action) after (state, action) as a trace keeps them: of each state what changed since the one before."""
+    out, prev = [], {}
+    for s, a in steps:
+        out.append({"s": delta(prev, s), "a": a})
+        prev = s
+    return out
+
+
+def kept(trace: dict):
     """The states as the trace keeps them, one after another."""
     s = {}
     for d in trace["decisions"]:
@@ -137,9 +142,9 @@ def states(trace: dict) -> list[dict]:
     trace's tribes and the opponents' boards put back."""
     boards = {(c["t"], c["seat"]): c["sides"][1]["minions"] for c in trace["combats"]}
     out = []
-    for s in _kept(trace):
+    for s in kept(trace):
         full = dict(s, tribes=trace["tribes"])
-        full["opponents"] = [dict(o, board=boards.get((o["board_turn"], o["seat"]), [])) for o in s.get("opponents", [])]
+        full["opponents"] = [dict(o, board=boards.get((o["board_turn"], o["seat"]), [])) for o in s["opponents"]]
         out.append(full)
     return out
 
@@ -294,29 +299,26 @@ class Recorder(Tracker):
         if not (bg.completed and bg.placement and self._decisions) or bg.interrupted or bg.spectated \
                 or "DUO" in bg.game_type:
             return None
-        decisions, prev = [], {}
-        for snap, a in self._decisions:
+        def state(snap):
             s = slim({k: v for k, v in snap.items() if k != "tribes"})
-            s["opponents"] = [{k: v for k, v in o.items() if k != "board"} for o in s["opponents"]]
-            decisions.append({"s": delta(prev, s), "a": a})
-            prev = s
+            return {**s, "opponents": [{k: v for k, v in o.items() if k != "board"} for o in s["opponents"]]}
 
         def place(seat):
             o = bg.opponents.get(seat)
             return o.place if o is not None and o.place and (o.dead_turn is not None or bg.placement == 1) else None
 
         anomaly = cards._table()[1].get(bg.anomaly_dbf) if bg.anomaly_dbf else None
-        return _marked(_late(_magnets({
+        return marked(late(magnets({
             "v": VERSION, "build": bg.build, "hero": base_hero_id(bg.hero_card), "tribes": bg.lobby_races,
             "anomaly": anomaly[0] if anomaly else None, "place": bg.placement, "conceded": bg.conceded,
             "turns": [[t, r.result, r.taken] for t, r in sorted(bg.turns.items())],
-            "decisions": decisions,
+            "decisions": packed((state(snap), a) for snap, a in self._decisions),
             "combats": [{"t": t, "seat": c["seat"], "ghost": c["ghost"], "result": c["result"], "taken": c["taken"],
                          "first": c["first"], "place": place(c["seat"]), "sides": slim([side_input(x) for x in c["sides"]])}
                         for t, c in sorted(bg.combats.items())]})))
 
 
-def _marked(t: dict) -> dict | None:
+def marked(t: dict) -> dict | None:
     """A trace with what it lacks; None when it does not begin with the game."""
     turns = [x[0] for x in t["turns"]]
     if turns[:1] != [1]:
@@ -349,73 +351,9 @@ def _unseen(t: dict) -> bool:
     return False
 
 
-def _time_management(t: dict) -> dict:
-    """What a Time Management put off to the next turn gives: settled as it was cast, by the card in hand or, where
-    another card cast it, the Tavern spells' bonus then (32 games, all as the minions' own marks had it after)."""
-    if not any(KEY in d["s"].get("me", {}).get("player", {}) for d in t["decisions"]):
-        return t
-
-    def told(player):
-        new = {k: v for k, v in player.items() if k != KEY}
-        return {**new, **{k: v for k, v in zip(("TIME_ATK", "TIME_HP"), due) if v}} if KEY in player else new
-
-    due, usual, decisions, combats, prev = (0, 0), (0, 0), [], {c["t"]: c for c in t["combats"]}, {}
-    for s, d in zip(_kept(t), t["decisions"]):
-        player, a = s["me"]["player"], d["a"]
-        due = (due if any(due) else usual) if KEY in player else (0, 0)
-        s = {**s, "me": {**s["me"], "player": told(player)}}
-        card = s["hand"][a["i"]] if a["k"] == "play" else {}
-        atk, hp = usual = tuple(2 + player.get(f"TAVERN_SPELL_{x}_INCREASE", 0) for x in ("ATTACK", "HEALTH"))
-        if card.get("card") == KEY and a.get("sub") == 1:
-            due = (due[0] + card["data"], due[1] + card["data"] - atk + hp)
-        decisions.append({"s": delta(prev, s), "a": a})
-        prev, c = s, combats.get(s["turn"])
-        if a["k"] == "end" and c is not None:
-            ours, theirs = c["sides"]
-            combats[s["turn"]] = {**c, "sides": [{**ours, "player": told(ours["player"])}, theirs]}
-    return {**t, "decisions": decisions, "combats": list(combats.values())}
-
-
-def _from_actions(t: dict) -> dict:
-    """What only the actions tell: whether the turn's first card was bought already, for a Double Headliner; how
-    many Refreshes a Knockoff Wisdomball still makes helpful; what a minion had whose sale opened a choice. And
-    the Hero Power that was there once (`game.ONCE`). What was no decision goes."""
-    decisions, prev, turn, bought, helpful, sold, once = [], {}, None, False, 0, None, set()
-    for s, d in zip(_kept(t), t["decisions"]):
-        a, hand = d["a"], s["hand"]
-        turn, bought = s["turn"], bought and s["turn"] == turn
-        me = s["me"]
-        once |= ONCE & set(me["powers"])
-        for card in sorted(once - set(me["powers"])):
-            k = sorted([*me["powers"], card]).index(card)
-            me = {**me, "powers": [*me["powers"][:k], card, *me["powers"][k:]]}
-            s = {**s, "power_uses": {**s["power_uses"], card: 0}, "power_games": [*s["power_games"][:k], 0, *s["power_games"][k:]],
-                 "power_off": [i + (i >= k) for i in s["power_off"]]}
-        if bought and DOUBLE in me["extras"]:
-            me = {**me, "extra_data": {**me["extra_data"], DOUBLE: [1]}}
-        if helpful:
-            me = {**me, "player": {**me["player"], KNOCKOFF: helpful}}
-        s = {**s, "me": me}
-        by = s.get("choice", {}).get("by", {})
-        if sold and (by.get("k") == "sell" or by.get("card") == DEVOUR):
-            s["choice"] = {**s["choice"], "by": {**by, "sold": sold}}
-        if a["k"] == "choose" and "i" not in a:
-            continue  # a click on what was not offered
-        decisions.append({"s": delta(prev, s), "a": a})
-        prev, bought = s, bought or a["k"] == "buy"
-        gone = a["i"] if a["k"] == "sell" else a["target"]["i"] if a.get("card") == DEVOUR and a.get("target") else None
-        if gone is not None and gone < len(me["minions"]):
-            sold = [me["minions"][gone][x] for x in ("atk", "hp")]
-        if a["k"] == "refresh":
-            helpful = max(helpful - 1, 0)
-        elif a["k"] == "play" and hand[a["i"]]["card"] == KNOCKOFF:
-            helpful += KNOCKOFF_TIMES
-    return {**t, "decisions": decisions}
-
-
-def _magnets(t: dict) -> dict:
-    """How many Magnetic minions each enchantment stands for, where the count was lost (a game joined again) or not
-    kept yet, and which ones a Polarizing Beatboxer took over, where the log was not read for it."""
+def magnets(t: dict) -> dict:
+    """How many Magnetic minions each enchantment stands for, where the count was lost (a game joined
+    again), and which ones a Polarizing Beatboxer took over, where the log was not read for it."""
     def normal(card):
         return card.removesuffix("_G")
 
@@ -451,81 +389,26 @@ def _magnets(t: dict) -> dict:
         # A minion made Golden is in hand for a while
         return out, now + [x for x in had if not any(x[0] == y[0] and x[1][0] <= y[1][0] for y in now)]
 
-    decisions, prev, had, turn, magnet = [], {}, [], None, ""
+    steps, had, turn, magnet = [], [], None, ""
     combats = {c["t"]: c for c in t["combats"]}
-    for s, d in zip(_kept(t), t["decisions"]):
+    for s, d in zip(kept(t), t["decisions"]):
         minions, had = follow(s["me"]["minions"], had, magnet, s["turn"] == turn)
         s, a, turn = {**s, "me": {**s["me"], "minions": minions}}, d["a"], s["turn"]
-        decisions.append({"s": delta(prev, s), "a": a})
-        prev = s
+        steps.append((s, a))
         where = s["hand"] if a["k"] == "play" else s.get("choice", {}).get("options", []) if a["k"] == "choose" else []
         magnet = where[a["i"]]["card"] if a.get("i") is not None and a["i"] < len(where) else ""
         magnet = magnet if cards.is_magnetic(magnet) else ""
         if a["k"] == "end" and (c := combats.get(turn)):
             ours, theirs = c["sides"]
             combats[turn] = {**c, "sides": [{**ours, "minions": follow(ours["minions"], had, "", True)[0]}, theirs]}
-    return {**t, "decisions": decisions, "combats": list(combats.values())}
+    return {**t, "decisions": packed(steps), "combats": list(combats.values())}
 
 
-def _hands(t: dict) -> dict:
-    """The spells our hand held in each fight, which were not recorded: those of the turn's last state, in their places
-    among the minions. What came as the turn ended is not known."""
-    last, combats = {s["turn"]: s["hand"] for s in _kept(t)}, []
-    for c in t["combats"]:
-        ours, theirs = c["sides"]
-        minions, hand = list(ours.get("hand", [])), []
-        for card in last.get(c["t"], []):
-            if card.get("spell"):
-                hand.append(card)
-            elif minions and minions[0]["card"] == card["card"]:
-                hand.append(minions.pop(0))
-        combats.append({**c, "sides": [{**ours, "hand": hand + minions}, theirs]} if hand else c)
-    return {**t, "combats": combats}
-
-
-def _lasting(t: dict) -> dict:
-    """What lasts after its card is gone and was not recorded: Darkmoon Prizes, a Timewarped Big Winner! (with the
-    turns until it asks again), the Ethereal Evidence another Reward stands for."""
-    decisions, combats, prev, told, cast = [], {c["t"]: c for c in t["combats"]}, {}, {}, 0
-    for s, d in zip(_kept(t), t["decisions"]):
-        a, source = d["a"], s.get("choice", {}).get("source")
-        if WINNER in told:  # a visit to the Timewarp comes before it counts down; none while it asks
-            visit = s["turn"] > cast and s.get("choice", {}).get("kind") == "timewarp"
-            told["WINNER_TURNS"] = 0 if source == WINNER + "pe" else 3 - (s["turn"] - visit - cast) % 3
-        now = {k: v for k, v in told.items() if v and not (source == WINNER and k.startswith(("WINNER", source)))}
-        s = {**s, "me": {**s["me"], "player": {**s["me"]["player"], **now}}}
-        decisions.append({"s": delta(prev, s), "a": a})
-        prev = s
-        card = s["hand"][a["i"]]["card"] if a["k"] == "play" else ""
-        if card in LASTS or card == WINNER:
-            told[card] = told.get(card, 0) + 1
-            cast = s["turn"]
-        if source == EVIDENCE + "e":
-            told[EVIDENCE] = 1
-        if a["k"] == "end" and now and (c := combats.get(s["turn"])):
-            ours, theirs = c["sides"]
-            combats[s["turn"]] = {**c, "sides": [{**ours, "player": {**ours["player"], **now}}, theirs]}
-    return {**t, "decisions": decisions, "combats": list(combats.values())}
-
-
-def _ties(t: dict) -> dict:
-    """After a tie, whether the last fight that was none was lost."""
-    decisions, prev, lost, before = [], {}, {}, False
-    for turn, result, *_ in t["turns"]:
-        before = lost[turn] = result == "L" or result != "W" and before
-    for s, d in zip(_kept(t), t["decisions"]):
-        if s.get("result") == "T" and lost.get(s["turn"] - 1):
-            s = {**s, "beaten": True}
-        decisions.append({"s": delta(prev, s), "a": d["a"]})
-        prev = s
-    return {**t, "decisions": decisions}
-
-
-def _results(t: dict, tags: bool = False) -> dict:
+def results(t: dict, tags: bool = False) -> dict:
     """A fight told as a tie for want of the tags (a reconnect) was won when the opponent's life fell, lost when ours
     did. Nobody knows it against a ghost, nor when the opponent lost little: that may be what it paid as the next turn
     began, before our first decision. `tags`: they were there, and only what we lost speaks against them."""
-    ss, turns, fights, known = list(_kept(t)), {x[0]: x for x in t["turns"]}, {}, {}
+    ss, turns, fights, known = list(kept(t)), {x[0]: x for x in t["turns"]}, {}, {}
     for s in ss:
         known.setdefault(s["turn"], s)
     life = lambda x: (x["health"] or 0) + (x.get("armor") or 0)  # noqa: E731
@@ -539,90 +422,21 @@ def _results(t: dict, tags: bool = False) -> dict:
             result = "L" if taken > 0 and (tags or dealt <= 4) else "T" if tags else \
                 "W" if dealt > 4 else "" if c["ghost"] or dealt > 0 else "T"
             fights[c["t"]] = result, taken if result == "L" else 0, dealt if result == "W" else 0
-    decisions, prev = [], {}
+    steps = []
     for s, d in zip(ss, t["decisions"]):
         if s["turn"] - 1 in fights:
             result, taken, dealt = fights[s["turn"] - 1]
             s = {**s, "result": result, "damage": dealt - taken}
-        decisions.append({"s": delta(prev, s), "a": d["a"]})
-        prev = s
-    return {**t, "decisions": decisions,
+        steps.append((s, d["a"]))
+    return {**t, "decisions": packed(steps),
             "turns": [[x, *fights[x][:2]] if x in fights else row for x, row in turns.items()],
             "combats": [{**c, **dict(zip(("result", "taken"), fights[c["t"]]))} if c["t"] in fights else c for c in t["combats"]]}
 
 
-def _late(t: dict) -> dict:
+def late(t: dict) -> dict:
     """A tie that cost us life was a loss, whose tags came too late to be read (3 of 9000 fights): then no other tie of
     that game is certain either. What the opponent lost says nothing while the tags are there: it may have paid it."""
-    return _results(t) if _results(t, True)["turns"] != t["turns"] else t
-
-
-def _armed(t: dict) -> dict:
-    """Y'Shaarj's power was used: what it does comes in the fight. Of an opponent's nobody knows."""
-    decisions, combats, prev, used = [], {c["t"]: c for c in t["combats"]}, {}, 0
-    for s, d in zip(_kept(t), t["decisions"]):
-        me, a = s["me"], d["a"]
-        if used == s["turn"]:
-            s = {**s, "me": {**me, "power_data": {**me["power_data"], RAGE: [1, 0, 0, 0]}}}
-        decisions.append({"s": delta(prev, s), "a": a})
-        prev = s
-        if a["k"] == "power" and a["card"] == RAGE:
-            used = s["turn"]
-        if a["k"] == "end" and used == s["turn"] and (c := combats.get(used)):
-            ours, theirs = c["sides"]
-            combats[used] = {**c, "sides": [{**ours, "power_data": {**ours["power_data"], RAGE: [1, 0, 0, 0]}}, theirs]}
-    return {**t, "decisions": decisions, "combats": list(combats.values())}
-
-
-def _picks(t: dict) -> dict:
-    """What the same card's question before was answered with, by the decision before."""
-    decisions, prev, before = [], {}, None
-    for s, d in zip(_kept(t), t["decisions"]):
-        choice = s.get("choice") or {}
-        if choice.get("nth") and before:
-            s = {**s, "choice": {**choice, "picked": before}}
-        decisions.append({"s": delta(prev, s), "a": d["a"]})
-        prev, a = s, d["a"]
-        before = choice["options"][a["i"]]["card"] if a["k"] == "choose" and choice and a.get("i") is not None else None
-    return {**t, "decisions": decisions}
-
-
-def _order(t: dict) -> dict:
-    """An opponent without Health is out, one who conceded with Armor left too, and one behind another who is. The Hero
-    Power that acts once stands last, and once."""
-    def powers(had):
-        once = ONCE & set(had)
-        return [i for i, x in enumerate(had) if x not in once] + [had.index(x) for x in sorted(once)]
-
-    decisions, prev = [], {}
-    for s, d in zip(_kept(t), t["decisions"]):
-        had = s["me"]["powers"]
-        if (now := powers(had)) != list(range(len(had))):
-            s = {**s, "me": {**s["me"], "powers": [had[i] for i in now]}, "power_games": [s["power_games"][i] for i in now],
-                 "power_off": [k for k, i in enumerate(now) if i in s["power_off"]]}
-        out = lambda o: o["dead"] or o["health"] is not None and o["health"] <= 0  # noqa: E731
-        gone = min((o["place"] for o in s["opponents"] if out(o) and o["place"]), default=9)
-        s = {**s, "opponents": [{**o, "dead": out(o) or o["place"] > gone} for o in s["opponents"]]}
-        decisions.append({"s": delta(prev, s), "a": d["a"]})
-        prev = s
-    sides = lambda c: [{**x, "powers": [x["powers"][i] for i in powers(x["powers"])]} if x.get("powers") else x for x in c["sides"]]  # noqa: E731
-    return {**t, "decisions": decisions, "combats": [{**c, "sides": sides(c)} for c in t["combats"]]}
-
-
-# version -> the steps that make of a trace of the version before one of it, in order; a step gives None for one of no use
-UPGRADES = {23: [_time_management, _from_actions, _magnets, _hands, _picks, _results, _ties, _lasting, _armed, _marked], 24: [_order, _late, _marked]}
-
-
-def upgrade(t: dict) -> dict | None:
-    """A trace of any version the nodes keep as VERSION writes it; None: of no use, or of a newer program."""
-    if t["v"] > VERSION:
-        return None
-    for v in range(t["v"] + 1, VERSION + 1):
-        for step in UPGRADES[v]:
-            t = step(t)
-            if t is None:
-                return None
-    return {**t, "v": VERSION}
+    return results(t) if results(t, True)["turns"] != t["turns"] else t
 
 
 def from_log(source) -> list[tuple[str, dict]]:

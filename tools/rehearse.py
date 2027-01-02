@@ -256,7 +256,7 @@ class World:
                                          "hero_locked": [], "tier_turns": {}, "picks": [], "final_board": [], "my_boards": {}, "lobby_heroes": [],
                                          "turn_log": []})
         if kind < 0.8:
-            return "trace", it.canonical({"lobby": lobby, "trace": {"v": 20, "x": self.n}})
+            return "trace", it.canonical({"lobby": lobby, "trace": {"v": it.TRACE_FROM, "x": self.n}})
         text = f"作者：测试\n许可：CC0 1.0\n流派：机械圣盾{self.n}\n种族：机械\n核心：拔线机、偏折机器人、明光生成机\n"
         return "post", it.make_post(it.Identity.new(), "guide", text, self.day())
 

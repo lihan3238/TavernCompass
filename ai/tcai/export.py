@@ -1,7 +1,6 @@
 """Export a trained network for the overlay's advisor (bgsim.exe evaluates it on the CPU, sim/src/net.rs).
 
   python -m tcai.export CHECKPOINT OUT.safetensors [--f32]      a checkpoint ppo.py wrote (net.pt or pool/*.pt)
-  python -m tcai.export --init OUT.safetensors --bgsim BGSIM    an untrained network (for testing the pipeline)
   python -m tcai.export --check OUT.safetensors --bgsim BGSIM [CHECKPOINT]
 
 The file is safetensors: the state dict's tensors under their names, f16 unless --f32 (the network
@@ -151,15 +150,10 @@ def main():
     ap.add_argument("checkpoint", nargs="?")
     ap.add_argument("out", nargs="?")
     ap.add_argument("--f32", action="store_true", help="keep f32 weights (twice the size)")
-    ap.add_argument("--init", metavar="OUT", help="export an untrained network")
     ap.add_argument("--check", metavar="FILE", help="compare bgsim's outputs with PyTorch's")
     ap.add_argument("--bgsim", default=str(Path(__file__).resolve().parents[2] / "sim/target/release/bgsim"))
-    ap.add_argument("--seed", type=int, default=1)
     args = ap.parse_args()
-    if args.init:
-        torch.manual_seed(args.seed)
-        export(Net(layout(args.bgsim)).state_dict(), {}, Path(args.init), args.f32)
-    elif args.check:
+    if args.check:
         dl, dv = check(Path(args.check), args.bgsim, args.checkpoint)
         return 0 if dl < 1e-3 and dv < 1e-4 else 1
     elif args.checkpoint and args.out:

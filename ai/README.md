@@ -18,7 +18,7 @@ One network for the recruit phase, trained for all heroes and tribes at once: it
 | `tcai/model.py` | The network: up to 50 entities (oneself, board, hand, tavern, options, opponents) through a Transformer encoder; an action's score is read from the entity it points at, the value is a distribution over the 8 places. 256 wide and 6 layers: 6.47M parameters |
 | `tcai/ppo.py` | Training by PPO: play a round by sampling the policy, learn from the placements once, throw the data away |
 | `tcai/play.py`, `lobbies.py`, `exam.py` | Arena and network taking turns; how opponents and training tables are made; the exam |
-| `tcai/games.py`, `pull.py` | The way to all real games here: logs and traces from community nodes, each parsed once, brought to the current format, without doubles, with the version of the rules and whether it is whole ([docs/patches.md](../docs/patches.md)); fetching traces from nodes |
+| `tcai/games.py`, `pull.py`, `oldtraces.py` | The way to all real games here: logs and traces from community nodes, each parsed once, brought to the current format, without doubles, with the version of the rules and whether it is whole ([docs/patches.md](../docs/patches.md)); fetching traces from nodes |
 | `tcai/human.py`, `testset.py`, `calibrate.py` | Real games into samples and boards (`boards.jsonl`); making a test set; setting opponents to the strength really met |
 | `tcai/grow.py`, `cardtext.py`, `export.py` | Another size of network (old weights put into a larger one, playing the same); what the cards say; export for `bgsim` |
 | `tcai/run.py`, `same.py` | One name belongs to one run; proof that a speed-up changed no game |

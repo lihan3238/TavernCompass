@@ -302,8 +302,8 @@ class Session:
                 self._advice_key = self._advice = None
                 self.refresh()
             return
-        # An opponent who goes up a tier changes nothing we should do, only which of two equal moves comes first:
-        # the advice changed while the player held the card it had named (2026-12-26).
+        # An opponent who goes up a tier changes nothing we should do, only which of two equal moves comes first,
+        # and the advice is not to change while the player holds the card it has named.
         key = json.dumps({k: v for k, v in snap.items() if k != "opponents"}, sort_keys=True)
         if key != self._advice_key:
             self._advice_key = key

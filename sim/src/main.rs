@@ -52,22 +52,13 @@ use side::{SideIn, blank_game, set_side};
 
 #[derive(Deserialize)]
 struct Request {
-    #[serde(default = "default_n")]
     n: u32,
-    #[serde(default)]
     seed: u64,
     a: SideIn,
     b: SideIn,
-    #[serde(default)]
     ghost: bool,
-    #[serde(default)]
     turn: u32,
-    #[serde(default)]
     tribes: Vec<String>,
-}
-
-fn default_n() -> u32 {
-    1000
 }
 
 struct Tally {
@@ -263,7 +254,7 @@ fn advise(nets: &mut Nets, v: &Value) -> Result<Value, String> {
         return Ok(json!({"actions": actions, "turn": g.turn, "wrong": wrong, "unknown": built.unknown}));
     }
     let net = nets.get(v["net"].as_str().ok_or("no net")?)?;
-    let budget = advise::Budget { ms: v["ms"].as_u64().unwrap_or(150), seed, tactics: tactics::Tactics::LIVE, width: 16, fights: 16 };
+    let budget = advise::Budget { ms: v["ms"].as_u64().ok_or("no ms")?, seed, tactics: tactics::Tactics::LIVE, width: 16, fights: 16 };
     Ok(advise::advise(net, &built, &budget))
 }
 

@@ -17,8 +17,7 @@ the commons: the same data later can bring a guide back. tools/guidesim.py measu
 and constant here against a simulated community whose truth is known.
 
 Input: game records as taverncompass.share.game_record writes them (uploaded ones from the
-commons, the overlay's own games), and comps (taverncompass.guides.Comp or anything with id,
-parent and core; optional: tribes, day, likes, lost, extra). Pure functions with every tie broken
+commons, the overlay's own games), and comps (taverncompass.guides.Comp). Pure functions with every tie broken
 by the smaller id and ages counted from the newest day in the data: the overlay and the nodes
 compute the same ratings from the same data.
 """
@@ -242,11 +241,11 @@ def heroes(records) -> dict[str, dict]:
                 places[s.hero][p - 1] += 1 if s.settled else 1 / len(left)
     offers = {}  # one choice of a lobby, whatever copies of it there are
     for r in stood:
-        if r.get("mode") == "solo" and r.get("hero_options"):
+        if r["hero_options"]:
             offers.setdefault((r["lobby"], base_hero_id(r["hero"])), r)
     offered, picked = Counter(), Counter()
     for (_, hero), r in offers.items():
-        for o in {base_hero_id(o) for o in set(r["hero_options"]) - set(r.get("hero_locked") or ())}:
+        for o in {base_hero_id(o) for o in set(r["hero_options"]) - set(r["hero_locked"])}:
             offered[o] += 1
             picked[o] += o == hero
     out = {}
@@ -267,8 +266,7 @@ def boards(records) -> list[tuple[frozenset, int]]:
     out, stood = {}, []
     merge(records, boards=False, stood=stood)
     for r in stood:
-        if r.get("mode") == "solo":
-            out.setdefault((r["lobby"], base_hero_id(r["hero"])), (_names(m[0] for m in r["final_board"]), r["place"]))
+        out.setdefault((r["lobby"], base_hero_id(r["hero"])), (_names(m[0] for m in r["final_board"]), r["place"]))
     return list(out.values())
 
 

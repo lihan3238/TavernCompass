@@ -416,7 +416,7 @@ class Updater:
                         except Exception as e:
                             self._log(f"release {rel['version']} from {murl}: {e!r}")
                     return self.ready
-            if rel["version"] == self.version and not has_net(self.root, rel):  # came with an older updater, or was lost
+            if rel["version"] == self.version and not has_net(self.root, rel):  # lost, or its download failed
                 try:
                     self._fetch_net(rel, base, self.root)
                 except Exception as e:

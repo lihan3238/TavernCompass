@@ -64,7 +64,7 @@ GUIDES = ("流派：甲\n种族：龙\n核心：高效机师、无害的骨颅\n
 
 class TargetTest(unittest.TestCase):
     def test_early_cards_and_shape(self):
-        """过渡 cards are support cards as before (ratings and the community site read those) and
+        """过渡 cards are support cards (ratings and the community site read those) and
         early ones besides; 成型 gives the tier and turn the comp is together by."""
         from taverncompass.guides import parse
         c, = parse("流派：x\n种族：龙\n核心：高效机师、无害的骨颅\n辅助：机器人发射机\n过渡：手风琴机器人\n"

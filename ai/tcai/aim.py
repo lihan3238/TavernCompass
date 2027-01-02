@@ -83,7 +83,7 @@ WAYS = {
     **{f"gae {x}": (x, x) for x in (0.8, 0.9, 0.95, 0.97, 0.99, 1.0)},
     **{f"gae {x}/{y}": (x, y) for x in (0.9, 0.95, 1.0) for y in (0.0, 0.2, 0.4, 0.6, 0.8)},
 }
-GOLD, NOW = ("gae 1.0", "gae 1.0/0.6", "gae 1.0/0.0"), "gae 0.99 top"
+GOLD, NOW = ("gae 1.0", "gae 1.0/0.6", "gae 1.0/0.0"), "gae 0.9 top"
 
 
 def picked(a, share=0.25):

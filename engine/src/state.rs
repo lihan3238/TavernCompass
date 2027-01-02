@@ -559,8 +559,6 @@ pub struct PlayerStats {
     pub last_spell_cast: Option<CardId>,
     /// Instance parameter of the last Tavern spell (e.g. Bloodbinder's Blood Gem).
     pub last_spell_cast_data: i32,
-    pub combats_won: i32,
-    pub combats_lost: i32,
     pub won_last: bool,
     pub lost_last: bool,
     pub tied_last: bool,
@@ -1006,8 +1004,6 @@ pub struct Player {
     /// Health each Amalgam on the board had when a Mishmash last looked. `None` while no
     /// Mishmash is watching.
     pub mishmash_seen: Option<SeenStats>,
-    /// Log lines of this player's start-of-turn effects (only when logging; for the UI).
-    pub turn_events: Vec<String>,
 }
 
 impl Player {
@@ -1110,7 +1106,6 @@ impl Player {
             trinket_pivots: Vec::new(),
             trinket_pivot_stack: Vec::new(),
             mishmash_seen: None,
-            turn_events: Vec::new(),
         }
     }
 

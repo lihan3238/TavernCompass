@@ -42,14 +42,13 @@ class OddsTest(unittest.TestCase):
         self.assertEqual((ingame.odds_text(o), ingame.damage_text(o)), ("胜 50%  平 10%  负 40%", "赢了打 12–13  输了掉 6–8"))
 
     def test_rows(self):
-        g = ev.BgGame(hero_card="H", turn=7)
-        rows = [[c.text for c in r] for r in ingame.odds_rows(g, (Odds(1000, .6, .1, .3, .05, 0, []), 5))]
+        rows = [[c.text for c in r] for r in ingame.odds_rows((Odds(1000, .6, .1, .3, .05, 0, []), 5))]
         self.assertEqual(rows, [["模拟", "胜 60%  平 10%  负 30%"]])  # the lethal lines are in the banner
         rows = [[c.text for c in r] for r in ingame.lethal_rows(Odds(1000, .6, .1, .3, .05, 0, []))]
         self.assertEqual(rows, [["输了 17% 会死"]])  # 5% of all fights, a sixth of the losses
         rows = [[c.text for c in r] for r in ingame.lethal_rows(Odds(1000, .07, .08, .85, .85, .02, []))]
         self.assertEqual(rows, [["输了 100% 会死"], ["赢了 29% 斩杀"]])
-        self.assertEqual(ingame.odds_rows(g, None), [])
+        self.assertEqual(ingame.odds_rows(None), [])
 
 
 class FakeWorker:
@@ -379,7 +378,7 @@ class BgsimTest(unittest.TestCase):
                 return ans["win"] / ans["n"], ans["loss"] / ans["n"]
             hits = {}
             no_deity = [{k: v for k, v in s.items() if k != "deity"} for s in (us, them)]
-            self.assertEqual(rates(*no_deity, 7), (1.0, 0.0))  # what we showed before
+            self.assertEqual(rates(*no_deity, 7), (1.0, 0.0))  # without their Deities
             self.assertEqual(rates(us, them, 7), (0.0, 1.0))
             # 10 was lost: N'Zoth wakes where the third Aberration died and strikes before the Brain Rotter
             self.assertGreater(hits[7][10], 150)

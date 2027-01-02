@@ -347,7 +347,6 @@ impl Game {
                 expire_temp(m, turn as u32);
             }
         }
-        let log_start = self.log.len();
         let turn = self.turn;
         let lesser = self.cfg.lesser_trinket_turn;
         let greater = self.cfg.greater_trinket_turn;
@@ -418,9 +417,6 @@ impl Game {
             crate::content::upg372_tw4::scrolls(ctx, 0); // before any choice as well
             ctx.go_on(0, Rest::TurnDue);
         });
-        if self.cfg.record_log {
-            self.players[p].turn_events = self.log[log_start..].to_vec();
-        }
     }
 
     /// Offer trinkets of a size as a blocking choice (pick one of 4 and pay; eligibility weights

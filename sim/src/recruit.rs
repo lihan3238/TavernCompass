@@ -143,9 +143,9 @@ pub struct Snapshot {
     /// The uses this game of each of `me.powers`.
     #[serde(default)]
     pub power_games: Vec<u32>,
-    /// The places in `me.powers` of those that work once per game and have; None: the trace has no such list.
+    /// The places in `me.powers` of those that work once per game and have.
     #[serde(default)]
-    pub power_off: Option<Vec<usize>>,
+    pub power_off: Vec<usize>,
     /// Chronum left in an open Timewarped Tavern (none is saved between visits).
     #[serde(default)]
     pub chronum: i32,
@@ -283,12 +283,10 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
     for i in 0..g.players[0].powers.len() {
         let card = g.players[0].powers[i].card;
         let read = s.me.power_data.contains_key(&db().get(card).id) && shows_uses(&mut g, 0, card);
-        let uses = match &s.power_off {
-            _ if read => continue,
-            Some(off) if once_per_game(card) => off.contains(&i) as u32,
-            _ => s.power_games.get(i).copied().unwrap_or(0),
-        };
-        g.players[0].powers[i].uses_game = uses;
+        if !read {
+            let once = once_per_game(card);
+            g.players[0].powers[i].uses_game = if once { s.power_off.contains(&i) as u32 } else { s.power_games.get(i).copied().unwrap_or(0) };
+        }
     }
     if first > 0 {
         g.players[0].powers.swap(0, first);
@@ -732,7 +730,7 @@ fn items_tier(p: &Pending) -> u8 {
 /// What comes after the open choice: the choices under it, the first asked last, and how often the spell is cast
 /// again. What opened it runs again in a copy of the game, and of the choices it opens there `nth` were answered
 /// and one is the open one (a golden card asks twice, Brann's Battlecries again, "Discover 3 Magnetic Mechs"
-/// three times: until 2026-12-25 each looked like the last, 34 of our logged picks). The third: how many each
+/// three times). The third: how many each
 /// trigger of the played minion's Battlecry asks for, 0 if another effect asks.
 fn later(g: &Game, source: CardId, by: Option<&By>, nth: usize, tier: u8) -> (Vec<Pending>, u32, usize) {
     let mut copy = g.clone();

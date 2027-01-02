@@ -93,7 +93,7 @@ def main(argv=None):
         fix_log_config(hs)
         return 0
     store = Store(APP_DIR / "games.sqlite")
-    guide_dir = Path(cfg.get("guides_dir", APP_DIR / "guides"))
+    guide_dir = APP_DIR / "guides"
     builtin = Path(__file__).resolve().parent.parent / "guides"  # beside the package
     if args.stats:
         code = print_stats(store)
@@ -123,7 +123,7 @@ def main(argv=None):
             got = import_bundle(commons, Path(args.import_items))
             print(t("新加 {n} 条；开着的浮窗一分钟内会用上", n=got["new"]))
         return 0
-    stats = ChainStats([JsonFileStats(Path(cfg.get("stats_file", APP_DIR / "hero_stats.json"))),
+    stats = ChainStats([JsonFileStats(APP_DIR / "hero_stats.json"),
                         JsonFileStats(APP_DIR / COMMUNITY_STATS)])
     guides = GuideBook(guide_dir, builtin=builtin, ratings_path=APP_DIR / COMP_RATINGS)
     guides.write_howto()
@@ -154,7 +154,7 @@ def main(argv=None):
     problem = log_config_problem(hs) or (None if hs else t("找不到炉石：开着炉石再打开一次浮窗"))
     from .sim import EXE, NET, AdviceWorker, OddsWorker, Simulator
     sim_exe = Path(__file__).resolve().parent.parent / EXE  # deploy.sh puts it beside the package
-    odds = OddsWorker(Simulator(sim_exe)) if cfg.get("simulate", True) and sim_exe.is_file() else None
+    odds = OddsWorker(Simulator(sim_exe)) if sim_exe.is_file() else None
     net = sim_exe.parent / NET
     advisor = AdviceWorker(Simulator(sim_exe), net) if sim_exe.is_file() and net.is_file() else None
     from . import memory
@@ -176,16 +176,17 @@ def main(argv=None):
         if cfg.get(follow.FOLLOW, True) and not follow.waiter_running():  # started by hand
             follow.start_waiter()
     watcher = memory.Watcher().start() if memory.IS_WIN and cfg.get("read_memory", True) else None
-    session = Session(store, stats, trace_path=args.trace, problem=problem,
-                      guides=guides, odds=odds, memory=watcher, advisor=advisor,
-                      keeper=Keeper(APP_DIR / LOGS_DIR) if cfg.get("keep_logs", True) else None, notice=notice)
-    tail = Tail(hs) if hs else None
     from .guides import COMMUNITY_DIR
     from .share import Sync
-    Sync(APP_DIR, lambda: nodes(cfg), APP_DIR / COMMUNITY_STATS,
-         enabled=lambda: bool(nodes(cfg) and cfg.get("share_enabled", True)), guides_dir=guide_dir / COMMUNITY_DIR,
-         log=lambda m: print(m, file=sys.stderr),
-         book=GuideBook(guide_dir, builtin=builtin, ratings_path=APP_DIR / COMP_RATINGS)).start()
+    sync = Sync(APP_DIR, lambda: nodes(cfg), APP_DIR / COMMUNITY_STATS,
+                enabled=lambda: bool(nodes(cfg) and cfg.get("share_enabled", True)), guides_dir=guide_dir / COMMUNITY_DIR,
+                log=lambda m: print(m, file=sys.stderr),
+                book=GuideBook(guide_dir, builtin=builtin, ratings_path=APP_DIR / COMP_RATINGS))
+    session = Session(store, stats, trace_path=args.trace, problem=problem,
+                      guides=guides, odds=odds, memory=watcher, advisor=advisor,
+                      keeper=Keeper(APP_DIR / LOGS_DIR, sync.wake) if cfg.get("keep_logs", True) else None, notice=notice)
+    tail = Tail(hs) if hs else None
+    sync.start()
     if args.headless:
         if tail is None:
             print(problem, file=sys.stderr)

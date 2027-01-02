@@ -186,7 +186,7 @@ class NodeTest(unittest.TestCase):
                 self.assertEqual(r.content, data)
                 self.assertEqual(r.headers["cache-control"],  # a zip's name has the version: it never changes
                                  self.app.MANIFEST if name == "latest.json" else self.app.FOREVER)
-            (self.app.mirror.dir / "TavernCompass-20261217.0100.zip").unlink()  # mirrored before there was one
+            (self.app.mirror.dir / "TavernCompass-20261217.0100.zip").unlink()  # lost: fetched again
             self.assertEqual(self.client.get("/release/TavernCompass-20261217.0100.zip").status_code, 404)
             self.assertEqual(self.app.mirror.refresh(), "20261217.0100")
             upstream = release("20261218.0100")
@@ -379,7 +379,7 @@ class NodeTest(unittest.TestCase):
         lo, hi = cookie["interval"]
         self.assertTrue(lo < 1.0 < hi)  # one game says little: the interval is wide
         self.assertEqual(web["games"], 2)
-        self.assertEqual(self.client.get("/api/web/site").json()["totals"]["games"], 3)  # records
+        self.assertEqual(self.client.get("/api/web/nodes").json()["totals"]["games"], 3)  # records
 
     def test_bad_items(self):
         good = self.items()[0]

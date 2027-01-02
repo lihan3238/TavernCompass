@@ -201,7 +201,7 @@ fn normal(c: CardId) -> CardId {
 /// What the network chooses from for seat `p`, here and in ai/arena: the legal actions without
 /// Move (board order is settled apart), without Cancel (a Hero Power then Cancel is a free way to
 /// wait), and without Freeze once the whole Tavern is frozen: pressing it again only undoes it, and
-/// freeze, unfreeze, freeze went on for as long as the turn did (2026-12-23).
+/// freeze, unfreeze, freeze would go on for as long as the turn does.
 pub fn choices(g: &Game, p: usize) -> Vec<bool> {
     let mut m = g.legal_mask(p);
     let full = m.clone();

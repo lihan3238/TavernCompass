@@ -339,14 +339,14 @@ class ItemStore(Logs):
         rows.sort(key=lambda r: (-r["boards"], r["avg_place"], r["name"]))
         return rows, len(boards)
 
-    def card_together(self, name: str, top: int = 12) -> list[tuple[str, float]]:
+    def card_together(self, name: str) -> list[tuple[str, float]]:
         """Cards most often on the same final board as `name`, with the share of its boards."""
         def make():
             mine = [names for names, _ in self.boards() if name in names]
             tiers = cards.tier_by_name()
             seen = Counter(n for names in mine for n in names if n != name and n in tiers)
-            return [(n, k / len(mine)) for n, k in sorted(seen.items(), key=lambda x: (-x[1], x[0]))[:top]]
-        return self._cached(f"together:{name}:{top}", make, ("game",), slow=True)
+            return [(n, k / len(mine)) for n, k in sorted(seen.items(), key=lambda x: (-x[1], x[0]))[:12]]
+        return self._cached(f"together:{name}", make, ("game",), slow=True)
 
 
 def latest(records) -> tuple[list[dict], list[str]]:

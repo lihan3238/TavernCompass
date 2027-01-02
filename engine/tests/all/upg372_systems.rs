@@ -148,13 +148,10 @@ fn mission_data_goals_are_exposed_and_fire_once() {
         let m = c.new_minion(0, cid("BG37_001"));
         let eid = m.eid;
         c.boards[0].push(m);
-        assert_eq!(c.mission_left(eid), 5);
         for _ in 0..4 {
             assert!(!c.mission_advance(eid, 1), "not complete before the 5th");
         }
-        assert_eq!(c.mission_left(eid), 1);
         assert!(c.mission_advance(eid, 1), "the 5th event completes the Mission");
-        assert_eq!(c.mission_left(eid), 0);
         assert!(!c.mission_advance(eid, 1), "a completed Mission fires only once");
     });
 }

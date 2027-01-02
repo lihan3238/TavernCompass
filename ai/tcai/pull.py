@@ -13,6 +13,7 @@ import hashlib
 import sys
 
 from . import games
+from .oldtraces import upgrade
 from taverncompass import trace
 from taverncompass.commons import items as it
 from taverncompass.commons import sync
@@ -37,7 +38,7 @@ def main():
         try:  # a node may have taken anything into its log
             it.check("trace", line)
             item = it.read(line)
-            lobby, was, t = item["lobby"], item["trace"]["v"], trace.upgrade(item["trace"])
+            lobby, was, t = item["lobby"], item["trace"]["v"], upgrade(item["trace"])
             if t is None:
                 continue
             games.rules_of(trace.states(t))

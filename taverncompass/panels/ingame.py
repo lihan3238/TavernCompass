@@ -176,7 +176,7 @@ def opponent_rows(game: BgGame, in_fight: bool = False) -> list:
 OFFER_KINDS = {"timewarp": "时空扭曲", "trinket": "饰品", "quest": "任务"}
 
 
-def odds_rows(game: BgGame, shown) -> list:
+def odds_rows(shown) -> list:
     """Simulated odds of our board against the next opponent's last seen one (shown: (Odds,
     turn the opponent's board was seen) or None)."""
     if shown is None:
@@ -393,7 +393,7 @@ def left_block(game: BgGame, odds=None, in_fight=False, comp=None, advice=None) 
     if game.won_already:
         fight = [[Cell(t("名次"), "dim"), Cell(t("第 1 名已定"), "good")]]
     else:
-        fight = opponent_rows(game, in_fight) + (odds_rows(game, odds) if odds is not None and not in_fight else [])
+        fight = opponent_rows(game, in_fight) + (odds_rows(odds) if odds is not None and not in_fight else [])
     rows = []
     advice_ = [] if in_fight or game.won_already else advice_rows(advice)
     for section in (advice_, [] if in_fight else timewarp_rows(game, comp), about, fight):

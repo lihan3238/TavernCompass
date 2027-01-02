@@ -5,7 +5,7 @@
 //! the snapshot after it (the next decision's, in the same turn). The snapshot becomes an engine
 //! game (recruit.rs); the action becomes engine actions: one, or a few when the game took the
 //! whole of it at once (a spell and its target, a Choose One and its mode). Each engine action
-//! is a sample: the observation and the network's mask before it (ai/arena's `net_mask`) and the
+//! is a sample: the observation and the network's mask before it (`net_mask`) and the
 //! action's index. A decision is kept when every action is legal and, if the outcome does not
 //! depend on the random generator, the engine's board, hand, Gold and tier after it are the
 //! log's. Otherwise it is dropped, with the reason.
@@ -22,7 +22,7 @@ use crate::view::observe;
 use crate::recruit::{Built, Snapshot, build};
 use crate::side::SWAP;
 
-/// What the network may choose (ai/arena `net_mask`): no moves, no backing out of a target.
+/// What the network may choose (view.rs `choices`), and Freeze always: the player may have taken it back.
 fn net_mask(g: &Game) -> Vec<bool> {
     let full = g.legal_mask(0);
     let mut m = full.clone();

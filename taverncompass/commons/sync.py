@@ -447,8 +447,7 @@ def check_addresses(url: str) -> None:
 
 def compatible(info) -> bool:
     """Whether Peer.about's answer is from a node that speaks this protocol."""
-    software = info.get("software") if isinstance(info, dict) else None
-    return isinstance(software, str) and (software == USER_AGENT or software.startswith(USER_AGENT + "."))
+    return isinstance(info, dict) and info.get("software") == USER_AGENT
 
 
 def pull(store: Logs, peer: Peer, streams=tuple(it.TILE)) -> Counter:
@@ -716,7 +715,7 @@ def learn_peers(store: Logs, peer: Peer) -> list[str]:
 def shareable(store: Logs) -> list[str]:
     """The nodes a store tells others of (a node's answer about itself, announcements): public https
     addresses that answered at the last try."""
-    return [p["url"] for p in store.peers() if not p["error"] and p["ok"] and public_url(p["url"]) == p["url"]]
+    return [p["url"] for p in store.peers() if not p["error"] and public_url(p["url"]) == p["url"]]
 
 
 def announce(store: Logs, peer: Peer, own: str | None = None) -> dict | None:

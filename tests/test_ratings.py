@@ -199,7 +199,7 @@ class StatusTest(unittest.TestCase):
 
 class OverlayTest(unittest.TestCase):
     def test_boards_uploaded(self):
-        combats = [{"turn": 6, "seat": 3, "sides": [{"minions": [{"card": "a"}]}, {"minions": [{"card": "b"}]}]},
+        combats = [{"turn": 6, "seat": 3, "ghost": False, "sides": [{"minions": [{"card": "a"}]}, {"minions": [{"card": "b"}]}]},
                    {"turn": 8, "seat": 5, "ghost": True,
                     "sides": [{"minions": [{"card": "c"}]}, {"minions": [{"card": "d"}]}]}]
         self.assertEqual(share.boards_of(combats), ({"6": ["a"], "8": ["c"]}, {3: {"6": ["b"]}}))
@@ -217,12 +217,12 @@ class OverlayTest(unittest.TestCase):
             g = ev.BgGame()
             g.owned = [A[0][1]]
             self.assertIn("晚成  1/4  T1", block(g, book.matches([], g.owned)).text())  # the author's
-            path.write_text(json.dumps({late.id: {"tier": None, "games": 21, "delta": 0.3}}),
+            path.write_text(json.dumps({late.id: {"status": "active", "tier": None, "games": 21, "delta": 0.3}}),
                             encoding="utf-8")
             self.assertTrue(book.refresh())  # the ratings file changed
             # Too few games: still the author's.
             self.assertIn("晚成  1/4  T1", block(g, book.matches([], g.owned)).text())
-            path.write_text(json.dumps({late.id: {"tier": "T3", "games": 121, "delta": 0.3}}),
+            path.write_text(json.dumps({late.id: {"status": "active", "tier": "T3", "games": 121, "delta": 0.3}}),
                             encoding="utf-8")
             self.assertTrue(book.refresh())
             self.assertIn("晚成  1/4  T3", block(g, book.matches([], g.owned)).text())

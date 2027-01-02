@@ -9,15 +9,14 @@
 //!
 //! Reads one job (JSON) on stdin:
 //!   {"games": 40, "seed": 1, "snap": [8, 10, 12, 14], "fights": 20, "threads": 16,
-//!    "plans": [{"name": "Automaton Mechs", "tribes": ["MECHANICAL"], "cards": ["BG_TTN_401", ...],
-//!               "start": {"turn": 9, "tier": 5}}],
+//!    "plans": [{"name": "Automaton Mechs", "tribes": ["MECHANICAL"], "cards": ["BG_TTN_401", ...], "hold": [],
+//!               "start": {"turn": 9, "tier": 5, "cards": ["BG_TTN_401", ...]}}],
 //!    "panel": {"12": [SIDE, ...]}}         (or "panel_file": a path to that map, read on the turns in `snap`)
-//! `threads` defaults to 4: the game this is meant to help may be running on the same machine.
 //! A job with an "expert" object is played by a look-ahead pilot instead (expert.rs).
 //! A job {"meet": [{"turn": 13, "side": SIDE, "opps": [SIDE, ...]}, ...], "fights": 4, "threads": 8} plays
 //! no games: each side fights its opponents as they stand, one line each, in order:
 //!   {"share": win share, a tie half, "gains": per minion [[atk, hp, in how many fights it kept that], ...], as the next
-//!    turn has begun; "deity": its Deity's stats and "held": [cards in hand, Gold] then, counted alike}
+//!    turn has begun}
 //! `cards` are Chinese card names (the engine's name_zh) or card ids. Writes one JSON line per plan, its games'
 //! stats and fights added up by turn:
 //!   {"plan": 0, "name": "...", "snaps": {"12": {"stats": [812, ...], "win": 230, "tie": 12, "n": 400}}}
@@ -44,37 +43,28 @@ use serde_json::{Value, json};
 #[derive(Deserialize)]
 struct PlanIn {
     name: String,
-    #[serde(default)]
     tribes: Vec<String>,
     cards: Vec<String>,
     /// Tavern spells of the plan of which one copy stays in hand (cards that cast copies of it).
-    #[serde(default)]
     hold: Vec<String>,
-    #[serde(default)]
-    start: Option<StartIn>,
+    start: StartIn,
 }
 
 /// Start from a finished comp: as turn `turn` begins, the board is cleared, the tier set and
-/// `cards` (the first 7 minions of the plan when empty) and one copy of each spell to `hold` put in
-/// hand, for the plan to play.
+/// `cards` and one copy of each spell to `hold` put in hand, for the plan to play.
 #[derive(Deserialize, Clone)]
 struct StartIn {
     turn: u32,
     tier: u8,
-    #[serde(default)]
     cards: Vec<String>,
 }
 
 #[derive(Deserialize)]
 struct Job {
-    #[serde(default = "forty")]
     games: u64,
-    #[serde(default)]
     seed: u64,
     snap: Vec<u32>,
-    #[serde(default = "twenty")]
     fights: u32,
-    #[serde(default)]
     threads: usize,
     plans: Vec<PlanIn>,
     #[serde(default)]
@@ -82,14 +72,6 @@ struct Job {
     /// A file holding `panel`, for a job sent to another machine many times with the same panel.
     #[serde(default)]
     panel_file: Option<String>,
-}
-
-fn forty() -> u64 {
-    40
-}
-
-fn twenty() -> u32 {
-    20
 }
 
 /// A seat that cannot die.
@@ -102,7 +84,7 @@ const CURVE: [u8; 10] = [1, 2, 2, 3, 3, 4, 4, 5, 5, 6];
 struct Plan {
     cards: Vec<CardId>, // normal (non-golden) ids, best first
     hold: Vec<CardId>,
-    start: Option<(u32, u8, Vec<CardId>)>,
+    start: (u32, u8, Vec<CardId>),
 }
 
 fn base(c: CardId) -> CardId {
@@ -436,7 +418,7 @@ fn new_game(job: &Job, cfg: &RulesConfig, tribes: &[String], seed: u64) -> Game 
 }
 
 /// Every seat by the bot until the recruit phase of turn `stop` begins: the part of a game that
-/// is the same whatever the plan, played once for all plans that start from a finished comp.
+/// is the same whatever the plan, played once for all plans that start on that turn.
 fn prefix(mut g: Game, me: usize, stop: u32, tr: &mut Track) -> Game {
     let mut guard = 0;
     while !g.is_over() && guard < 200_000 {
@@ -469,10 +451,8 @@ fn finish(job: &Job, plan: &Plan, mut g: Game, seed: u64, mut tr: Track) -> Snap
         guard += 1;
         if g.turn != tr.turn {
             refreshes = 0;
-            if g.phase == Phase::Recruit
-                && let Some((t, tier, cards)) = &plan.start
-                && *t == g.turn
-            {
+            let (t, tier, cards) = &plan.start;
+            if g.phase == Phase::Recruit && *t == g.turn {
                 assemble(&mut g, me, *tier, cards, &plan.hold);
             }
             new_turn(&mut g, me, &mut tr);
@@ -594,11 +574,7 @@ fn read_plans(plans: &[PlanIn]) -> (Vec<Plan>, Vec<String>) {
                 found.collect()
             };
             let (cards, hold) = (ids(&p.cards), ids(&p.hold));
-            let start = p.start.as_ref().map(|st| {
-                let minion = |c: &CardId| db().get(*c).kind == CardKind::Minion;
-                let named = if st.cards.is_empty() { cards.iter().copied().filter(minion).collect() } else { ids(&st.cards) };
-                (st.turn, st.tier, named)
-            });
+            let start = (p.start.turn, p.start.tier, ids(&p.start.cards));
             Plan { cards, hold, start }
         })
         .collect();
@@ -611,19 +587,18 @@ fn run_job(mut job: Job) {
     }
     let cfg = RulesConfig::live();
     let (plans, unknown) = read_plans(&job.plans);
-    // Plans that start from a finished comp on the same turn, in the same kind of lobby, share
+    // Plans that start on the same turn, in the same kind of lobby, share
     // the game before it: played once per seed, then copied for each plan (the same lobby and
     // random numbers for all of them, so they are compared on equal terms).
     let mut groups: BTreeMap<(Vec<String>, u32), Vec<usize>> = BTreeMap::new();
     for (i, p) in plans.iter().enumerate() {
-        let from = p.start.as_ref().map_or(0, |s| s.0);
-        groups.entry((job.plans[i].tribes.clone(), from)).or_default().push(i);
+        groups.entry((job.plans[i].tribes.clone(), p.start.0)).or_default().push(i);
     }
     // In parts, so a job of many plans and few games still keeps every thread busy.
     let groups: Vec<((Vec<String>, u32), Vec<usize>)> =
         groups.into_iter().flat_map(|(k, v)| v.chunks(64).map(|c| (k.clone(), c.to_vec())).collect::<Vec<_>>()).collect();
     let tasks: Vec<(usize, u64)> = (0..groups.len()).flat_map(|gi| (0..job.games).map(move |k| (gi, k))).collect();
-    let threads = if job.threads > 0 { job.threads } else { 4 }.min(tasks.len().max(1));
+    let threads = job.threads.clamp(1, tasks.len().max(1));
     let next = std::sync::atomic::AtomicUsize::new(0);
     // Of each plan by turn: its boards' stats, and its fights won, tied and all of them.
     let sums: std::sync::Mutex<Vec<BTreeMap<u32, (Vec<i64>, u64, u64, u64)>>> = std::sync::Mutex::new(vec![Default::default(); plans.len()]);

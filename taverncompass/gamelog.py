@@ -1,7 +1,7 @@
 """Each finished game's log, kept on this machine (APP_DIR/logs/<lobby id>.log.xz) and anonymized:
 GameState lines only (PowerTaskList repeats them), every player name and account id replaced.
-taverncompass.trace turns them into the decision traces the network in ai/ learns from, and turns
-them again whenever a newer trace.py arrives by update. tools/make_fixture.py uses the same
+taverncompass.trace turns them into the decision traces the network in ai/ learns from, and again
+when an update raises trace.REREAD. tools/make_fixture.py uses the same
 anonymizer for test fixtures."""
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import lzma
 import os
 import re
 import threading
+import time
 import zlib
 from pathlib import Path
 
@@ -100,14 +101,18 @@ class Part:
 class Keeper:
     """Collects the GameState lines the session reads, cut at each CREATE_GAME; at a game's end
     writes the parts up to that game's last one (a reconnect's earlier part included) in a
-    background thread. Events come after a whole batch is read, so the next game may have begun."""
+    background thread, which then calls `kept`. Events come after a whole batch is read, so the next
+    game may have begun."""
 
     CAP = 300 * 1024 * 1024  # bytes of kept logs; the oldest go first (about 500 games)
     MAX_LINES = 3_000_000  # a game is about 150 000; more means no game has ended for a long time
+    AGAIN = (1, 5, 20)  # seconds until a write that failed is tried again: a virus scanner may hold the file, and the lines are nowhere else
 
-    def __init__(self, folder: Path):
-        self.folder = Path(folder)
+    def __init__(self, folder: Path, kept=lambda: None):
+        self.folder, self.kept = Path(folder), kept
         self.parts: list[Part] = [Part()]
+        for p in self.folder.glob("*.tmp"):  # the overlay was stopped while it wrote
+            p.unlink(missing_ok=True)
 
     def add(self, lines) -> None:
         batch: list[str] = []
@@ -133,8 +138,16 @@ class Keeper:
             threading.Thread(target=self._write, args=(done, path), daemon=True, name="taverncompass-gamelog").start()
 
     def _write(self, parts: list[Part], path: Path) -> None:
-        self.folder.mkdir(parents=True, exist_ok=True)
-        write((x for p in parts for x in p.lines()), path)
+        for wait in (*self.AGAIN, None):
+            try:
+                self.folder.mkdir(parents=True, exist_ok=True)
+                write((x for p in parts for x in p.lines()), path)
+                break
+            except OSError:
+                if wait is None:
+                    raise
+                time.sleep(wait)
+        self.kept()
         logs = sorted(self.folder.glob("*.log.xz"), key=lambda p: p.stat().st_mtime)
         total = sum(p.stat().st_size for p in logs)
         for p in logs[:-1]:

@@ -197,7 +197,7 @@ def pilot(plans: list[dict], games: int, seed: int = 0) -> list[dict]:
     """The plans, the references first, played by the look-ahead pilot: its lines (expert.rs)."""
     rows = real_boards()
     job = {"expert": LOOKS, "refs": len(REFERENCES), "games": games, "seed": seed, "snap": PILOT_SNAPS, "plans": plans,
-           "threads": THREADS, "keep": True}
+           "threads": THREADS}
     return send(job, panel=bench(rows, 0, 4), test=bench(rows, 1, 2))
 
 

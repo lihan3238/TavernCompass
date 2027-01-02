@@ -40,7 +40,7 @@ CREATE INDEX IF NOT EXISTS games_hero ON games(hero_card);
 CREATE INDEX IF NOT EXISTS games_end ON games(ended_at);
 CREATE TABLE IF NOT EXISTS traced_logs (name TEXT PRIMARY KEY, size INTEGER NOT NULL, v INTEGER NOT NULL);
 """
-SOLO = ("GT_BATTLEGROUNDS",)
+SOLO = "game_type = 'GT_BATTLEGROUNDS'"  # the statistics are of solo games
 
 
 @dataclass
@@ -81,12 +81,12 @@ class Store:
         path.replace(spoilt)
         self.db = sqlite3.connect(str(path))
         self.db.executescript(SCHEMA)
+        columns = [c[1] for c in self.db.execute("PRAGMA table_info(games)")]
         with contextlib.closing(sqlite3.connect(str(spoilt))) as old:
-            old.row_factory = sqlite3.Row
             for order in ("", " DESC"):  # up to the bad place, from either end
                 with contextlib.suppress(sqlite3.DatabaseError):
-                    for row in old.execute(f"SELECT * FROM games ORDER BY rowid{order}"):
-                        self.db.execute(f"INSERT OR IGNORE INTO games ({', '.join(row.keys())}) VALUES ({', '.join('?' * len(row))})", tuple(row))
+                    for row in old.execute(f"SELECT {', '.join(columns)} FROM games ORDER BY rowid{order}"):
+                        self.db.execute(f"INSERT OR IGNORE INTO games VALUES ({', '.join('?' * len(columns))})", row)
         self.db.commit()
 
     def record(self, bg) -> bool:
@@ -158,83 +158,68 @@ class Store:
         self.db.execute("INSERT OR REPLACE INTO traced_logs VALUES (?, ?, ?)", (path.name, path.stat().st_size, v))
         self.db.commit()
 
-    def placements(self, game_types=SOLO) -> list[int]:
+    def placements(self) -> list[int]:
         """The place of every recorded game, oldest first (`--stats`)."""
-        t = ",".join("?" * len(game_types))
-        return [p for p, in self.db.execute(f"SELECT placement FROM games WHERE game_type IN ({t}) ORDER BY ended_at", game_types)]
+        return [p for p, in self.db.execute(f"SELECT placement FROM games WHERE {SOLO} ORDER BY ended_at")]
 
-    def per_hero(self, game_types=SOLO):
-        t = ",".join("?" * len(game_types))
+    def per_hero(self):
         self.db.create_function("hero", 1, cards.base_hero_id)  # skins are their hero
         return self.db.execute(
             f"SELECT hero(hero_card), COUNT(*), AVG(placement), AVG(placement <= 4), AVG(placement = 1)"
-            f" FROM games"
-            f" WHERE game_type IN ({t}) GROUP BY hero(hero_card) ORDER BY COUNT(*) DESC, AVG(placement)",
-            game_types).fetchall()
+            f" FROM games WHERE {SOLO} GROUP BY hero(hero_card) ORDER BY COUNT(*) DESC, AVG(placement)").fetchall()
 
     SESSION_GAP = 2 * 3600  # a longer break starts a new session (HDT's session recap)
 
-    def session(self, now: float, game_types=SOLO) -> list[dict]:
+    def session(self, now: float) -> list[dict]:
         """The games of the current session, newest first: back from the last game while no gap
         between two is longer than SESSION_GAP; empty once the last one is that long ago."""
-        t = ",".join("?" * len(game_types))
         rows = self.db.execute(
             f"SELECT seed, hero_card, placement, comp, final_board, started_at, ended_at"
-            f" FROM games WHERE game_type IN ({t}) ORDER BY ended_at DESC LIMIT 50", game_types).fetchall()
+            f" FROM games WHERE {SOLO} ORDER BY ended_at DESC LIMIT 50").fetchall()
         out, later_start = [], now
         for seed, hero, place, comp, board, started, ended in rows:
             if later_start - ended > self.SESSION_GAP:
                 break
-            out.append({"seed": seed, "hero": cards.called(hero, hero), "place": place, "comp": comp or "", "board": json.loads(board or "[]")})
+            out.append({"seed": seed, "hero": cards.called(hero, hero), "place": place, "comp": comp, "board": json.loads(board)})
             later_start = started
         return out
 
-    def per_pick(self, game_types=SOLO):
+    def per_pick(self):
         """Per picked card of a time-warp, trinket or quest choice: name of the category, card id,
         games, average place, top-4 rate, first rate."""
-        t = ",".join("?" * len(game_types))
         return self.db.execute(
             f"SELECT p.category, p.card, COUNT(*), AVG(g.placement), AVG(g.placement <= 4), AVG(g.placement = 1) FROM"
             f" (SELECT DISTINCT games.seed AS seed, json_extract(o.value, '$.category') AS category, j.value AS card"
             f"  FROM games, json_each(games.offers) o, json_each(o.value, '$.picked') j"
             f"  WHERE json_extract(o.value, '$.category') IN ('timewarp', 'trinket', 'quest')) p"
-            f" JOIN games g ON g.seed = p.seed WHERE g.game_type IN ({t})"
-            f" GROUP BY p.category, p.card ORDER BY p.category, COUNT(*) DESC, AVG(g.placement)", game_types).fetchall()
+            f" JOIN games g ON g.seed = p.seed WHERE g.{SOLO}"
+            f" GROUP BY p.category, p.card ORDER BY p.category, COUNT(*) DESC, AVG(g.placement)").fetchall()
 
-    def per_anomaly(self, game_types=SOLO):
-        t = ",".join("?" * len(game_types))
+    def per_anomaly(self):
         return self.db.execute(
             f"SELECT anomaly_dbf, COUNT(*), AVG(placement), AVG(placement <= 4), AVG(placement = 1)"
-            f" FROM games WHERE game_type IN ({t}) AND anomaly_dbf IS NOT NULL"
-            f" GROUP BY anomaly_dbf ORDER BY COUNT(*) DESC, AVG(placement)", game_types).fetchall()
+            f" FROM games WHERE {SOLO} AND anomaly_dbf IS NOT NULL"
+            f" GROUP BY anomaly_dbf ORDER BY COUNT(*) DESC, AVG(placement)").fetchall()
 
-    def per_comp(self, game_types=SOLO):
-        t = ",".join("?" * len(game_types))
+    def per_comp(self):
         return self.db.execute(
             f"SELECT comp, COUNT(*), AVG(placement), AVG(placement <= 4), AVG(placement = 1)"
-            f" FROM games"
-            f" WHERE game_type IN ({t}) AND comp != '' GROUP BY comp ORDER BY COUNT(*) DESC, AVG(placement)",
-            game_types).fetchall()
+            f" FROM games WHERE {SOLO} AND comp != '' GROUP BY comp ORDER BY COUNT(*) DESC, AVG(placement)").fetchall()
 
-    def _spreads(self, sql: str, args) -> dict:
+    def _spreads(self, sql: str) -> dict:
         """rows of (key, placement) -> {key: Spread}"""
         out: dict = {}
-        for key, place in self.db.execute(sql, args):
+        for key, place in self.db.execute(sql):
             out.setdefault(key, Spread([0] * 8)).places[min(max(place, 1), 8) - 1] += 1
         return out
 
-    def race_spreads(self, game_types=SOLO) -> dict[str, Spread]:
+    def race_spreads(self) -> dict[str, Spread]:
         """Per tribe: your games with it in the lobby."""
-        t = ",".join("?" * len(game_types))
-        return self._spreads(
-            f"SELECT j.value, placement FROM games, json_each(games.races) j"
-            f" WHERE game_type IN ({t})", game_types)
+        return self._spreads(f"SELECT j.value, placement FROM games, json_each(games.races) j WHERE {SOLO}")
 
-    def combo_spreads(self, min_games=2, game_types=SOLO) -> list[tuple[list, Spread]]:
+    def combo_spreads(self, min_games=2) -> list[tuple[list, Spread]]:
         """Every lobby tribe set you met at least min_games times, most played first."""
-        t = ",".join("?" * len(game_types))
-        spreads = self._spreads(f"SELECT races, placement FROM games"
-                                f" WHERE races IS NOT NULL AND game_type IN ({t})", game_types)
+        spreads = self._spreads(f"SELECT races, placement FROM games WHERE {SOLO}")
         out = [(json.loads(k), s) for k, s in spreads.items() if s.games >= min_games and json.loads(k)]
         return sorted(out, key=lambda x: (-x[1].games, x[1].avg_place))
 

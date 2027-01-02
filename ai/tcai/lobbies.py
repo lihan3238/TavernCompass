@@ -146,30 +146,25 @@ def on_turns(lines, first, last):
 
 
 def arenas(lines, bend, games=72, real_games=576, groups=2, gifts=0.2, starts=0.5, starts_top=0.5,
-           starts_turns=(5, 10), lam=(0.99, 0.99), value_lam=(0.99, 0.99), seed=1, threads=0, players=400, vary=0.0, hard=((1.0, 1.0),),
-           tribes=((5, 1.0),), kin=False):
+           starts_turns=(5, 10), lam=(0.9, 0.9), value_lam=(0.9, 0.9), seed=1, threads=0, players=2000, vary=0.15, hard=((1.0, 1.0),), kin=False):
     """The lobbies a network learns in, one arena of each kind for every group: {"self": of networks alone,
     "real": all seats but the first follow `players` players made of `lines` (`met`)}. `hard`: (how strong they are, as `met` has it,
     its share of those lobbies), all of a lobby alike; the first is "real", the others are kinds of their own ("real 0.6").
-    `tribes`: (how many tribes a lobby has, its share of the lobbies of either kind); those without the live game's 5 are kinds of their own ("self 2 tribes").
     `kin`: the real seats hold boards of the lobby's own tribes only (Arena.set_real_seats).
     `gifts`, `starts`: the shares of the network's seats given tavern tiers for free, and going on from the strongest `starts_top` of real
     boards of `starts_turns`."""
     rungs = {f"real {h}" if i else "real": (met(lines, n=players, bend=bend, vary=vary, hard=h), share) for i, (h, share) in enumerate(hard)}
-    full = json.loads(LIVE_RULES)
-    call = lambda name, k: name if k == 5 else f"{name} {k} tribes"  # noqa: E731
-    out = {call(name, k): [] for k, _ in tribes for name in ("self", *rungs)}
+    out = {name: [] for name in ("self", *rungs)}
     sides = stronger(on_turns(lines, *starts_turns), starts_top)
     for j in range(groups):
         of = [("self", games // groups), *((name, round(real_games // groups * share)) for name, (_, share) in rungs.items())]
-        for k, (name, n, many) in enumerate((name, round(n * part), many) for many, part in tribes for name, n in of):
+        for k, (name, n) in enumerate(of):
             if n:
-                rules = LIVE_RULES if many == 5 else json.dumps({**full, "lobby_races": many})
-                a = tcarena.Arena(n, seed + k + 100 * j, rules, learn=True, lam=tuple(lam), value_lam=tuple(value_lam), threads=threads)
+                a = tcarena.Arena(n, seed + k + 100 * j, LIVE_RULES, learn=True, lam=tuple(lam), value_lam=tuple(value_lam), threads=threads)
                 if name in rungs:
-                    a.set_real_seats(rungs[name][0], list(range(1, 8)), REAL_MIN, *([True] if kin else []))
+                    a.set_real_seats(rungs[name][0], list(range(1, 8)), REAL_MIN, kin)
                 a.set_tactics(**TACTICS)
                 a.set_gifts(gifts)
                 a.set_starts(sides, starts)
-                out[call(name, many)].append(a)
+                out[name].append(a)
     return out
