@@ -24,7 +24,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
     from .config import APP_DIR
     from .update import restart
     from .overlay import (CardPopup, ForegroundWatch, Marker, Overlay, PopupMenu, char_at, enable_dpi_awareness,
-                          new_window, restack, screen_at, dpi_at)
+                          restack, screen_at, dpi_at)
 
     enable_dpi_awareness()
     if mac.IS_MAC:
@@ -37,7 +37,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
         mac.after_tk()
         root.createcommand("::tk::mac::Quit", root.quit)
         root.withdraw()  # made with a title bar, and it keeps it: the main window is another one
-        main = new_window(root)
+        main = tk.Toplevel(root)
 
     def on_move(win):
         """A window the player dropped keeps its place on the game's picture, or on the other screen it was put on."""
@@ -150,23 +150,23 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
 
     session.odds_strip = cfg.get("show_fight", True)
     session.set_advise(cfg.get("advise", True))
-    popup = PopupMenu(new_window(root))  # the right-click menu, one for every window
+    popup = PopupMenu(tk.Toplevel(root))  # the right-click menu, one for every window
     ov = Overlay(main, cfg, on_move=on_move, menu=menu, on_action=on_action, buttons=buttons, popup=popup)
     # Made now, not when a game starts: a new window could take focus from the game.
-    lobby_win = Overlay(new_window(root), cfg, key="lobby_", on_move=on_move, menu=menu, on_action=session.action,
+    lobby_win = Overlay(tk.Toplevel(root), cfg, key="lobby_", on_move=on_move, menu=menu, on_action=session.action,
                         popup=popup)
-    tiers_win = Overlay(new_window(root), cfg, key="tiers_", on_move=on_move, menu=menu, on_action=session.action,
+    tiers_win = Overlay(tk.Toplevel(root), cfg, key="tiers_", on_move=on_move, menu=menu, on_action=session.action,
                         popup=popup)
-    hover_win = Overlay(new_window(root), cfg, key="hover_", through=True)  # placed by the hovered portrait, which it may reach over
-    banner_win = Overlay(new_window(root), cfg, key="banner_", on_move=on_move, menu=menu,
+    hover_win = Overlay(tk.Toplevel(root), cfg, key="hover_", through=True)  # placed by the hovered portrait, which it may reach over
+    banner_win = Overlay(tk.Toplevel(root), cfg, key="banner_", on_move=on_move, menu=menu,
                          popup=popup)  # top centre of the game
-    guide_win = Overlay(new_window(root), cfg, key="guide_", on_move=on_move, menu=menu, on_action=session.action,
+    guide_win = Overlay(tk.Toplevel(root), cfg, key="guide_", on_move=on_move, menu=menu, on_action=session.action,
                         popup=popup)
-    markers = [Marker(new_window(root), cfg) for _ in range(7)]  # a shop row holds at most 7 cards
+    markers = [Marker(tk.Toplevel(root), cfg) for _ in range(7)]  # a shop row holds at most 7 cards
     for m in markers:
         m.set_visible(False)
     hover_win.set_visible(False)
-    card_win = CardPopup(new_window(root))  # the picture of a card named where the mouse is
+    card_win = CardPopup(tk.Toplevel(root))  # the picture of a card named where the mouse is
     card_win.set_visible(False)
     popup.set_visible(False)
     art = cardart.ArtCache(APP_DIR / cardart.FOLDER[language()])

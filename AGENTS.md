@@ -64,4 +64,4 @@ What it cannot see, and you have to do:
 | The interface | Draw it with `tools/preview.py` and look at it in both languages (`--lang en`); look at web pages at phone width too |
 | A new situation (Duos, conceding, a hero reroll, spectating) | Make that game an anonymous fixture with `tools/make_fixture.py`, then add a test |
 | The community's ledger, syncing, finding nodes (`commons/`, `node/compassnode/`) | `tools/rehearse.py`, explained in `docs/decentralization.md`, "演练" |
-| What runs only on Windows or the Mac (`IS_WIN`, `IS_MAC`, window handles) | Run the same Python logic on Linux once; once it runs on that system, read its `error.log` at once; if it touches windows, switch away from the game and back and look |
+| What runs only on Windows or the Mac (`IS_WIN`, `IS_MAC`, window handles) | Run the same Python logic on Linux once; once it runs on that system, read its `error.log` at once; if it touches windows, switch away from the game and back and look, and on a Mac run `tools/mactry.py` |

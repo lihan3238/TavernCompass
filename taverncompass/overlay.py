@@ -1,6 +1,7 @@
 """Always-on-top, non-activating tkinter windows that draw a panels.base.Panel over Hearthstone."""
 from __future__ import annotations
 
+import os
 import sys
 import tkinter as tk
 from tkinter import font as tkfont
@@ -99,15 +100,6 @@ def enable_dpi_awareness():
             pass
 
 
-def new_window(root) -> tk.Toplevel:
-    """A window for one of the classes below; on a Mac one that a click leaves in the background (mac.as_panel)."""
-    if not IS_MAC:
-        return tk.Toplevel(root)
-    name = f"w{len(root.winfo_children())}"
-    mac.as_panel(root.tk, f".{name}")
-    return tk.Toplevel(root, name=name)
-
-
 class ForegroundWatch:
     """Is Hearthstone the foreground window? Caches the answer per process id."""
 
@@ -115,7 +107,7 @@ class ForegroundWatch:
         self._pid_is_hs: dict[int, bool] = {}
 
     def hearthstone_in_front(self, *own_hwnds) -> bool:
-        if IS_MAC:  # never one of our windows: this program cannot be the active one
+        if IS_MAC:  # one of our windows counts there (_client_rect)
             return self.hearthstone_rect() is not None
         if not IS_WIN:
             return True
@@ -154,6 +146,8 @@ class ForegroundWatch:
     def _client_rect(self):
         if IS_MAC:
             pid = mac.front_pid()
+            if pid == os.getpid():  # as below: one of ours is no reason to hide
+                pid = mac.find_pid() or 0
             return mac.game_rect(pid) if mac.is_game(pid) else None
         hwnd = self._hearthstone_hwnd() if IS_WIN else None
         if hwnd is None:
@@ -256,7 +250,7 @@ class Overlay:
             self._swiped, self._swipe_end = 0, 0  # points of the swipe under way, and when its last event came (ms)
             win.bind("<TouchpadScroll>", self._swipe)
         self.body.pack(fill="both")
-        for w in (win, self.header, self.tabbar, self.body):
+        for w in (win, self.tabbar, self.body):
             self._bind(w)
         win.after(50, self._apply_win_styles)
 

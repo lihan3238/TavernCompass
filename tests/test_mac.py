@@ -32,17 +32,15 @@ class WindowsTest(unittest.TestCase):
         self.assertEqual([bit for bit in range(20) if mac.EVERYWHERE >> bit & 1], [0, 6, 8])
 
 
-    def test_a_click_does_not_bring_the_overlay_to_the_front(self):
-        """Every window is made a panel before Tk makes it (afterwards Tk ignores it), and keeps the style that says so."""
-        from taverncompass import overlay, window
-        made, root = [], mock.Mock()
-        root.tk.call.side_effect = lambda *a: made.append(a)
-        root.winfo_children.side_effect = lambda: [None] * (len(made) // 2)
-        with mock.patch.object(overlay, "IS_MAC", True), mock.patch.object(overlay.tk, "Toplevel", lambda r, name: made.append(name)):
-            overlay.new_window(root), overlay.new_window(root)
-        self.assertEqual(made, [("wm", "attributes", ".w0", "-class", "nspanel"), "w0", ("wm", "attributes", ".w1", "-class", "nspanel"), "w1"])
-        self.assertEqual(mac.NONACTIVATING, 128)
-        self.assertNotIn("Toplevel(", Path(window.__file__).read_text(encoding="utf-8"))
+    def test_a_window_of_ours_in_front_does_not_hide_the_overlay(self):
+        """What a click does on a real Mac: tools/mactry.py."""
+        from taverncompass import overlay
+        front = [os.getpid()]
+        with mock.patch.object(overlay, "IS_MAC", True), mock.patch.multiple(
+                mac, front_pid=lambda: front[0], find_pid=lambda: 7, is_game=lambda pid: pid == 7, game_rect=lambda pid: (0, 0, 1440, 900)):
+            self.assertTrue(overlay.ForegroundWatch().hearthstone_in_front())
+            front[0] = 8  # another program
+            self.assertFalse(overlay.ForegroundWatch().hearthstone_in_front())
 
 
 class GameRectTest(unittest.TestCase):

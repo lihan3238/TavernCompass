@@ -98,6 +98,17 @@ class WindowTest(unittest.TestCase):
             run_window(session, tail, cfg)
             return session, windows, drew, errors
 
+    def test_a_click_on_the_title_folds_the_window(self):
+        from taverncompass import overlay
+        win = mock.MagicMock()
+        win.winfo_fpixels.return_value = 1.0
+        made = lambda *a, **kw: mock.MagicMock()
+        with mock.patch.multiple(overlay.tk, Frame=made, Label=made), mock.patch.object(overlay.tkfont, "Font", made):
+            w = overlay.Overlay(win, {}, default_pos=(0, 0))
+        with mock.patch.object(w, "_fit"):
+            w._end_drag(mock.Mock(), w.header.tc_action)
+        self.assertTrue(w.collapsed)
+
     def test_what_changes_is_drawn(self):
         lines = fixture_bytes().decode("utf-8").splitlines(keepends=True)
         session, windows, drew, errors = self.run_it(lines, (300, 400), {"show_lobby": True, "show_tiers": True})

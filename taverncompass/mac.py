@@ -23,7 +23,6 @@ LEVEL = 3  # of our lowest window (NSFloatingWindowLevel): over the game, under 
 # (1 << 4): when a full-screen space ends while such a window is hidden, it is out of all the others for good.
 EVERYWHERE = 1 << 0 | 1 << 6 | 1 << 8
 PROHIBITED = 2  # NSApplicationActivationPolicyProhibited: no Dock icon, and no start or window makes it the active program
-NONACTIVATING = 1 << 7  # NSWindowStyleMaskNonactivatingPanel, and no other bit: no title bar
 
 
 class Point(ctypes.Structure):
@@ -181,7 +180,7 @@ _kept = []  # functions the Objective-C runtime calls: they must outlive it
 def before_tk():
     """Tk makes its program an ordinary one, with a Dock icon, and the active one each time it shows a window: the
     game would lose the keyboard. Take both away from it; call before tk.Tk(). A click would still make it the
-    active one: see as_panel."""
+    active one: see window."""
     app = _class("NSApplication")
     for name, ret in (("setActivationPolicy:", c_bool), ("activateIgnoringOtherApps:", None)):
         nothing = ctypes.CFUNCTYPE(ret, c_void_p, c_void_p, c_long)(lambda obj, sel, value, ret=ret: True if ret else None)
@@ -194,13 +193,6 @@ def after_tk():
     _kept[-1](_msg(_class("NSApplication"), "sharedApplication"), _sel("setActivationPolicy:"), PROHIBITED)
 
 
-def as_panel(tk, path: str):
-    """Have Tk make the window of this path, which does not exist yet, a panel that a click does not activate: of an
-    ordinary window the click makes our program the one in front, whatever its policy, and the overlay hides as if
-    the player had left the game. Once the window is there Tk ignores this without a word."""
-    tk.call("wm", "attributes", path, "-class", "nspanel")
-
-
 def window(title: str) -> int | None:
     """Tk's window with this title, made to lie over the game (Tk gives no handle of its own)."""
     app = _msg(_class("NSApplication"), "sharedApplication")
@@ -208,7 +200,12 @@ def window(title: str) -> int | None:
     if w is not None:
         # Borderless for good: Tk leaves the title bar's bit in and hides it with another one, which AppKit takes
         # away as the window is shown again.
-        _msg(w, "setStyleMask:", NONACTIVATING, ret=None, types=(c_ulong,))
+        _msg(w, "setStyleMask:", 0, ret=None, types=(c_ulong,))
+        # A click on a window makes its program the active one, whatever its policy, unless the window server is told
+        # otherwise. AppKit tells it for panels of one style only, and Tk loses the clicks on a panel (it looks for the
+        # window in orderedWindows, which leaves panels out): so the call AppKit makes for those, which has no name in public.
+        if _msg(w, "respondsToSelector:", _sel("_setPreventsActivation:"), ret=c_bool, types=(c_void_p,)):
+            _msg(w, "_setPreventsActivation:", True, ret=None, types=(c_bool,))
         _msg(w, "setCollectionBehavior:", EVERYWHERE, ret=None, types=(c_ulong,))
         _msg(w, "setHidesOnDeactivate:", False, ret=None, types=(c_bool,))
         _msg(w, "setHasShadow:", False, ret=None, types=(c_bool,))
