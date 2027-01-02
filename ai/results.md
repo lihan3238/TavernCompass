@@ -26,6 +26,23 @@ Arena `bac18d4`, 2027-01-02, seeds 32–35, 8192 games a cell, standard error 0.
 
 `zero`, `long-b2`, `long-b` and `long-s` play with the scaffold they were trained with (`lobbies.SCAFFOLD`), `zero-b` and `big` without. The places at every table are in `runs/testday/`.
 
+**A community network, and `zero-b` after the engine was mended** (2027-01-02). [Apotheosis-7M](https://huggingface.co/yangxuupup/Apotheosis-7M) v1.0 by callmecaicai: 256 wide, 6 layers, 3520 rounds. The set in use without the four of its lobbies that network had trained on, seeds 32–35 and 432–435, 16384 games a cell, standard error 0.012–0.017; in brackets the share of first places:
+
+| Network | `fair` | `hard` | `start` | `taken` |
+| --- | --- | --- | --- | --- |
+| **`zero-b` round 2104** (the last 120 rounds on the mended engine) | **2.368** (38.7%) | **3.978** (12.1%) | **5.360** (4.7%) | **2.618** (33.2%) |
+| Apotheosis-7M with the scaffold, as it was trained | 2.348 (43.2%) | 3.942 (16.5%) | 5.441 (5.1%) | 2.634 (36.7%) |
+| Apotheosis-7M without it | 2.398 (40.7%) | 4.038 (14.6%) | 5.443 (5.2%) | 2.684 (35.2%) |
+| `zero-b` round 1920 (never trained on the mended engine) | 2.539 (34.6%) | 4.219 (10.1%) | 5.409 (4.0%) | 2.736 (30.7%) |
+| BG2-7M v1.0 (the same) | 2.674 (29.2%) | 4.408 (7.1%) | 5.506 (3.4%) | 2.833 (26.9%) |
+
+- **Apotheosis-7M is the strongest network published**, and passes the bar against `zero-b` round 1920: 0.161 ± 0.013 better over `fair` and `hard` without the scaffold, 0.234 ± 0.013 with it, `start` 0.03 worse. On the public set it has 77.3 points of Top4Bench (its author measured 77.1), `zero-b` round 1920 74.7.
+- **It does not pass against `zero-b` round 2104**: without the scaffold 0.045 ± 0.012 worse over `fair` and `hard`; with it 0.028 ± 0.012 better, but 0.080 ± 0.015 worse in `start`. So most of its lead over round 1920 is the mended engine's: 184 rounds more, 120 of them on it, made `zero-b` better by 0.17, 0.24, 0.05 and 0.12.
+- **It comes first more often and among the first four less often** than round 2104 (`fair` 87.9% against 89.6%), and ends as Mechs in 79% of the lobbies that have them, against 88%. Its reward leans to first place; whether that is why, no control says.
+- Its author chose its round by the held-out three tenths of the lobbies, which this set is part of, so its places flatter it a little. It has two fifths of the parameters of `zero-b`.
+
+Of the two sets above:
+
 - **`zero-b` at round 1920** is the best that is fast enough to be worth it: better than `long-b2` by 0.20, 0.23, 0.10 and 0.14 (in the table's order), than `zero` by 0.10, 0.19, 0.10 and 0.09, standard error 0.02–0.03. It has been released with the overlay since 2027-01-02 (the user's decision, without waiting for a new line to beat it); `tools/followed.py` will tell how good it is.
 - **`big` is better in `fair` and `hard`** by 0.055 ± 0.022 and 0.075 ± 0.028, no better in `start` (−0.039 ± 0.020) and `taken`, for 2.3 times the time a round.
 - **All of them play only one way**: with Mechs in the lobby 92–97% of boards end as Mechs, 88% for `zero-b`; at turn 14 they are on tier 4.3–4.8 on average.
