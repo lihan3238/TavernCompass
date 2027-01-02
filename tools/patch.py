@@ -38,6 +38,7 @@ import sys
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
@@ -349,10 +350,14 @@ def tagged(xml: Path) -> dict[str, dict]:
     return out
 
 
+def tags_file(build: int) -> Path:
+    return CACHE / f"{build}.tags-{zlib.crc32(' '.join(TAGGED).encode()):08x}.json"  # read anew once other tags are asked for
+
+
 def client(build: int) -> tuple[dict, dict]:
     """The English and the Chinese cards of a client build, by id; the English with what `tagged` says."""
     def tags() -> dict:
-        p = CACHE / f"{build}.tags.json"
+        p = tags_file(build)
         if not p.exists():
             p.parent.mkdir(parents=True, exist_ok=True)
             xml = CACHE / f"{build}.xml"

@@ -21,7 +21,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LINKED = ("node/.venv", "node/web/node_modules")  # not in Git, and needed to run the checks
-BUILD = 999999
 
 
 def made_up(en: list[dict], zh: list[dict], tags: dict, rows: dict[str, dict], rng: random.Random) -> None:
@@ -68,14 +67,16 @@ def drill(seed: int) -> int:
     import patch
     rows = {r["id"]: r for r in json.loads(patch.TABLE.read_text(encoding="utf-8"))["cards"]}
     now = patch.load()[0]["rules"]
+    build = int(now) + 1
     patch.client(int(now))  # fetched, if it is not here yet
-    parts = {x: json.loads((patch.CACHE / f"{now}.{x}.json").read_text(encoding="utf-8")) for x in ("enUS", "zhCN", "tags")}
-    made_up(*parts.values(), rows, random.Random(seed))
+    files = lambda b: [patch.CACHE / f"{b}.enUS.json", patch.CACHE / f"{b}.zhCN.json", patch.tags_file(b)]  # noqa: E731
+    parts = [json.loads(f.read_text(encoding="utf-8")) for f in files(now)]
+    made_up(*parts, rows, random.Random(seed))
     patch.CACHE = ROOT / "dist"  # not in Git
     patch.CACHE.mkdir(exist_ok=True)
-    for x, said in parts.items():
-        (patch.CACHE / f"{BUILD}.{x}.json").write_text(json.dumps(said), encoding="utf-8")
-    patch.published = lambda: [int(now), BUILD]
+    for f, said in zip(files(build), parts):
+        f.write_text(json.dumps(said), encoding="utf-8")
+    patch.published = lambda: [int(now), build]
     return patch.auto()
 
 
