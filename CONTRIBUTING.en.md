@@ -39,7 +39,7 @@ You need nobody's permission. One consumer graphics card and a few hours are a h
 | A result, good or bad | check it and add it to the experiment log with the issue and your name |
 | A change that passed | examine it again with other seeds on a test set that is not public; if it holds, it goes into the recipe of the next long run |
 | A change for speed only | merge it once it is shown to change nothing ([how](ai/README.md#what-a-change-must-keep)) |
-| A stronger network | you publish it under your name, or in our organization with your name on it. If it holds up and beats ours, we learn from it or switch to it |
+| A network you trained | you are welcome to put it into our [Hugging Face organization](https://huggingface.co/TavernCompass), with your name on it, or to keep it under your own; the leaderboard lists it either way. To join, say your user name in [Train with us](https://github.com/lihan3238/TavernCompass/issues/5). If it holds up and beats ours, we learn from it or switch to it |
 
 A big change need not be cut into small ones, nor work with today's code: examine it with your own code and send the place at every table. What is trained from our networks is under AGPL-3.0 too.
 
