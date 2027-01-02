@@ -150,28 +150,34 @@ def check(text: str, author: str, license: str) -> dict:
             "hints": review(c)[1] + [h for ok, h in more if not ok]}
 
 
+def has_card(name: str) -> bool:
+    return name in cards.minions() or name in cards.tier_by_name()
+
+
+def _tribes(name: str) -> list[dict]:
+    races = cards.minions()[name][1] if name in cards.minions() else cards.races_by_name()[name]
+    return [tribe(r) for r in races if r != "ALL"]
+
+
 def card_list(db: Db) -> dict:
-    rows, boards = db.card_usage()
-    places = db.card_places()
-    races = cards.races_by_name()
-    out = [{**r, "interval": insight.interval(r["avg_place"], r["boards"]), "places": places.get(r["name"], [0] * 8),
-            "tribes": [tribe(t) for t in races.get(r["name"], ()) if t != "ALL"]}
-           for r in rows]
-    return {"boards": boards, "builds": db.stats_file()["builds"], "cards": out}
+    rows, games = db.card_usage()
+    return {"games": games, "builds": db.stats_file()["builds"],
+            "cards": [{**r, "interval": insight.interval(r["avg_place"], r["games"]), "tribes": _tribes(r["name"])} for r in rows]}
 
 
 def card_page(db: Db, name: str) -> dict:
+    """A card's page (`has_card`). `spell`: it never stands on a board, so nothing is counted of it."""
+    minions = cards.minions()
+    spell = name not in minions
     u = next((r for r in db.card_usage()[0] if r["name"] == name), None)
     uses = []
     for g in db.active_guides():
         role = "core" if name in g["core"] else "extra" if name in g["extra"] else ""
         if role:
             uses.append({**summary(g), "role": role})
-    return {"name": name, "tier": cards.tier_by_name()[name],
-            "tribes": [tribe(t) for t in cards.races_by_name().get(name, ()) if t != "ALL"],
-            "usage": {**u, "interval": insight.interval(u["avg_place"], u["boards"])} if u else None,
-            "places": db.card_places().get(name, [0] * 8),
-            "together": [[n, cards.tier_by_name().get(n, 0), round(share, 3)] for n, share in db.card_together(name)],
+    return {"name": name, "tier": cards.tier_by_name()[name] if spell else minions[name][0], "tribes": _tribes(name), "spell": spell,
+            "usage": {**u, "interval": insight.interval(u["avg_place"], u["games"])} if u else None,
+            "together": [[n, minions[n][0], round(share, 3)] for n, share in db.card_together(name)],
             "guides": uses}
 
 

@@ -42,7 +42,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES
 
-from taverncompass import cards, update
+from taverncompass import update
 from taverncompass.commons import chain
 from taverncompass.commons import items as it
 from taverncompass.commons import sync
@@ -467,7 +467,7 @@ def web_cards(request: Request):
 
 @app.get("/api/web/cards/{name}")
 def web_card(name: str):
-    if name not in cards.tier_by_name():
+    if not views.has_card(name):
         raise HTTPException(404, t("卡池里没有这张卡"))
     return views.card_page(db, name)
 
@@ -546,7 +546,7 @@ def guide_page(gid: str):
 
 @app.get("/cards/{name}")
 def card_page(name: str):
-    return _shell(200 if name in cards.tier_by_name() else 404)
+    return _shell(200 if views.has_card(name) else 404)
 
 
 @app.get("/{path:path}", include_in_schema=False)

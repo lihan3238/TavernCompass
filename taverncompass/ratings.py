@@ -151,17 +151,17 @@ def _boards(raw) -> dict:
     return {int(turn): _names(ids) for turn, ids in raw.items() if int(turn) in TURNS and 0 < len(ids) <= 7}
 
 
-def _turns(raw: dict) -> dict:
-    """The turns of a boards dict the ratings read, each card id kept once in memory."""
-    return {t: [c and sys.intern(c) for c in ids] for t, ids in raw.items() if int(t) in TURNS}
+def _ids(ids) -> list:
+    """Card ids, each kept once in memory."""
+    return [c and sys.intern(c) for c in ids]
 
 
 def rated_part(record: dict) -> dict:
     """The fields of a game record that the ratings and statistics read: what a store keeps in memory
-    (a record's turn log, picks and the boards of other turns are most of it). Its fields are what commons.items.RECORD says."""
+    (a record's turn log, picks and the others' boards of other turns are most of it). Its fields are what commons.items.RECORD says."""
     return {**{k: record[k] for k in ("mode", "lobby", "place", "hero", "final_board", "build", "day", "turns", "hero_options", "hero_locked")},
-            "my_boards": _turns(record["my_boards"]),
-            "lobby_heroes": [{**{k: o[k] for k in ("place", "hero", "dead_turn")}, "boards": _turns(o["boards"])} for o in record["lobby_heroes"]]}
+            "my_boards": {t: _ids(ids) for t, ids in record["my_boards"].items()},
+            "lobby_heroes": [{**{k: o[k] for k in ("place", "hero", "dead_turn")}, "boards": {t: _ids(ids) for t, ids in o["boards"].items() if int(t) in TURNS}} for o in record["lobby_heroes"]]}
 
 
 def seats_of(record: dict, boards: bool = True) -> list[Seat]:
@@ -255,12 +255,15 @@ def heroes(records) -> dict[str, dict]:
     return out
 
 
-def boards(records) -> list[tuple[frozenset, int]]:
-    """(card names, place) of the uploaders' final boards in the solo games, one of each lobby and hero."""
+def boards(records) -> list[tuple[list[frozenset], int]]:
+    """([card names], place) of the uploaders of the solo games, one of each lobby and hero: their board at the start of
+    every fight and the final one. Most cards are sold on the way: the final board alone has the early ones only where
+    somebody went out early."""
     out, stood = {}, []
     merge(records, boards=False, stood=stood)
     for r in stood:
-        out.setdefault((r["lobby"], base_hero_id(r["hero"])), (_names(m[0] for m in r["final_board"]), r["place"]))
+        stood_on = [*r["my_boards"].values(), [m[0] for m in r["final_board"]]]
+        out.setdefault((r["lobby"], base_hero_id(r["hero"])), ([_names(ids) for ids in stood_on if 0 < len(ids) <= 7], r["place"]))
     return list(out.values())
 
 

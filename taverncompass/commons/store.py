@@ -318,35 +318,33 @@ class ItemStore(Logs):
         return bool(self.db.execute("SELECT 1 FROM posts WHERE author = ? AND kind = 'like' AND subject = ?", (author, cid)).fetchone())
 
     # --- cards ---------------------------------------------------------------------------------------
-    def boards(self) -> list[tuple[frozenset, int]]:
-        """The final boards of the latest builds' solo games: (card names, place)."""
+    def boards(self) -> list[tuple[list[frozenset], int]]:
+        """The boards of each solo game of the latest builds: ([card names], place), see ratings.boards."""
         return self._cached("boards", lambda: ratings.boards(latest(self.records())[0]), ("game",), slow=True)
 
     def card_usage(self) -> tuple[list[dict], int]:
-        """Per shop pool card, on the final boards of the latest builds' solo games: on how many,
-        their share, average place and top-4 rate. Returns (rows by boards, boards)."""
+        """Per minion a player can buy, the solo games of the latest builds in which it stood on their board in any fight:
+        how many, their share, average place, top-4 rate and places 1..8. Returns (rows by games, games)."""
         return self._cached("card_usage", self._card_usage, ("game",), slow=True)
 
     def _card_usage(self) -> tuple[list[dict], int]:
-        boards = self.boards()
-        tiers = cards.tier_by_name()
-        places: dict[str, list] = {}
-        for names, p in boards:
-            for n in names:
-                if n in tiers:
-                    places.setdefault(n, []).append(p)
-        rows = [{"name": n, "tier": tiers[n], "boards": len(ps), "share": len(ps) / len(boards),
-                 "avg_place": sum(ps) / len(ps), "top4": sum(x <= 4 for x in ps) / len(ps)} for n, ps in places.items()]
-        rows.sort(key=lambda r: (-r["boards"], r["avg_place"], r["name"]))
-        return rows, len(boards)
+        games, minions = self.boards(), cards.minions()
+        places: dict[str, list[int]] = {}
+        for boards, p in games:
+            for n in frozenset().union(*boards):
+                if n in minions:
+                    places.setdefault(n, [0] * 8)[p - 1] += 1
+        rows = [{"name": n, "tier": minions[n][0], "games": (k := sum(ps)), "share": k / len(games),
+                 "avg_place": sum(p * c for p, c in enumerate(ps, 1)) / k, "top4": sum(ps[:4]) / k, "places": ps} for n, ps in places.items()]
+        rows.sort(key=lambda r: (-r["games"], r["avg_place"], r["name"]))
+        return rows, len(games)
 
     def card_together(self, name: str) -> list[tuple[str, float]]:
-        """Cards most often on the same final board as `name`, with the share of its boards."""
+        """The cards that most often stood beside `name` in some fight, with the share of its games."""
         def make():
-            mine = [names for names, _ in self.boards() if name in names]
-            tiers = cards.tier_by_name()
-            seen = Counter(n for names in mine for n in names if n != name and n in tiers)
-            return [(n, k / len(mine)) for n, k in sorted(seen.items(), key=lambda x: (-x[1], x[0]))[:12]]
+            beside = [frozenset().union(*with_it) for boards, _ in self.boards() if (with_it := [b for b in boards if name in b])]
+            seen = Counter(n for names in beside for n in names if n != name and n in cards.minions())
+            return [(n, k / len(beside)) for n, k in sorted(seen.items(), key=lambda x: (-x[1], x[0]))[:12]]
         return self._cached(f"together:{name}", make, ("game",), slow=True)
 
 

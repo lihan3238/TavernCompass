@@ -159,6 +159,17 @@ def races_by_name() -> dict[str, tuple]:
     return out
 
 
+@lru_cache(maxsize=1)
+def minions() -> dict[str, tuple[int, tuple]]:
+    """What a player can buy to stand on the board: a minion of the shop pool or the Timewarp -> its tier and tribes."""
+    tiers, races = tier_by_name(), races_by_name()
+    out = {name: (tiers[name], races[name]) for _cid, name, kind, *_ in pool() if kind == "MINION" and name in tiers}
+    for cid, name in timewarps().items():
+        if (row := _table()[0][cid]).get("type") == "MINION":
+            out.setdefault(name, (row.get("tier", 0), tuple(row.get("races", ()))))
+    return out
+
+
 def can_appear(name: str, absent) -> bool:
     """Whether a pool card can turn up in a lobby without the tribes `absent`: neutral and all-tribe
     cards always can, a dual-tribe one when either of its tribes is there."""

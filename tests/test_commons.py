@@ -1250,6 +1250,21 @@ class TrustTest(Stores):
         self.assertEqual(ratings.heroes([real, made_up]), ratings.heroes([real]))
         self.assertEqual(ratings.boards([real, made_up]), ratings.boards([real]))
 
+    def test_a_card_sold_on_the_way_was_played(self):
+        """A game counts for every minion that stood on the board in some fight, not for those of the final board alone."""
+        me = self.store()
+        mech, sold, warp, token = "BGS_071", "BGS_119", "BG37_Giant_911_G", "BG_CFM_315t"
+        for i, (place, mine, final) in enumerate([(2, {"1": [sold], "4": [sold, mech], "9": [mech, warp, token]}, [mech, warp]), (7, {"2": [sold]}, [])]):
+            me.append("game", [it.canonical(record(lobby=f"{i:016x}", place=place) | {"my_boards": mine, "final_board": [[c, 1, 1] for c in final]})])
+        name = cards.name_of
+        rows, n = me.card_usage()
+        self.assertEqual(n, 2)
+        self.assertEqual({r["name"]: (r["games"], r["avg_place"], r["top4"], r["tier"]) for r in rows},
+                         {name(sold): (2, 4.5, 0.5, 1), name(mech): (1, 2, 1, 3), name(warp): (1, 2, 1, 3)})
+        self.assertEqual(rows[0]["places"], [0, 1, 0, 0, 0, 0, 1, 0])
+        self.assertEqual(me.card_together(name(mech)), sorted([(name(sold), 1.0), (name(warp), 1.0)]))
+        self.assertEqual(me.card_together(name(sold)), [(name(mech), 0.5)])  # never beside the Timewarp's
+
     def test_a_key_said_by_two_nodes(self):
         """Anyone can say of a log that it is theirs: to stop following them does not drop it."""
         me, a = self.store(), self.store()

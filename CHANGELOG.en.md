@@ -2,6 +2,16 @@
 
 [中文](CHANGELOG.md). Only what you would notice. A version is the moment it was packed, in UTC. All of them are betas so far; [this is what the full release has to pass](docs/release.md#when-it-leaves-beta). Earlier versions are on the [releases page](https://github.com/lihan3238/TavernCompass/releases).
 
+## Next: Card statistics count every fight
+
+### Fixed
+
+- The community site counted only final boards, so a card played on the way and sold was missed: cards of the low tiers looked unused, with bad places. A card now counts if it was on the board in any fight, and so do its average place, its top 4 and what it often stands together with.
+
+### Added
+
+- The card statistics include the Timewarp's minions.
+
 ## 20270102.1252: Guides ranked by real games alone, stronger play advice
 
 Players write the guides, and everybody's real games alone rank, rate and retire them: what authors think of their own no longer counts. The play advice comes from a network trained for longer, and the odds are more exact. And if you open Hearthstone only every few days, the overlay you get is the newest one.
@@ -43,7 +53,7 @@ Players write the guides, and everybody's real games alone rank, rate and retire
 - Updates: a version that is downloaded but not yet in use no longer keeps newer ones away.
 - After a reconnect, or when the overlay is opened in the middle of a game, advice and panels are back within seconds rather than on the next turn.
 - Something in the log that cannot be read is skipped on its own; the panels and the advice of that game go on.
-- Mac: with Hearthstone in full screen, the overlay vanished from it after another program, such as a remote desktop, left full screen. The cause is found and mended, but not yet confirmed in a game: should you still see it, play in a window and tell us.
+- Mac: with Hearthstone in full screen, the overlay no longer vanishes from it after another program, such as a remote desktop, leaves full screen.
 - With a mistake in `config.json` the overlay says so, stays offline and leaves the file alone; before, it went online with the default settings and then wrote over it.
 - Updates: a power cut or a file in use while the files change places no longer keeps the overlay from starting; when a version cannot be put in place there is one automatic restart, not one after another.
 - Guide ratings and the community's statistics go by the version most people play; a wrong or made-up version number in a few records no longer changes them.

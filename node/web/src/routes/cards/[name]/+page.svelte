@@ -33,25 +33,26 @@
 
 <div class="cols">
 	<section class="panel block">
-		<h2 class="section-title">{t('终局阵容')}</h2>
+		<h2 class="section-title">{t('上过场的对局')}</h2>
 		{#if c.usage}
+			{@const use = c.usage}
 			<div class="tiles">
 				<Stat
 					label={t('出现')}
-					value={t('{n} 局', { n: c.usage.boards })}
-					sub={t('占 {share}', { share: pct(c.usage.share) })}
+					value={t('{n} 局', { n: use.games })}
+					sub={t('占 {share}', { share: pct(use.share) })}
 				/>
-				<Stat label={t('平均名次')} value={place(c.usage.avg_place)} />
-				<Stat label={t('前四')} value={pct(c.usage.top4)} />
+				<Stat label={t('平均名次')} value={place(use.avg_place)} />
+				<Stat label={t('前四')} value={pct(use.top4)} />
 			</div>
 			<div class="rd">
 				<span class="faint">1</span>
-				<RangeDot mean={c.usage.avg_place} interval={c.usage.interval} n={c.usage.boards} />
+				<RangeDot mean={use.avg_place} interval={use.interval} n={use.games} />
 				<span class="faint">8</span>
 			</div>
 			<div class="chart">
-				<ChartFrame title={t('有它的阵容')} note={t('最终名次')}>
-					<PlaceBars places={c.places} label={t('终局阵容有{name}的对局名次', { name: nm(c.name) })} />
+				<ChartFrame title={t('用过它的对局')} note={t('最终名次')}>
+					<PlaceBars places={use.places} label={t('用过{name}的对局名次', { name: nm(c.name) })} />
 					{#snippet table()}
 						<table>
 							<thead>
@@ -61,7 +62,7 @@
 							</thead>
 							<tbody>
 								<tr>
-									<td>{t('局', { n: 0 })}</td>{#each c.places as n, i (i)}<td>{n}</td>{/each}
+									<td>{t('局', { n: 0 })}</td>{#each use.places as n, i (i)}<td>{n}</td>{/each}
 								</tr>
 							</tbody>
 						</table>
@@ -69,7 +70,7 @@
 				</ChartFrame>
 			</div>
 		{:else}
-			<p class="faint">{t('还没出现在上传的终局阵容里')}</p>
+			<p class="faint">{c.spell ? t('法术不上场，没有统计') : t('上传的对局里还没人用过')}</p>
 		{/if}
 	</section>
 

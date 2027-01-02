@@ -138,13 +138,3 @@ class Db(ItemStore):
             raw = json.dumps(make(), ensure_ascii=False, separators=(",", ":")).encode()
             return gzip.compress(raw, 9, mtime=0), f'"{hashlib.sha256(raw).hexdigest()[:16]}"'
         return self._cached("page:" + name, build, kinds)
-
-    def card_places(self) -> dict[str, list[int]]:
-        """Per pool card, the final boards it was on by place 1..8 (the boards card_usage counts)."""
-        def make():
-            out: dict[str, list[int]] = {}
-            for names, place in self.boards():
-                for n in names:
-                    out.setdefault(n, [0] * 8)[place - 1] += 1
-            return out
-        return self._cached("card_places", make, ("game",), slow=True)

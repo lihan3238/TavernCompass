@@ -11,7 +11,7 @@ Arena `bac18d4`, 2027-01-02, seeds 32–35, 8192 games a cell, standard error 0.
 | Network | `fair` | `hard` | `start` | `taken` |
 | --- | --- | --- | --- | --- |
 | `big` round 1920 (512 wide, 12 layers) | 2.477 | 4.090 | 5.507 | 2.705 |
-| **`zero-b` round 1920** (384 wide, 8 layers; in the overlay now) | **2.532** | **4.165** | **5.467** | **2.705** |
+| **`zero-b` round 1920** (384 wide, 8 layers) | **2.532** | **4.165** | **5.467** | **2.705** |
 | `zero` round 1920 (256 wide, 6 layers), published as Lodestar-2-7M | 2.627 | 4.352 | 5.570 | 2.795 |
 | `long-b2` round 2480 (best of the old family), published as Lodestar-1.1-18M | 2.734 | 4.394 | 5.570 | 2.849 |
 
@@ -40,6 +40,19 @@ Arena `bac18d4`, 2027-01-02, seeds 32–35, 8192 games a cell, standard error 0.
 - **It does not pass against `zero-b` round 2104**: without the scaffold 0.045 ± 0.012 worse over `fair` and `hard`; with it 0.028 ± 0.012 better, but 0.080 ± 0.015 worse in `start`. So most of its lead over round 1920 is the mended engine's: 184 rounds more, 120 of them on it, made `zero-b` better by 0.17, 0.24, 0.05 and 0.12.
 - **It comes first more often and among the first four less often** than round 2104 (`fair` 87.9% against 89.6%), and ends as Mechs in 79% of the lobbies that have them, against 88%. Its reward leans to first place; whether that is why, no control says.
 - Its author chose its round by the held-out three tenths of the lobbies, which this set is part of, so its places flatter it a little. It has two fifths of the parameters of `zero-b`.
+
+**`zero-b` in the arena that tells the opponents' triples and lost health** (2027-01-02, [why](experiments/tactics.md#training-led-astray-by-engine-bugs)). The same set with each board's `triples` added, seeds 32–35 and 432–435, 16384 games a cell, standard error 0.012–0.017; in brackets the share of first places. Places here do not compare with the tables above, whose arena shows both numbers as 0:
+
+| Network | `fair` | `hard` | `start` | `taken` |
+| --- | --- | --- | --- | --- |
+| **`zero-b` round 2880** (the last 448 rounds in this arena) | **2.202** (44.5%) | **3.630** (18.9%) | **5.363** (4.5%) | **2.500** (36.5%) |
+| `zero-b` round 2432 (before it) | 2.271 (40.2%) | 3.718 (15.1%) | 5.398 (3.8%) | 2.563 (33.1%) |
+| `zero-b` round 2104 (in the overlay now) | 2.364 (37.3%) | 3.839 (13.2%) | 5.408 (3.6%) | 2.589 (31.8%) |
+| Round 2880 in the arena of before, to compare with the table above | 2.329 (41.3%) | 3.843 (14.6%) | 5.349 (4.9%) | 2.615 (35.2%) |
+
+- **Round 2880 passes**: over `fair` and `hard` 0.186 better than round 2104 (bar 0.05), 0.088 in the arena of before. First places grow most: 7 and 6 points.
+- **How much of it the two numbers gave, no control says**: the 328 rounds before they were told brought 0.107, the 448 after 0.079, of these more first places (4.3 and 3.8 points against 2.9 and 1.9).
+- **Mechs as before**: 90% of the lobbies that have them end as Mechs (round 2104: 94% in this arena).
 
 Of the two sets above:
 

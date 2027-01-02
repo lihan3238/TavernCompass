@@ -13,20 +13,20 @@
 	let { data }: { data: PageData } = $props();
 	const phone = new MediaQuery(PHONE); // without the charts
 
-	type Key = 'boards' | 'avg_place' | 'top4';
+	type Key = 'games' | 'avg_place' | 'top4';
 	const COLS: [Key, string][] = [
-		['boards', t('出现')],
+		['games', t('出现')],
 		['avg_place', t('平均名次')],
 		['top4', t('前四')]
 	];
-	let key = $state<Key>('boards');
+	let key = $state<Key>('games');
 	let asc = $state(false);
 	let q = $state('');
 	const tier = $derived(Number(page.url.searchParams.get('tier')) || 0);
 	const all = $derived(
 		data.list.cards
 			.filter((c) => (!tier || c.tier === tier) && found(q, c.name, nm(c.name)))
-			.sort((a: CardRow, b: CardRow) => (asc ? 1 : -1) * (a[key] - b[key]) || b.boards - a.boards)
+			.sort((a: CardRow, b: CardRow) => (asc ? 1 : -1) * (a[key] - b[key]) || b.games - a.games)
 	);
 	let more = $state(false);
 	const rows = $derived(more || q.trim() ? all : all.slice(0, PAGE));
@@ -45,10 +45,11 @@
 <section class="head">
 	<h1>{t('卡牌')}</h1>
 	<p class="sub spaced num">
-		<span>{t('{n} 局终局阵容', { n: count(data.list.boards) })}</span>
+		<span>{t('{n} 局对局', { n: count(data.list.games) })}</span>
 		{#if data.list.builds.length}<span>
 				{t('游戏版本 {builds}', { builds: list(data.list.builds) })}
 			</span>{/if}
+		<span>{t('哪一回合上过场都算，中途卖掉的也算')}</span>
 	</p>
 </section>
 
@@ -106,21 +107,21 @@
 			</thead>
 			<tbody>
 				{#each rows as c (c.name)}
-					<tr class:thin={c.boards < THIN}>
+					<tr class:thin={c.games < THIN}>
 						<td class="nm">
 							<a href="/cards/{encodeURIComponent(c.name)}">
 								<TierPip tier={c.tier} /> <span>{nm(c.name)}</span>
 							</a>
 							{#if c.tribes.length}<span class="tribes">{c.tribes.map((r) => nm(r.zh)).join(' ')}</span>{/if}
 						</td>
-						<td class="n"><b>{c.boards}</b> <span class="faint">{pct(c.share)}</span></td>
+						<td class="n"><b>{c.games}</b> <span class="faint">{pct(c.share)}</span></td>
 						<td class="n strong">{place(c.avg_place)}</td>
 						{#if !phone.current}<td class="plot">
-								<RangeDot mean={c.avg_place} interval={c.interval} n={c.boards} />
+								<RangeDot mean={c.avg_place} interval={c.interval} n={c.games} />
 							</td>{/if}
 						<td class="n">{pct(c.top4)}</td>
 						{#if !phone.current}<td class="dist">
-								<PlaceBars places={c.places} mini label={t('{name}所在阵容的名次', { name: nm(c.name) })} />
+								<PlaceBars places={c.places} mini label={t('用过{name}的对局名次', { name: nm(c.name) })} />
 							</td>{/if}
 					</tr>
 				{:else}

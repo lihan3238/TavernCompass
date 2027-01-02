@@ -128,7 +128,7 @@ export interface Guide extends GuideSummary {
 export interface CardRow {
 	name: string;
 	tier: number;
-	boards: number;
+	games: number;
 	share: number;
 	avg_place: number;
 	top4: number;
@@ -138,7 +138,7 @@ export interface CardRow {
 }
 
 export interface CardList {
-	boards: number;
+	games: number;
 	builds: string[];
 	cards: CardRow[];
 }
@@ -147,8 +147,8 @@ export interface CardPage {
 	name: string;
 	tier: number;
 	tribes: Tribe[];
-	usage: Omit<CardRow, 'places' | 'tribes'> | null;
-	places: Places;
+	spell: boolean;
+	usage: Omit<CardRow, 'tribes'> | null;
 	together: [name: string, tier: number, share: number][];
 	guides: (GuideSummary & { role: 'core' | 'extra' })[];
 }
