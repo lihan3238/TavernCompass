@@ -7,7 +7,7 @@
 	import Logo from '#lib/components/Logo.svelte';
 	import { mountedNow } from '#lib/fresh.ts';
 	import { english, OTHER, switchLang, t, ts } from '#lib/i18n.ts';
-	import { REPO } from '#lib/links.ts';
+	import { HUGGING_FACE, REPO } from '#lib/links.ts';
 	import type { Snippet } from 'svelte';
 	import type { LayoutData } from './$types';
 
@@ -77,7 +77,12 @@
 
 <footer class="foot">
 	<p>
-		<a class="link" href="/nodes">{t('关于本站')}</a><a class="link" href={REPO}>{t('浮窗源码')}</a>
+		<a class="link" href="/nodes">{t('关于本站')}</a><a class="link" href={REPO}>{t('浮窗源码')}</a><a
+			class="link"
+			href={HUGGING_FACE}
+		>
+			Hugging Face
+		</a>
 	</p>
 	<p>{t('卡牌名称与数据 © Blizzard Entertainment 本站与暴雪、网易无关')}</p>
 </footer>

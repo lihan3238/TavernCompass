@@ -4,7 +4,16 @@
 	import { count } from '#lib/format.ts';
 	import Download from '#lib/components/Download.svelte';
 	import Stat from '#lib/components/Stat.svelte';
-	import { CONFIG, DEFAULT_SITE, NODE_README, NODES, PROTOCOL } from '#lib/links.ts';
+	import {
+		CONFIG,
+		DEFAULT_SITE,
+		HUGGING_FACE,
+		LEADERBOARD,
+		NODE_README,
+		NODES,
+		PROTOCOL,
+		TRAIN
+	} from '#lib/links.ts';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -76,6 +85,13 @@
 		<p class="row">
 			<a class="link" href={NODE_README}>{t('自己开一个社区站')}</a>
 			<a class="link" href={PROTOCOL}>{t('开放接口')}</a>
+		</p>
+		<h2 class="section-title">{t('出牌 AI')}</h2>
+		<p>{t('浮窗的出牌建议来自我们自己练的网络。以前练的模型和测试集都公开，谁都可以接着练。')}</p>
+		<p class="row">
+			<a class="link" href={HUGGING_FACE}>{t('模型和测试集')}</a>
+			<a class="link" href={LEADERBOARD}>{t('排行榜')}</a>
+			<a class="link" href={TRAIN}>{t('一起练')}</a>
 		</p>
 	</section>
 </div>
