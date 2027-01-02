@@ -198,6 +198,13 @@ def notes(versions: list[str], dry: bool) -> None:
         subprocess.run(["gh", "release", "edit", "v" + v, "-R", REPO, "--title", title(v, said[v]), "--notes-file", "-"], input=text, check=True, text=True)
 
 
+def start(path: Path) -> bytes:
+    """What refuse_private looks at: all of a text, the beginning of anything else (weights run to gigabytes)."""
+    with path.open("rb") as f:
+        head = f.read(1 << 20)
+        return head if path.suffix == ".safetensors" or b"\0" in head[:4096] else head + f.read()
+
+
 def told_to_the_hub(folder: Path, name: str) -> None:
     """The scores of config.json, into the card's metadata: the Hub shows them, finds the model by them, and the leaderboard finds it by its tag."""
     from huggingface_hub import EvalResult, ModelCard
@@ -224,8 +231,8 @@ def hub(kind: str, folder: Path, repo: str, version: str, dry: bool) -> None:
     if lacking or not any(n.endswith("model.safetensors" if kind == "model" else ".jsonl") for n in files):
         raise SystemExit(f"{folder} lacks {', '.join(sorted(lacking)) or 'the weights or the data'}")
     if kind == "model":
-        told_to_the_hub(folder, f"{repo} {version}")
-    refuse_private({n: p.read_bytes() for n, p in files.items()})
+        told_to_the_hub(folder, repo)
+    refuse_private({n: start(p) for n, p in files.items()})
     api, anyone, name, its = HfApi(), HfApi(token=False), f"{HUB}/{repo}", {"repo_type": kind}
     if api.repo_exists(name, **its) and version in {t.name for t in api.list_repo_refs(name, **its).tags}:
         raise SystemExit(f"{name} has {version} already, and a tag does not move: take the next number")
@@ -249,7 +256,7 @@ def main() -> None:
     sub.add_parser("public").add_argument("message", help=f"one line in English, of up to {TITLE} characters: what changed")
     sub.add_parser("release")
     sub.add_parser("notes").add_argument("versions", nargs="+", metavar="20270101.1621")
-    for name, repo, version in (("net", "BG2-18M", "v1.0"), ("data", "Top4Bench", "2026-12-30")):
+    for name, repo, version in (("net", "Lodestar-2-18M", "2027-01-02"), ("data", "Top4Bench", "2026-12-30")):
         a = sub.add_parser(name)
         a.add_argument("folder", type=Path)
         a.add_argument("repo", help=repo)

@@ -12,17 +12,17 @@ Arena `bac18d4`, 2027-01-02, seeds 32–35, 8192 games a cell, standard error 0.
 | --- | --- | --- | --- | --- |
 | `big` round 1920 (512 wide, 12 layers) | 2.477 | 4.090 | 5.507 | 2.705 |
 | **`zero-b` round 1920** (384 wide, 8 layers; in the overlay now) | **2.532** | **4.165** | **5.467** | **2.705** |
-| `zero` round 1920 (256 wide, 6 layers), published as BG2-7M | 2.627 | 4.352 | 5.570 | 2.795 |
-| `long-b2` round 2480 (best of the old family), published as BG1-18M v1.2 | 2.734 | 4.394 | 5.570 | 2.849 |
+| `zero` round 1920 (256 wide, 6 layers), published as Lodestar-2-7M | 2.627 | 4.352 | 5.570 | 2.795 |
+| `long-b2` round 2480 (best of the old family), published as Lodestar-1.1-18M | 2.734 | 4.394 | 5.570 | 2.849 |
 
 **The public set**:
 
 | Network | `fair` | `hard` | `start` | `taken` | Top4Bench | Elo |
 | --- | --- | --- | --- | --- | --- | --- |
-| BG2-7M v1.0 | 1.990 | 3.378 | 5.057 | 2.144 | 72.8 | 1674 |
-| BG1-18M v1.2 | 2.118 | 3.522 | 5.047 | 2.225 | 71.1 | 1665 |
-| BG1-18M v1.0 (`long-b` round 960) | 2.249 | 3.689 | 5.158 | 2.363 | 68.7 | 1636 |
-| BG1-7M v1.1 (`long-s` round 960) | 2.268 | 3.693 | 5.198 | 2.354 | 68.8 | 1629 |
+| Lodestar-2-7M | 1.990 | 3.378 | 5.057 | 2.144 | 72.8 | 1674 |
+| Lodestar-1.1-18M | 2.118 | 3.522 | 5.047 | 2.225 | 71.1 | 1665 |
+| Lodestar-1-18M (`long-b` round 960) | 2.249 | 3.689 | 5.158 | 2.363 | 68.7 | 1636 |
+| Lodestar-1-7M (`long-s` round 960) | 2.268 | 3.693 | 5.198 | 2.354 | 68.8 | 1629 |
 
 `zero`, `long-b2`, `long-b` and `long-s` play with the scaffold they were trained with (`lobbies.SCAFFOLD`), `zero-b` and `big` without. The places at every table are in `runs/testday/`.
 
@@ -34,7 +34,7 @@ Arena `bac18d4`, 2027-01-02, seeds 32–35, 8192 games a cell, standard error 0.
 | Apotheosis-7M with the scaffold, as it was trained | 2.348 (43.2%) | 3.942 (16.5%) | 5.441 (5.1%) | 2.634 (36.7%) |
 | Apotheosis-7M without it | 2.398 (40.7%) | 4.038 (14.6%) | 5.443 (5.2%) | 2.684 (35.2%) |
 | `zero-b` round 1920 (never trained on the mended engine) | 2.539 (34.6%) | 4.219 (10.1%) | 5.409 (4.0%) | 2.736 (30.7%) |
-| BG2-7M v1.0 (the same) | 2.674 (29.2%) | 4.408 (7.1%) | 5.506 (3.4%) | 2.833 (26.9%) |
+| Lodestar-2-7M (the same) | 2.674 (29.2%) | 4.408 (7.1%) | 5.506 (3.4%) | 2.833 (26.9%) |
 
 - **Apotheosis-7M is the strongest network published**, and passes the bar against `zero-b` round 1920: 0.161 ± 0.013 better over `fair` and `hard` without the scaffold, 0.234 ± 0.013 with it, `start` 0.03 worse. On the public set it has 77.3 points of Top4Bench (its author measured 77.1), `zero-b` round 1920 74.7.
 - **It does not pass against `zero-b` round 2104**: without the scaffold 0.045 ± 0.012 worse over `fair` and `hard`; with it 0.028 ± 0.012 better, but 0.080 ± 0.015 worse in `start`. So most of its lead over round 1920 is the mended engine's: 184 rounds more, 120 of them on it, made `zero-b` better by 0.17, 0.24, 0.05 and 0.12.

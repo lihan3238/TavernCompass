@@ -224,7 +224,7 @@ export const en = {
 	'还没同步': 'Not synced yet',
 	'自己开一个社区站': 'Run your own site',
 	'出牌 AI': 'The play AI',
-	'浮窗的出牌建议来自我们自己练的网络。以前练的模型和测试集都公开，谁都可以接着练。': 'The overlay\'s play advice comes from a network we trained ourselves. Earlier models and the test sets are open: anyone can take them further.',
+	'浮窗的出牌建议来自我们自己练的网络 Lodestar（北辰）。以前练的模型和测试集都公开，谁都可以接着练。': 'The overlay\'s play advice comes from Lodestar, a network we trained ourselves. Earlier models and the test sets are open: anyone can take them further.',
 	'模型和测试集': 'Models and test sets',
 	'排行榜': 'Leaderboard',
 	'一起练': 'Train with us',

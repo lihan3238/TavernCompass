@@ -20,8 +20,8 @@ You need nobody's permission. One consumer graphics card and a few hours are a h
 
 | What | For |
 | --- | --- |
-| [Networks](https://huggingface.co/TavernCompass): BG1, BG2 and the community's | training further, or as an opponent or teacher |
-| [Short trials that did not pass](https://huggingface.co/TavernCompass/BG1-Ablations) | ideas we put down after a few hours of training. Nobody knows what they would become with more |
+| [Networks](https://huggingface.co/TavernCompass): our Lodestar and the community's | training further, or as an opponent or teacher |
+| [Short trials that did not pass](https://huggingface.co/TavernCompass/Lodestar-2-Trials) | ideas we put down after a few hours of training. Nobody knows what they would become with more |
 | [The test set](https://huggingface.co/datasets/TavernCompass/Top4Bench) | cleaned real games, with every network's place at every table: examine yours on them and the results compare directly |
 | [Leaderboard](https://huggingface.co/spaces/TavernCompass/Top4Bench) | tag your model `top4bench` and it appears there |
 
@@ -41,7 +41,7 @@ You need nobody's permission. One consumer graphics card and a few hours are a h
 | A change for speed only | merge it once it is shown to change nothing ([how](ai/README.md#what-a-change-must-keep)) |
 | A network you trained | examine it on a test set that is not public; if it beats ours, we learn from it or switch to it |
 
-**Your network is welcome in our [Hugging Face organization](https://huggingface.co/TavernCompass)**, or keep it under your own name: the leaderboard lists it either way. To bring it in, say your user name in [Train with us](https://github.com/lihan3238/TavernCompass/issues/5) and the maintainer invites you. Name it as you like, in the form name-parameters, such as `Apotheosis-7M`; only names that begin with `BG` and a number are kept for the main line. With `author` in its `config.json` the leaderboard shows your name. You can still change its card once it is in, but only an administrator of the organization can move it out again.
+**Your network is welcome in our [Hugging Face organization](https://huggingface.co/TavernCompass)**, or keep it under your own name: the leaderboard lists it either way. To bring it in, say your user name in [Train with us](https://github.com/lihan3238/TavernCompass/issues/5) and the maintainer invites you. Name it as you like, in the form name-generation-parameters, like our `Lodestar-2-7M`; trained longer within a generation it becomes 2.1. With `author` in its `config.json` the leaderboard shows your name. You can still change its card once it is in, but only an administrator of the organization can move it out again.
 
 A big change need not be cut into small ones, nor work with today's code: examine it with your own code and send the place at every table. What is trained from our networks is under AGPL-3.0 too.
 

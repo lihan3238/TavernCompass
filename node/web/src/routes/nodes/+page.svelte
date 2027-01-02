@@ -87,7 +87,9 @@
 			<a class="link" href={PROTOCOL}>{t('开放接口')}</a>
 		</p>
 		<h2 class="section-title">{t('出牌 AI')}</h2>
-		<p>{t('浮窗的出牌建议来自我们自己练的网络。以前练的模型和测试集都公开，谁都可以接着练。')}</p>
+		<p>
+			{t('浮窗的出牌建议来自我们自己练的网络 Lodestar（北辰）。以前练的模型和测试集都公开，谁都可以接着练。')}
+		</p>
 		<p class="row">
 			<a class="link" href={HUGGING_FACE}>{t('模型和测试集')}</a>
 			<a class="link" href={LEADERBOARD}>{t('排行榜')}</a>

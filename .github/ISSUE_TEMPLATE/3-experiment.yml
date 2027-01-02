@@ -19,7 +19,7 @@ body:
     id: from
     attributes:
       label: 从哪里开始 · Starting from
-      placeholder: BG2-7M v1.0, 或从零 · or from nothing
+      placeholder: Lodestar-2-7M, 或从零 · or from nothing
     validations: {required: true}
   - type: input
     id: hardware

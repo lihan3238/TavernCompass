@@ -16,7 +16,7 @@ training, 2 x 2048 lobbies, the same for everybody.
   offmeta    the lobbies of `standard` and `elite` that lack the tribe it plays most
 
 A network plays with what it learnt to play with: what its checkpoint or config.json has under `tactics` is added to lobbies.TACTICS
-(BG1 and BG2-7M had lobbies.SCAFFOLD), but on `barehand` and in the ladder, where all are treated alike.
+(Lodestar-1, 1.1 and Lodestar-2-7M had lobbies.SCAFFOLD), but on `barehand` and in the ladder, where all are treated alike.
 
 Points: 100 for always first, 0 for always last; the index is the mean of the six. The ladder: every two share 512 lobbies, four
 seats each; Elo by who outlasts whom (Bradley-Terry), the scripted bot at 1000.

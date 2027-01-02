@@ -51,7 +51,7 @@
 
 ## 出牌 AI
 
-一个神经网络，在模拟引擎里从零练出来：对手是它自己和照真实对局阵容走的座位，只按最后的名次学。规则拿 578 局真实对局、11 万多步核对过，[对不上的只有 12 步](tools/enginecheck.py)。
+一个神经网络，叫 **Lodestar（北辰）**，在模拟引擎里从零练出来：对手是它自己和照真实对局阵容走的座位，只按最后的名次学。规则拿 578 局真实对局、11 万多步核对过，[对不上的只有 12 步](tools/enginecheck.py)。
 
 它还是测试版，毛病我们知道：**太偏爱机械，升本比真人晚**。怎么练、试过什么、哪些没成，都公开在 [`ai/`](ai/README.md)（英文）；我们以前练的网络、社区练的网络、没成的试验和测试集都在 [Hugging Face](https://huggingface.co/TavernCompass)，你可以接着练，也可以拿自己的 AI 来打 [Top4Bench 排行榜](https://huggingface.co/spaces/TavernCompass/Top4Bench)。
 
