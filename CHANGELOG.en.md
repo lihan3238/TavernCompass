@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- The damage range of a fight is complete: it left out 1% at either end, so now and then it said "15 if you win" and 14 came. It leaves out 0.1% at either end now.
 - The community site counted only final boards, so a card played on the way and sold was missed: cards of the low tiers looked unused, with bad places. A card now counts if it was on the board in any fight, and so do its average place, its top 4 and what it often stands together with.
 
 ### Added

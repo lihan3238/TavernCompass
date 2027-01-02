@@ -61,13 +61,14 @@ MINION_KEYS = ("card", "atk", "hp", "max_hp", "golden", "kw", "data", "parts", "
 
 
 def spread(hist: list, cap: int | None) -> tuple | None:
-    """1st and 99th percentile of a damage histogram (count per damage), held to the cap. What it leaves out must
-    not come up: with HDT's 10th and 90th "29–34" was read as all that can happen, and 24 came (8% of the fights)."""
+    """The damage of a histogram (count per damage) but for a thousandth at either end, held to the cap. It is read as
+    all that can happen, so what it leaves out must not come up: with a hundredth left out "15" stood alone, and 14 came
+    (0.6% of the fights). Of 902 real fights one is outside, and the range is 0.4 wider than with a hundredth."""
     total = sum(hist)
     if not total:
         return None
     out = []
-    for q in (0.01, 0.99):
+    for q in (0.001, 0.999):
         seen = 0
         for d, c in enumerate(hist):
             seen += c

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from taverncompass import events as ev
 from taverncompass.panels import ingame
-from taverncompass.sim import Odds, Simulator, odds, side_input
+from taverncompass.sim import Odds, Simulator, odds, side_input, spread
 from taverncompass.store import Store
 
 from .helpers import BATTLECRUISER, BATTLECRUISER_FOLDER, HAND_SCOUT, HAND_SCOUT_FOLDER, TAVISH, TAVISH_FOLDER, replay
@@ -39,7 +39,9 @@ class OddsTest(unittest.TestCase):
         capped = odds(ans, US, THEM, cap=5)
         self.assertEqual((capped.lethal_us, capped.lethal_them), (0.0, 0.0))
         self.assertEqual(odds(ans, US, THEM, cap=None, ghost=True).lethal_them, 0.0)  # a ghost cannot die
-        self.assertEqual((o.dealt, o.taken), ((12, 13), (6, 8)))  # 1st to 99th percentile of each histogram
+        self.assertEqual((o.dealt, o.taken), ((12, 13), (6, 8)))
+        rare = [0] * 13 + [20, 40, 9939, 1]  # of 10000 fights: the 14 of 2027-01-02, where "15" stood alone
+        self.assertEqual((spread(rare, 15), spread(rare, None)), ((13, 15), (13, 15)))
         self.assertEqual((capped.dealt, capped.taken), ((5, 5), (5, 5)))
         self.assertEqual((ingame.odds_text(o), ingame.damage_text(o)), ("胜 50%  平 10%  负 40%", "赢了打 12–13  输了掉 6–8"))
 
