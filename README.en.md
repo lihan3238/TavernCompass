@@ -53,7 +53,7 @@ Settings, uninstalling, a missing log or an unreachable site are in the [manual]
 
 A neural network that learnt from nothing in a rules engine, against itself and seats that follow real players' boards, for its final place alone. The rules are checked against 578 real games: of over 110,000 actions, [12 come out otherwise](tools/enginecheck.py).
 
-It is a beta, and we know its faults: **it is too fond of Mechs, and levels later than people do**. How it is trained, what was tried and what failed is all in [`ai/`](ai/README.md). The previous generation's models, the trials that failed and the cleaned test sets are on [Hugging Face](https://huggingface.co/TavernCompass): train them further, or put your own AI on the [Top4Bench leaderboard](https://huggingface.co/spaces/TavernCompass/Top4Bench).
+It is a beta, and we know its faults: **it is too fond of Mechs, and levels later than people do**. How it is trained, what was tried and what failed is all in [`ai/`](ai/README.md). Trained networks, ours and the community's, the trials that failed and the test sets are on [Hugging Face](https://huggingface.co/TavernCompass): train them further, or put your own AI on the [Top4Bench leaderboard](https://huggingface.co/spaces/TavernCompass/Top4Bench).
 
 ## Community
 

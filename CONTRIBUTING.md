@@ -20,8 +20,8 @@
 
 | 是什么 | 用来 |
 | --- | --- |
-| 上一代最强的网络 | 接着练，或者当对手、当老师 |
-| [没过线的短训](https://huggingface.co/TavernCompass/TavernCompass-BG1-Ablations) | 我们只练了几小时就放下的想法。练得久了会不会不一样，没有人知道 |
+| [网络](https://huggingface.co/TavernCompass)：BG1、BG2 和社区练的 | 接着练，或者当对手、当老师 |
+| [没过线的短训](https://huggingface.co/TavernCompass/BG1-Ablations) | 我们只练了几小时就放下的想法。练得久了会怎样，没有人知道 |
 | [测试集](https://huggingface.co/datasets/TavernCompass/Top4Bench) | 清洗过的真实对局，和各个网络在上面每一桌的名次。拿它考，你的成绩能直接和我们的比 |
 | [排行榜](https://huggingface.co/spaces/TavernCompass/Top4Bench) | 你的模型打上 `top4bench` 标签就会出现在上面 |
 
@@ -39,7 +39,9 @@
 | 结果，不管成没成 | 核对后写进试验记录，注明 issue 和你的名字 |
 | 过了线的改动 | 换一批种子，在没公开的测试集上复核；过了就进下一条长训的配方 |
 | 只为提速的改动 | 证明结果没变就合并（[怎么证明](ai/README.md#what-a-change-must-keep)） |
-| 你练的网络 | 欢迎放进我们的 [Hugging Face 组织](https://huggingface.co/TavernCompass)，署你的名；也可以留在自己名下，排行榜一样收录。要加入，在[一起练](https://github.com/lihan3238/TavernCompass/issues/5)里说一声你的用户名。复核过、比我们的强，就学过来或者换成它 |
+| 你练的网络 | 用没公开的测试集复核；比我们的强，就学过来或者换成它 |
+
+**网络欢迎放进我们的 [Hugging Face 组织](https://huggingface.co/TavernCompass)**，留在自己名下也行，排行榜一样收录。想放进来，在[一起练](https://github.com/lihan3238/TavernCompass/issues/5)里说一声你的用户名，维护者会发邀请。名字自己取，样式是“名字-参数量”，比如 `Apotheosis-7M`，只有 `BG` 加数字开头的留给主线；在 `config.json` 里写上 `author`，排行榜就会署你的名。搬进来以后说明页还是你改，但要转出去得找组织管理员。
 
 大改动不用先拆成小的，也不用和现在的代码兼容：用你自己的代码考完，交上每一桌的名次就能比。从我们的网络接着练的，许可也是 AGPL-3.0。
 

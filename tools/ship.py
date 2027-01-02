@@ -249,7 +249,7 @@ def main() -> None:
     sub.add_parser("public").add_argument("message", help=f"one line in English, of up to {TITLE} characters: what changed")
     sub.add_parser("release")
     sub.add_parser("notes").add_argument("versions", nargs="+", metavar="20270101.1621")
-    for name, repo, version in (("net", "TavernCompass-BG2-18M", "v1.0"), ("data", "Top4Bench", "2026-12-30")):
+    for name, repo, version in (("net", "BG2-18M", "v1.0"), ("data", "Top4Bench", "2026-12-30")):
         a = sub.add_parser(name)
         a.add_argument("folder", type=Path)
         a.add_argument("repo", help=repo)

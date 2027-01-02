@@ -53,7 +53,7 @@
 
 一个神经网络，在模拟引擎里从零练出来：对手是它自己和照真实对局阵容走的座位，只按最后的名次学。规则拿 578 局真实对局、11 万多步核对过，[对不上的只有 12 步](tools/enginecheck.py)。
 
-它还是测试版，毛病我们知道：**太偏爱机械，升本比真人晚**。怎么练、试过什么、哪些没成，都公开在 [`ai/`](ai/README.md)（英文）；上一代的模型、没成的试验和清洗过的测试集在 [Hugging Face](https://huggingface.co/TavernCompass)，你可以接着练，也可以拿自己的 AI 来打 [Top4Bench 排行榜](https://huggingface.co/spaces/TavernCompass/Top4Bench)。
+它还是测试版，毛病我们知道：**太偏爱机械，升本比真人晚**。怎么练、试过什么、哪些没成，都公开在 [`ai/`](ai/README.md)（英文）；练好的网络（我们的和社区的）、没成的试验和测试集在 [Hugging Face](https://huggingface.co/TavernCompass)，你可以接着练，也可以拿自己的 AI 来打 [Top4Bench 排行榜](https://huggingface.co/spaces/TavernCompass/Top4Bench)。
 
 ## 社区
 
