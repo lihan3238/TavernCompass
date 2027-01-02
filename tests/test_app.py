@@ -347,7 +347,7 @@ class ViewTest(unittest.TestCase):
         g.confirmed_races = {"BEAST", "DRAGON", "MECHANICAL", "PIRATE", "QUILBOAR"}
         self.assertEqual(tiers.tier_table(g, 6).text().count("空军上将罗杰斯"), 1)
         self.assertIn("空军上将罗杰斯", both)
-        self.assertIn("种族待定", tiers.tier_table(ev.BgGame(hero_card="H", races=Counter(BEAST=3)), 1).footer[-1].text)
+        self.assertIn("种族待定 0/5", tiers.tier_table(ev.BgGame(hero_card="H", races=Counter(BEAST=3)), 1).footer[-1].text)
 
 
 class SessionTest(unittest.TestCase):

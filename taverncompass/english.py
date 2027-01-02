@@ -30,7 +30,7 @@ TEXTS = {
 
     # opponents and the shop pool (panels/lobby.py, tiers.py)
     "对手|title": "Opponents", "第 {n} 回合出局": "out on turn {n}", "三连": "Triples", "升本|times": "Upgrades", "未交手": "Not fought yet",
-    "中立": "Neutral", "全种族": "All tribes", "法术": "Spells", "种族待定": "Tribes not all known yet", "{n} 本随从": "Tier {n}",
+    "中立": "Neutral", "全种族": "All tribes", "法术": "Spells", "种族待定 {n}/5": "{n} of 5 tribes known", "{n} 本随从": "Tier {n}",
 
     # the comp guide (panels/ingame.py)
     "收起": "Close", "攻略": "Guide", "已有核心": "Core owned",

@@ -5,6 +5,7 @@ from .. import cards
 from ..events import BgGame, RACE_ZH
 from ..i18n import t
 from .base import Cell, Panel, chars, pack
+from .ingame import tribes_note
 
 
 TIERS = range(1, 8)
@@ -40,5 +41,4 @@ def tier_table(game: BgGame, tier: int) -> Panel:
         for i, line in enumerate(pack(names, chars(LINE_CHARS))):
             rows.append([Cell(label.get(k, k) if i == 0 else "", "dim"), Cell(line, "dim" if k == "SPELL" else "")])
     tabs = [Cell(str(n), "gold" if n == tier else "" if n <= game.tier + 1 else "dim", action=f"tier:{n}") for n in TIERS]
-    footer = [] if game.races_certain else [Cell(t("种族待定"), "dim")]
-    return Panel("tiers", t("{n} 本随从", n=tier), rows=rows, footer=footer, tabs=tabs, compact=True)
+    return Panel("tiers", t("{n} 本随从", n=tier), rows=rows, footer=tribes_note(game), tabs=tabs, compact=True)

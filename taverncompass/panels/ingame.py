@@ -69,7 +69,12 @@ def target_block(game: BgGame, m: Match | None, matches=(), listing: bool | str 
         rows = target_list(matches, m.comp.key if m is not None else None, listing == "all")
     else:
         return None
-    return Panel("guide", t("推荐阵容"), rows=rows, compact=True)
+    return Panel("guide", t("推荐阵容"), rows=rows, footer=tribes_note(game), compact=True)
+
+
+def tribes_note(game: BgGame) -> list:
+    """Said while the lobby's tribes are still being told from the cards seen (on a Mac for some turns)."""
+    return [] if game.races_certain else [Cell(t("种族待定 {n}/5", n=len(game.confirmed_races)), "dim")]
 
 
 def target_rows(game: BgGame, m: Match) -> list:

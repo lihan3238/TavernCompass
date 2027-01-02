@@ -4,6 +4,7 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from taverncompass import events as ev
 from taverncompass import i18n
@@ -175,6 +176,19 @@ class BookTest(unittest.TestCase):
                                      ("X", "某人")], locked={"TB_BaconShop_HERO_62_SKIN_A"})
         guided = self.book.for_heroes({"BG21_HERO_020", "TB_BaconShop_HERO_62", "X"})
         self.assertEqual(hero.hero_marks(offer, guided), [(0, 3, "攻略：机械发射机")])  # not the locked one
+
+    def test_guides_of_known_tribes_lead_until_all_five_are_known(self):
+        """On a Mac the tribes come in card by card: a guide of one not seen yet is no better a start for its good games."""
+        from taverncompass.events import BgGame
+        from taverncompass.panels.ingame import target_block
+        with mock.patch("taverncompass.guides.review", return_value=([], [])):  # one core card alone would put the pirates last
+            self.assertEqual([m.comp.name for m in self.book.matches([], [])], ["机械发射机", "海盗"])
+            first = self.book.matches(["PIRATE", "BEAST"], [])
+        self.assertEqual([(m.comp.name, m.out) for m in first], [("海盗", False), ("机械发射机", False)])  # none is ruled out yet
+        game = BgGame(hero_card="H", confirmed_races={"PIRATE", "BEAST"})
+        self.assertEqual([c.text for c in target_block(game, None, first).footer], ["种族待定 2/5"])
+        game.confirmed_races |= {"DEMON", "DRAGON", "MURLOC"}
+        self.assertEqual(target_block(game, None, first).footer, [])
 
     def test_the_list_says_how_each_stands_in_this_lobby(self):
         """Green to go for, white when all of the core can come, yellow when some of it cannot, red when the lobby

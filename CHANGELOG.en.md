@@ -2,17 +2,20 @@
 
 [中文](CHANGELOG.md). Only what you would notice. A version is the moment it was packed, in UTC. All of them are betas so far; [this is what the full release has to pass](docs/release.md#when-it-leaves-beta). Earlier versions are on the [releases page](https://github.com/lihan3238/TavernCompass/releases).
 
-## Next: Card statistics count every fight
+## 20270102.1415: On a Mac a click no longer hides the overlay; card statistics count every fight
+
+If you play on a Mac, take this one: a click on the overlay made all of it vanish. On Windows you will notice that a click on a title folds its window, and that the damage range of a fight is complete.
 
 ### Fixed
 
-- The damage range of a fight is complete: it left out 1% at either end, so now and then it said "15 if you win" and 14 came. It leaves out 0.1% at either end now.
-- On a Mac a click on the overlay (choosing a guide, turning a page) made all of it vanish until you changed desktops and came back. A click leaves Hearthstone in front now.
+- On a Mac a click on the overlay (choosing a guide, turning a page) made all of it vanish until you changed desktops and came back. Now the click does what it should, and Hearthstone stays in front.
 - A click on a window's title folds and unfolds it: it did nothing, only the right-click menu's "Fold" worked.
-- An update that waits is put in place even if you start Hearthstone again at once: it used to take 20 seconds without it.
+- While the lobby's tribes are not all known (the first turns on a Mac), the suggested comps start with guides of the tribes seen so far, and say how many are known. The first ones were often of tribes that are not in the game.
+- The damage range of a fight is complete: it left out 1% at either end, so now and then it said "15 if you win" and 14 came. It leaves out 0.1% at either end now.
+- An update that waits is put in place even if you start Hearthstone again at once: it used to take 20 seconds without it. This counts from the next update on.
 - The community site counted only final boards, so a card played on the way and sold was missed: cards of the low tiers looked unused, with bad places. A card now counts if it was on the board in any fight, and so do its average place, its top 4 and what it often stands together with.
 
-### Added
+### New
 
 - The card statistics include the Timewarp's minions.
 

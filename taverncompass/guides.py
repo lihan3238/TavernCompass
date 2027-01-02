@@ -463,7 +463,8 @@ class GuideBook:
         """Every comp, the ones to go for first. The comp the player picked (`pinned`, a Comp.key) leads whatever the
         lobby; those this lobby cannot bring together (Match.out) end the list, before them the mistaken ones
         (`review`) and the player's own retired ones. The rest: a comp a core card (or as much, `fit`) is owned of by how
-        close the cards owned are; before that those whose whole core can come first, then by how close, by how
+        close the cards owned are; before that those whose whole core can come first, then, while not all five tribes are
+        known, those of known ones, then by how close, by how
         well it did in games (ratings.py `delta`), by how many players the games saw play it, and in the files'
         order. Core cards of the tribes `absent` (ruled out of the lobby) cannot come unless owned already. A partial
         lobby rules nothing out.
@@ -483,8 +484,8 @@ class GuideBook:
             poor = learned.get("status") == "retired" or bool(review(c)[0])  # retired: the player's own, shown anyway
             close = m.fit >= 1
             m.recommended = not (m.out or m.gone or poor) and (close or learned.get("tier") in TOP)
-            out.append((c.key != pinned, m.out, poor, not close, not close and bool(m.gone), -m.fit,
-                        -(len(have) / m.core) if m.core else 0, learned.get("delta", 0.0), 0 if m.fit else -(learned.get("games") or 0), i, m))
+            out.append((c.key != pinned, m.out, poor, not close, not close and bool(m.gone), not close and 0 < len(lobby) < 5 and not lobby.issuperset(c.tribes),
+                        -m.fit, -(len(have) / m.core) if m.core else 0, learned.get("delta", 0.0), 0 if m.fit else -(learned.get("games") or 0), i, m))
         out.sort(key=lambda r: r[:-1])
         found = [r[-1] for r in out]
         best = sorted((m for m in found if m.recommended and m.fit >= 1), key=lambda m: -m.fit)[:BEST]
